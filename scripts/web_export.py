@@ -210,7 +210,7 @@ def framework_for(dataset: str):
     labels = _labels_for(paths, "stems")
     args = build_parser().parse_args(["run", *map(str, paths), "unused.h5",
                                       "--model", model])
-    spec, batch, _table, _chosen = _select_charts(args, paths, labels)
+    spec, batch, _table, _chosen, _search = _select_charts(args, paths, labels)
     return Framework.build(spec), spec, batch
 
 
@@ -1022,7 +1022,8 @@ def built_framework_record(framework) -> dict:
             path.write_bytes(framework.alignment(label).source)
             paths.append(path)
         args = types.SimpleNamespace(model="auto", w=METRIC_W, min_occupancy=MIN_TAXON_OCCUPANCY)
-        spec, batch, _table, _chosen = _select_charts(args, paths, labels)
+        spec, batch, _table, _chosen, _search = _select_charts(args, paths,
+                                                               labels)
         built = Framework.build(spec)
         run = SurveyRun.prepare(batch, built, device="wgsl")
         chart_genes = [list(unit.genes) for unit in batch.work]

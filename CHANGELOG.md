@@ -9,6 +9,32 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku charts --anchors K` draws the anchors from the alignments
+  instead of making every alignment an anchor. A framework is a
+  coordinate system, and a gene is charted on it whether or not the gene
+  is one of its anchors. Chart selection reads every triple a pool
+  admits, which costs about the fifth power of the pool size, so a gene
+  set of a few hundred genes cannot all be anchors.
+  - The command scores a sample of the pools of `K` anchors and keeps the
+    best. Drawing 59 pools puts the best of them in the best 5% of all
+    pools with 95% probability, whatever the gene count is: the bound
+    does not depend on the number of pools. `--draws`, `--quantile` and
+    `--confidence` set that, and `--seed` repeats a search. The claim is
+    about rank. It does not say how much better the best pool would be.
+  - A pool is scored by the 90th percentile of how flatly each gene sits
+    on the chart that suits it best. The percentile separates a pool that
+    charts a few genes badly from one that charts them all moderately
+    well, which a mean hides.
+  - One pool chosen to spread over the gene set is scored along with the
+    draws, so the draws have something to beat.
+  - The framework file carries a `[search]` table holding the seed, the
+    draws, the claim and the score. Readers of a framework ignore the
+    table, so a framework from a search is read by every tool that reads
+    a framework, and the survey file schema stays at 17.
+  - Ref: bergstra2012random, verified in
+    `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
+
 ### Fixed
 - Chart selection drops an anchor pair the metric cannot measure, rather
   than reading the NaN that stands for it. The metric gives NaN for two

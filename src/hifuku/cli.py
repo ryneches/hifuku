@@ -7,6 +7,7 @@ likelihood over a 2D chart defined by three-anchor triangulation.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -219,12 +220,25 @@ def _select_charts(args, paths, labels):
     _tt, trees, _model_label = _load_pool(paths, labels, args.model,
                                           min_occupancy=occupancy)
     metric = BranchScoreMetric(w=args.w)
-    table = chart_table(trees, labels, metric)
     selection = _selection_params_cls().resolve(
         _param_overrides(args, _selection_params_cls()))
-    chosen = table.select(tol=selection.tol, q_min=selection.q_min,
-                          b_frac_min=selection.b_frac_min)
-    anchor_sets, gene_sets = assign_genes(table, chosen)
+
+    result = None
+    if getattr(args, "anchors", None):
+        from hifuku.framework_search import search_frameworks
+
+        result = search_frameworks(
+            trees, labels, metric, k=args.anchors, draws=args.draws,
+            quantile=args.quantile, confidence=args.confidence,
+            seed=args.seed, tol=selection.tol, q_min=selection.q_min,
+            b_frac_min=selection.b_frac_min)
+        table, chosen = result.table, result.chosen
+        anchor_sets, gene_sets = result.anchors, result.genes
+    else:
+        table = chart_table(trees, labels, metric)
+        chosen = table.select(tol=selection.tol, q_min=selection.q_min,
+                              b_frac_min=selection.b_frac_min)
+        anchor_sets, gene_sets = assign_genes(table, chosen)
 
     spec = FrameworkSpec(
         alignments=dict(zip(labels, (str(p) for p in paths))),
@@ -236,7 +250,7 @@ def _select_charts(args, paths, labels):
               for i, names in enumerate(gene_sets)],
         params=_param_overrides(args, _archive_params_cls()),
         gpu_params=_param_overrides(args, _gpu_params_cls()))
-    return spec, batch, table, chosen
+    return spec, batch, table, chosen, result
 
 
 def _cmd_framework_write(args):
@@ -481,6 +495,89 @@ def _count_or_auto(text):
     return int(text)
 
 
+def _search_report(result, gene_count: int) -> str:
+    """What the search did, in lines a reader can act on.
+
+    The claim is about rank.  The sample says where the chosen pool stands
+    among all the pools, and it says nothing about how much better the best
+    pool would be, so the wording never calls this the best framework.
+    """
+    from hifuku.constants import FRAMEWORK_SCORE_QUANTILE
+
+    anchors = len(result.pool)
+    share = 100.0 * anchors / gene_count if gene_count else 0.0
+    lines = []
+    if result.exhaustive:
+        lines.append(
+            f"  scored every one of the {result.draws} pools of {anchors} "
+            f"anchors, so these are the best of them.")
+    else:
+        lines.append(
+            f"  scored {result.draws} pools of {anchors} anchors drawn at "
+            f"random. The pool chosen ranks in the best "
+            f"{result.quantile:.0%} of all pools, with "
+            f"{result.confidence:.0%} probability.")
+        lines.append(
+            "  How much better the best pool would be is not part of that "
+            "claim.")
+    lines.append(
+        f"  Its score is {result.score:.4f}, the "
+        f"{FRAMEWORK_SCORE_QUANTILE:.0%} percentile of how flatly each gene "
+        f"sits on its chart. Lower is better.")
+    if result.heuristic_won:
+        lines.append(
+            "  A pool chosen to spread over the gene set scored as well, so "
+            "the draws found nothing it would not have.")
+    elif math.isfinite(result.heuristic_score):
+        lines.append(
+            f"  A pool chosen to spread over the gene set scored "
+            f"{result.heuristic_score:.4f}, which the draws beat.")
+    if result.discarded:
+        lines.append(
+            f"  {result.discarded} pools were discarded, because they made no "
+            f"usable chart or left a gene on none of their charts.")
+    lines.append(
+        f"  The {anchors} anchors are {share:.0f}% of the {gene_count} genes, "
+        f"and they are scored along with the rest.")
+    if result.loose_frame:
+        lines.append(
+            "  Part of the anchor set is free to turn: read each chart on its "
+            "own rather than stitched.")
+    return "\n".join(lines)
+
+
+def _add_search_flags(parser) -> None:
+    """Flags that search for the anchors instead of using every alignment.
+
+    Without ``--anchors`` every alignment is an anchor, which is what the
+    command has always done.  With it, the anchors are drawn from the
+    alignments and the rest are charted on them.
+    """
+    from hifuku.constants import SEARCH_CONFIDENCE, SEARCH_QUANTILE
+
+    group = parser.add_argument_group("searching for the anchors")
+    group.add_argument("--anchors", type=int, default=None, metavar="K",
+                       help="how many of the alignments anchor the charts. "
+                            "Left out, every alignment is an anchor, which "
+                            "costs about the fifth power of their number and "
+                            "gives a chart for roughly every two or three of "
+                            "them. Set it to a few dozen for a large gene set")
+    group.add_argument("--draws", type=int, default=None, metavar="M",
+                       help="how many candidate anchor pools to score; "
+                            "defaults to what --quantile and --confidence ask "
+                            "for")
+    group.add_argument("--quantile", type=float, default=SEARCH_QUANTILE,
+                       metavar="Q",
+                       help=f"the fraction of all pools the chosen one is "
+                            f"claimed to rank in (default {SEARCH_QUANTILE})")
+    group.add_argument("--confidence", type=float, default=SEARCH_CONFIDENCE,
+                       metavar="C",
+                       help=f"the probability of that claim "
+                            f"(default {SEARCH_CONFIDENCE})")
+    group.add_argument("--seed", type=int, default=0,
+                       help="fixes the draws, so a search repeats")
+
+
 def _add_parameter_flags(parser, classes=None) -> None:
     """Generate one flag per field of the parameter classes.
 
@@ -530,7 +627,8 @@ def _cmd_charts(args):
     paths = args.alignments
     labels = _labels_for(paths, args.relabel)
     try:
-        spec, batch, table, chosen = _select_charts(args, paths, labels)
+        spec, batch, table, chosen, result = _select_charts(args, paths,
+                                                            labels)
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -538,7 +636,12 @@ def _cmd_charts(args):
     out = Path(args.out)
     batch_path = Path(args.batch) if getattr(args, "batch", None) \
         else out.with_name(f"{out.stem}-batch{out.suffix}")
-    spec.to_toml(out)
+    if result is None:
+        spec.to_toml(out)
+    else:
+        from hifuku.framework import search_toml_lines
+        out.write_text("\n".join(spec.as_toml_lines()
+                                 + search_toml_lines(result)) + "\n")
     batch.framework = out.name
     batch.label = batch.label or out.stem
     batch.to_toml(batch_path)
@@ -546,6 +649,8 @@ def _cmd_charts(args):
     error = table.reconstruction_error(chosen)
     print(f"wrote {out} and {batch_path}: {len(spec.charts)} charts over "
           f"{len(labels)} alignments, reconstruction error {error:.4f}.")
+    if result is not None:
+        print(_search_report(result, len(labels)))
     for unit in batch.work:
         anchors = spec.charts[unit.chart]
         print(f"  chart {'/'.join(anchors)}: {', '.join(unit.genes)}")
@@ -560,7 +665,8 @@ def _cmd_run(args):
     paths = args.alignments
     labels = _labels_for(paths, args.relabel)
     try:
-        spec, batch, _table, _chosen = _select_charts(args, paths, labels)
+        spec, batch, _table, _chosen, _result = _select_charts(args, paths,
+                                                               labels)
         if device == "cpu":
             batch.gpu_params = {}
         if args.save_plan:
@@ -717,6 +823,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help=_OCCUPANCY_HELP)
     pc.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
     pc.add_argument("--description", default="")
+    _add_search_flags(pc)
     _add_parameter_flags(pc, ((SelectionParams, "selection thresholds"),))
     pc.set_defaults(func=_cmd_charts)
 
