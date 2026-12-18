@@ -17,7 +17,8 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices, _vary
-from hifuku.charts import ChartTable, assign_genes, chart_table, smacof
+from hifuku.charts import (ChartTable, _pairwise, assign_genes, chart_table,
+                           smacof)
 from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import mds
@@ -441,3 +442,77 @@ class TestChartMisfit:
         assert flat_score > round_score, (
             f"a near-collinear chart the gene anchors ({flat_score:.4f}) must "
             f"lose to a well-formed chart it does not ({round_score:.4f})")
+
+
+# ---- anchor pairs the metric cannot measure --------------------------------
+#
+# The metric gives NaN for two trees that share fewer taxa than
+# METRIC_MIN_SHARED_TAXA, so a pool of sparse alignments puts NaN in D.  Such a
+# pair carries no distance, which is what a weight of zero already means to
+# smacof, so selection reads it as a pair no chart measures.
+
+def _table_with_an_unmeasurable_pair(seed=0, nan_pair=(0, 1)):
+    """A five-anchor table whose geometry is exact but for one missing pair."""
+    from scipy.spatial.distance import pdist, squareform
+
+    from hifuku.charts import triple_quality
+
+    rng = np.random.default_rng(seed)
+    truth = rng.normal(size=(5, 2))
+    D = squareform(pdist(truth))
+    i, j = nan_pair
+    D[i, j] = D[j, i] = np.nan
+    labels = [f"g{k}" for k in range(5)]
+    triples = np.array(list(itertools.combinations(range(5), 3)), dtype=int)
+    Q = np.array([triple_quality(D, a, b, c) for a, b, c in triples])
+    B = np.ones_like(D)
+    fit = np.zeros((len(labels), triples.shape[0]), dtype=np.float64)
+    return ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
+                      genes=list(labels), fit=fit), truth
+
+
+def test_the_error_is_finite_when_a_pair_cannot_be_measured():
+    """An unmeasurable pair must not make the whole score NaN.
+
+    A NaN score cannot be compared, so it disables both the tolerance test that
+    stops selection and the ``min`` that picks the best chart.
+    """
+    table, _truth = _table_with_an_unmeasurable_pair()
+    score = table.reconstruction_error(np.arange(table.triples.shape[0]))
+    assert np.isfinite(score), f"expected a finite error, got {score}"
+
+
+def test_smacof_drops_a_pair_whose_distance_is_not_finite():
+    """A missing distance must act as the zero weight it is.
+
+    Reading it instead would spread NaN through the stress, and the entry would
+    otherwise survive into the result because stress never moves such a pair.
+    """
+    from scipy.spatial.distance import pdist, squareform
+
+    rng = np.random.default_rng(0)
+    truth = rng.normal(size=(5, 2))
+    D = squareform(pdist(truth))
+
+    unmeasured = D.copy()
+    unmeasured[0, 1] = unmeasured[1, 0] = np.nan
+    weighted = np.ones((5, 5))
+    np.fill_diagonal(weighted, 0.0)
+
+    wrong = D.copy()
+    wrong[0, 1] = wrong[1, 0] = 99.0            # a wildly wrong dissimilarity
+    excluded = weighted.copy()
+    excluded[0, 1] = excluded[1, 0] = 0.0       # which a zero weight drops
+
+    nan_fit = smacof(unmeasured, weighted, dim=2)
+    zero_weight_fit = smacof(wrong, excluded, dim=2)
+    assert np.allclose(_pairwise(nan_fit), _pairwise(zero_weight_fit),
+                       atol=1e-9)
+
+
+def test_selection_scores_every_chart_it_chooses():
+    """``min`` over the scores must not be won by a NaN that comes first."""
+    table, _truth = _table_with_an_unmeasurable_pair()
+    chosen = table.select()
+    assert len(chosen) > 0
+    assert np.isfinite(table.reconstruction_error(chosen))

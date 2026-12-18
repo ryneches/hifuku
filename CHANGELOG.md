@@ -9,6 +9,27 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Fixed
+- Chart selection drops an anchor pair the metric cannot measure, rather
+  than reading the NaN that stands for it. The metric gives NaN for two
+  trees that share fewer taxa than its floor of 35. That value reached
+  the reconstruction error and made the error NaN. A NaN does not compare,
+  so it defeated both the tolerance test that stops selection and the
+  comparison that picks the best chart. Selection then ran to the end of
+  its candidate list and chose by position instead of by error. Such a
+  pair now carries no weight, which is how the fit already treats a pair
+  that no chart covers, and the error scores the pairs the metric did
+  measure. A pool whose pairs all clear the floor chooses the charts it
+  chose before. The ten Nucleocytoviricota marker genes of the example
+  dataset are such a pool.
+- Chart selection over a pool that holds an unmeasurable pair costs what
+  the candidate count predicts. On 20 protein alignments of 104 taxa,
+  two pairs of which fall at or below the taxon floor, selection takes
+  11.4 s and reports an error of 0.3882. It did not finish in an hour
+  before, and reported NaN at every pool size from 8 genes up. Ten of
+  those alignments take 1.6 s where they took 42.2 s. The measurements
+  come from one 20-core Cortex-X925, and the step runs on the CPU.
+
 ## [0.30.0] - 2026-12-18
 
 ### Added

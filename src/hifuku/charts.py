@@ -64,6 +64,10 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     chart selection expresses a candidate set: a pair of anchors that no chosen
     triangle covers is simply not fitted.
 
+    A pair whose dissimilarity is not finite carries no distance to fit, so it
+    is dropped the same way.  The metric returns NaN for two trees that share
+    too few taxa to compare, and such a pair is missing rather than wrong.
+
     Weighted stress has no closed form, so each step builds a quadratic
     surrogate that sits above stress and touches it at the current
     configuration, then jumps to the surrogate's minimum.  That minimum is the
@@ -102,6 +106,14 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     W = np.asarray(W, dtype=np.float64).copy()
     n = D.shape[0]
     np.fill_diagonal(W, 0.0)
+
+    # A pair with no distance gets no weight.  The entry itself becomes zero
+    # because a weight of zero multiplies it: NaN would survive that product
+    # and spread to the stress and to every later comparison.
+    missing = ~np.isfinite(D)
+    if missing.any():
+        W[missing] = 0.0
+        D = np.where(missing, 0.0, D)
 
     upper = np.triu_indices(n, k=1)
 
@@ -465,18 +477,24 @@ class ChartTable:
         Returns
         -------
         float
-            Normalized error over all pairs, zero when the retained set
-            reproduces the whole geometry.
+            Normalized error over every pair the metric measured, zero when the
+            retained set reproduces that much of the geometry.  A pair the
+            metric could not measure carries no distance and is left out.
         """
         W = self.covered_pairs(triples)
         n = len(self.labels)
         X = smacof(self.D, W, dim=2)
         d = _pairwise(X)
         upper = np.triu_indices(n, k=1)
-        total = float((self.D[upper] ** 2).sum())
+        # Score the pairs the metric could measure.  A pair it could not is not
+        # evidence either way, so counting it would make the score unreadable
+        # rather than strict.
+        known = np.isfinite(self.D[upper])
+        observed = self.D[upper][known]
+        total = float((observed ** 2).sum())
         if total == 0.0:
             return 0.0
-        return float(np.sqrt(((self.D[upper] - d[upper]) ** 2).sum() / total))
+        return float(np.sqrt(((observed - d[upper][known]) ** 2).sum() / total))
 
     def select(self, *, tol: float = 0.01, q_min: float = None,
                b_frac_min: float = None) -> np.ndarray:
