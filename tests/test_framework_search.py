@@ -77,6 +77,28 @@ def test_the_search_returns_the_best_pool_it_scored(small_pool):
     assert result.pool.tolist() == list(best)
 
 
+def test_fewer_draws_earn_less_confidence(small_pool):
+    """The claim follows the draws taken, not the draws asked for.
+
+    A caller who cuts the draws cuts the claim with them, and the result has to
+    say so: 8 draws put the best of them in the best 5% with probability
+    1 - 0.95^8, which is a third, not the 95% that 59 draws would earn.
+    """
+    trees, labels, metric = small_pool
+    result = search_frameworks(trees, labels, metric, k=3, draws=8, seed=1)
+    assert not result.exhaustive
+    assert result.confidence == pytest.approx(1.0 - 0.95 ** 8)
+
+
+def test_an_exhaustive_search_is_certain(small_pool):
+    """Scoring every pool leaves nothing to be uncertain about."""
+    trees, labels, metric = small_pool
+    result = search_frameworks(trees, labels, metric, k=3, draws=10_000,
+                               seed=0)
+    assert result.exhaustive
+    assert result.confidence == pytest.approx(1.0)
+
+
 def test_the_search_repeats_from_its_seed(small_pool):
     trees, labels, metric = small_pool
     a = search_frameworks(trees, labels, metric, k=3, draws=5, seed=7)

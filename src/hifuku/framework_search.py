@@ -45,7 +45,9 @@ def draws_for_confidence(quantile: float = SEARCH_QUANTILE,
     quantile : float
         The fraction of all pools the best draw is to fall in, in (0, 1).
     confidence : float
-        The probability of that, in (0, 1).
+        The probability of that, in (0, 1).  This is the confidence asked for;
+        what a search earns depends on the draws it took, and
+        :class:`SearchResult` reports that.
 
     Returns
     -------
@@ -76,15 +78,21 @@ class SearchResult:
         The genes assigned to each chart, in the same order.
     score : float
         The chosen framework's score, from :func:`~hifuku.charts.framework_score`.
-    seed, draws, quantile, confidence : int or float
+    seed, draws, quantile : int or float
         What the search was, enough to run it again.
+    confidence : float
+        The probability that the chosen pool ranks in the best ``quantile`` of
+        all the pools.  It is what ``draws`` earns, which is not always what the
+        caller asked for: a caller who sets ``draws`` below what the confidence
+        needs gets the confidence those draws support.  An exhaustive search
+        scored every pool, so this is 1.
     discarded : int
         Pools thrown away because they made no usable chart or left a gene on
         none of theirs.
     exhaustive : bool
         True when the search scored every pool rather than a sample, which
-        happens when the draws asked for reach the number of pools.  The
-        confidence does not apply to an exhaustive search: it found the best.
+        happens when the draws asked for reach the number of pools.  Such a
+        search found the best pool, and its confidence is 1.
     heuristic_score : float
         The score of the pool chosen to spread over the gene set.
     heuristic_won : bool
@@ -95,6 +103,8 @@ class SearchResult:
     scored : list
         Every pool scored and its score, as ``(tuple_of_indices, score)``, in
         the order drawn.
+    table : ChartTable or None
+        The chosen pool's own table, so a caller need not measure it again.
     """
 
     pool: np.ndarray
@@ -112,6 +122,7 @@ class SearchResult:
     heuristic_won: bool
     loose_frame: bool
     scored: list = field(default_factory=list)
+    table: object = None
 
 
 def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
@@ -128,7 +139,8 @@ def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
         chosen = table.select(tol=tol, q_min=q_min, b_frac_min=b_frac_min)
     score = framework_score(table, chosen)
     anchors, placed = assign_genes(table, chosen)
-    return score, chosen, anchors, placed, not table.frame_holds(chosen)
+    return (score, chosen, anchors, placed, not table.frame_holds(chosen),
+            table)
 
 
 def search_frameworks(trees, labels, metric, k: int, *, genes=None,
@@ -165,7 +177,11 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     draws : int, optional
         How many pools to score.  Defaults to what ``quantile`` and
         ``confidence`` ask for.  When it reaches the number of pools, every
-        pool is scored and the search is exhaustive.
+        pool is scored and the search is exhaustive.  Fewer than the default
+        earns a lower confidence, and the result reports the lower one.
+    quantile, confidence : float, optional
+        The rank to claim for the chosen pool and the probability of the claim.
+        Together they fix the default draw count.
     seed : int
         Fixes the draws, so a search repeats.
     tol, q_min, b_frac_min : optional
@@ -209,6 +225,12 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
                 seen.add(pick)
                 pools.append(pick)
 
+    # The claim follows the draws taken, not the draws asked for.  A caller who
+    # cuts the draws cuts the claim with them, and so does a draw that found no
+    # pool it had not already drawn, so the confidence is worked out from the
+    # pools in hand.  An exhaustive search scored every pool and is certain.
+    earned = 1.0 if exhaustive else 1.0 - (1.0 - quantile) ** len(pools)
+
     heuristic = tuple(sorted(int(i) for i in farthest_point_pool(D, k)))
     candidates = pools + [heuristic]
 
@@ -243,14 +265,15 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     if by_heuristic is not None and heuristic_score <= best[0]:
         best_pool, best = heuristic, by_heuristic
 
-    score_value, chosen, anchors, placed, loose = best
+    score_value, chosen, anchors, placed, loose, table = best
     return SearchResult(
         pool=np.array(best_pool, dtype=int), chosen=chosen, anchors=anchors,
         genes=placed, score=float(score_value), seed=seed,
         draws=len(pools) if not exhaustive else total,
-        quantile=quantile, confidence=confidence, discarded=discarded,
+        quantile=quantile, confidence=earned, discarded=discarded,
         exhaustive=exhaustive, heuristic_score=heuristic_score,
         heuristic_won=by_heuristic is not None
         and heuristic_score <= min(out[0] for _c, out in (drawn or results)),
         loose_frame=bool(loose),
-        scored=[(c, float(out[0])) for c, out in results])
+        scored=[(c, float(out[0])) for c, out in results],
+        table=table)
