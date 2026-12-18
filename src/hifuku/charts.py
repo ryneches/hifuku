@@ -26,7 +26,8 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from hifuku.constants import _SMACOF_ITERS, _SMACOF_TOL
+from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, _SMACOF_ITERS,
+                              _SMACOF_TOL)
 from hifuku.anchor_triangle import (
     AnchorTriangle,
     anchor_distances,
@@ -700,6 +701,51 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None,
         table = replace(table,
                         fit=table.misfit(np.arange(triples.shape[0])))
     return table
+
+
+def framework_score(table: ChartTable, chosen) -> float:
+    """How well a chosen set of charts serves the genes it must carry.
+
+    Each gene is scored on whichever chosen chart it sits flattest on, which is
+    the chart :func:`assign_genes` puts it on, and the quantile of those
+    misfits scores the set.  Lower is better.
+
+    This ranks one candidate pool of anchors against another, which
+    :meth:`ChartTable.reconstruction_error` cannot: that error normalizes by its
+    own pool's distances, so its value means something different for each pool.
+    A misfit is a length in the units of the metric, and the genes are the same
+    genes whichever pool is scored.
+
+    Parameters
+    ----------
+    table : ChartTable
+    chosen : array-like of int
+        Row indices into ``table.triples``, as :meth:`ChartTable.select`
+        returns.
+
+    Returns
+    -------
+    float
+        The ``FRAMEWORK_SCORE_QUANTILE`` quantile of the per-gene misfit.
+
+    Raises
+    ------
+    ValueError
+        When a gene sits on none of the chosen charts.  A framework that cannot
+        chart one of the genes it is for is not a candidate.
+    """
+    rows = np.atleast_1d(np.asarray(chosen, dtype=int))
+    if rows.size == 0:
+        raise ValueError("no charts were given to score")
+    measured = table.misfit(rows)
+    unplaced = np.all(np.isnan(measured), axis=1)
+    if unplaced.any():
+        first = table.genes[int(np.argmax(unplaced))]
+        raise ValueError(
+            f"gene {first!r} fits none of the {rows.size} chosen charts, so "
+            f"this set of charts is not a framework for these genes")
+    per_gene = np.nanmin(measured, axis=1)
+    return float(np.quantile(per_gene, FRAMEWORK_SCORE_QUANTILE))
 
 
 def _genes_and_trees(default_labels, default_trees, genes, gene_trees,

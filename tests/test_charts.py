@@ -11,6 +11,7 @@ Ref: deleeuw2009smacof for the weighted re-embedding, verified in
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -19,8 +20,9 @@ from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices, _vary
 from hifuku.anchor_triangle import anchor_distances
 from hifuku.charts import (ChartTable, _pairwise, assign_genes, chart_table,
-                           pool_table,
+                           framework_score, pool_table,
                            smacof)
+from hifuku.constants import FRAMEWORK_SCORE_QUANTILE
 from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import mds
@@ -77,6 +79,26 @@ def test_building_a_table_measures_no_misfit(pool):
     """The table is the measurement a candidate pool needs, and no more."""
     trees, labels, metric = pool
     assert chart_table(trees, labels, metric).fit is None
+
+
+def test_the_score_is_the_quantile_of_each_gene_s_best_chart(pool):
+    """Each gene counts once, through the chart it sits flattest on."""
+    trees, labels, metric = pool
+    t = chart_table(trees, labels, metric)
+    chosen = t.select()
+    per_gene = np.nanmin(t.misfit(chosen), axis=1)
+    assert framework_score(t, chosen) == pytest.approx(
+        float(np.quantile(per_gene, FRAMEWORK_SCORE_QUANTILE)))
+
+
+def test_a_gene_on_no_chart_is_not_scored_away(pool):
+    """A framework that cannot chart one of its genes is not a candidate."""
+    trees, labels, metric = pool
+    t = chart_table(trees, labels, metric)
+    chosen = t.select()
+    broken = replace(t, fit=np.full((len(t.genes), t.triples.shape[0]), np.nan))
+    with pytest.raises(ValueError, match="fits none"):
+        framework_score(broken, chosen)
 
 
 def test_a_pool_table_equals_one_measured_from_scratch(pool):

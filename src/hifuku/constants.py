@@ -227,6 +227,15 @@ MIN_TAXON_OCCUPANCY: float = 0.0
 _SMACOF_ITERS: int = 300
 _SMACOF_TOL: float = 1e-9
 
+# ---- Scoring a candidate framework ----
+# Which quantile of the per-gene misfit scores a framework.  Each gene's misfit
+# is its flatness on whichever chosen chart suits it best, as a length in the
+# units of the metric, and the quantile says that nearly every gene is well
+# charted.  The median would let a framework score well while serving a
+# substantial minority of genes poorly, the mean would let a few pathological
+# genes decide, and the worst gene alone would make most candidates look alike.
+FRAMEWORK_SCORE_QUANTILE: float = 0.90
+
 # ---- Progress reporting ----
 # Checkpoint reports a monitor emits over a survey when it is given no explicit
 # count.
