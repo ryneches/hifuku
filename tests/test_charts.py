@@ -574,6 +574,29 @@ def test_the_error_is_finite_when_a_pair_cannot_be_measured():
     assert np.isfinite(score), f"expected a finite error, got {score}"
 
 
+def test_smacof_measures_each_configuration_once(monkeypatch):
+    """The majorization moves to one configuration per step and scores it.
+
+    Measuring the distances is the cost of a step, so measuring the same
+    configuration twice doubles the work of the whole search that calls this.
+    """
+    import hifuku.charts as charts
+
+    rng = np.random.default_rng(0)
+    from scipy.spatial.distance import pdist, squareform
+    D = squareform(pdist(rng.normal(size=(12, 2))))
+    W = np.ones_like(D)
+    np.fill_diagonal(W, 0.0)
+
+    calls = []
+    real = charts._pairwise
+    monkeypatch.setattr(charts, "_pairwise",
+                        lambda X: (calls.append(1), real(X))[1])
+    _X, trace = charts.smacof(D, W, dim=2, history=True)
+    # One per configuration: the start, then one per step taken.
+    assert len(calls) == len(trace)
+
+
 def test_smacof_drops_a_pair_whose_distance_is_not_finite():
     """A missing distance must act as the zero weight it is.
 

@@ -118,8 +118,13 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
 
     upper = np.triu_indices(n, k=1)
 
-    def stress(X):
-        d = _pairwise(X)
+    def stress(d):
+        """Stress of the configuration whose distances are ``d``.
+
+        It takes the distances rather than the configuration because the step
+        that moves to a configuration already measures them, and measuring the
+        same one twice doubles the cost of the step.
+        """
         return float((W[upper] * (D[upper] - d[upper]) ** 2).sum())
 
     # V from equation 6, summed over i < j.  Its pseudo-inverse solves the
@@ -130,16 +135,17 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
 
     X = _starting_configuration(D, W, dim, seed)
 
-    trace = [stress(X)]
+    d = _pairwise(X)
+    trace = [stress(d)]
     for _ in range(iters):
-        d = _pairwise(X)
         with np.errstate(divide="ignore", invalid="ignore"):
             ratio = np.where(d > 0.0, D / np.where(d > 0.0, d, 1.0), 0.0)
         # B(Y) from equation 8, with the same i < j convention as V.
         BW = W * ratio
         B = np.diag(BW.sum(axis=1)) - BW
         X = V_pinv @ (B @ X)
-        trace.append(stress(X))
+        d = _pairwise(X)
+        trace.append(stress(d))
         if trace[-2] - trace[-1] < tol:
             break
 
