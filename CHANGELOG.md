@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-18
+
 ### Added
 - The browser application has a diagnostics panel under its readout,
   closed by default. It shows the GPU, the float-float arithmetic and the
@@ -233,8 +235,9 @@ describe only what is current.
   `hifuku framework build` build one with their default settings. The
   export writes those settings, the default run parameters and the shared
   constants to `docs/app/data/defaults.json`.
-- The browser application makes each gene's task and its digest when an
-  example loads (`makeTask` in `docs/app/inputs.js`). The export no longer
+- The browser application makes a gene's task and its digest when the
+  gene's survey starts, with the run settings (`makeTask` in
+  `docs/app/inputs.js`). The export no longer
   writes tasks: a framework file holds the run's parameters
   (`requested`), and one kernel file for each arithmetic variant
   (`docs/app/data/kernels-<variant>.json`) serves every dataset. Python's
@@ -414,6 +417,15 @@ describe only what is current.
   fix submitted to DendroPy does, and the browser's `@hifuku/phylo` reads
   `x` the same way. No alignment of the repository's studies holds a
   lower-case `x`, so no stored result changes.
+- In Firefox the browser application stopped at start and showed only
+  the chart area. Where the browser names no adapter, the walker probe's
+  key of a GPU holds the device's limits, which are numbers, and the
+  Settings tool read every field as text. It now reads a field of any
+  type, names such a GPU "Unknown GPU", and skips an entry that it cannot
+  read. A failure to draw the Settings tool no longer stops the page.
+- The browser application refused a file of Newick trees that starts with
+  a rooting comment (`[&R]` or `[&U]`) as "not a file of Newick trees". It
+  now skips bracketed comments at the start of the text.
 - A press of Resume less than half a second after the run paused was
   ignored as the second click of a double click.
 - On a wide screen the readout of the browser application keeps to one
