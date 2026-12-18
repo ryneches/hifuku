@@ -236,6 +236,22 @@ _SMACOF_TOL: float = 1e-9
 # genes decide, and the worst gene alone would make most candidates look alike.
 FRAMEWORK_SCORE_QUANTILE: float = 0.90
 
+# ---- Searching for an anchor pool ----
+# The search scores a random sample of the candidate pools and reports how its
+# best draw ranks.  SEARCH_QUANTILE is the fraction of pools the best draw is
+# claimed to fall in, and SEARCH_CONFIDENCE the probability of that claim: the
+# draws they ask for are log(1 - c) / log(1 - q), which is 59 for these two and
+# does not depend on how many pools there are.  Derived in
+# docs/theory/algebra/bergstra2012random-sample-confidence.py.
+SEARCH_QUANTILE: float = 0.05
+SEARCH_CONFIDENCE: float = 0.95
+
+# How many pools the search may discard, as a multiple of the draws it wants,
+# before it gives up.  A pool is discarded when no triple of its anchors makes
+# a usable chart or when it leaves a gene on none of its charts, and a gene set
+# that cannot supply one usable pool should say so rather than draw forever.
+SEARCH_MAX_DISCARDS: int = 10
+
 # ---- Progress reporting ----
 # Checkpoint reports a monitor emits over a survey when it is given no explicit
 # count.
