@@ -57,6 +57,26 @@ def table(pool):
     return chart_table(trees, labels, metric)
 
 
+# ---- measuring the misfit only where it is read ----------------------------
+
+def test_the_misfit_of_chosen_charts_matches_the_whole_table(pool):
+    """Measuring a few columns must agree with measuring all of them."""
+    trees, labels, metric = pool
+    lazy = chart_table(trees, labels, metric)
+    eager = chart_table(trees, labels, metric, measure_fit=True)
+    rows = np.array([0, 2])
+    assert lazy.fit is None
+    assert eager.fit is not None
+    np.testing.assert_allclose(lazy.misfit(rows), eager.fit[:, rows],
+                               equal_nan=True)
+
+
+def test_building_a_table_measures_no_misfit(pool):
+    """The table is the measurement a candidate pool needs, and no more."""
+    trees, labels, metric = pool
+    assert chart_table(trees, labels, metric).fit is None
+
+
 # ---- the table -------------------------------------------------------------
 
 def test_the_table_measures_every_triple(table):
@@ -78,7 +98,8 @@ def test_the_graph_is_square_over_the_labels(table):
 
 
 def test_the_fit_has_one_row_per_gene(table):
-    assert table.fit.shape == (len(table.genes), table.triples.shape[0])
+    every = np.arange(table.triples.shape[0])
+    assert table.misfit(every).shape == (len(table.genes), every.size)
 
 
 def test_the_dense_view_agrees_on_every_permutation(table):
@@ -245,8 +266,9 @@ def test_a_gene_goes_to_the_chart_it_fits_best(table):
     anchors, genes = assign_genes(table, table.select())
     chosen = table.select()
     by_label = dict(zip(anchors, genes))
+    measured = table.misfit(chosen)
     for gene_index, gene in enumerate(table.genes):
-        best = chosen[np.nanargmin(table.fit[gene_index, chosen])]
+        best = chosen[np.nanargmin(measured[gene_index])]
         triple = tuple(table.labels[i] for i in table.triples[best])
         assert gene in by_label[triple]
 
@@ -301,7 +323,7 @@ def wide_pool():
 def test_a_nearly_collinear_triple_does_not_raise(wide_pool):
     """A finite Q does not promise the barycentric solve will succeed."""
     trees, labels, metric = wide_pool
-    t = chart_table(trees, labels, metric)          # must not raise
+    t = chart_table(trees, labels, metric, measure_fit=True)   # must not raise
     assert t.fit.shape == (len(t.genes), t.triples.shape[0])
 
 
@@ -338,7 +360,7 @@ def test_an_unsolvable_triple_is_marked_rather_than_crashing(wide_pool):
 def test_a_solvable_triple_reports_a_number(wide_pool):
     """The companion of the case above: a real triple gives a real residual."""
     trees, labels, metric = wide_pool
-    t = chart_table(trees, labels, metric)
+    t = chart_table(trees, labels, metric, measure_fit=True)
     finite = t.fit[np.isfinite(t.fit)]
     assert finite.size > 0
     assert (finite >= 0.0).all()

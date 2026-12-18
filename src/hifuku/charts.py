@@ -22,7 +22,7 @@ from __future__ import annotations
 import itertools
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -356,11 +356,20 @@ class ChartTable:
         triangle.
     genes : list[str]
         The ``M`` gene labels.
-    fit : numpy.ndarray
+    anchor_trees : list[HifukuTree]
+        The anchor trees, kept so a misfit can be measured when it is asked
+        for.  Empty in a table built from arrays alone, which can hold a
+        measured ``fit`` but cannot measure a new one.
+    gene_trees : list[HifukuTree]
+        The tree of each gene, kept for the same reason.
+    metric : TreeMetric or None
+        The metric the charts use, kept for the same reason.
+    fit : numpy.ndarray or None
         ``(M, T)`` misfit of gene ``m`` on triple ``t``, as a length in the
         units of the metric: the out-of-plane residual and the anisotropy of
         the triangle combined.  Small is good.  NaN where the triple is not a
-        chart.  See :func:`_chart_misfit`.
+        chart.  See :func:`_chart_misfit`.  None when no misfit has been
+        measured, which is what :meth:`misfit` measures on demand.
 
     Notes
     -----
@@ -378,7 +387,49 @@ class ChartTable:
     triples: np.ndarray
     Q: np.ndarray
     genes: list
-    fit: np.ndarray
+    anchor_trees: list = field(default_factory=list)
+    gene_trees: list = field(default_factory=list)
+    metric: object = None
+    fit: np.ndarray = None
+
+    def misfit(self, rows) -> np.ndarray:
+        """How poorly each of these charts serves each gene.
+
+        Measuring one chart against one gene embeds the chart and reads the
+        gene's position in it, and a pool of ``N`` anchors admits ``C(N, 3)``
+        charts, of which a chosen set holds a few.  Measuring the chosen ones
+        alone is the difference between a cost that grows with the gene count
+        times the triple count and one that grows with the gene count times the
+        charts kept.
+
+        Parameters
+        ----------
+        rows : array-like of int
+            Row indices into :attr:`triples`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(M, len(rows))`` misfit, NaN where a triple is not a chart.
+        """
+        rows = np.atleast_1d(np.asarray(rows, dtype=int))
+        if self.fit is not None:
+            return self.fit[:, rows]
+        if self.metric is None or not self.anchor_trees:
+            raise ValueError(
+                "this table holds no trees, so it can report a misfit only "
+                "from a measured fit, and it holds none")
+        out = np.full((len(self.genes), rows.size), np.nan, dtype=np.float64)
+        for column, row in enumerate(rows):
+            if not np.isfinite(self.Q[row]):
+                continue
+            a, b, c = self.triples[row]
+            triangle = _triangle_for(self.anchor_trees, self.D, self.B,
+                                     a, b, c, self.metric)
+            for gene_row, tree in enumerate(self.gene_trees):
+                out[gene_row, column] = _chart_misfit(tree, triangle,
+                                                      self.metric)
+        return out
 
     def as_tensor(self) -> np.ndarray:
         """The dense ``(N, N, N)`` view of ``Q``, for interactive slicing.
@@ -597,7 +648,8 @@ class ChartTable:
         return result
 
 
-def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTable:
+def chart_table(trees, labels, metric, genes=None, gene_trees=None,
+                measure_fit=False) -> ChartTable:
     """Measure every chart a pool of anchors admits.
 
     Parameters
@@ -613,6 +665,12 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTabl
         case: each alignment supplies both an anchor and a gene to survey.
     gene_trees : sequence of HifukuTree, optional
         The tree of each gene.  Defaults to the anchor trees.
+    measure_fit : bool
+        Measure the misfit of every gene on every triple now.  Left false, the
+        table measures a chart's misfit when :meth:`ChartTable.misfit` asks for
+        it, which is what choosing charts needs: the choice reads the distances
+        and the triangle quality, and only the charts it keeps are ever read
+        against the genes.
 
     Returns
     -------
@@ -641,16 +699,13 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTabl
                        dtype=int)
     Q = np.array([triple_quality(D, a, b, c) for a, b, c in triples])
 
-    fit = np.full((len(genes), triples.shape[0]), np.nan, dtype=np.float64)
-    for column, (a, b, c) in enumerate(triples):
-        if not np.isfinite(Q[column]):
-            continue
-        triangle = _triangle_for(trees, D, B, a, b, c, metric)
-        for row, tree in enumerate(gene_trees):
-            fit[row, column] = _chart_misfit(tree, triangle, metric)
-
-    return ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
-                      genes=genes, fit=fit)
+    table = ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
+                       genes=genes, anchor_trees=trees, gene_trees=gene_trees,
+                       metric=metric)
+    if measure_fit:
+        table = replace(table,
+                        fit=table.misfit(np.arange(triples.shape[0])))
+    return table
 
 
 def _triangle_for(trees, D, B, a, b, c, metric) -> AnchorTriangle:
@@ -748,9 +803,10 @@ def assign_genes(table: ChartTable, triples) -> list:
     if rows.size == 0:
         raise ValueError("no charts were given to assign genes to")
 
+    measured = table.misfit(rows)
     placed: dict[int, list] = {int(row): [] for row in rows}
     for gene_index, gene in enumerate(table.genes):
-        candidates = table.fit[gene_index, rows]
+        candidates = measured[gene_index]
         if np.all(np.isnan(candidates)):
             raise ValueError(
                 f"gene {gene!r} does not fit any of the chosen charts")

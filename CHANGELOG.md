@@ -29,6 +29,15 @@ describe only what is current.
   before, and reported NaN at every pool size from 8 genes up. Ten of
   those alignments take 1.6 s where they took 42.2 s. The measurements
   come from one 20-core Cortex-X925, and the step runs on the CPU.
+- A candidate chart's misfit against a gene is measured when something
+  reads it, rather than for every gene against every triple in advance.
+  Choosing charts reads the distances and the triangle quality, and only
+  the charts it keeps are read against the genes, so measuring them all
+  measured about 140 times what was read. For 20 anchors and 100 genes,
+  building the table and assigning every gene to a chart takes 0.14 s
+  where the table alone took 11.05 s on one 20-core Cortex-X925. The
+  misfits that are read are the same, and `chart_table` takes
+  `measure_fit=True` for a caller that wants the whole array.
 
 ## [0.30.0] - 2026-12-18
 
