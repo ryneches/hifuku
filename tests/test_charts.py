@@ -20,7 +20,7 @@ from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices, _vary
 from hifuku.anchor_triangle import anchor_distances
 from hifuku.charts import (ChartTable, _pairwise, assign_genes, chart_table,
-                           framework_score, pool_table,
+                           farthest_point_pool, framework_score, pool_table,
                            smacof)
 from hifuku.constants import FRAMEWORK_SCORE_QUANTILE
 from hifuku.metric import BranchScoreMetric
@@ -79,6 +79,37 @@ def test_building_a_table_measures_no_misfit(pool):
     """The table is the measurement a candidate pool needs, and no more."""
     trees, labels, metric = pool
     assert chart_table(trees, labels, metric).fit is None
+
+
+def test_the_farthest_point_pool_spans_more_than_a_near_one():
+    """The pool exists to span the set, so it must beat a huddle."""
+    from scipy.spatial.distance import pdist, squareform
+    truth = np.array([[0., 0.], [0.1, 0.], [0.2, 0.], [5., 0.], [0., 5.]])
+    D = squareform(pdist(truth))
+    picked = farthest_point_pool(D, 3)
+    assert set(picked.tolist()) == {0, 3, 4}
+
+
+def test_the_farthest_point_pool_ignores_an_unmeasurable_pair():
+    """A NaN distance carries no information and must not win a maximum."""
+    from scipy.spatial.distance import pdist, squareform
+    truth = np.array([[0., 0.], [1., 0.], [2., 0.], [3., 0.]])
+    D = squareform(pdist(truth))
+    D[0, 3] = D[3, 0] = np.nan
+    picked = farthest_point_pool(D, 3)
+    assert len(set(picked.tolist())) == 3
+    assert np.all(picked < 4)
+
+
+def test_two_identical_trees_leave_the_pool_usable(pool):
+    """A zero distance makes a degenerate triangle, not a broken pool."""
+    trees, labels, metric = pool
+    doubled = list(trees) + [trees[0]]
+    names = list(labels) + ["copy"]
+    t = chart_table(doubled, names, metric)
+    chosen = t.select()
+    assert len(chosen) > 0
+    assert np.all(np.isfinite(t.Q[chosen]))
 
 
 def test_the_score_is_the_quantile_of_each_gene_s_best_chart(pool):

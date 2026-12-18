@@ -703,6 +703,53 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None,
     return table
 
 
+def farthest_point_pool(D, k: int, start: int = 0) -> np.ndarray:
+    """Pick ``k`` anchors that spread over a measured distance graph.
+
+    Each anchor after the first is the one whose nearest chosen anchor is
+    furthest away, so the pool covers the set rather than huddling in one part
+    of it.  A search over random pools scores this one as well, which keeps the
+    result from losing to the heuristic.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` distances.  An entry that is not finite is a pair the metric
+        could not measure, and says nothing about how far apart the two are.
+    k : int
+        How many anchors to pick.
+    start : int
+        The first anchor.  The rest follow from it.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``k`` indices, in the order they were picked.
+
+    Notes
+    -----
+    A candidate whose distance to every chosen anchor is unmeasurable is picked
+    last, because an unknown distance is not evidence of a large one.  Ties go
+    to the lower index, so the result is the same on every run.
+    """
+    D = np.asarray(D, dtype=np.float64)
+    n = D.shape[0]
+    if not 1 <= k <= n:
+        raise ValueError(f"cannot pick {k} anchors out of {n}")
+    if not 0 <= start < n:
+        raise ValueError(f"anchor {start} is not one of the {n}")
+
+    chosen = [int(start)]
+    while len(chosen) < k:
+        remaining = [i for i in range(n) if i not in chosen]
+        spread = []
+        for i in remaining:
+            known = D[i, chosen][np.isfinite(D[i, chosen])]
+            spread.append(float(known.min()) if known.size else -np.inf)
+        chosen.append(remaining[int(np.argmax(spread))])
+    return np.array(chosen, dtype=int)
+
+
 def framework_score(table: ChartTable, chosen) -> float:
     """How well a chosen set of charts serves the genes it must carry.
 
