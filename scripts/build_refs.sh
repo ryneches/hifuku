@@ -141,6 +141,9 @@ KEYS=(
   stjohn2017shape
   smith2022robust
   ziv1991fast
+  steel1994maximum
+  urheim2014characterizing
+  smith2020information
 )
 
 declare -A DOI=(
@@ -253,6 +256,9 @@ declare -A DOI=(
   [stjohn2017shape]="10.1093/sysbio/syw025"
   [smith2022robust]="10.1093/sysbio/syab100"
   [ziv1991fast]="10.1145/114697.116813"
+  [steel1994maximum]="10.1093/sysbio/43.4.560"
+  [urheim2014characterizing]="10.1007/s11538-016-0174-0"
+  [smith2020information]="10.1093/bioinformatics/btaa614"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -508,6 +514,15 @@ cat >> "$OUT" <<'EOF'
   note   = {IlliGAL Report No. 99017. Published in revised form as
             \emph{Efficient and Accurate Parallel Genetic Algorithms},
             Kluwer, 2001}
+}
+
+@article{bergstra2012random,
+  title={Random search for hyper-parameter optimization.},
+  author={Bergstra, James and Bengio, Yoshua},
+  journal={Journal of machine learning research},
+  volume={13},
+  number={2},
+  year={2012}
 }
 EOF
 
