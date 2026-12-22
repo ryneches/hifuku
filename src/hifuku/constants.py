@@ -509,9 +509,10 @@ METRIC_MIN_SHARED_TAXA: int = 35
 # The default gives the two terms equal coefficients in d^2, not equal
 # contributions: each term's share of the chart position follows its spread over
 # the trees of a gene, and so on the data.  Over elite-to-anchor pairs of the
-# ten Nucleocytoviricota core genes, the standard deviation of the length term
-# against the topology term was 0.038 against 0.082 for dnapol, where topology
-# dominates, and 0.230 against 0.138 for capsid, where length dominates.
+# ten Nucleocytoviricota core genes (studies/chart-fidelity), the standard
+# deviation of the length term against the topology term was 0.036 against
+# 0.083 for dnapol, where topology dominates, and 0.205 against 0.108 for
+# capsid, where length dominates.
 # Branch length alone makes some anchor triples near-collinear, and the
 # topology term separates them.
 METRIC_W: float = 0.5
