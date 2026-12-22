@@ -506,8 +506,14 @@ ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 METRIC_MIN_SHARED_TAXA: int = 35
 # Topology weight in [0, 1]: 0 = branch length (normalized branch score),
 # 1 = topology (RF).
-# The default gives the two terms equal weight.  Branch length alone makes some
-# anchor triples near-collinear, and the topology term separates them.
+# The default gives the two terms equal coefficients in d^2, not equal
+# contributions: each term's share of the chart position follows its spread over
+# the trees of a gene, and so on the data.  Over elite-to-anchor pairs of the
+# ten Nucleocytoviricota core genes, the standard deviation of the length term
+# against the topology term was 0.038 against 0.082 for dnapol, where topology
+# dominates, and 0.230 against 0.138 for capsid, where length dominates.
+# Branch length alone makes some anchor triples near-collinear, and the
+# topology term separates them.
 METRIC_W: float = 0.5
 # The squared branch score is formed as A - 2B + C, a difference of three terms
 # near A, so a result far below their magnitude is rounding and not distance.
