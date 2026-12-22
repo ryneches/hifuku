@@ -698,23 +698,54 @@ test("a click on an anchor selects it as a pin, over the cell under it, while th
   cleanup();
 });
 
-test("the frame draws the triangle only in its full mode, and the names from labeled on", async () => {
+test("the frame draws a ring at each anchor from points on, and the names from labeled on", async () => {
   const model = modelOf("F3", [1, 1], [-10]);
   const el = document.createElement("div");
   const cleanup = await mount(simplex, el, model);
   const view = viewOf(el);
-  const texts = vi.fn(), rects = vi.fn();
-  const ctx = /** @type {any} */ ({ beginPath() {}, rect: rects, arc() {}, fill() {}, stroke() {},
+  const texts = vi.fn(), arcs = vi.fn();
+  const ctx = /** @type {any} */ ({ beginPath() {}, arc: arcs, stroke() {}, save() {}, restore() {},
     strokeText() {}, fillText: texts });
   const corners = view.geometry.vertices;
   for (const [mode, names] of [["hidden", 0], ["points", 0], ["labeled", 3], ["full", 3]]) {
     texts.mockClear();
-    rects.mockClear();
+    arcs.mockClear();
     view.frameMode = mode;
     view.paintFrame(ctx, corners);
     expect(texts).toHaveBeenCalledTimes(/** @type {number} */ (names));
-    expect(rects).toHaveBeenCalledTimes(mode === "hidden" ? 0 : 3);
+    expect(arcs).toHaveBeenCalledTimes(mode === "hidden" ? 0 : 3);
   }
+  cleanup();
+});
+
+test("the frame's triangle is dashed, and each side stops short of the anchors", async () => {
+  const model = modelOf("F4", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  /** @type {number[][]} */
+  const moves = [];
+  /** @type {number[][]} */
+  const lines = [];
+  /** @type {number[][]} */
+  const dashes = [];
+  const ctx = /** @type {any} */ ({ beginPath() {}, stroke() {}, save() {}, restore() {},
+    moveTo: (/** @type {number} */ x, /** @type {number} */ y) => moves.push([x, y]),
+    lineTo: (/** @type {number} */ x, /** @type {number} */ y) => lines.push([x, y]),
+    setLineDash: (/** @type {number[]} */ d) => dashes.push(d) });
+  const corners = [[0, 0], [200, 0], [100, 160]];
+  view.paintTriangle(ctx, corners);
+  expect(moves).toHaveLength(3);
+  expect(dashes).toHaveLength(1);
+  expect(dashes[0].length).toBe(2);
+  // Each end of a side is 10 pixels (the ring's 4 and a gap of 6) from its
+  // vertex, at the scale of 1 that a canvas laid out at its size has.
+  const s = view.scale();
+  moves.forEach((p, k) => expect(Math.hypot(p[0] - corners[k][0], p[1] - corners[k][1])).toBeCloseTo(10 * s, 9));
+  lines.forEach((p, k) => {
+    const b = corners[(k + 1) % 3];
+    expect(Math.hypot(p[0] - b[0], p[1] - b[1])).toBeCloseTo(10 * s, 9);
+  });
   cleanup();
 });
 

@@ -144,9 +144,13 @@ that selects a cell clears the selected pin.
 The three anchor trees fix the chart. Each anchor sits at a vertex of the
 triangle, as its barycentric coordinates are those of the vertex. The
 anchor frame is the anchors' points, their names (the `labels` of
-`geometry`) and the triangle, drawn over the layers of trees. Each point is
-a square in the text color with an edge of the halo color. The name is
-outside the triangle, with a halo.
+`geometry`) and the triangle. It marks the chart's reference, not data, as
+the axes of a plot do, so it is drawn quietly, in the text color at a lower
+opacity. Each anchor is a ring of radius 4 CSS pixels at 75% opacity, with a
+halo. Its name is outside the triangle, at 11 pixels and the same opacity,
+with a halo. The triangle is dashed, at 40% opacity and 1 pixel, under the
+links and the layers. Each side stops 6 pixels short of the ring at each
+end. The rings and the names are drawn over the layers.
 
 A click on the anchors' button gives the frame its next mode, in the order
 hidden, points, labeled (the points and the names), full (the points, the

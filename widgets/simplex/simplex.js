@@ -366,6 +366,14 @@ const FRAME_MODES = ["hidden", "points", "labeled", "full"];
 /** @type {Record<string, string>} */
 const FRAME_MODE_NAMES = { hidden: "hidden", points: "shown", labeled: "shown with names",
   full: "shown with names and the triangle" };
+/**
+ * The look of the anchor frame, which marks the chart's reference and not
+ * data, as the axes of a plot do: the text color at a lower opacity, the
+ * triangle dashed and stopping short of each anchor, and each anchor a ring.
+ * Sizes are in CSS pixels.
+ */
+const FRAME_LINE_ALPHA = 0.4, FRAME_MARK_ALPHA = 0.75, FRAME_DASH = [4, 4];
+const FRAME_MARK_RADIUS = 4, FRAME_MARK_WIDTH = 1.25, FRAME_GAP = 6, FRAME_FONT_PX = 11;
 /** The layer id of the anchors' points as pins: pin {layer: FRAME_PIN, index: k} is anchor k. */
 export const FRAME_PIN = "#anchors";
 /**
@@ -993,23 +1001,46 @@ class View {
       ctx.stroke();
     }
     const corners = g.vertices.map(to);
-    if (this.frameMode === "full") {
-      path(corners);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = "#888";
-      ctx.stroke();
-    }
+    if (this.frameMode === "full") this.paintTriangle(ctx, corners);
     this.paintLinks(ctx, to);
     this.paintLayers(ctx, to);
     this.paintFrame(ctx, corners);
   }
 
   /**
+   * Draw the frame's triangle under the elites' links and the layers: each
+   * side dashed, in the text color at FRAME_LINE_ALPHA, and stopping
+   * FRAME_GAP short of the ring of each anchor at its ends.
+   * @param {CanvasRenderingContext2D} ctx @param {number[][]} corners  the vertices on the canvas
+   */
+  paintTriangle(ctx, corners) {
+    const s = this.scale();
+    const gap = (FRAME_MARK_RADIUS + FRAME_GAP) * s;
+    ctx.save();
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = corners[k], b = corners[(k + 1) % 3];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (length <= 2 * gap) continue;
+      const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
+      ctx.moveTo(a[0] + gap * ux, a[1] + gap * uy);
+      ctx.lineTo(b[0] - gap * ux, b[1] - gap * uy);
+    }
+    ctx.setLineDash(FRAME_DASH.map((d) => d * s));
+    ctx.lineWidth = s;
+    ctx.strokeStyle = getComputedStyle(this.canvas).color || "#333";
+    ctx.globalAlpha = FRAME_LINE_ALPHA;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
    * Draw the anchors of the frame over the layers, as its mode asks: each
-   * anchor's point at its vertex, and its name outside the triangle.  The
-   * name has a halo of the background so that cells under it do not hide
-   * it: the host's --simplex-halo, or else a light halo for dark text and a
-   * dark one for light text.  The selected anchor has a ring.
+   * anchor a ring at its vertex, and its name outside the triangle, both in
+   * the text color at FRAME_MARK_ALPHA.  Each has a halo of the background
+   * so that cells under it do not hide it: the host's --simplex-halo, or
+   * else a light halo for dark text and a dark one for light text.  The
+   * selected anchor has a ring of the outline color.
    * @param {CanvasRenderingContext2D} ctx @param {number[][]} corners  the vertices on the canvas
    */
   paintFrame(ctx, corners) {
@@ -1019,38 +1050,47 @@ class View {
     const text = style.color || "#333";
     const halo = style.getPropertyValue("--simplex-halo").trim()
       || (lightness(text) > 0.5 ? "rgb(0 0 0 / 0.75)" : "rgb(255 255 255 / 0.85)");
-    const r = (PIN_RADIUS + 0.5) * s;
+    const r = FRAME_MARK_RADIUS * s;
+    ctx.save();
     corners.forEach(([x, y], k) => {
       ctx.beginPath();
-      ctx.rect(x - r, y - r, 2 * r, 2 * r);
-      ctx.fillStyle = text;
-      ctx.fill();
-      ctx.lineWidth = s;
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = FRAME_MARK_WIDTH * s + 2 * s;
       ctx.strokeStyle = halo;
+      ctx.stroke();
+      ctx.globalAlpha = FRAME_MARK_ALPHA;
+      ctx.lineWidth = FRAME_MARK_WIDTH * s;
+      ctx.strokeStyle = text;
       ctx.stroke();
       if (this.pin && this.pin.layer === FRAME_PIN && this.pin.index === k) {
         ctx.beginPath();
         ctx.arc(x, y, r + 3 * s, 0, 2 * Math.PI);
+        ctx.globalAlpha = 1;
         ctx.lineWidth = 2 * s;
         ctx.strokeStyle = OUTLINE;
         ctx.stroke();
       }
     });
-    if (this.frameMode === "points") return;
-    ctx.font = "12px sans-serif";
-    ctx.textAlign = "center";
-    ctx.lineJoin = "round";
-    const places = this.labelPlaces();
-    this.labels.forEach((name, k) => {
-      const at = places[k];
-      if (!at) return;
-      ctx.textBaseline = at.baseline;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = halo;
-      ctx.strokeText(name, at.x, at.y);
-      ctx.fillStyle = text;
-      ctx.fillText(name, at.x, at.y);
-    });
+    if (this.frameMode !== "points") {
+      ctx.font = `${FRAME_FONT_PX * s}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      const places = this.labelPlaces();
+      this.labels.forEach((name, k) => {
+        const at = places[k];
+        if (!at) return;
+        ctx.textBaseline = at.baseline;
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 3 * s;
+        ctx.strokeStyle = halo;
+        ctx.strokeText(name, at.x, at.y);
+        ctx.globalAlpha = FRAME_MARK_ALPHA;
+        ctx.fillStyle = text;
+        ctx.fillText(name, at.x, at.y);
+      });
+    }
+    ctx.restore();
   }
 
   /**

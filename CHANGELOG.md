@@ -44,7 +44,21 @@ describe only what is current.
   anchors' names, and those with the triangle. The frame starts with all
   three. A click on an anchor's point selects it, and the browser
   application shows the anchor's neighbor-joining tree. The `simplex`
-  widget and the notebook `Simplex` widget have the field `frame`.
+  widget and the notebook `Simplex` widget have the field `frame`. The
+  frame is drawn as the axes of a plot are: each anchor is a ring, and the
+  triangle is a dashed line that stops short of each ring, both in the text
+  color at a lower opacity.
+- The browser application's run settings offer three budgets: Quick
+  (`ARCHIVE_N_ITERS_QUICK`, 60,000 variations, the default), Full (the
+  budget of `hifuku run`, 2,000,000) and Custom (a budget that the reader
+  types).
+
+### Changed
+- The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
+  `hifuku run` and `hifuku survey`) is 2,000,000 variations, up from
+  60,000. The halt rule ends a survey, and the budget is a cap for one
+  that does not halt. At 60,000 variations no survey of the ten
+  Nucleocytoviricota core genes halted, and at 600,000 one did.
 - The package `@hifuku/phylo` has the module `treespace.js`
   (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
   conformance fixtures check against Python.
