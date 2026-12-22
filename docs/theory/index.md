@@ -601,8 +601,9 @@ same scale.
     corner carries the name of its anchor gene. Two of the genes are anchors of
     the chart, and their footprints reach their own corners. The other two lie
     inside the triangle. The five move mixes, in color, from 1% to 65%
-    topological moves, trace nearly the same region. At 1% the region is
-    slightly smaller on the two anchor genes. Data:
+    topological moves, trace nearly the same region. At 1% the filled region
+    is smaller on three of the four genes, by 7% to 15% of the filled niches,
+    and larger on primase, by 12%. Data:
     `studies/move-mix/results_survey/20261218T200222Z`.
 
     [:material-file-pdf-box: PDF](figures/move-mix-explored-region.pdf) · [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py)
