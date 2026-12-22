@@ -144,6 +144,8 @@ KEYS=(
   steel1994maximum
   urheim2014characterizing
   smith2020information
+  floyd1962shortest
+  warshall1962theorem
 )
 
 declare -A DOI=(
@@ -259,6 +261,8 @@ declare -A DOI=(
   [steel1994maximum]="10.1093/sysbio/43.4.560"
   [urheim2014characterizing]="10.1007/s11538-016-0174-0"
   [smith2020information]="10.1093/bioinformatics/btaa614"
+  [floyd1962shortest]="10.1145/367766.368168"
+  [warshall1962theorem]="10.1145/321105.321107"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
