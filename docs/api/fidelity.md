@@ -1,0 +1,31 @@
+# Chart Fidelity
+
+The chart is the behavior descriptor of a survey, so how well it keeps the tree
+distances between elites decides which trees an archive treats as the same.
+This module measures that for one archive, against the exact tree distances:
+the trustworthiness and continuity of the chart positions, the fraction of
+squared tree distance that the chart keeps, and the median and the 90th
+percentile of the out-of-plane residual.
+
+`hifuku run` and `hifuku survey` measure every archive after the survey,
+print the result, and store it in the survey file, unless `--no-fidelity` is
+given. `hifuku inspect` prints what a file holds. `Survey.measure_fidelity`
+measures a survey from Python, and `Survey.fidelity_of` reads one record's
+measurement.
+
+The full matrix of tree distances is never formed. The fraction kept is a ratio
+of spreads about two centroids, and costs time linear in the elite count.
+Trustworthiness and continuity cost time quadratic in the elite count, in
+blocks of rows. Above `FIDELITY_EXACT_MAX` elites they are estimated from a
+sample of `FIDELITY_SAMPLE` elites, and the result records the sample size and
+the standard error.
+
+Ref: venna2001neighborhood, gower1966pcoa, smith2022robust. The two identities
+are verified in
+`docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py`.
+
+::: hifuku.fidelity.chart_fidelity
+
+::: hifuku.fidelity.measure_record
+
+::: hifuku.fidelity.ChartFidelity

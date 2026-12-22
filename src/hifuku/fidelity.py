@@ -1,0 +1,270 @@
+"""How faithfully a chart shows the elites of one archive.
+
+The chart is the behavior descriptor of a survey, so how well it keeps the tree
+distances between elites decides which trees the archive treats as the same.
+This module measures that for one archive, against the exact tree distances:
+
+- the **trustworthiness** and **continuity** of the chart positions, the two
+  neighborhood measures of Venna and Kaski (equations 1 and 2);
+- the **fraction of squared distance kept**, the sum of squared chart
+  distances over the sum of squared tree distances, over all pairs;
+- the median and the 90th percentile of the **out-of-plane residual** z.
+
+On one taxon set the chart metric is the Euclidean distance between the split
+coordinates of two trees (:func:`hifuku.ordination.split_coordinates`).  Every
+elite of one archive holds the taxa of its gene, so the measures are computed
+from those coordinates, and the full distance matrix is never formed.
+
+The fraction kept is the ratio of the spreads of the chart positions and of the
+coordinates about their centroids, which costs one pass over the elites.  The
+two neighborhood measures are means over elites of a per-elite penalty, and
+one elite's penalty needs the ranks of every other elite from it.  Up to
+``FIDELITY_EXACT_MAX`` elites they are computed from every elite, in blocks of
+rows.  Above it they are estimated from a simple random sample of
+``FIDELITY_SAMPLE`` elites, without bias, and the result records the standard
+error.  Both identities are verified in
+``docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py``.
+
+Ref: venna2001neighborhood (trustworthiness and continuity).
+Ref: gower1966pcoa (a Euclidean distance as a distance between coordinates).
+Ref: smith2022robust (fidelity measures for a mapping of tree space).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from hifuku.constants import (
+    FIDELITY_BLOCK_ROWS,
+    FIDELITY_EXACT_MAX,
+    FIDELITY_NEIGHBORS,
+    FIDELITY_SAMPLE,
+)
+
+__all__ = ["ChartFidelity", "chart_fidelity", "measure_record"]
+
+
+@dataclass(frozen=True)
+class ChartFidelity:
+    """The fidelity of one archive's chart positions.
+
+    Attributes
+    ----------
+    n : int
+        Elites in the archive.
+    k : int
+        Neighborhood size of the trustworthiness and continuity.
+    rows : int
+        Elites whose penalties the two neighborhood measures were computed
+        from: ``n`` when they are exact, the sample size when they are
+        estimated.
+    trustworthiness, continuity : float
+        Equations 1 and 2 of Venna and Kaski.  NaN when the archive holds too
+        few elites for the neighborhood size (``k`` must be below ``n / 2``).
+    trustworthiness_se, continuity_se : float
+        Standard errors of the two estimates.  Zero when ``rows == n``.
+    squared_distance_kept : float
+        Sum of squared chart distances over the sum of squared tree distances,
+        over all pairs of elites.
+    z_median, z_p90 : float
+        The median and the 90th percentile of the out-of-plane residual.
+    result_digest : str
+        The result digest of the record measured, so that a stored measurement
+        is never read against a record whose elites changed.
+    """
+
+    n: int
+    k: int
+    rows: int
+    trustworthiness: float
+    continuity: float
+    trustworthiness_se: float
+    continuity_se: float
+    squared_distance_kept: float
+    z_median: float
+    z_p90: float
+    result_digest: str = ""
+
+    @property
+    def exact(self) -> bool:
+        """True when the neighborhood measures used every elite."""
+        return self.rows == self.n
+
+
+def _spread(V: np.ndarray) -> float:
+    """Sum of squared distances of the rows of ``V`` from their centroid."""
+    centered = V - V.mean(axis=0)
+    return float(np.einsum("ij,ij->", centered, centered))
+
+
+def _row_ranks(sq: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """Rank of every point from each point of ``rows``, nearest first.
+
+    ``sq[r, j]`` is a squared distance from point ``rows[r]`` to point ``j``.
+    The point itself takes rank 0, and so ranks below every other point even
+    when another point coincides with it, as in
+    :func:`hifuku.ordination._ranks`.
+    """
+    keyed = sq.copy()
+    keyed[np.arange(rows.size), rows] = -np.inf
+    order = np.argsort(keyed, axis=1, kind="stable")
+    ranks = np.empty_like(order)
+    ranks[np.arange(rows.size)[:, None], order] = np.arange(sq.shape[1])[None, :]
+    return ranks
+
+
+def _squared_distances(P: np.ndarray, norms: np.ndarray, rows: np.ndarray):
+    """Squared distances from the points ``rows`` of ``P`` to every point.
+
+    ``P`` is centered, which keeps the norms small beside the inner products
+    and so limits the cancellation in ``|a|^2 + |b|^2 - 2 a.b``.
+    """
+    sq = norms[rows, None] + norms[None, :] - 2.0 * (P[rows] @ P.T)
+    np.maximum(sq, 0.0, out=sq)
+    return sq
+
+
+def _penalties(V, X, rows, k):
+    """Per-elite penalties of trustworthiness and continuity for ``rows``.
+
+    The trustworthiness penalty of elite i sums r(i, j) - k over the elites j
+    that are among its k nearest on the chart and not in tree space, with r the
+    rank in tree space.  The continuity penalty sums the chart rank minus k
+    over the elites that are among its k nearest in tree space and not on the
+    chart.  Venna and Kaski, equations 1 and 2.
+    """
+    Vc = V - V.mean(axis=0)
+    Xc = X - X.mean(axis=0)
+    v_norms = np.einsum("ij,ij->i", Vc, Vc)
+    x_norms = np.einsum("ij,ij->i", Xc, Xc)
+    trust = np.empty(rows.size)
+    cont = np.empty(rows.size)
+    for start in range(0, rows.size, FIDELITY_BLOCK_ROWS):
+        block = rows[start:start + FIDELITY_BLOCK_ROWS]
+        rank_true = _row_ranks(_squared_distances(Vc, v_norms, block), block)
+        rank_map = _row_ranks(_squared_distances(Xc, x_norms, block), block)
+        near_true = (rank_true >= 1) & (rank_true <= k)
+        near_map = (rank_map >= 1) & (rank_map <= k)
+        stop = start + block.size
+        trust[start:stop] = np.where(near_map & ~near_true,
+                                     rank_true - k, 0).sum(axis=1)
+        cont[start:stop] = np.where(near_true & ~near_map,
+                                    rank_map - k, 0).sum(axis=1)
+    return trust, cont
+
+
+def chart_fidelity(V, X, z, *, k: int = FIDELITY_NEIGHBORS,
+                   exact_max: int = FIDELITY_EXACT_MAX,
+                   sample: int = FIDELITY_SAMPLE, seed: int = 0,
+                   result_digest: str = "") -> ChartFidelity:
+    """Measure the fidelity of chart positions against tree coordinates.
+
+    Parameters
+    ----------
+    V : numpy.ndarray
+        ``(n, p)`` coordinates whose Euclidean distances are the tree
+        distances, from :func:`hifuku.ordination.split_coordinates`.
+    X : numpy.ndarray
+        ``(n, 2)`` chart positions, in Cartesian chart coordinates.
+    z : numpy.ndarray
+        ``(n,)`` out-of-plane residuals.
+    k : int
+        Neighborhood size.
+    exact_max : int
+        Above this many elites, the neighborhood measures are estimated from a
+        sample.
+    sample : int
+        The sample size of the estimate.
+    seed : int
+        Seed of the sample, so that a measurement can be made again.
+    result_digest : str
+        Stored with the result.
+
+    Returns
+    -------
+    ChartFidelity
+    """
+    V = np.asarray(V, dtype=np.float64)
+    X = np.asarray(X, dtype=np.float64)
+    z = np.asarray(z, dtype=np.float64)
+    n = V.shape[0]
+    if X.shape[0] != n or z.shape[0] != n:
+        raise ValueError(
+            f"{n} coordinate rows, {X.shape[0]} chart positions and "
+            f"{z.shape[0]} residuals; they must agree")
+
+    tree_spread = _spread(V)
+    kept = _spread(X) / tree_spread if tree_spread > 0.0 else float("nan")
+    z_median = float(np.median(z)) if n else float("nan")
+    z_p90 = float(np.quantile(z, 0.9)) if n else float("nan")
+
+    if not 1 <= k < n / 2:
+        nan = float("nan")
+        return ChartFidelity(n=n, k=k, rows=0, trustworthiness=nan,
+                             continuity=nan, trustworthiness_se=nan,
+                             continuity_se=nan, squared_distance_kept=kept,
+                             z_median=z_median, z_p90=z_p90,
+                             result_digest=result_digest)
+
+    if n <= exact_max or sample >= n:
+        rows = np.arange(n)
+    else:
+        rng = np.random.default_rng(seed)
+        rows = np.sort(rng.choice(n, size=sample, replace=False))
+    trust_p, cont_p = _penalties(V, X, rows, k)
+
+    # M = 1 - c sum_i p_i, estimated by 1 - c n mean(p) over the sample.
+    c = 2.0 / (n * k * (2 * n - 3 * k - 1))
+    m = rows.size
+
+    def estimate(p):
+        value = 1.0 - c * n * float(p.mean())
+        if m == n:
+            return value, 0.0
+        se = c * n * float(np.sqrt((1.0 - m / n) * p.var(ddof=1) / m))
+        return value, se
+
+    trust, trust_se = estimate(trust_p)
+    cont, cont_se = estimate(cont_p)
+    return ChartFidelity(n=n, k=k, rows=m, trustworthiness=trust,
+                         continuity=cont, trustworthiness_se=trust_se,
+                         continuity_se=cont_se, squared_distance_kept=kept,
+                         z_median=z_median, z_p90=z_p90,
+                         result_digest=result_digest)
+
+
+def measure_record(record, metric, **kwargs) -> ChartFidelity:
+    """Measure the fidelity of one survey record's archive.
+
+    Parameters
+    ----------
+    record : hifuku.survey_io.SurveyRecord
+        The record.  Its archive must hold its anchors, so that the chart
+        positions can be read in Cartesian coordinates.
+    metric : hifuku.metric.BranchScoreMetric
+        The metric of the survey, :attr:`hifuku.survey_io.Survey.metric`.
+    **kwargs
+        Passed to :func:`chart_fidelity`.  ``seed`` defaults to the record's
+        survey seed.
+
+    Returns
+    -------
+    ChartFidelity
+    """
+    from hifuku.ordination import split_coordinates
+
+    archive = record.archive
+    trees = [archive.tree_at(key) for key in archive.elites]
+    if not trees:
+        nan = float("nan")
+        return ChartFidelity(n=0, k=int(kwargs.get("k", FIDELITY_NEIGHBORS)),
+                             rows=0, trustworthiness=nan, continuity=nan,
+                             trustworthiness_se=nan, continuity_se=nan,
+                             squared_distance_kept=nan, z_median=nan,
+                             z_p90=nan, result_digest=record.result_digest)
+    x, y, _logL, z = archive.points(coords="cartesian")
+    kwargs.setdefault("seed", int(record.seed))
+    return chart_fidelity(split_coordinates(trees, metric),
+                          np.column_stack([x, y]), z,
+                          result_digest=record.result_digest, **kwargs)

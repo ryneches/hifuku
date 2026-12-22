@@ -1,0 +1,248 @@
+"""Tests for the chart fidelity of an archive, and its storage in a survey file.
+
+Two identities carry the measurement, both verified in
+``docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py``.
+The squared distance over all pairs is the spread about the centroid, so the
+fraction kept needs no distance matrix.  Trustworthiness and continuity are
+means of per-point penalties, so computing them row by row gives the values of
+:func:`hifuku.ordination.faithfulness`, and a sample of rows estimates them
+without bias, with a standard error that the tests check against the spread of
+many samples.
+
+Ref: venna2001neighborhood, gower1966pcoa.
+"""
+from __future__ import annotations
+
+import h5py
+import numpy as np
+import pytest
+from scipy.spatial.distance import pdist, squareform
+
+from hifuku.fidelity import ChartFidelity, chart_fidelity
+from hifuku.ordination import faithfulness
+from hifuku.survey_io import Survey
+
+from tests.conftest import make_record, make_run
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH
+
+
+def _cloud(n, dim=12, seed=0):
+    """Points in ``dim`` dimensions, a noisy plane of them, and residuals.
+
+    The plane is the first two coordinates with noise added, so it keeps some
+    neighborhoods and loses others, as a chart does.
+    """
+    rng = np.random.default_rng(seed)
+    V = rng.normal(size=(n, dim)) * np.linspace(2.0, 0.2, dim)
+    X = V[:, :2] + rng.normal(scale=0.5, size=(n, 2))
+    z = np.linalg.norm(V[:, 2:], axis=1)
+    return V, X, z
+
+
+# ---- the measures ----------------------------------------------------------
+
+def test_the_fraction_kept_is_the_ratio_over_all_pairs():
+    V, X, z = _cloud(300)
+    f = chart_fidelity(V, X, z)
+    want = (pdist(X) ** 2).sum() / (pdist(V) ** 2).sum()
+    assert f.squared_distance_kept == pytest.approx(want, rel=1e-12)
+
+
+@pytest.mark.parametrize("n", [50, 301])
+def test_the_exact_measures_match_faithfulness(n):
+    """Row blocks give the values of the full-matrix computation."""
+    V, X, z = _cloud(n, seed=n)
+    f = chart_fidelity(V, X, z, k=10)
+    want = faithfulness(squareform(pdist(V)), X, k=10)
+    assert f.exact and f.rows == n
+    assert f.trustworthiness == pytest.approx(want.trustworthiness, abs=1e-12)
+    assert f.continuity == pytest.approx(want.continuity, abs=1e-12)
+    assert f.trustworthiness_se == 0.0 and f.continuity_se == 0.0
+
+
+def test_the_residual_summary_is_the_median_and_the_90th_percentile():
+    V, X, z = _cloud(200)
+    f = chart_fidelity(V, X, z)
+    assert f.z_median == np.median(z)
+    assert f.z_p90 == np.quantile(z, 0.9)
+
+
+def test_a_sample_estimates_the_measures_without_bias():
+    """The mean of many sampled estimates approaches the exact value.
+
+    The bound is four standard errors of the mean of the draws, from the
+    standard error each draw reports, so the test does not depend on one
+    tolerance chosen by hand.
+    """
+    V, X, z = _cloud(600, seed=3)
+    exact = chart_fidelity(V, X, z)
+    draws = [chart_fidelity(V, X, z, exact_max=0, sample=120, seed=s)
+             for s in range(60)]
+    for name in ("trustworthiness", "continuity"):
+        values = np.array([getattr(d, name) for d in draws])
+        se = np.mean([getattr(d, f"{name}_se") for d in draws])
+        assert abs(values.mean() - getattr(exact, name)) < 4 * se / np.sqrt(60)
+        # The reported standard error describes the spread of the draws.
+        assert 0.5 < values.std(ddof=1) / se < 2.0
+
+
+def test_a_sample_states_its_size():
+    V, X, z = _cloud(500)
+    f = chart_fidelity(V, X, z, exact_max=100, sample=80, seed=1)
+    assert not f.exact and f.rows == 80 and f.n == 500
+    assert f.trustworthiness_se > 0.0
+
+
+def test_a_sample_as_large_as_the_archive_is_exact():
+    V, X, z = _cloud(120)
+    assert chart_fidelity(V, X, z, exact_max=0, sample=500) == \
+        chart_fidelity(V, X, z)
+
+
+def test_one_seed_gives_one_sample():
+    V, X, z = _cloud(500)
+    a = chart_fidelity(V, X, z, exact_max=0, sample=60, seed=7)
+    b = chart_fidelity(V, X, z, exact_max=0, sample=60, seed=7)
+    assert a == b
+
+
+def test_too_few_elites_for_the_neighborhood_leave_the_measures_undefined():
+    """k must be below n / 2; the fraction kept is still defined."""
+    V, X, z = _cloud(15)
+    f = chart_fidelity(V, X, z, k=10)
+    assert np.isnan(f.trustworthiness) and np.isnan(f.continuity)
+    assert np.isfinite(f.squared_distance_kept)
+
+
+def test_mismatched_inputs_are_refused():
+    V, X, z = _cloud(40)
+    with pytest.raises(ValueError, match="must agree"):
+        chart_fidelity(V, X[:-1], z)
+
+
+# ---- storage ---------------------------------------------------------------
+
+def _measured(rec, **change):
+    values = dict(n=400, k=10, rows=400, trustworthiness=0.9, continuity=0.95,
+                  trustworthiness_se=0.0, continuity_se=0.0,
+                  squared_distance_kept=0.2, z_median=0.3, z_p90=0.4,
+                  result_digest=rec.result_digest)
+    return ChartFidelity(**{**values, **change})
+
+
+@pytest.fixture
+def one_run(framework):
+    return make_run(framework, "first",
+                    [make_record(framework, "gA", task="a" * 64),
+                     make_record(framework, "gB", task="b" * 64)])
+
+
+def test_a_measurement_survives_a_round_trip(tmp_path, framework, one_run):
+    survey = Survey(framework=framework, runs=[one_run])
+    rec = one_run.surveys[0]
+    survey.fidelity[(one_run.run_id, rec.chart, rec.gene)] = _measured(rec)
+    out = tmp_path / "s.h5"
+    survey.save(out)
+    back = Survey.load(out)
+    run = back.runs[0]
+    assert back.fidelity_of(run, run.record(rec.gene, rec.chart)) == \
+        _measured(rec)
+    assert back.fidelity_of(run, run.record("gB", rec.chart)) is None
+
+
+def test_a_label_set_at_save_does_not_lose_the_measurement(tmp_path, framework):
+    """The run's group name holds the label, which save can still set."""
+    run = make_run(framework, "", [make_record(framework, "gA")])
+    survey = Survey(framework=framework, runs=[run])
+    rec = run.surveys[0]
+    survey.fidelity[(run.run_id, rec.chart, rec.gene)] = _measured(rec)
+    out = tmp_path / "named.h5"
+    survey.save(out)
+    back = Survey.load(out)
+    assert back.fidelity_of(back.runs[0], back.runs[0].surveys[0]) is not None
+
+
+def test_a_measurement_of_other_elites_is_not_returned(framework, one_run):
+    survey = Survey(framework=framework, runs=[one_run])
+    rec = one_run.surveys[0]
+    survey.fidelity[(one_run.run_id, rec.chart, rec.gene)] = _measured(
+        rec, result_digest="0" * 64)
+    assert survey.fidelity_of(one_run, rec) is None
+
+
+def test_a_file_without_measurements_loads(tmp_path, framework, one_run):
+    out = tmp_path / "bare.h5"
+    Survey(framework=framework, runs=[one_run]).save(out)
+    with h5py.File(out, "r+") as f:
+        del f["chart_fidelity"]
+    assert Survey.load(out).fidelity == {}
+
+
+def test_an_appended_run_writes_its_measurements(tmp_path, framework, one_run):
+    out = tmp_path / "grow.h5"
+    survey = Survey(framework=framework, runs=[one_run])
+    survey.save(out)
+    second = make_run(framework, "second",
+                      [make_record(framework, "gC", task="c" * 64)],
+                      when="2026-02-02T00:00:00+00:00")
+    rec = second.surveys[0]
+    survey.fidelity[(second.run_id, rec.chart, rec.gene)] = _measured(rec)
+    survey.append_run(out, second)
+    back = Survey.load(out)
+    run = next(r for r in back.runs if r.run_id == second.run_id)
+    assert back.fidelity_of(run, run.surveys[0]) == _measured(rec)
+
+
+def test_a_merge_keeps_the_measurements(tmp_path, framework, one_run):
+    from hifuku.merge import merge
+    a, b = tmp_path / "a.h5", tmp_path / "b.h5"
+    first = Survey(framework=framework, runs=[one_run])
+    rec = one_run.surveys[0]
+    first.fidelity[(one_run.run_id, rec.chart, rec.gene)] = _measured(rec)
+    first.save(a)
+    other = make_run(framework, "second",
+                     [make_record(framework, "gC", task="c" * 64)],
+                     when="2026-02-02T00:00:00+00:00")
+    Survey(framework=framework, runs=[other]).save(b)
+    merge([a, b], tmp_path / "m.h5")
+    back = Survey.load(tmp_path / "m.h5")
+    run = next(r for r in back.runs if r.run_id == one_run.run_id)
+    assert back.fidelity_of(run, run.record(rec.gene, rec.chart)) == \
+        _measured(rec)
+
+
+# ---- a survey and the command line -----------------------------------------
+
+_present = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
+                              reason="synthetic dataset absent")
+
+
+def _survey_args(out, *extra):
+    return ["survey", str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
+            str(_SYNTH / "geneC.fasta"), str(out), "--device", "cpu",
+            "--model", "jc69", "--seed", "0", "--n-iters", "3000",
+            "--no-halt", *extra]
+
+
+@_present
+def test_the_survey_command_measures_and_stores_fidelity(tmp_path, capsys):
+    from hifuku.cli import main
+    from hifuku.fidelity import measure_record
+    out = tmp_path / "s.h5"
+    main(_survey_args(out))
+    assert "chart fidelity" in capsys.readouterr().out
+    survey = Survey.load(out)
+    for run, rec in survey.records():
+        held = survey.fidelity_of(run, rec)
+        assert held == measure_record(rec, survey.metric)
+    main(["inspect", str(out)])
+    assert "fidelity: T=" in capsys.readouterr().out
+
+
+@_present
+def test_no_fidelity_skips_the_measurement(tmp_path, capsys):
+    from hifuku.cli import main
+    out = tmp_path / "s.h5"
+    main(_survey_args(out, "--no-fidelity"))
+    assert "chart fidelity" not in capsys.readouterr().out
+    assert Survey.load(out).fidelity == {}

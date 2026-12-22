@@ -598,7 +598,8 @@ class Survey:
     """
 
     def __init__(self, framework, runs=None, *, label="", description="",
-                 clouds=None, ordinations=None, provenance=None):
+                 clouds=None, ordinations=None, provenance=None,
+                 fidelity=None):
         self.framework = framework
         # Runs are held in one canonical order, the order a file lists them in,
         # so that a survey and the same survey reloaded agree row for row.  A
@@ -616,6 +617,12 @@ class Survey:
         self.ordinations = list(ordinations or [])   # list[Ordination]
         #: How this file itself came to be, as distinct from how a run did.
         self.provenance = dict(provenance or {})
+        #: The chart fidelity of each record, keyed by ``(run_id, chart,
+        #: gene)``.  The run id and not the group name, because the group name
+        #: holds the label, which :meth:`save` can still set.  See
+        #: :meth:`measure_fidelity`.  A measurement is derived from its record
+        #: and is outside the seal, so a file that holds none is complete.
+        self.fidelity = dict(fidelity or {})   # {(str, int, str): ChartFidelity}
 
     # -- the framework, reached through the survey --------------------------
 
@@ -1080,6 +1087,49 @@ class Survey:
                                   z=elite.z, run_id=run_id))
         return pts
 
+    def measure_fidelity(self, runs=None, **kwargs) -> list:
+        """Measure the chart fidelity of every record that lacks it.
+
+        A record lacks it when no measurement is held for it, or when the held
+        measurement was made of other elites, which its result digest shows.
+        See :mod:`hifuku.fidelity` for the measures and their cost.
+
+        Parameters
+        ----------
+        runs : iterable of Run, optional
+            The runs to measure.  Default: every run of the survey.
+        **kwargs
+            Passed to :func:`hifuku.fidelity.measure_record`.
+
+        Returns
+        -------
+        list of ((Run, SurveyRecord), ChartFidelity)
+            The measurements made by this call, in run order then survey
+            order.
+        """
+        from hifuku.fidelity import measure_record
+
+        made = []
+        for run in (self.runs if runs is None else runs):
+            for rec in run.surveys:
+                if self.fidelity_of(run, rec) is not None:
+                    continue
+                measured = measure_record(rec, self.metric, **kwargs)
+                self.fidelity[(run.run_id, rec.chart, rec.gene)] = measured
+                made.append(((run, rec), measured))
+        return made
+
+    def fidelity_of(self, run, rec):
+        """The chart fidelity held for one record, or None.
+
+        None also when the held measurement was made of other elites than the
+        record now holds.
+        """
+        held = self.fidelity.get((run.run_id, rec.chart, rec.gene))
+        if held is None or held.result_digest != rec.result_digest:
+            return None
+        return held
+
     def ordination(self, label: str):
         """The stored embedding with this label."""
         for o in self.ordinations:
@@ -1242,6 +1292,7 @@ class Survey:
             _write_index(f, self.runs, self.framework)
             _write_clouds(f, self.clouds)
             _write_ordinations(f, self.ordinations)
+            _write_fidelity(f, self, self.runs)
 
     def append_run(self, path, run) -> None:
         """Add one run to a file that already holds this framework.
@@ -1277,6 +1328,7 @@ class Survey:
             self.runs = sorted(self.runs + [run], key=lambda r: r.group_name)
             del f["index"]
             _write_index(f, self.runs, self.framework)
+            _write_fidelity(f, self, [run])
             # The index is rewritten whole in the current layout, and the run
             # just added records what an older one did not, so the file is
             # stamped for what it now holds rather than for how it began.
@@ -1347,10 +1399,11 @@ class Survey:
             runs = [_read_run(f["runs"][name], framework)
                     for name in sorted(f["runs"])]
             clouds = _read_clouds(f)
+            fidelity = _read_fidelity(f)
 
         survey = cls(framework=framework, runs=runs, label=label,
                      description=description, clouds=clouds,
-                     provenance=provenance)
+                     provenance=provenance, fidelity=fidelity)
         survey.ordinations = _read_ordinations(path)
         if verify:
             _refuse_unverified(survey.runs, framework, where=str(path))
@@ -2155,4 +2208,54 @@ def _read_ordinations(path) -> list:
                 cloud_digest=stored_digest,
                 content_digest=_s(g.attrs["content_digest"]),
             ))
+    return out
+
+
+#: The fields of a ChartFidelity, as attributes of its group.
+_FIDELITY_FIELDS = ("n", "k", "rows", "trustworthiness", "continuity",
+                    "trustworthiness_se", "continuity_se",
+                    "squared_distance_kept", "z_median", "z_p90")
+
+
+def _write_fidelity(f, survey, runs) -> None:
+    """Write the chart fidelity held for the records of ``runs``.
+
+    One group for each record, at ``chart_fidelity/<run>/<chart>-<gene>``,
+    named as the record is under ``runs/``, and the run group holds the run
+    id.  A measurement of other elites than the record now holds is not
+    written.  The group is optional: a file without it is complete, and a
+    reader that does not know it ignores it.
+    """
+    root = f.require_group("chart_fidelity")
+    for run in runs:
+        for rec in run.surveys:
+            held = survey.fidelity_of(run, rec)
+            if held is None:
+                continue
+            run_group = root.require_group(run.group_name)
+            run_group.attrs["run_id"] = run.run_id
+            g = run_group.create_group(f"{rec.chart}-{rec.gene}")
+            for name in _FIDELITY_FIELDS:
+                g.attrs[name] = getattr(held, name)
+            g.attrs["result_digest"] = held.result_digest
+
+
+def _read_fidelity(f) -> dict:
+    """Read the chart fidelity of a file, keyed as :attr:`Survey.fidelity`.
+
+    The chart and the gene come from the record group the measurement is
+    stored beside, as they are written.
+    """
+    from hifuku.fidelity import ChartFidelity
+
+    out = {}
+    if "chart_fidelity" not in f:
+        return out
+    for run_group in f["chart_fidelity"].values():
+        run_id = _s(run_group.attrs["run_id"])
+        for name, g in run_group.items():
+            chart, gene = name.split("-", 1)
+            values = {key: g.attrs[key].item() for key in _FIDELITY_FIELDS}
+            out[(run_id, int(chart), gene)] = ChartFidelity(
+                **values, result_digest=_s(g.attrs["result_digest"]))
     return out

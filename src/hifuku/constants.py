@@ -651,6 +651,29 @@ CLOUD_LABEL_MAX_CHARS: int = 48
 # of 10 anchor trees; 10 nearest points placed every anchor among its own gene.
 LANDMARK_NEIGHBORS: int = 10
 
+# ---- Chart fidelity ----
+# The neighborhood size of the trustworthiness and continuity of a chart.  On
+# the ten Nucleocytoviricota core genes (studies/chart-fidelity) the smallest
+# archive holds about 400 elites, so ten neighbors is a local neighborhood in
+# every archive and stays below the n / 2 that the measures need.
+FIDELITY_NEIGHBORS: int = 10
+# Above this many elites, trustworthiness and continuity are estimated from a
+# random sample of elites rather than computed from every elite.  The exact
+# measures cost time quadratic in the elite count (each elite needs the ranks of
+# every other one), and the estimate costs time linear in it.  On elites of 49
+# taxa on the NVIDIA GB10, the exact measures took 0.6 s for 2,000 elites, 1.8 s
+# for 4,000 and 6.8 s for 8,000; the estimate took 0.2 to 0.4 s.
+FIDELITY_EXACT_MAX: int = 4000
+# The elites sampled above FIDELITY_EXACT_MAX.  The standard error of the
+# estimate falls as one over the square root of this.  On capsid-polinto (1,615
+# elites), 400 sampled elites estimated a trustworthiness of 0.8232 with a
+# standard error of 0.006.
+FIDELITY_SAMPLE: int = 400
+# Elites whose distances to every other elite are computed at one time.  The
+# memory of one block is about four arrays of this many rows by the elite count,
+# in float64.
+FIDELITY_BLOCK_ROWS: int = 256
+
 # ---- Provenance digests ----
 # The digest scheme's own version, mixed into every digest this package makes.
 # A change to what a digest covers, or to how the bytes are laid out, changes

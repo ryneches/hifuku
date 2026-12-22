@@ -104,6 +104,7 @@ nav:
     - Notebook Views: api/widgets.md
     - Chart Selection: api/charts.md
     - Ordination: api/ordination.md
+    - Chart Fidelity: api/fidelity.md
     - Framework: api/framework.md
     - Batch: api/batch.md
     - Survey IO: api/survey_io.md

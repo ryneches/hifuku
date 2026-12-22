@@ -1023,7 +1023,9 @@ kept the order of near neighbors about as well as the best plane for those
 trees, the two-dimensional classical scaling of their exact distances: the
 product of trustworthiness and continuity was above 0.90 for eight of the ten
 genes. Read a distance on the map as an order, which trees are nearer to
-which, and not as a magnitude.
+which, and not as a magnitude. A survey measures these quantities for each of
+its archives, prints them, and stores them in the survey file
+([`chart_fidelity`][hifuku.fidelity.chart_fidelity]).
 
 The map is not a confidence set. An archive compares thousands of topologies,
 and its best tree is selected from the same data that score it. Shimodaira and

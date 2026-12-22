@@ -9,6 +9,26 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku run` and `hifuku survey` measure how faithfully each chart shows
+  the elites of its archive, print the result, and store it in the survey
+  file. The measures are the trustworthiness and the continuity of the chart
+  positions, the fraction of squared tree distance that the chart keeps, and
+  the median and the 90th percentile of the out-of-plane residual. Above
+  `FIDELITY_EXACT_MAX` elites (4,000), a sample of `FIDELITY_SAMPLE` elites
+  (400) gives estimates of trustworthiness and continuity with standard
+  errors. `--no-fidelity` skips the measurement. `hifuku inspect` prints the
+  stored values.
+- The module `hifuku.fidelity` holds the measurement (`chart_fidelity`,
+  `measure_record`, `ChartFidelity`). `Survey.measure_fidelity` measures a
+  survey, and `Survey.fidelity_of` reads the value for one record.
+- A survey file can hold the group `chart_fidelity`, with one entry for each
+  record. The group is optional, and the schema version does not change. A
+  file without the group loads, and an older build reads a file with the
+  group. A merge copies the group.
+- The study `studies/chart-fidelity` surveys the ten Nucleocytoviricota core
+  genes and measures the chart against the exact tree distances.
+
 ## [0.30.0] - 2026-12-18
 
 ### Added
