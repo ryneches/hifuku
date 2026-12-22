@@ -137,8 +137,11 @@ def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LooseAnchorFrameWarning)
         chosen = table.select(tol=tol, q_min=q_min, b_frac_min=b_frac_min)
-    score = framework_score(table, chosen)
-    anchors, placed = assign_genes(table, chosen)
+    # Scoring the set and placing the genes read the same misfits, and
+    # measuring one is what embeds a chart, so they are measured once.
+    measured = table.misfit(chosen)
+    score = framework_score(table, chosen, measured=measured)
+    anchors, placed = assign_genes(table, chosen, measured=measured)
     return (score, chosen, anchors, placed, not table.frame_holds(chosen),
             table)
 

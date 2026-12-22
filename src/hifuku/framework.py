@@ -25,6 +25,7 @@ import datetime
 import getpass
 import hashlib
 import json
+import math
 import platform
 import socket
 import warnings
@@ -95,8 +96,6 @@ def search_toml_lines(result) -> list:
     list[str]
         Lines to append to :meth:`FrameworkSpec.as_toml_lines`.
     """
-    import math
-
     lines = ["", "[search]",
              f"seed = {toml_value(int(result.seed))}",
              f"draws = {toml_value(int(result.draws))}",
@@ -458,9 +457,20 @@ class FrameworkSpec:
                                              MIN_TAXON_OCCUPANCY)),
         )
 
-    def to_toml(self, path) -> None:
-        """Write the framework file that :meth:`from_toml` reads."""
-        Path(path).write_text("\n".join(self.as_toml_lines()) + "\n")
+    def to_toml(self, path, *, extra_lines=None) -> None:
+        """Write the framework file that :meth:`from_toml` reads.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Where to write the file.
+        extra_lines : list[str], optional
+            Lines to append after the framework, such as the ``[search]`` table
+            :func:`search_toml_lines` builds. They are written here so that one
+            routine writes every framework file, whatever tables it carries.
+        """
+        lines = self.as_toml_lines() + list(extra_lines or [])
+        Path(path).write_text("\n".join(lines) + "\n")
 
     def as_toml_lines(self) -> list:
         """The framework file as lines, for writing alone or inside a batch."""

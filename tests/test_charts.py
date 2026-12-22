@@ -688,6 +688,37 @@ def test_a_round_larger_than_the_chunk_is_scored_in_pieces(table, monkeypatch):
     assert np.allclose(in_pieces, whole, atol=1e-12)
 
 
+def test_a_free_group_leaves_the_stress_equal_and_the_placement_open():
+    """A group joined to the rest by no weighted pair sits where it likes.
+
+    The stress never reads those pairs, so moving or turning the group costs
+    nothing. Both solvers minimize that stress, so they agree on it; the
+    coordinates are not what the weighting fixes, and the two may place the
+    free group differently.
+    """
+    from hifuku.charts import smacof, smacof_many
+
+    n = 7
+    rng = np.random.default_rng(4)
+    D = rng.uniform(0.5, 2.0, size=(n, n))
+    D = (D + D.T) / 2.0
+    np.fill_diagonal(D, 0.0)
+    W = np.zeros((n, n))
+    for i, j in ((0, 1), (0, 2), (1, 2), (3, 6)):
+        W[i, j] = W[j, i] = 1.0
+
+    upper = np.triu_indices(n, 1)
+
+    def stress_of(X):
+        d = np.sqrt(((X[:, None, :] - X[None, :, :]) ** 2).sum(-1))
+        return float((W[upper] * (D[upper] - d[upper]) ** 2).sum())
+
+    alone = smacof(D, W, dim=2)
+    stacked = smacof_many(D, W[None], dim=2)[0]
+
+    assert stress_of(stacked) == pytest.approx(stress_of(alone), abs=1e-12)
+
+
 def test_the_stacked_start_is_the_one_the_single_routine_builds(table):
     """The stacked start reimplements classical scaling and the shortest paths.
 

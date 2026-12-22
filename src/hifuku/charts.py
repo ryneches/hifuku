@@ -35,7 +35,8 @@ from hifuku.anchor_triangle import (
     triple_quality,
 )
 
-__all__ = ["ChartTable", "chart_table", "assign_genes", "smacof",
+__all__ = ["ChartTable", "chart_table", "pool_table", "assign_genes",
+           "framework_score", "farthest_point_pool", "smacof", "smacof_many",
            "rigid_in_plane", "independent_edge_count",
            "LooseAnchorFrameWarning"]
 
@@ -173,6 +174,11 @@ def _starting_configurations(D, W, dim: int, seed: int) -> np.ndarray:
     path routine of SciPy, which takes one graph at a time.  Both are exact, so
     both give the same distances; this one runs the relaxation as ``n`` whole
     array operations over every weighting together.
+
+    Ref: floyd1962shortest (algorithm 97) and warshall1962theorem (the theorem
+    the relaxation rests on) for the shortest paths.
+    Ref: gower1966pcoa (equation 7) for the centering the classical scaling
+    applies.
     """
     C, n, _ = W.shape
     index = np.arange(n)
@@ -240,6 +246,16 @@ def smacof_many(D, W, dim: int = 2, *, seed: int = 0,
     one relaxation over the whole stack, and the classical scaling one stacked
     eigendecomposition, so the same arithmetic runs as a few large array
     operations instead of thousands of small ones.
+
+    A weighting that gives no weight to any pair joining one group of points to
+    the rest does not determine where that group sits, because the stress never
+    reads those pairs: the group can be moved or turned freely at equal stress.
+    Both solvers minimize that stress and agree on it, and on such a weighting
+    they may return configurations that differ by the placement of the free
+    group. The weightings chart selection builds are unions of triangles, whose
+    smallest group is three points joined to the rest, so selection does not
+    meet this case. A caller that builds its own weightings should read the
+    stress, not the coordinates, as the part the weighting fixes.
 
     Each weighting stops when its own improvement falls below ``tol``, which is
     the rule :func:`smacof` applies, so a weighting takes the steps it would
@@ -969,7 +985,7 @@ def farthest_point_pool(D, k: int, start: int = 0) -> np.ndarray:
     return np.array(chosen, dtype=int)
 
 
-def framework_score(table: ChartTable, chosen) -> float:
+def framework_score(table: ChartTable, chosen, *, measured=None) -> float:
     """How well a chosen set of charts serves the genes it must carry.
 
     Each gene is scored on whichever chosen chart it sits flattest on, which is
@@ -988,6 +1004,10 @@ def framework_score(table: ChartTable, chosen) -> float:
     chosen : array-like of int
         Row indices into ``table.triples``, as :meth:`ChartTable.select`
         returns.
+    measured : numpy.ndarray, optional
+        The misfits of those charts, as :meth:`ChartTable.misfit` returns them.
+        Measuring a gene against a chart embeds the chart, so a caller that
+        also assigns the genes measures once and passes the array to both.
 
     Returns
     -------
@@ -1003,7 +1023,8 @@ def framework_score(table: ChartTable, chosen) -> float:
     rows = np.atleast_1d(np.asarray(chosen, dtype=int))
     if rows.size == 0:
         raise ValueError("no charts were given to score")
-    measured = table.misfit(rows)
+    if measured is None:
+        measured = table.misfit(rows)
     unplaced = np.all(np.isnan(measured), axis=1)
     if unplaced.any():
         first = table.genes[int(np.argmax(unplaced))]
@@ -1161,7 +1182,7 @@ def _chart_misfit(tree, triangle, metric) -> float:
     return float(math.hypot(abs(float(z)), anisotropy))
 
 
-def assign_genes(table: ChartTable, triples) -> list:
+def assign_genes(table: ChartTable, triples, *, measured=None) -> list:
     """Put every gene on the chart it sits flattest on.
 
     Parameters
@@ -1169,6 +1190,10 @@ def assign_genes(table: ChartTable, triples) -> list:
     table : ChartTable
     triples : array-like of int
         The chosen charts, as row indices into ``table.triples``.
+    measured : numpy.ndarray, optional
+        The misfits of those charts, as :meth:`ChartTable.misfit` returns them.
+        A caller that has already scored this set passes the array it scored
+        from, so a gene is placed against a chart it was measured on once.
 
     Returns
     -------
@@ -1188,7 +1213,8 @@ def assign_genes(table: ChartTable, triples) -> list:
     if rows.size == 0:
         raise ValueError("no charts were given to assign genes to")
 
-    measured = table.misfit(rows)
+    if measured is None:
+        measured = table.misfit(rows)
     placed: dict[int, list] = {int(row): [] for row in rows}
     for gene_index, gene in enumerate(table.genes):
         candidates = measured[gene_index]

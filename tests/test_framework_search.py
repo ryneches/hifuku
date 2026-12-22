@@ -188,6 +188,34 @@ def test_the_search_starts_no_subprocess(small_pool):
 
 # ---- what the search refuses -----------------------------------------------
 
+def test_a_pool_measures_each_gene_against_each_chart_once(small_pool,
+                                                           monkeypatch):
+    """Placing a gene on a chart is what the search spends its time on.
+
+    Scoring a pool and assigning its genes both read the same misfits, so
+    measuring them twice doubles the one cost the candidate table exists to
+    keep small.
+    """
+    import hifuku.charts as charts
+    from hifuku.anchor_triangle import anchor_distances
+    from hifuku.framework_search import _score_pool
+
+    trees, labels, metric = small_pool
+    D, B = anchor_distances(trees, metric)
+    original, calls = charts._chart_misfit, []
+
+    def counted(tree, triangle, metric):
+        calls.append(1)
+        return original(tree, triangle, metric)
+
+    monkeypatch.setattr(charts, "_chart_misfit", counted)
+    _score, chosen, _anchors, _placed, _loose, table = _score_pool(
+        (0, 1, 2, 3), trees, labels, D, B, metric, list(labels), list(trees),
+        0.01, None, None)
+
+    assert len(calls) == len(table.genes) * len(chosen)
+
+
 def test_a_gene_set_smaller_than_the_anchor_count_is_refused(small_pool):
     trees, labels, metric = small_pool
     with pytest.raises(ValueError, match="anchors out of"):

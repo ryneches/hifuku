@@ -271,6 +271,22 @@ def test_a_mismatch_in_one_environment_says_the_inputs_differ(synthetic_spec):
 
 # ---- recording which search chose the anchors ------------------------------
 
+def test_to_toml_appends_the_lines_it_is_given(synthetic_spec, tmp_path):
+    """The search table is written through the same routine as the framework.
+
+    One routine writes the framework file, so a file with a search table and a
+    file without one are written the same way.
+    """
+    spec = synthetic_spec
+    plain = tmp_path / "plain.toml"
+    spec.to_toml(plain)
+    with_extra = tmp_path / "with_extra.toml"
+    spec.to_toml(with_extra, extra_lines=["", "[search]", "seed = 7"])
+
+    assert with_extra.read_text() == plain.read_text().rstrip("\n") + \
+        "\n\n[search]\nseed = 7\n"
+
+
 def _searched(**over):
     """A SearchResult standing for one the search would return."""
     import numpy as np

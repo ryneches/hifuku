@@ -674,12 +674,9 @@ def _cmd_charts(args):
     out = Path(args.out)
     batch_path = Path(args.batch) if getattr(args, "batch", None) \
         else out.with_name(f"{out.stem}-batch{out.suffix}")
-    if result is None:
-        spec.to_toml(out)
-    else:
-        from hifuku.framework import search_toml_lines
-        out.write_text("\n".join(spec.as_toml_lines()
-                                 + search_toml_lines(result)) + "\n")
+    from hifuku.framework import search_toml_lines
+    spec.to_toml(out, extra_lines=None if result is None
+                 else search_toml_lines(result))
     batch.framework = out.name
     batch.label = batch.label or out.stem
     batch.to_toml(batch_path)

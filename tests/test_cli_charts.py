@@ -385,6 +385,41 @@ def test_charts_without_an_anchor_count_is_unchanged(tmp_path):
     assert "search" not in tomllib.loads(out.read_text())
 
 
+def test_a_searched_framework_is_built_and_surveyed(tmp_path):
+    """A searched framework must survive the build and the survey it is for.
+
+    Searching writes a framework whose alignments outnumber its anchors, which
+    the unsearched command never produced: every alignment was an anchor there.
+    ``Framework.build`` reads them all, so the shape the search introduces is
+    taken through the build and the survey it exists to set up.
+
+    This runs on the synthetic genes rather than the marker set, so the search
+    path keeps its coverage on a checkout that carries no markers.
+    """
+    from hifuku.framework import Framework
+    from hifuku.survey_io import SurveyRun
+    import tomllib
+
+    out = tmp_path / "f.toml"
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69",
+          "--anchors", "3"])
+    raw = tomllib.loads(out.read_text())
+    assert raw["search"]["exhaustive"] is True
+    assert "confidence" not in raw["search"], \
+        "an exhaustive search states no sampling claim"
+
+    framework = Framework.build(FrameworkSpec.from_toml(out))   # must not raise
+    SurveyRun.prepare(Batch.from_toml(_batch_beside(out)), framework,
+                      device="cpu")                             # nor this
+
+
+def test_an_anchor_count_of_zero_is_refused(tmp_path):
+    """Zero anchors must not fall through to charting on every alignment."""
+    with pytest.raises(SystemExit):
+        main(["charts", *_ALNS, "--out", str(tmp_path / "f.toml"),
+              "--model", "jc69", "--anchors", "0"])
+
+
 @_NCLDV_ABSENT
 def test_the_output_states_rank_rather_than_quality(capsys, tmp_path):
     """The sample supports a claim about rank, and the wording must say so.
