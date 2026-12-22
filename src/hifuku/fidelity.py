@@ -8,7 +8,19 @@ This module measures that for one archive, against the exact tree distances:
   neighborhood measures of Venna and Kaski (equations 1 and 2);
 - the **fraction of squared distance kept**, the sum of squared chart
   distances over the sum of squared tree distances, over all pairs;
-- the median and the 90th percentile of the **out-of-plane residual** z.
+- the median and the 90th percentile of the **out-of-plane residual** z;
+- the **tree distance within one cell**: the median and the 90th percentile of
+  the tree distance between elites that lie within one cell side of each
+  other on the chart, and its ratio to the median tree distance over all
+  pairs.
+
+The last measure is about the archive and not about the picture.  A niche is
+the archive's unit of difference: of two trees that a survey places in one
+cell, it keeps the more likely one.  The chart shortens tree distances, so two
+trees one cell side apart on the chart can be far apart in tree space, and
+then the tree that the archive does not keep is not a near duplicate of the
+one it keeps.  A ratio near 0 says that a cell holds trees that are near in
+tree space; a ratio near 1 says that a cell is as wide as the cloud.
 
 On one taxon set the chart metric is the Euclidean distance between the split
 coordinates of two trees (:func:`hifuku.ordination.split_coordinates`).  Every
@@ -24,6 +36,12 @@ rows.  Above it they are estimated from a simple random sample of
 ``FIDELITY_SAMPLE`` elites, without bias, and the result records the standard
 error.  Both identities are verified in
 ``docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py``.
+
+The pairs within one cell side are found with a k-d tree on the chart
+positions, so the within-cell distances are always exact.  The median over all
+pairs is exact up to ``FIDELITY_EXACT_MAX`` elites.  Above it, it is the median
+of the distances from the sampled elites to every other elite, an estimate
+with no stated standard error.
 
 Ref: venna2001neighborhood (trustworthiness and continuity).
 Ref: gower1966pcoa (a Euclidean distance as a distance between coordinates).
@@ -70,6 +88,16 @@ class ChartFidelity:
         over all pairs of elites.
     z_median, z_p90 : float
         The median and the 90th percentile of the out-of-plane residual.
+    cell_pairs : int
+        Pairs of elites within one cell side of each other on the chart, by
+        Euclidean distance in barycentric coordinates, the units of the cell
+        side.
+    cell_median, cell_p90 : float
+        The median and the 90th percentile of the tree distance over those
+        pairs.  NaN when there are none, or when no cell side was given.
+    distance_median : float
+        The median tree distance over all pairs of elites; estimated from the
+        sampled elites when ``rows < n``.
     result_digest : str
         The result digest of the record measured, so that a stored measurement
         is never read against a record whose elites changed.
@@ -85,12 +113,25 @@ class ChartFidelity:
     squared_distance_kept: float
     z_median: float
     z_p90: float
+    cell_pairs: int = 0
+    cell_median: float = float("nan")
+    cell_p90: float = float("nan")
+    distance_median: float = float("nan")
     result_digest: str = ""
 
     @property
     def exact(self) -> bool:
         """True when the neighborhood measures used every elite."""
         return self.rows == self.n
+
+    @property
+    def cell_ratio(self) -> float:
+        """The median tree distance within one cell over the median over all
+        pairs: near 0 when a cell holds near trees, near 1 when a cell is as
+        wide as the cloud."""
+        if not self.distance_median > 0.0:
+            return float("nan")
+        return self.cell_median / self.distance_median
 
 
 def _spread(V: np.ndarray) -> float:
@@ -155,7 +196,47 @@ def _penalties(V, X, rows, k):
     return trust, cont
 
 
-def chart_fidelity(V, X, z, *, k: int = FIDELITY_NEIGHBORS,
+def _within_cell(V, places, cell):
+    """The pair count and the median and 90th percentile of the tree distance
+    between points whose places are at most ``cell`` apart."""
+    from scipy.spatial import cKDTree
+
+    nan = float("nan")
+    if places is None or cell is None or not cell > 0.0 or V.shape[0] < 2:
+        return 0, nan, nan
+    pairs = cKDTree(places).query_pairs(r=float(cell), output_type="ndarray")
+    if pairs.shape[0] == 0:
+        return 0, nan, nan
+    d = np.empty(pairs.shape[0])
+    for start in range(0, pairs.shape[0], FIDELITY_BLOCK_ROWS):
+        block = pairs[start:start + FIDELITY_BLOCK_ROWS]
+        diff = V[block[:, 0]] - V[block[:, 1]]
+        d[start:start + block.shape[0]] = np.sqrt(np.einsum("ij,ij->i", diff, diff))
+    return int(pairs.shape[0]), float(np.median(d)), float(np.quantile(d, 0.9))
+
+
+def _pair_median(V, rows):
+    """The median tree distance over all pairs when ``rows`` is every point,
+    or else over the pairs of a sampled point and any other point."""
+    n = V.shape[0]
+    if n < 2:
+        return float("nan")
+    Vc = V - V.mean(axis=0)
+    norms = np.einsum("ij,ij->i", Vc, Vc)
+    every = rows.size == n
+    parts = []
+    for start in range(0, rows.size, FIDELITY_BLOCK_ROWS):
+        block = rows[start:start + FIDELITY_BLOCK_ROWS]
+        sq = _squared_distances(Vc, norms, block)
+        # Each pair once when every point is a row; else every other point.
+        keep = (np.arange(n)[None, :] > block[:, None]) if every \
+            else (np.arange(n)[None, :] != block[:, None])
+        parts.append(np.sqrt(sq[keep]))
+    return float(np.median(np.concatenate(parts)))
+
+
+def chart_fidelity(V, X, z, *, places=None, cell=None,
+                   k: int = FIDELITY_NEIGHBORS,
                    exact_max: int = FIDELITY_EXACT_MAX,
                    sample: int = FIDELITY_SAMPLE, seed: int = 0,
                    result_digest: str = "") -> ChartFidelity:
@@ -170,6 +251,11 @@ def chart_fidelity(V, X, z, *, k: int = FIDELITY_NEIGHBORS,
         ``(n, 2)`` chart positions, in Cartesian chart coordinates.
     z : numpy.ndarray
         ``(n,)`` out-of-plane residuals.
+    places : numpy.ndarray, optional
+        ``(n, 2)`` barycentric places ``(l1, l2)``, the units of the cell
+        side.  With ``cell``, the tree distance within one cell is measured.
+    cell : float, optional
+        The niche side of the archive.
     k : int
         Neighborhood size.
     exact_max : int
@@ -195,24 +281,32 @@ def chart_fidelity(V, X, z, *, k: int = FIDELITY_NEIGHBORS,
             f"{n} coordinate rows, {X.shape[0]} chart positions and "
             f"{z.shape[0]} residuals; they must agree")
 
+    if places is not None:
+        places = np.asarray(places, dtype=np.float64)
+        if places.shape[0] != n:
+            raise ValueError(f"{n} coordinate rows and {places.shape[0]} places; they must agree")
+
     tree_spread = _spread(V)
     kept = _spread(X) / tree_spread if tree_spread > 0.0 else float("nan")
     z_median = float(np.median(z)) if n else float("nan")
     z_p90 = float(np.quantile(z, 0.9)) if n else float("nan")
-
-    if not 1 <= k < n / 2:
-        nan = float("nan")
-        return ChartFidelity(n=n, k=k, rows=0, trustworthiness=nan,
-                             continuity=nan, trustworthiness_se=nan,
-                             continuity_se=nan, squared_distance_kept=kept,
-                             z_median=z_median, z_p90=z_p90,
-                             result_digest=result_digest)
 
     if n <= exact_max or sample >= n:
         rows = np.arange(n)
     else:
         rng = np.random.default_rng(seed)
         rows = np.sort(rng.choice(n, size=sample, replace=False))
+    cell_pairs, cell_median, cell_p90 = _within_cell(V, places, cell)
+    spread = dict(squared_distance_kept=kept, z_median=z_median, z_p90=z_p90,
+                  cell_pairs=cell_pairs, cell_median=cell_median, cell_p90=cell_p90,
+                  distance_median=_pair_median(V, rows), result_digest=result_digest)
+
+    if not 1 <= k < n / 2:
+        nan = float("nan")
+        return ChartFidelity(n=n, k=k, rows=0, trustworthiness=nan,
+                             continuity=nan, trustworthiness_se=nan,
+                             continuity_se=nan, **spread)
+
     trust_p, cont_p = _penalties(V, X, rows, k)
 
     # M = 1 - c sum_i p_i, estimated by 1 - c n mean(p) over the sample.
@@ -230,9 +324,7 @@ def chart_fidelity(V, X, z, *, k: int = FIDELITY_NEIGHBORS,
     cont, cont_se = estimate(cont_p)
     return ChartFidelity(n=n, k=k, rows=m, trustworthiness=trust,
                          continuity=cont, trustworthiness_se=trust_se,
-                         continuity_se=cont_se, squared_distance_kept=kept,
-                         z_median=z_median, z_p90=z_p90,
-                         result_digest=result_digest)
+                         continuity_se=cont_se, **spread)
 
 
 def measure_record(record, metric, **kwargs) -> ChartFidelity:
@@ -265,9 +357,11 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
                              squared_distance_kept=nan, z_median=nan,
                              z_p90=nan, result_digest=record.result_digest)
     x, y, _logL, z = archive.points(coords="cartesian")
+    lam1, lam2, _logL, _z = archive.points(coords="barycentric")
     kwargs.setdefault("seed", int(record.seed))
     return chart_fidelity(split_coordinates(trees, metric),
                           np.column_stack([x, y]), z,
+                          places=np.column_stack([lam1, lam2]), cell=archive.cell,
                           result_digest=record.result_digest, **kwargs)
 
 

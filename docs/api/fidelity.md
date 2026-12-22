@@ -4,8 +4,11 @@ The chart is the behavior descriptor of a survey, so how well it keeps the tree
 distances between elites decides which trees an archive treats as the same.
 This module measures that for one archive, against the exact tree distances:
 the trustworthiness and continuity of the chart positions, the fraction of
-squared tree distance that the chart keeps, and the median and the 90th
-percentile of the out-of-plane residual.
+squared tree distance that the chart keeps, the median and the 90th
+percentile of the out-of-plane residual, and the tree distance between elites
+within one cell side of each other on the chart. The last is about the
+archive and not the picture: it says how far apart in tree space two trees
+that compete for one niche can be (Section 5.1 of the theory overview).
 
 `hifuku run` and `hifuku survey` measure every archive after the survey,
 print the result, and store it in the survey file, unless `--no-fidelity` is

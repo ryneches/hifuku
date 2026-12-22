@@ -36,8 +36,8 @@ _FIDELITY_HELP = (
     "do not measure how faithfully each chart shows its elites. By default the "
     "measure is printed and stored in the survey file: trustworthiness and "
     "continuity (estimated from a sample above a few thousand elites), the "
-    "fraction of squared tree distance the chart keeps, and the out-of-plane "
-    "residual")
+    "fraction of squared tree distance the chart keeps, the out-of-plane "
+    "residual, and the tree distance between elites within one cell side")
 
 
 def _report_fidelity(survey, runs) -> None:
@@ -46,13 +46,15 @@ def _report_fidelity(survey, runs) -> None:
     T and C are the trustworthiness and continuity of the chart positions, and
     "kept" is the fraction of squared tree distance that the chart keeps.  A
     value estimated from a sample of elites carries its standard error.
+    "in cell" is the median tree distance between elites within one cell side
+    of each other, over the median over all pairs.
     """
     made = survey.measure_fidelity(runs)
     if not made:
         return
     print("chart fidelity, against the exact tree distances between elites:")
     print(f"  {'chart':>5s} {'gene':<18s} {'elites':>6s} {'T':>13s} "
-          f"{'C':>13s} {'kept':>6s} {'z median':>8s} {'z p90':>6s}")
+          f"{'C':>13s} {'kept':>6s} {'z median':>8s} {'z p90':>6s} {'in cell':>7s}")
 
     def value(v, se):
         return f"{v:.3f}" + (f" ± {se:.3f}" if se > 0 else "")
@@ -61,8 +63,12 @@ def _report_fidelity(survey, runs) -> None:
         print(f"  {rec.chart:5d} {rec.gene:<18s} {f.n:6d} "
               f"{value(f.trustworthiness, f.trustworthiness_se):>13s} "
               f"{value(f.continuity, f.continuity_se):>13s} "
-              f"{f.squared_distance_kept:6.3f} {f.z_median:8.3f} {f.z_p90:6.3f}",
+              f"{f.squared_distance_kept:6.3f} {f.z_median:8.3f} {f.z_p90:6.3f} "
+              f"{f.cell_ratio:7.3f}",
               flush=True)
+    print("  'in cell' is the median tree distance between elites within one "
+          "cell side, over the median over all pairs: near 1, a niche is as "
+          "wide as the cloud.")
     print("  A distance on the chart is an order, not a magnitude: the chart "
           "keeps the fraction 'kept' of the squared tree distance.")
 
@@ -129,7 +135,8 @@ def _cmd_inspect(args):
                 print(f"    fidelity: T={f.trustworthiness:.3f}  "
                       f"C={f.continuity:.3f} ({how}, k={f.k})  "
                       f"kept={f.squared_distance_kept:.3f}  "
-                      f"z median={f.z_median:.3f}  z p90={f.z_p90:.3f}")
+                      f"z median={f.z_median:.3f}  z p90={f.z_p90:.3f}  "
+                      f"in cell={f.cell_ratio:.3f} ({f.cell_pairs} pairs)")
     if not s.runs:
         print("no runs: this file holds a framework nobody has surveyed in yet")
 

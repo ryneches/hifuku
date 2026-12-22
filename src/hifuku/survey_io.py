@@ -2214,7 +2214,8 @@ def _read_ordinations(path) -> list:
 #: The fields of a ChartFidelity, as attributes of its group.
 _FIDELITY_FIELDS = ("n", "k", "rows", "trustworthiness", "continuity",
                     "trustworthiness_se", "continuity_se",
-                    "squared_distance_kept", "z_median", "z_p90")
+                    "squared_distance_kept", "z_median", "z_p90",
+                    "cell_pairs", "cell_median", "cell_p90", "distance_median")
 
 
 def _write_fidelity(f, survey, runs) -> None:
@@ -2244,7 +2245,8 @@ def _read_fidelity(f) -> dict:
     """Read the chart fidelity of a file, keyed as :attr:`Survey.fidelity`.
 
     The chart and the gene come from the record group the measurement is
-    stored beside, as they are written.
+    stored beside, as they are written.  A field that a group does not hold
+    takes the default of :class:`~hifuku.fidelity.ChartFidelity`.
     """
     from hifuku.fidelity import ChartFidelity
 
@@ -2255,7 +2257,7 @@ def _read_fidelity(f) -> dict:
         run_id = _s(run_group.attrs["run_id"])
         for name, g in run_group.items():
             chart, gene = name.split("-", 1)
-            values = {key: g.attrs[key].item() for key in _FIDELITY_FIELDS}
+            values = {key: g.attrs[key].item() for key in _FIDELITY_FIELDS if key in g.attrs}
             out[(run_id, int(chart), gene)] = ChartFidelity(
                 **values, result_digest=_s(g.attrs["result_digest"]))
     return out

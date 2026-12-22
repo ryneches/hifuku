@@ -12,8 +12,9 @@ an output folder:
   best plane is two-dimensional classical scaling of the exact distances.  The
   table also gives the median and the 90th percentile of the out-of-plane
   residual, the median tree distance and the intrinsic dimension.
-- ``niches.csv``: the tree distance between elites that lie within one cell
-  width of each other on the chart, against all pairs.
+- ``niches.csv``: the tree distance between elites that lie within a
+  separation on the chart, against all pairs, for separations of one cell
+  side and of a half, a quarter and an eighth of it (``SEPARATIONS``).
 - ``clusters.csv``: the best silhouette coefficient of average-linkage
   clustering, from two to eight clusters, from the exact distances and from
   the chart, and the adjusted mutual information of the two clusterings.
@@ -59,6 +60,9 @@ NEIGHBORS = 10
 TERM_SAMPLE = 60
 #: The dimensions of classical scaling that the dimension count tries.
 DIMENSIONS = (1, 2, 3, 4, 5, 6, 8)
+#: The separations on the chart, as fractions of the cell side, at which the
+#: tree distance between elites is read.
+SEPARATIONS = (1.0, 0.5, 0.25, 0.125)
 #: The threshold that trustworthiness and continuity must both pass.
 FIDELITY_PASS = 0.95
 
@@ -177,13 +181,15 @@ def measure(path: Path, out: Path) -> None:
         # Chart distance in barycentric units, the units of the cell side.
         lam1, lam2, _logL, _z = arch.points(coords="barycentric")
         B = squareform(pdist(np.column_stack([lam1, lam2])))
-        near = D[iu][B[iu] <= arch.cell]
-        if near.size:
-            rows["niches"].append(dict(
-                **head, cell=arch.cell, pairs_within_cell=near.size,
-                near_median=np.median(near), near_p90=np.quantile(near, 0.9),
-                near_max=near.max(), all_median=np.median(D[iu]),
-                median_ratio=np.median(near) / np.median(D[iu])))
+        for separation in SEPARATIONS:
+            near = D[iu][B[iu] <= separation * arch.cell]
+            if near.size:
+                rows["niches"].append(dict(
+                    **head, cell=arch.cell, separation=separation,
+                    pairs_within_cell=near.size,
+                    near_median=np.median(near), near_p90=np.quantile(near, 0.9),
+                    near_max=near.max(), all_median=np.median(D[iu]),
+                    median_ratio=np.median(near) / np.median(D[iu])))
 
         s_exact, k_exact, lab_exact = best_clustering(D)
         s_chart, k_chart, lab_chart = best_clustering(squareform(pdist(X)))

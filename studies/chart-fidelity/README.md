@@ -31,8 +31,9 @@ and the log.
      (two-dimensional classical scaling of the exact distances). Also the
      out-of-plane residual, the median tree distance and the intrinsic
      dimension.
-   - `niches.csv`: the tree distance between elites within one cell width of
-     each other on the chart, against all pairs.
+   - `niches.csv`: the tree distance between elites within a separation on
+     the chart, against all pairs, for separations of one cell side and of a
+     half, a quarter and an eighth of it.
    - `clusters.csv`: the silhouette coefficient from the exact distances and
      from the chart, and the agreement of the two clusterings.
    - `metric_terms.csv` and `anchor_terms.csv`: the length term and the

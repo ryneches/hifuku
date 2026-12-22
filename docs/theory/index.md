@@ -527,6 +527,26 @@ sides of the anchor triangle opposite \( P_1 \) and \( P_2 \). The grid has no
 bound: every point of the chart, inside the triangle or outside it, lies in a
 niche. Many trees share a niche, and the survey keeps one of them.
 
+A niche is narrow on the chart and can be wide in tree space. The chart
+shortens tree distances (Section 7.3), so two trees one cell side apart on the
+chart can be far apart by the exact metric. Of two such trees in one niche,
+the survey keeps the more likely, and the other is not a near copy of it. In a
+survey of the ten *Nucleocytoviricota* core genes (LG model, 600,000
+variations per gene, CUDA on the NVIDIA GB10, December 2026), the median tree
+distance between elites within one cell side of each other was 41% to 56% of
+the median distance between all elites of the gene. The largest such distance
+was near the diameter of the cloud. The ratio falls steeply with the
+separation on the chart: elites within a quarter of a cell side of each other
+were near copies, with a ratio of 0.06 or less for eight of the ten genes. The
+wide distances come from elites between a quarter of a cell side and one cell
+side apart. These are elites of one archive, so the measurement does not say
+which trees a survey with a narrower cell would keep. This is a different
+effect from the trees that share one place on the chart exactly
+([`EliteArchive`][hifuku.archive.EliteArchive]). A survey measures the ratio
+at one cell side for each of its archives, prints it, and stores it in the
+survey file
+([`ChartFidelity.cell_ratio`][hifuku.fidelity.ChartFidelity.cell_ratio]).
+
 The cell side belongs to the survey, not to the chart, so two surveys with
 different cell sides divide one chart and stay comparable. By default the side
 is the step that one nearest-neighbor interchange makes across the chart. A
@@ -668,6 +688,12 @@ An empty niche contributes zero. In their account, all parts of the behavior
 space are equally important, so each niche enters the sum with the same weight.
 The sum rewards both kinds of progress: a new niche adds its term, and a better
 elite raises the term of its niche.
+
+Here the behavior space is the chart, a projection of tree space that shortens
+distances (Sections 5.1 and 7.3). The QD-score and the coverage count niches
+of the chart. They measure how much of the chart a survey has filled, and how
+well. They do not measure how much of tree space it has covered: one niche can
+hold trees that are far apart by the exact metric.
 
 The sum has a meaning only when zero is a value that no filled niche falls
 below. A log-likelihood is negative and has no natural zero, so Hifuku measures

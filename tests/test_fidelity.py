@@ -93,17 +93,24 @@ def test_a_sample_states_its_size():
     assert f.trustworthiness_se > 0.0
 
 
+def _same(a, b):
+    """Two measurements agree in every field, NaN agreeing with NaN."""
+    from dataclasses import astuple
+    return all(x == y or (isinstance(x, float) and np.isnan(x) and np.isnan(y))
+               for x, y in zip(astuple(a), astuple(b)))
+
+
 def test_a_sample_as_large_as_the_archive_is_exact():
     V, X, z = _cloud(120)
-    assert chart_fidelity(V, X, z, exact_max=0, sample=500) == \
-        chart_fidelity(V, X, z)
+    assert _same(chart_fidelity(V, X, z, exact_max=0, sample=500),
+                 chart_fidelity(V, X, z))
 
 
 def test_one_seed_gives_one_sample():
     V, X, z = _cloud(500)
     a = chart_fidelity(V, X, z, exact_max=0, sample=60, seed=7)
     b = chart_fidelity(V, X, z, exact_max=0, sample=60, seed=7)
-    assert a == b
+    assert _same(a, b)
 
 
 def test_too_few_elites_for_the_neighborhood_leave_the_measures_undefined():
@@ -112,6 +119,46 @@ def test_too_few_elites_for_the_neighborhood_leave_the_measures_undefined():
     f = chart_fidelity(V, X, z, k=10)
     assert np.isnan(f.trustworthiness) and np.isnan(f.continuity)
     assert np.isfinite(f.squared_distance_kept)
+
+
+def test_the_within_cell_distances_are_those_of_every_pair_within_one_cell():
+    """Brute force over all pairs: the pairs whose places are at most one cell
+    side apart, and the median over all pairs."""
+    V, X, z = _cloud(300, seed=6)
+    places = X / 40.0
+    cell = 0.01
+    f = chart_fidelity(V, X, z, places=places, cell=cell)
+    D, B = squareform(pdist(V)), squareform(pdist(places))
+    iu = np.triu_indices(300, 1)
+    near = D[iu][B[iu] <= cell]
+    assert near.size > 20
+    assert f.cell_pairs == near.size
+    assert f.cell_median == pytest.approx(np.median(near), rel=1e-9)
+    assert f.cell_p90 == pytest.approx(np.quantile(near, 0.9), rel=1e-9)
+    assert f.distance_median == pytest.approx(np.median(D[iu]), rel=1e-9)
+    assert f.cell_ratio == pytest.approx(np.median(near) / np.median(D[iu]), rel=1e-9)
+
+
+def test_a_sample_estimates_the_median_from_its_rows_to_every_other_elite():
+    V, X, z = _cloud(500, seed=7)
+    f = chart_fidelity(V, X, z, exact_max=100, sample=60, seed=3)
+    rows = np.sort(np.random.default_rng(3).choice(500, size=60, replace=False))
+    D = squareform(pdist(V))
+    others = D[rows][np.arange(500)[None, :] != rows[:, None]]
+    assert f.rows == 60
+    assert f.distance_median == pytest.approx(np.median(others), rel=1e-9)
+    # An estimate of the median over all pairs, near it.
+    assert f.distance_median == pytest.approx(np.median(pdist(V)), rel=0.05)
+
+
+def test_without_places_the_within_cell_measure_is_undefined():
+    V, X, z = _cloud(100, seed=8)
+    f = chart_fidelity(V, X, z)
+    assert f.cell_pairs == 0 and np.isnan(f.cell_median) and np.isnan(f.cell_ratio)
+    assert f.distance_median > 0
+    # Places so far apart that no pair lies within one cell.
+    far = chart_fidelity(V, X, z, places=np.arange(200.0).reshape(100, 2) * 10, cell=0.5)
+    assert far.cell_pairs == 0 and np.isnan(far.cell_ratio)
 
 
 def test_the_spanning_tree_is_as_short_as_scipy_finds():
@@ -153,7 +200,8 @@ def _measured(rec, **change):
     values = dict(n=400, k=10, rows=400, trustworthiness=0.9, continuity=0.95,
                   trustworthiness_se=0.0, continuity_se=0.0,
                   squared_distance_kept=0.2, z_median=0.3, z_p90=0.4,
-                  result_digest=rec.result_digest)
+                  cell_pairs=120, cell_median=0.15, cell_p90=0.25,
+                  distance_median=0.31, result_digest=rec.result_digest)
     return ChartFidelity(**{**values, **change})
 
 
@@ -175,6 +223,26 @@ def test_a_measurement_survives_a_round_trip(tmp_path, framework, one_run):
     assert back.fidelity_of(run, run.record(rec.gene, rec.chart)) == \
         _measured(rec)
     assert back.fidelity_of(run, run.record("gB", rec.chart)) is None
+
+
+def test_a_measurement_without_the_within_cell_fields_reads_them_as_undefined(
+        tmp_path, framework, one_run):
+    """A group written before the within-cell measure existed still loads."""
+    survey = Survey(framework=framework, runs=[one_run])
+    rec = one_run.surveys[0]
+    survey.fidelity[(one_run.run_id, rec.chart, rec.gene)] = _measured(rec)
+    out = tmp_path / "s.h5"
+    survey.save(out)
+    with h5py.File(out, "r+") as f:
+        for run_group in f["chart_fidelity"].values():
+            for g in run_group.values():
+                for name in ("cell_pairs", "cell_median", "cell_p90", "distance_median"):
+                    del g.attrs[name]
+    back = Survey.load(out)
+    run = back.runs[0]
+    got = back.fidelity_of(run, run.record(rec.gene, rec.chart))
+    assert got.trustworthiness == 0.9 and got.cell_pairs == 0
+    assert np.isnan(got.cell_median) and np.isnan(got.cell_ratio)
 
 
 def test_a_label_set_at_save_does_not_lose_the_measurement(tmp_path, framework):
