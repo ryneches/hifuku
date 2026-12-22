@@ -53,6 +53,7 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |
 | [`hifuku.charts`](charts.md) | `ChartTable`, `chart_table`, `assign_genes`, `smacof` |
 | [`hifuku.ordination`](ordination.md) | `split_coordinates`, `distances`, `mds`, `faithfulness` |
+| [`hifuku.fidelity`](fidelity.md) | `chart_fidelity`, `measure_record`, `ChartFidelity` |
 | [`hifuku.framework`](framework.md) | `FrameworkSpec`, `Framework`, `FrameworkChart` |
 | [`hifuku.batch`](batch.md) | `Batch`, `WorkSpec`, `SurveyTask` |
 | [`hifuku.survey_io`](survey_io.md) | `Survey`, `Run`, `SurveyRecord`, `SurveyRun`, `Ordination` |

@@ -535,6 +535,36 @@ step falls as one over the taxon count, so no fixed width serves trees of
 every size. A prune-and-regraft can cross many cells at once, so no width
 resolves both topological moves. The default resolves the interchange.
 
+A niche therefore spans about one topology move, and the trees it holds can
+differ in topology. Measured as a tree distance, that span is wide by design.
+Each split that a move replaces adds \( w / (m - 3) \) to \( d^2 \), so two
+trees with equal branch lengths that differ by one interchange are
+\( \sqrt{w / (m - 3)} \) apart: 0.104 for 49 taxa at \( w = 0.5 \). The
+default cell side also takes the whole of a displacement as charted, and the
+chart records only a share of it, so one cell side spans an interchange or
+more. Both points are derived in
+`docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`, steps 4, 5
+and 8.
+
+In a survey of the ten *Nucleocytoviricota* core genes (LG model, 600,000
+variations per gene, CUDA on the NVIDIA GB10, December 2026), the median tree
+distance between elites within one cell side of each other on the chart was
+41% to 56% of the median distance between all elites of the gene. An archive
+holds one elite per niche, so these are elites of neighboring niches. Their
+distance is topological. The median Robinson-Foulds count was 2 to 10, that
+is, one to five interchanges. The length term held 4% to 13% of the squared
+distance, and 6% to 36% of the pairs had one topology. For every gene, the
+median distance was less than 9% above the distance that the topology term
+alone gives at the median count. One
+interchange alone was 24% to 40% of the median distance of the gene. Within
+an eighth of a cell side, 70% to 100% of the pairs had one topology, and the
+ratio was 0.03 or less. This is a different effect from the trees that share
+one place on the chart exactly
+([`EliteArchive`][hifuku.archive.EliteArchive]). A survey measures the ratio
+at one cell side for each of its archives, prints it, and stores it in the
+survey file
+([`ChartFidelity.cell_ratio`][hifuku.fidelity.ChartFidelity.cell_ratio]).
+
 ### 5.2 Elites: the most likely tree found in each niche
 
 The performance of a tree is the log-likelihood of the alignment (Section 1),
@@ -564,6 +594,25 @@ frequencies of the four make up the move mix, which is a parameter of the
 survey. These are the proposal moves of phylogenetic Markov chain Monte Carlo,
 but the survey uses only the trees they make, and computes no acceptance
 probability.
+
+The two topological moves define different neighborhoods, and the difference
+is larger than the reach of one move. Urheim et al. (2016) prove it for
+maximum parsimony on binary characters that are compatible with exactly one
+binary tree. With SPR neighbors, every other tree has a neighbor of lower
+score, so there is one local optimum. With NNI neighbors, there are data of
+this kind for every taxon count from five that give several local optima, so
+a search by NNI alone can stop away from the best tree. The survey does not
+climb, but it makes every candidate from an elite, so it can reach only what
+its moves connect. The result is for parsimony and not for likelihood, and it
+supports keeping SPR in the move mix.
+
+The two branch moves change lengths at random, and the survey computes the
+exact likelihood of each candidate. It does not optimize the branch lengths of
+a topology. St. John (2017) notes that the likelihood of one topology can have
+more than one local optimum over its branch lengths (Steel 1994), so a
+gradient method need not find the maximum "even in a single orthant". A
+survey that maps the region of reasonably likely trees has no need of that
+maximum.
 
 ### 5.4 The search loop and the log-likelihood gate
 
@@ -611,7 +660,13 @@ same scale.
     - [:material-lock-open-variant: DOI](https://doi.org/10.48550/arXiv.1504.04909)
     - Kishino, H., & Hasegawa, M. (1989). Evaluation of the maximum likelihood estimate of the evolutionary tree topologies from DNA sequence data, and the branching order in Hominoidea. *Journal of Molecular Evolution*, **29**(2), 170-179.
     - [:material-lock: DOI](https://doi.org/10.1007/BF02100115)
-    - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md)
+    - Urheim, E., Ford, E., & St. John, K. (2016). Characterizing local optima for maximum parsimony. *Bulletin of Mathematical Biology*, **78**(5), 1058-1075. Theorem 2 (one local optimum under SPR); Theorem 3 (several under NNI).
+    - [:material-lock: DOI](https://doi.org/10.1007/s11538-016-0174-0)
+    - St. John, K. (2017). Review paper: the shape of phylogenetic treespace. *Systematic Biology*, **66**(1), e83-e94. Section "Optimality criteria on continuous treespace" (the consequence of Steel's result for gradient methods).
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syw025)
+    - Steel, M. A. (1994). The maximum likelihood point for a phylogenetic tree is not unique. *Systematic Biology*, **43**(4), 560-564.
+    - [:material-lock: DOI](https://doi.org/10.1093/sysbio/43.4.560)
+    - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: St. John 2017](literature/stjohn2017shape.md)
     - The step of each move across the chart, its fall with the taxon count, and the cell side at which one interchange crosses one cell are derived in `docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`.
     - The square-root scaling of the margin, and the per-site standard deviation at which a margin \( c\sqrt{n} \) equals the 95% half-width of the source's equation 13, are derived in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
     - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
@@ -643,6 +698,13 @@ An empty niche contributes zero. In their account, all parts of the behavior
 space are equally important, so each niche enters the sum with the same weight.
 The sum rewards both kinds of progress: a new niche adds its term, and a better
 elite raises the term of its niche.
+
+Here the behavior space is the chart, a projection of tree space that shortens
+distances (Sections 5.1 and 7.3). The QD-score and the coverage count niches
+of the chart. They measure how much of the chart a survey has filled, and how
+well. They do not measure how much of tree space it has covered: one niche can
+hold trees of different topologies, and the chart can place trees that are
+far apart in tree space in neighboring niches.
 
 The sum has a meaning only when zero is a value that no filled niche falls
 below. A log-likelihood is negative and has no natural zero, so Hifuku measures
@@ -975,12 +1037,32 @@ closing line.
 The map shows where the reasonably likely trees of a gene lie on the chart, how
 far apart they are, and how the likelihood changes between them. A footprint
 with one high region, whose elites share a topology, says the data support one
-topology. Separate high regions, or high elites of different topologies, say the
-data divide their support among several. The out-of-plane residual of each
-elite says how faithfully the chart shows it. On one taxon set the chart is an
-orthogonal projection (Section 4.1), which never lengthens a distance, so two
-elites far from the plane can be farther apart in tree space than they appear
-on the map, but never closer.
+topology. High elites of different topologies say the data divide their support
+among several. Separate high regions on the map are evidence of the same only
+when their elites are also far apart by the exact metric. A projection into two
+dimensions exaggerates cluster structure: over 128 data sets, Smith (2022)
+finds that it raises the silhouette coefficient by 0.3 on average, and that the
+clusters found on the map often differ from those found from the original
+distances. Hifuku's archives show the same effect, so a reader who sees two
+groups on the chart must compute the exact distances between their elites
+before concluding that the data divide their support.
+
+The out-of-plane residual of each elite says how faithfully the chart shows it.
+On one taxon set the chart is an orthogonal projection (Section 4.1), which
+never lengthens a distance, so two elites far from the plane can be farther
+apart in tree space than they appear on the map, but never closer. In practice
+the projection shortens distances by a large factor. In a survey of the ten
+*Nucleocytoviricota* core genes (LG model, 600,000 variations per gene, CUDA on
+the NVIDIA GB10, December 2026), the chart kept 13% to 28% of the squared
+distance between elites, and a typical distance on the chart understated the
+tree distance by a factor between 1.9 and 2.8. On the same archives the chart
+kept the order of near neighbors about as well as the best plane for those
+trees, the two-dimensional classical scaling of their exact distances: the
+product of trustworthiness and continuity was above 0.90 for eight of the ten
+genes. Read a distance on the map as an order, which trees are nearer to
+which, and not as a magnitude. A survey measures these quantities for each of
+its archives, prints them, and stores them in the survey file
+([`chart_fidelity`][hifuku.fidelity.chart_fidelity]).
 
 The map is not a confidence set. An archive compares thousands of topologies,
 and its best tree is selected from the same data that score it. Shimodaira and
@@ -993,7 +1075,9 @@ region the survey reached and not a test of which trees the data reject.
     - [:material-lock: DOI](https://doi.org/10.1145/800186.810616)
     - Shimodaira, H., & Hasegawa, M. (1999). Multiple comparisons of log-likelihoods with applications to phylogenetic inference. *Molecular Biology and Evolution*, **16**(8), 1114-1116. The selection of the best tree from the same data.
     - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a026201)
-    - [:material-note-text-outline: Shepard 1968](literature/shepard1968.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Datums and shorelines](datum.md)
+    - Smith, M. R. (2022). Robust analysis of phylogenetic tree space. *Systematic Biology*, **71**(5), 1255-1270. Two-dimensional mappings exaggerate cluster structure; clusters are to be found from the original distances.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syab100)
+    - [:material-note-text-outline: Shepard 1968](literature/shepard1968.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Smith 2022](literature/smith2022robust.md) · [:material-note-text-outline: Datums and shorelines](datum.md)
     - The Shepard weight is verified in `docs/theory/algebra/shepard1968-weight.py`.
     - [:material-code-tags: `EliteArchive.surface`][hifuku.archive.EliteArchive] · [:material-code-tags: `kh_scale`][hifuku.analysis.kh_scale] · [:material-code-tags: `shoreline`][hifuku.analysis.shoreline]
 

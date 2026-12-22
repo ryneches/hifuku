@@ -104,6 +104,14 @@ class EliteArchive:
     Derived in docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py,
     step 9.
 
+    A fiber is exact coincidence.  The ordinary case is wider.  The default
+    cell side is the chart step of one nearest-neighbor interchange, so trees
+    at different points of one cell can differ in topology, and the tree that
+    a niche does not keep can have a topology other than the elite's.
+    :attr:`hifuku.fidelity.ChartFidelity.cell_ratio` measures the span of one
+    cell side in tree distance: the median tree distance between elites within
+    one cell side of each other, over the median over all pairs.
+
     ``anchors`` (an ``AnchorTriangle``), ``taxon_table``, and ``metric`` hold the
     context the archive was built against.  The accessors fall back to ``anchors``
     when their argument is omitted.  :meth:`locate` uses all three to place a new

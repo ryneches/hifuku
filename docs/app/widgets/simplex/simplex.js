@@ -357,6 +357,26 @@ const CONTOUR_MARGIN = 0.5;
 /** The radius of a pin, and how near a click must come to one, in CSS pixels. */
 const PIN_RADIUS = 3.5, PIN_HIT = 8;
 /**
+ * The display modes of the anchor frame, in the order a click on its button
+ * gives them: hidden, the anchors' points, the points with the anchors'
+ * names, and those with the triangle.  An anchor sits at a vertex of the
+ * triangle, as its barycentric coordinates are those of the vertex.
+ */
+const FRAME_MODES = ["hidden", "points", "labeled", "full"];
+/** @type {Record<string, string>} */
+const FRAME_MODE_NAMES = { hidden: "hidden", points: "shown", labeled: "shown with names",
+  full: "shown with names and the triangle" };
+/**
+ * The look of the anchor frame, which marks the chart's reference and not
+ * data, as the axes of a plot do: the text color at a lower opacity, the
+ * triangle dashed and stopping short of each anchor, and each anchor a ring.
+ * Sizes are in CSS pixels.
+ */
+const FRAME_LINE_ALPHA = 0.4, FRAME_MARK_ALPHA = 0.75, FRAME_DASH = [4, 4];
+const FRAME_MARK_RADIUS = 4, FRAME_MARK_WIDTH = 1.25, FRAME_GAP = 6, FRAME_FONT_PX = 11;
+/** The layer id of the anchors' points as pins: pin {layer: FRAME_PIN, index: k} is anchor k. */
+export const FRAME_PIN = "#anchors";
+/**
  * The display modes of a layer of trees, in the order a click on its icon
  * cycles through them, as a map's layers cycle.
  */
@@ -456,6 +476,25 @@ class View {
     this.layers = [];
     /** The selected pin, by its layer's id and its index. @type {{layer: string, index: number}|null} */
     this.pin = null;
+    /** The links between elites, as cell keys i0, j0, i1, j1 for each. @type {Int32Array} */
+    this.links = new Int32Array(0);
+    /** Whether the links are drawn. */
+    this.linksShown = false;
+    /** The display mode of the anchor frame (FRAME_MODES). */
+    this.frameMode = "full";
+  }
+
+  /**
+   * The point of a cell's elite on the chart: its place, or the cell's
+   * center when its place is not known.
+   * @param {string} key
+   */
+  elitePoint(key) {
+    const g = /** @type {any} */ (this.geometry);
+    const place = this.places.get(key);
+    if (place) return g.point(place[0], place[1]);
+    const [i, j] = key.split(",").map(Number);
+    return g.center(i, j);
   }
 
   /**
@@ -748,12 +787,7 @@ class View {
     const keys = [...this.values.keys()];
     // Each elite at its place on the chart, or at its cell's center when its
     // place is not known.
-    const points = keys.map((key) => {
-      const place = this.places.get(key);
-      if (place) return g.point(place[0], place[1]);
-      const [i, j] = key.split(",").map(Number);
-      return g.center(i, j);
-    });
+    const points = keys.map((key) => this.elitePoint(key));
     const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
     // The support: the support factor times Shepard's density radius over
     // the area that the filled cells span (the box of their corners), so that
@@ -967,33 +1001,96 @@ class View {
       ctx.stroke();
     }
     const corners = g.vertices.map(to);
-    path(corners);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = "#888";
-    ctx.stroke();
+    if (this.frameMode === "full") this.paintTriangle(ctx, corners);
+    this.paintLinks(ctx, to);
     this.paintLayers(ctx, to);
+    this.paintFrame(ctx, corners);
+  }
+
+  /**
+   * Draw the frame's triangle under the elites' links and the layers: each
+   * side dashed, in the text color at FRAME_LINE_ALPHA, and stopping
+   * FRAME_GAP short of the ring of each anchor at its ends.
+   * @param {CanvasRenderingContext2D} ctx @param {number[][]} corners  the vertices on the canvas
+   */
+  paintTriangle(ctx, corners) {
+    const s = this.scale();
+    const gap = (FRAME_MARK_RADIUS + FRAME_GAP) * s;
+    ctx.save();
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = corners[k], b = corners[(k + 1) % 3];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (length <= 2 * gap) continue;
+      const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
+      ctx.moveTo(a[0] + gap * ux, a[1] + gap * uy);
+      ctx.lineTo(b[0] - gap * ux, b[1] - gap * uy);
+    }
+    ctx.setLineDash(FRAME_DASH.map((d) => d * s));
+    ctx.lineWidth = s;
+    ctx.strokeStyle = getComputedStyle(this.canvas).color || "#333";
+    ctx.globalAlpha = FRAME_LINE_ALPHA;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Draw the anchors of the frame over the layers, as its mode asks: each
+   * anchor a ring at its vertex, and its name outside the triangle, both in
+   * the text color at FRAME_MARK_ALPHA.  Each has a halo of the background
+   * so that cells under it do not hide it: the host's --simplex-halo, or
+   * else a light halo for dark text and a dark one for light text.  The
+   * selected anchor has a ring of the outline color.
+   * @param {CanvasRenderingContext2D} ctx @param {number[][]} corners  the vertices on the canvas
+   */
+  paintFrame(ctx, corners) {
+    if (this.frameMode === "hidden") return;
+    const s = this.scale();
     const style = getComputedStyle(this.canvas);
-    ctx.fillStyle = style.color || "#333";
-    // Each label outside the triangle, with a halo of the background so that
-    // cells under it do not hide it: the host's --simplex-halo, or else a
-    // light halo for dark text and a dark one for light text.
-    const text = ctx.fillStyle;
+    const text = style.color || "#333";
     const halo = style.getPropertyValue("--simplex-halo").trim()
       || (lightness(text) > 0.5 ? "rgb(0 0 0 / 0.75)" : "rgb(255 255 255 / 0.85)");
-    ctx.font = "12px sans-serif";
-    ctx.textAlign = "center";
-    ctx.lineJoin = "round";
-    const places = this.labelPlaces();
-    this.labels.forEach((name, k) => {
-      const at = places[k];
-      if (!at) return;
-      ctx.textBaseline = at.baseline;
-      ctx.lineWidth = 3;
+    const r = FRAME_MARK_RADIUS * s;
+    ctx.save();
+    corners.forEach(([x, y], k) => {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = FRAME_MARK_WIDTH * s + 2 * s;
       ctx.strokeStyle = halo;
-      ctx.strokeText(name, at.x, at.y);
-      ctx.fillStyle = text;
-      ctx.fillText(name, at.x, at.y);
+      ctx.stroke();
+      ctx.globalAlpha = FRAME_MARK_ALPHA;
+      ctx.lineWidth = FRAME_MARK_WIDTH * s;
+      ctx.strokeStyle = text;
+      ctx.stroke();
+      if (this.pin && this.pin.layer === FRAME_PIN && this.pin.index === k) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 3 * s, 0, 2 * Math.PI);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2 * s;
+        ctx.strokeStyle = OUTLINE;
+        ctx.stroke();
+      }
     });
+    if (this.frameMode !== "points") {
+      ctx.font = `${FRAME_FONT_PX * s}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      const places = this.labelPlaces();
+      this.labels.forEach((name, k) => {
+        const at = places[k];
+        if (!at) return;
+        ctx.textBaseline = at.baseline;
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 3 * s;
+        ctx.strokeStyle = halo;
+        ctx.strokeText(name, at.x, at.y);
+        ctx.globalAlpha = FRAME_MARK_ALPHA;
+        ctx.fillStyle = text;
+        ctx.fillText(name, at.x, at.y);
+      });
+    }
+    ctx.restore();
   }
 
   /**
@@ -1007,6 +1104,39 @@ class View {
       const l1 = layer.points[2 * k], l2 = layer.points[2 * k + 1];
       return Number.isFinite(l1) && Number.isFinite(l2) ? to(g.point(l1, l2)) : null;
     });
+  }
+
+  /**
+   * Draw the links between elites, while they are shown and the elites are:
+   * a line from each elite's point to the other's, in the text color with a
+   * halo, under the layers.  A link whose end has no value is not drawn.
+   * @param {CanvasRenderingContext2D} ctx @param {(p: number[]) => number[]} to
+   */
+  paintLinks(ctx, to) {
+    if (!this.linksShown || !this.elites || this.links.length < 4) return;
+    const s = this.scale();
+    const style = getComputedStyle(this.canvas);
+    const text = style.color || "#333";
+    const halo = style.getPropertyValue("--simplex-halo").trim()
+      || (lightness(text) > 0.5 ? "rgb(0 0 0 / 0.75)" : "rgb(255 255 255 / 0.85)");
+    ctx.beginPath();
+    for (let k = 0; k + 3 < this.links.length; k += 4) {
+      const a = `${this.links[k]},${this.links[k + 1]}`;
+      const b = `${this.links[k + 2]},${this.links[k + 3]}`;
+      if (!this.values.has(a) || !this.values.has(b)) continue;
+      const p = to(this.elitePoint(a)), q = to(this.elitePoint(b));
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+    }
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2.5 * s;
+    ctx.strokeStyle = halo;
+    ctx.stroke();
+    ctx.lineWidth = 1 * s;
+    ctx.strokeStyle = text;
+    ctx.stroke();
+    ctx.restore();
   }
 
   /**
@@ -1092,6 +1222,18 @@ class View {
     const g = this.geometry;
     let best = null;
     let bestDistance = PIN_HIT;
+    // The anchors are drawn last, so they come first.
+    if (this.frameMode !== "hidden") {
+      g.vertices.forEach((/** @type {number[]} */ v, /** @type {number} */ k) => {
+        const [x, y] = this.toCss(v);
+        const d = Math.hypot(x - cssX, y - cssY);
+        if (d <= bestDistance) {
+          bestDistance = d;
+          best = { layer: FRAME_PIN, index: k };
+        }
+      });
+      if (best) return best;
+    }
     for (let i = this.layers.length - 1; i >= 0; i--) {
       const layer = this.layers[i];
       if (!LAYER_MODES.includes(layer.mode) || layer.mode === "hidden") continue;
@@ -1296,6 +1438,42 @@ function layerIcon(color, mode, elites = false) {
 }
 
 /**
+ * The icon of the anchor frame's button, which shows its mode: three
+ * squares at the corners of a triangle, with a mark for the names and the
+ * triangle's sides where the mode shows them; faint when hidden.
+ * @param {string} mode
+ */
+function frameIcon(mode) {
+  const hidden = mode === "hidden";
+  const corners = [[2.5, 13], [13.5, 13], [8, 3.5]];
+  let body = mode === "full"
+    ? '<path d="M2.5 13 L13.5 13 L8 3.5 Z" stroke="currentColor" stroke-width="1" opacity="0.6"/>' : "";
+  body += corners.map(([x, y]) =>
+    `<rect x="${x - 1.8}" y="${y - 1.8}" width="3.6" height="3.6" fill="${hidden ? "none" : "currentColor"}" ` +
+    'stroke="currentColor" stroke-width="0.8"/>').join("");
+  if (mode === "labeled" || mode === "full") {
+    body += '<path d="M10.5 2.5 H15 M10.5 4.8 H14" stroke="currentColor" stroke-width="0.9"/>';
+  }
+  const opacity = hidden ? ' opacity="0.45"' : "";
+  return `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"${opacity}>${body}</svg>`;
+}
+
+/**
+ * The icon of the links' button: three dots joined by two lines, faint when
+ * the links are hidden.
+ * @param {boolean} shown
+ */
+function linksIcon(shown) {
+  const opacity = shown ? "" : ' opacity="0.45"';
+  const fill = shown ? "currentColor" : "none";
+  return `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"${opacity}>` +
+    '<path d="M3 12 L8 4 L13 11" stroke="currentColor" stroke-width="1.4"/>' +
+    [[3, 12], [8, 4], [13, 11]].map(([x, y]) =>
+      `<circle cx="${x}" cy="${y}" r="2" fill="${fill}" stroke="currentColor" stroke-width="1"/>`).join("") +
+    "</svg>";
+}
+
+/**
  * The layers of a model's layers field, each checked: a layer needs an id
  * and its points; a mode outside LAYER_MODES is "visible".
  * @param {any} value
@@ -1399,6 +1577,10 @@ function render({ model, el }) {
     view.layers = layersOf(model.get("layers"));
     const pin = model.get("pin");
     view.pin = pin && typeof pin.layer === "string" && Number.isInteger(pin.index) ? pin : null;
+    view.links = numbers(model.get("links"), Int32Array);
+    view.linksShown = model.get("links_shown") === true;
+    const frame = model.get("frame");
+    view.frameMode = FRAME_MODES.includes(frame) ? frame : "full";
     drawLayerPill();
   }
   /** A change of the layers alone: no new values, so no new contour map. */
@@ -1409,7 +1591,9 @@ function render({ model, el }) {
   /** The buttons of the layers' pill, made again whenever the layers change. */
   function drawLayerPill() {
     const layers = view.layers;
-    layerPill.hidden = layers.length === 0;
+    const hasLinks = view.links.length >= 4;
+    // The frame's button shows whenever there is a chart.
+    layerPill.hidden = !view.geometry;
     /**
      * @param {string} title @param {string} html @param {() => void} act
      */
@@ -1431,6 +1615,20 @@ function render({ model, el }) {
       model.set("elites", !view.elites);
       model.save_changes();
     })];
+    buttons.push(make(`Anchors, ${FRAME_MODE_NAMES[view.frameMode]}`, frameIcon(view.frameMode), () => {
+      const next = FRAME_MODES[(FRAME_MODES.indexOf(view.frameMode) + 1) % FRAME_MODES.length];
+      // A hidden anchor cannot stay selected.
+      if (next === "hidden" && view.pin?.layer === FRAME_PIN) model.set("pin", null);
+      model.set("frame", next);
+      model.save_changes();
+    }));
+    if (hasLinks) {
+      const label = String(model.get("links_label") || "Links");
+      buttons.push(make(`${label}, ${view.linksShown ? "shown" : "hidden"}`, linksIcon(view.linksShown), () => {
+        model.set("links_shown", !view.linksShown);
+        model.save_changes();
+      }));
+    }
     layers.forEach((layer, i) => {
       buttons.push(make(`${layer.label}, ${LAYER_MODE_NAMES[/** @type {keyof LAYER_MODE_NAMES} */ (layer.mode)]}`,
         layerIcon(layer.color, layer.mode), () => {
@@ -1631,7 +1829,7 @@ function render({ model, el }) {
   read();
   const fields = ["geometry", "cells", "values", "places", "gap", "mode", "support", "scale"];
   for (const f of fields) model.on(`change:${f}`, read);
-  const layerFields = ["elites", "layers", "pin"];
+  const layerFields = ["elites", "layers", "pin", "links", "links_shown", "links_label", "frame"];
   for (const f of layerFields) model.on(`change:${f}`, readLayers);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);

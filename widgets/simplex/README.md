@@ -32,6 +32,10 @@ use this key to find their data for the cell.
 | `elites` | read, write | false hides the cells or the contour map, layer 0, and the pointer then finds no cell; true or missing shows them. The elites' button in the layers' pill writes it |
 | `layers` | read, write | the layers of trees over the elites, in drawing order: each `{ id, label, color, points, mode }`, with `points` the place `(l1, l2)` of each tree in file order as pairs, NaN for a tree with no place, and `mode` one of `"hidden"`, `"visible"`, `"labeled"`, `"trajectory"`, `"labeled-trajectory"`. A layer's button writes its next mode |
 | `pin` | read, write | `{ layer, index }`: the selected pin, by its layer's `id` and its index in the layer; null for none |
+| `links` | read | links between elites, as int32 cell keys `i0, j0, i1, j1` for each link, for example the edges of a minimum spanning tree; empty or missing for none |
+| `links_label` | read | the name of the links, for their button; `"Links"` when the field is missing |
+| `links_shown` | read, write | true draws the links; false or missing hides them. The links' button in the layers' pill writes it |
+| `frame` | read, write | the display mode of the anchor frame: `"hidden"`, `"points"`, `"labeled"` or `"full"`; `"full"` when missing or unknown. The anchors' button in the layers' pill writes it |
 
 `cells` and `values` can be an `Int32Array` and a `Float32Array`, an
 `ArrayBuffer`, or a `DataView`, which is what an anywidget host gives for
@@ -124,8 +128,9 @@ file, from 1, beside its dot. The selected pin has a ring of the outline
 color.
 
 The layers' pill, of class `simplex-layers`, is in the upper right corner
-and is hidden while there are no layers. It has a button for the elites and
-one for each layer, whose icon shows the layer's mode. A click on a layer's
+and is hidden while there is no chart. It has a button for the elites, one
+for the anchor frame, one for the links while there are links, and one for
+each layer, whose icon shows the layer's mode. A click on a layer's
 button gives the layer its next mode, in the order hidden, visible, labeled,
 trajectory, labeled trajectory, and then hidden again.
 
@@ -133,6 +138,46 @@ A click within 8 CSS pixels of a pin of a visible layer selects the nearest
 such pin, of the last layer drawn first, before any cell under it, and
 clears the cell selection. A click on the selected pin clears it. A click
 that selects a cell clears the selected pin.
+
+## The anchor frame
+
+The three anchor trees fix the chart. Each anchor sits at a vertex of the
+triangle, as its barycentric coordinates are those of the vertex. The
+anchor frame is the anchors' points, their names (the `labels` of
+`geometry`) and the triangle. It marks the chart's reference, not data, as
+the axes of a plot do, so it is drawn quietly, in the text color at a lower
+opacity. Each anchor is a ring of radius 4 CSS pixels at 75% opacity, with a
+halo. Its name is outside the triangle, at 11 pixels and the same opacity,
+with a halo. The triangle is dashed, at 40% opacity and 1 pixel, under the
+links and the layers. Each side stops 6 pixels short of the ring at each
+end. The rings and the names are drawn over the layers.
+
+A click on the anchors' button gives the frame its next mode, in the order
+hidden, points, labeled (the points and the names), full (the points, the
+names and the triangle), and then hidden again. The frame starts full.
+
+While the points show, a click within 8 CSS pixels of one selects it as a
+pin, before any pin of a layer or any cell: `pin` is
+`{ layer: "#anchors", index: k }` for anchor `k`, in the order of the
+vertices. The module exports the id as `FRAME_PIN`. A host shows the
+anchor's tree for it. Hiding the frame clears the selected anchor.
+
+## Links
+
+`links` joins pairs of elites with lines. Each line goes from one elite's
+place to the other's, or to a cell's center where the place is not known,
+in the text color with a halo, over the elites and under the layers of
+trees. A link with an end in a cell that has no value is not drawn, so
+links made from an earlier set of cells stay correct as cells arrive. The
+links are drawn only while `links_shown` is true and the elites are shown.
+
+While `links` holds a link, the layers' pill shows, after the elites'
+button, a button named by `links_label` that shows or hides them.
+
+A host draws the minimum spanning tree of the elites' exact tree
+distances with it. Where the chart keeps those distances, the tree's
+edges are short and join neighbors on the chart. Where the chart
+distorts them, long edges cross the chart (Smith 2022).
 
 ## Pan and zoom
 

@@ -363,6 +363,48 @@ def metric_fixture() -> dict:
             "min_shared": METRIC_MIN_SHARED_TAXA, "cases": cases}
 
 
+# -- tree space ---------------------------------------------------------------
+
+def treespace_fixture() -> dict:
+    """ordination.split_coordinates of clouds of trees on one taxon set, with
+    fidelity.minimum_spanning_tree of the coordinates and fidelity.mst_extension
+    of a map of them: clouds of random trees, of one topology with other
+    lengths, and of a few topologies each drawn more than once."""
+    from hifuku.constants import METRIC_W
+    from hifuku.fidelity import minimum_spanning_tree, mst_extension
+    from hifuku.metric.branch_score import BranchScoreMetric
+    from hifuku.ordination import split_coordinates
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    rng = random.Random(2031)
+    tt = TaxonTable()
+    clouds = []
+    for k, (n_taxa, n_trees) in enumerate([(5, 6), (12, 30), (16, 12), (8, 40)]):
+        names = [f"s{j}" for j in range(n_taxa)]
+        if k == 1:
+            base = _random_binary(rng, names)
+            texts = [_relength(rng, base) for _ in range(n_trees)]
+        elif k == 3:
+            bases = [_random_binary(rng, rng.sample(names, n_taxa)) for _ in range(4)]
+            texts = [_relength(rng, rng.choice(bases)) for _ in range(n_trees)]
+        else:
+            texts = [_random_binary(rng, rng.sample(names, n_taxa)) for _ in range(n_trees)]
+        clouds.append(texts)
+    cases = []
+    for texts in clouds:
+        trees = [read_tree(t, tt, from_string=True) for t in texts]
+        for w in (METRIC_W, 0.0, 1.0):
+            V = split_coordinates(trees, BranchScoreMetric(w=w))
+            # A map: the first two coordinates, with a fixed perturbation.
+            xy = V[:, :2] + np.array([[math.sin(3 * i), math.cos(5 * i)] for i in range(len(V))]) * 0.01
+            cases.append({"trees": texts, "w": w, "width": int(V.shape[1]),
+                          "coords": [float(x) for x in V.ravel()],
+                          "edges": [int(e) for e in minimum_spanning_tree(V).ravel()],
+                          "xy": [float(x) for x in xy.ravel()],
+                          "extension": mst_extension(V, xy)})
+    return {"taxa": list(tt.labels), "cases": cases}
+
+
 # -- substitution models ------------------------------------------------------
 
 def models_fixture() -> dict:
@@ -393,6 +435,7 @@ FIXTURES = {
     "fasta.json": fasta_fixture,
     "nj.json": nj_fixture,
     "metric.json": metric_fixture,
+    "treespace.json": treespace_fixture,
     "models.json": models_fixture,
 }
 

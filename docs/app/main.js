@@ -20,7 +20,8 @@ import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
 import { channel } from "./widgets/link.js";
-import simplex from "./widgets/simplex/simplex.js";
+import simplex, { FRAME_PIN } from "./widgets/simplex/simplex.js";
+import { writeNewick } from "@hifuku/phylo/newick.js";
 import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
 
@@ -158,7 +159,15 @@ async function main() {
     "aria-controls": "hifuku-run-settings" }, ["▾"]));
   /** @param {Record<string, string>} attrs */
   const input = (attrs) => /** @type {HTMLInputElement} */ (el("input", attrs));
-  const budgetInput = input({ type: "number", min: "1", step: "1", inputmode: "numeric" });
+  const budgetInput = input({ type: "number", min: "1", step: "1", inputmode: "numeric",
+    "aria-label": "Budget (variations)" });
+  // The budget's choices: quick, the default, for a first look; full, the
+  // cap of hifuku run, at which most surveys end at their halt; and the
+  // reader's own.  Each choice's size shows once a framework is loaded.
+  const budgetSize = { quick: el("span", { class: "budget-size" }), full: el("span", { class: "budget-size" }) };
+  /** @param {"quick"|"full"|"custom"} value @param {string} text @param {(Node|string)[]} [after] */
+  const budgetChoice = (value, text, after = []) => el("label", { class: "seed-choice" },
+    [el("input", { type: "radio", name: "hifuku-budget", value }), ` ${text}`, ...after]);
   const tauInput = input({ type: "number", min: "0.01", max: "0.99", step: "0.01", inputmode: "decimal" });
   const cadenceInput = input({ type: "text", placeholder: "auto", inputmode: "numeric", pattern: "auto|[0-9]+" });
   /** @param {string} value @param {string} text */
@@ -168,7 +177,9 @@ async function main() {
   const seedUsedText = el("span", { class: "seed-used" });
   const runPanel = el("div", { class: "run-settings", id: "hifuku-run-settings", role: "dialog",
     "aria-label": "Run settings" }, [
-    el("label", {}, ["Budget (variations) ", budgetInput]),
+    el("fieldset", { class: "budget" }, [el("legend", {}, ["Budget (variations)"]),
+      budgetChoice("quick", "Quick", [budgetSize.quick]), budgetChoice("full", "Full", [budgetSize.full]),
+      budgetChoice("custom", "Custom", [budgetInput])]),
     el("label", {}, ["Halt tau ", tauInput]),
     el("label", {}, ["Checkpoint size (variations) ", cadenceInput]),
     el("fieldset", {}, [el("legend", {}, ["Seed"]), seedChoice("default", "Default"), seedChoice("random", "Random"),
@@ -210,7 +221,7 @@ async function main() {
   // budget, tau and checkpoint size as typed, the seed's mode and the
   // reader's own seed.  A field the reader left empty takes the framework's.
   const RUN_KEY = "hifuku.runSettings";
-  /** @type {{budget?: string, tau?: string, cadence?: string, seed?: string, ownSeed?: string}} */
+  /** @type {{budgetMode?: string, budget?: string, tau?: string, cadence?: string, seed?: string, ownSeed?: string}} */
   let runForm = (() => {
     try {
       const saved = JSON.parse(settings.get(RUN_KEY) ?? "{}");
@@ -221,6 +232,11 @@ async function main() {
   })();
   /** Fill the run settings' fields from the form. */
   const fillRunForm = () => {
+    // A form saved before the budget had choices holds a budget alone: the
+    // reader's own.
+    const budgetMode = ["quick", "full", "custom"].includes(runForm.budgetMode ?? "") ? runForm.budgetMode
+      : runForm.budget ? "custom" : "quick";
+    /** @type {HTMLInputElement} */ (runPanel.querySelector(`input[name=hifuku-budget][value=${budgetMode}]`)).checked = true;
     cadenceInput.value = runForm.cadence ?? "";
     seedOwn.value = runForm.ownSeed ?? "";
     const mode = ["default", "random", "own"].includes(runForm.seed ?? "") ? runForm.seed : "default";
@@ -229,8 +245,9 @@ async function main() {
   fillRunForm();
   // Each change of a field is kept.
   runPanel.addEventListener("change", () => {
-    runForm = { budget: budgetInput.value, tau: tauInput.value, cadence: cadenceInput.value.trim(),
-                seed: seedMode(), ownSeed: seedOwn.value };
+    const budgetMode = budgetModeOf();
+    runForm = { budgetMode, budget: budgetMode === "custom" ? budgetInput.value : "", tau: tauInput.value,
+                cadence: cadenceInput.value.trim(), seed: seedMode(), ownSeed: seedOwn.value };
     settings.set(RUN_KEY, JSON.stringify(runForm));
   });
   // The welcome: a few steps, and the request to save settings.  It shows at
@@ -398,7 +415,8 @@ async function main() {
   const GROUP = "hifuku-app";
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
     values: new Float32Array(0), places: new Float32Array(0), selected: null, scale: "log-likelihood",
-    mark: null, group: GROUP });
+    mark: null, links: new Int32Array(0), links_label: "Minimum spanning tree", links_shown: false,
+    group: GROUP });
   // The tree's labels and the length of its transitions are settings.
   const LABELS_KEY = "hifuku.treeLabels", DURATION_KEY = "hifuku.treeDuration";
   const savedDuration = Number(settings.get(DURATION_KEY));
@@ -518,7 +536,10 @@ async function main() {
     const seedText = { default: "default seed", random: "random seed",
       own: `seed ${runForm.ownSeed || "(none)"}` }[runForm.seed ?? "default"] ?? "default seed";
     runText.textContent = settings.get(RUN_KEY) === null ? "the framework's"
-      : [`budget ${runForm.budget || "the framework's"}`, `tau ${runForm.tau || "the framework's"}`,
+      : [runForm.budgetMode === "full" ? "full budget"
+        : runForm.budgetMode === "custom" || (!runForm.budgetMode && runForm.budget) ? `budget ${runForm.budget || "the framework's"}`
+          : "quick budget",
+      `tau ${runForm.tau || "the framework's"}`,
         `checkpoint ${runForm.cadence || "auto"}`, seedText].join(", ");
     const lines = describeMeasurements(settings.get("hifuku.walkerProbe"));
     probeList.replaceChildren(...(lines.length ? lines : ["None yet"]).map((line) => el("li", {}, [line])));
@@ -724,6 +745,10 @@ async function main() {
    * @param {string} id @param {number} index
    */
   const pinName = (id, index) => {
+    if (id === FRAME_PIN) {
+      const name = framework?.chart.anchors[index];
+      return name ? `Anchor ${name}, its neighbor-joining tree` : "An anchor of no chart";
+    }
     const layer = layers.find((l) => l.id === id);
     return layer ? `${layer.label}, tree ${index + 1} of ${layer.trees.length}` : id;
   };
@@ -734,6 +759,10 @@ async function main() {
    * @returns {{newick: string, caption: string}}
    */
   const pinEntry = (id, index) => {
+    if (id === FRAME_PIN) {
+      const anchor = framework ? prepareFramework(framework).anchors[index] : undefined;
+      return { newick: anchor ? writeNewick(anchor) : "", caption: pinName(id, index) };
+    }
     const tree = layers.find((l) => l.id === id)?.trees[index];
     if (!tree) return { newick: "", caption: `${pinName(id, index)} is no longer loaded.` };
     const why = unplaced.get(id)?.get(index);
@@ -971,6 +1000,31 @@ async function main() {
     ?.value ?? "default";
   /** A whole number from a field, or null when it holds none. @param {HTMLInputElement} f */
   const wholeOf = (f) => (/^\d+$/.test(f.value.trim()) ? Number(f.value.trim()) : null);
+  /** The budget's choice in the run settings. @returns {"quick"|"full"|"custom"} */
+  function budgetModeOf() {
+    const value = /** @type {HTMLInputElement|null} */ (runPanel.querySelector("input[name=hifuku-budget]:checked"))?.value;
+    return value === "full" || value === "custom" ? value : "quick";
+  }
+  /**
+   * The budget of a choice: the quick budget of the framework's constants,
+   * the full budget of its run parameters, or the reader's own; null when
+   * it is not known.
+   * @param {"quick"|"full"|"custom"} mode
+   */
+  function budgetOf(mode) {
+    if (mode === "custom") return wholeOf(budgetInput);
+    if (!framework) return null;
+    return mode === "quick" ? framework.constants.budget_quick ?? null : framework.requested.n_iters;
+  }
+  /**
+   * Select the budget's choice that a budget is: quick or full when it is
+   * theirs, else custom.
+   * @param {number} budget
+   */
+  function selectBudget(budget) {
+    const mode = budget === budgetOf("quick") ? "quick" : budget === budgetOf("full") ? "full" : "custom";
+    /** @type {HTMLInputElement} */ (runPanel.querySelector(`input[name=hifuku-budget][value=${mode}]`)).checked = true;
+  }
   /**
    * The run parameters for a new survey: the framework's, with the budget,
    * tau, checkpoint size and seed of the run settings.  A field that holds
@@ -978,7 +1032,7 @@ async function main() {
    */
   function requestedNow() {
     const r = { ...framework.requested };
-    const budget = wholeOf(budgetInput);
+    const budget = budgetOf(budgetModeOf());
     if (budget !== null && budget > 0) r.n_iters = budget;
     const tau = Number(tauInput.value);
     if (tauInput.value !== "" && tau > 0 && tau < 1) r.qd_tau = tau;
@@ -996,19 +1050,46 @@ async function main() {
     const running = lastResult !== null || state === "paused" || state === "running" || state === "stopping";
     // A run shows its own settings; with none, the reader's entries, or
     // else the framework's.
+    budgetSize.quick.textContent = framework ? ` ${Number(budgetOf("quick")).toLocaleString("en-US")}` : "";
+    budgetSize.full.textContent = framework ? ` ${Number(budgetOf("full")).toLocaleString("en-US")}` : "";
+    // The field holds the budget that the next leg or survey takes: the
+    // run's, or else that of the choice.
     if (document.activeElement !== budgetInput) {
-      budgetInput.value = String(running && runSettings.budget ? runSettings.budget : runForm.budget || (r?.n_iters ?? ""));
+      if (running && runSettings.budget) {
+        budgetInput.value = String(runSettings.budget);
+        selectBudget(runSettings.budget);
+      } else {
+        const mode = budgetModeOf();
+        budgetInput.value = mode === "custom" ? runForm.budget || String(r?.n_iters ?? "")
+          : String(budgetOf(mode) ?? "");
+      }
     }
     if (document.activeElement !== tauInput) {
       tauInput.value = String(running && runSettings.tau ? runSettings.tau : runForm.tau || (r?.qd_tau ?? ""));
     }
     seedUsedText.textContent = seedUsed === null ? "" : `This survey's seed is ${seedUsed}.`;
   }
-  // A budget or tau typed while a survey can go on is the next leg's.
+  // A budget or tau chosen while a survey can go on is the next leg's.  A
+  // budget typed in the field is the reader's own; a choice of quick or full
+  // writes its budget in the field.  The panel's listener above keeps the
+  // form, and it runs after these, as it is on the panel.
+  budgetInput.addEventListener("input", () => {
+    /** @type {HTMLInputElement} */ (runPanel.querySelector("input[name=hifuku-budget][value=custom]")).checked = true;
+  });
   budgetInput.addEventListener("change", () => {
     const budget = wholeOf(budgetInput);
-    if (budget !== null && budget > 0) runSettings.budget = budget;
+    if (budget === null || budget <= 0) return;
+    selectBudget(budget);
+    runSettings.budget = budget;
   });
+  for (const choice of Array.from(runPanel.querySelectorAll("input[name=hifuku-budget]"))) {
+    choice.addEventListener("change", () => {
+      const budget = budgetOf(budgetModeOf());
+      if (budget === null || budget <= 0) return;
+      budgetInput.value = String(budget);
+      runSettings.budget = budget;
+    });
+  }
   tauInput.addEventListener("change", () => {
     const tau = Number(tauInput.value);
     if (tau > 0 && tau < 1) runSettings.tau = tau;
@@ -1046,6 +1127,86 @@ async function main() {
   let generation = 0;
   /** Restart the throughput clock of the run that goes on after a pause. */
   let restartClock = () => {};
+
+  // The minimum spanning tree of the elites by their tree distances, found
+  // in a worker (mst-worker.js) at each checkpoint and at a pause or the end,
+  // and drawn on the chart as its links.  A request made while the worker is
+  // busy waits, and a newer one replaces it, so the tree shown is at most
+  // one request behind the run.
+  /** @type {Worker|null} */
+  let mstWorker = null;
+  let mstBusy = false;
+  /** The request that waits for the worker. @type {any} */
+  let mstWaiting = null;
+  /** The generation and the variation count of each request, by its id. */
+  const mstAsked = new Map();
+  let mstId = 0;
+  /** The place (l1, l2) of each filled niche's elite at the last checkpoint. @type {Map<string, number[]>} */
+  let lastPlaces = new Map();
+
+  /** @param {any} request */
+  function postMst(request) {
+    if (mstBusy) {
+      if (mstWaiting) mstAsked.delete(mstWaiting.id);
+      mstWaiting = request;
+      return;
+    }
+    mstBusy = true;
+    mstWorker ??= startMstWorker();
+    mstWorker.postMessage(request);
+  }
+
+  function startMstWorker() {
+    const worker = new Worker(new URL("./bundles/mst-worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = (event) => {
+      mstBusy = false;
+      const { id, links, extension, elites, error } = event.data;
+      const asked = mstAsked.get(id);
+      mstAsked.delete(id);
+      if (asked && asked.generation === generation) {
+        if (error) {
+          console.warn(`minimum spanning tree: ${error}`);
+        } else {
+          chartModel.set("links", links);
+          diagnostics.setMst(extension, elites, asked.iters);
+          console.log(`minimum spanning tree: ${elites} elites at ${asked.iters} variations, extension ${extension}`);
+        }
+      }
+      if (mstWaiting) {
+        const next = mstWaiting;
+        mstWaiting = null;
+        postMst(next);
+      }
+    };
+    worker.onerror = (event) => {
+      console.warn(`minimum spanning tree worker: ${event.message}`);
+      mstBusy = false;
+      mstWorker = null;
+      worker.terminate();
+    };
+    return worker;
+  }
+
+  /**
+   * Ask for the minimum spanning tree of the elites at their last places.
+   * @param {number} iters  the variation count of the elites
+   * @param {(key: string) => string|undefined} treeOf  the tree of a niche's elite
+   */
+  function requestMst(iters, treeOf) {
+    const elites = [...lastPlaces].map(([key, place]) => ({ key, place, newick: treeOf(key) }))
+      .filter((e) => e.newick);
+    if (elites.length < 2 || !framework) return;
+    const id = ++mstId;
+    mstAsked.set(id, { generation, iters });
+    postMst({ id, elites, w: framework.metric_w, vertices: chartModel.get("geometry").vertices });
+  }
+
+  /** Forget the tree of the last run. */
+  function clearMst() {
+    lastPlaces = new Map();
+    chartModel.set("links", new Int32Array(0));
+    diagnostics.setMst(NaN, 0, 0);
+  }
   /** @type {import("./controls.js").RunState} */
   let state = "ready";
   /** True while an action is under way: a discard, a load, or a start. */
@@ -1147,6 +1308,9 @@ async function main() {
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
     treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
       [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption("Latest", e.logl) }])));
+    // The elites as the run left them, at the places of the last checkpoint.
+    const iters = result.history.at(-1)?.[0] ?? 0;
+    requestMst(iters, (key) => session.trees.get(key));
   }
 
   /**
@@ -1205,6 +1369,7 @@ async function main() {
     chartModel.set("places", new Float32Array(0));
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
+    clearMst();
     playKey = null;
     traceModel.set("playhead", null);
     traceModel.set("series", {});
@@ -1330,15 +1495,21 @@ async function main() {
               const { cells, values, byKey } = mapped;
               // The place of each cell's elite, in the order of the cells.
               const placed = new Float32Array(cells.length).fill(NaN);
+              lastPlaces = new Map();
               for (let k = 0; k < cells.length / 2; k++) {
-                const lam = places?.get(`${cells[2 * k]},${cells[2 * k + 1]}`);
-                if (lam) { placed[2 * k] = lam[0]; placed[2 * k + 1] = lam[1]; }
+                const key = `${cells[2 * k]},${cells[2 * k + 1]}`;
+                const lam = places?.get(key);
+                if (lam) {
+                  placed[2 * k] = lam[0]; placed[2 * k + 1] = lam[1];
+                  lastPlaces.set(key, [lam[0], lam[1]]);
+                }
               }
               chartModel.set("places", placed);
               chartModel.set("cells", cells);
               chartModel.set("values", values);
               session.recordCheckpoint(cp.iters, byKey);
               if (trees) session.recordTrees(cp.iters, trees);
+              requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1));
               traceModel.receive({ kind: "extend",
                 points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
               // A tree read during the run is the elite of an earlier

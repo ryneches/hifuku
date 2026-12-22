@@ -9,6 +9,67 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku run` and `hifuku survey` measure how faithfully each chart shows
+  the elites of its archive, print the result, and store it in the survey
+  file. The measures are the trustworthiness and the continuity of the chart
+  positions, the fraction of squared tree distance that the chart keeps, and
+  the median and the 90th percentile of the out-of-plane residual. Above
+  `FIDELITY_EXACT_MAX` elites (4,000), a sample of `FIDELITY_SAMPLE` elites
+  (400) gives estimates of trustworthiness and continuity with standard
+  errors. `--no-fidelity` skips the measurement. `hifuku inspect` prints the
+  stored values.
+- The chart fidelity also holds the tree distance between elites within one
+  cell side of each other on the chart: the pair count, the median and the
+  90th percentile, and the median over all pairs. `ChartFidelity.cell_ratio`
+  is the ratio of the two medians, and the survey log prints it as "in
+  cell". A ratio near 1 says that one cell side, about one topology move,
+  spans a typical distance in the cloud. A stored measurement without these
+  fields loads with them undefined.
+- The module `hifuku.fidelity` holds the measurement (`chart_fidelity`,
+  `measure_record`, `ChartFidelity`). `Survey.measure_fidelity` measures a
+  survey, and `Survey.fidelity_of` reads the value for one record.
+- A survey file can hold the group `chart_fidelity`, with one entry for each
+  record. The group is optional, and the schema version does not change. A
+  file without the group loads, and an older build reads a file with the
+  group. A merge copies the group.
+- The study `studies/chart-fidelity` surveys the ten Nucleocytoviricota core
+  genes and measures the chart against the exact tree distances.
+- The browser application finds the minimum spanning tree of the elites by
+  their exact tree distances at each checkpoint and at the end of a run, in
+  a worker. A button in the chart's layers pill draws the tree over the
+  elites. The diagnostics panel shows the chart's extension factor of the
+  tree (Smith 2022), which is 1 when the chart keeps the tree.
+- `hifuku.fidelity.minimum_spanning_tree` and `mst_extension` compute the
+  tree and the factor in Python. `SurveyView(..., mst=True)` draws the tree
+  on the notebook chart and holds the factor in `mst_extension`.
+- The `simplex` widget draws links between elites (`links`, `links_label`,
+  `links_shown`). The notebook `Simplex` widget has the same fields, the
+  elites' places (`places`), and `set_links`.
+- The anchor frame of the chart is a layer. A button in the layers pill
+  gives it its next mode: hidden, the anchors' points, the points with the
+  anchors' names, and those with the triangle. The frame starts with all
+  three. A click on an anchor's point selects it, and the browser
+  application shows the anchor's neighbor-joining tree. The `simplex`
+  widget and the notebook `Simplex` widget have the field `frame`. The
+  frame is drawn as the axes of a plot are: each anchor is a ring, and the
+  triangle is a dashed line that stops short of each ring, both in the text
+  color at a lower opacity.
+- The browser application's run settings offer three budgets: Quick
+  (`ARCHIVE_N_ITERS_QUICK`, 60,000 variations, the default), Full (the
+  budget of `hifuku run`, 2,000,000) and Custom (a budget that the reader
+  types).
+
+### Changed
+- The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
+  `hifuku run` and `hifuku survey`) is 2,000,000 variations, up from
+  60,000. The halt rule ends a survey, and the budget is a cap for one
+  that does not halt. At 60,000 variations no survey of the ten
+  Nucleocytoviricota core genes halted, and at 600,000 one did.
+- The package `@hifuku/phylo` has the module `treespace.js`
+  (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
+  conformance fixtures check against Python.
+
 ## [0.30.0] - 2026-12-18
 
 ### Added

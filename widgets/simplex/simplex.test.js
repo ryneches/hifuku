@@ -644,15 +644,108 @@ function clickAt(el, l1, l2) {
   canvas.dispatchEvent(new MouseEvent("click", { clientX: x, clientY: y }));
 }
 
-test("with no layers the layers' pill is hidden; with one it has a button for the elites and one for the layer", async () => {
+test("the layers' pill has buttons for the elites and the anchors, and one for each layer", async () => {
   const el = document.createElement("div");
   const plain = await mount(simplex, el, modelOf("L0", [1, 1], [-10]));
-  expect(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers")).hidden).toBe(true);
+  const titles = () => Array.from(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers"))
+    .querySelectorAll("button")).map((b) => b.title);
+  expect(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers")).hidden).toBe(false);
+  expect(titles()).toEqual(["Elites, shown", "Anchors, shown with names and the triangle"]);
   plain();
   const cleanup = await mount(simplex, el, layeredModel("L1"));
-  const pill = /** @type {HTMLElement} */ (el.querySelector(".simplex-layers"));
-  expect(pill.hidden).toBe(false);
-  expect(Array.from(pill.querySelectorAll("button")).map((b) => b.title)).toEqual(["Elites, shown", "runs.nwk, shown"]);
+  expect(titles()).toEqual(["Elites, shown", "Anchors, shown with names and the triangle", "runs.nwk, shown"]);
+  cleanup();
+});
+
+test("with no chart the layers' pill is hidden", async () => {
+  const el = document.createElement("div");
+  const model = createModel({ geometry: null, cells: new Int32Array(0), values: new Float32Array(0),
+    selected: null, group: "L0b" });
+  const cleanup = await mount(simplex, el, model);
+  expect(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers")).hidden).toBe(true);
+  cleanup();
+});
+
+test("the anchors' button cycles the frame: hidden, points, names, the triangle", async () => {
+  const model = modelOf("F1", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const modes = [];
+  for (let k = 0; k < 4; k++) {
+    /** @type {HTMLButtonElement} */ (el.querySelectorAll(".simplex-layers button")[1]).click();
+    modes.push(model.get("frame"));
+  }
+  expect(modes).toEqual(["hidden", "points", "labeled", "full"]);
+  expect(viewOf(el).frameMode).toBe("full");
+  cleanup();
+});
+
+test("a click on an anchor selects it as a pin, over the cell under it, while the frame shows it", async () => {
+  const model = modelOf("F2", [0, 0], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  // P3 is the vertex at (l1, l2) = (0, 0), anchor 2.
+  clickAt(el, 0, 0);
+  expect(model.get("pin")).toEqual({ layer: "#anchors", index: 2 });
+  clickAt(el, 1, 0);
+  expect(model.get("pin")).toEqual({ layer: "#anchors", index: 0 });
+  // Hiding the frame clears the anchor's pin, and the anchors take no clicks.
+  model.set("frame", "full");
+  /** @type {HTMLButtonElement} */ (el.querySelectorAll(".simplex-layers button")[1]).click();
+  expect(model.get("frame")).toBe("hidden");
+  expect(model.get("pin")).toBe(null);
+  expect(viewOf(el).pinAt(...viewOf(el).toCss(viewOf(el).geometry.point(0, 0)))).toBe(null);
+  cleanup();
+});
+
+test("the frame draws a ring at each anchor from points on, and the names from labeled on", async () => {
+  const model = modelOf("F3", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const texts = vi.fn(), arcs = vi.fn();
+  const ctx = /** @type {any} */ ({ beginPath() {}, arc: arcs, stroke() {}, save() {}, restore() {},
+    strokeText() {}, fillText: texts });
+  const corners = view.geometry.vertices;
+  for (const [mode, names] of [["hidden", 0], ["points", 0], ["labeled", 3], ["full", 3]]) {
+    texts.mockClear();
+    arcs.mockClear();
+    view.frameMode = mode;
+    view.paintFrame(ctx, corners);
+    expect(texts).toHaveBeenCalledTimes(/** @type {number} */ (names));
+    expect(arcs).toHaveBeenCalledTimes(mode === "hidden" ? 0 : 3);
+  }
+  cleanup();
+});
+
+test("the frame's triangle is dashed, and each side stops short of the anchors", async () => {
+  const model = modelOf("F4", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  /** @type {number[][]} */
+  const moves = [];
+  /** @type {number[][]} */
+  const lines = [];
+  /** @type {number[][]} */
+  const dashes = [];
+  const ctx = /** @type {any} */ ({ beginPath() {}, stroke() {}, save() {}, restore() {},
+    moveTo: (/** @type {number} */ x, /** @type {number} */ y) => moves.push([x, y]),
+    lineTo: (/** @type {number} */ x, /** @type {number} */ y) => lines.push([x, y]),
+    setLineDash: (/** @type {number[]} */ d) => dashes.push(d) });
+  const corners = [[0, 0], [200, 0], [100, 160]];
+  view.paintTriangle(ctx, corners);
+  expect(moves).toHaveLength(3);
+  expect(dashes).toHaveLength(1);
+  expect(dashes[0].length).toBe(2);
+  // Each end of a side is 10 pixels (the ring's 4 and a gap of 6) from its
+  // vertex, at the scale of 1 that a canvas laid out at its size has.
+  const s = view.scale();
+  moves.forEach((p, k) => expect(Math.hypot(p[0] - corners[k][0], p[1] - corners[k][1])).toBeCloseTo(10 * s, 9));
+  lines.forEach((p, k) => {
+    const b = corners[(k + 1) % 3];
+    expect(Math.hypot(p[0] - b[0], p[1] - b[1])).toBeCloseTo(10 * s, 9);
+  });
   cleanup();
 });
 
@@ -662,7 +755,7 @@ test("a layer's button cycles its mode: hidden, shown, labeled, trajectory, labe
   const cleanup = await mount(simplex, el, model);
   const modes = [];
   for (let k = 0; k < 5; k++) {
-    /** @type {HTMLButtonElement} */ (el.querySelectorAll(".simplex-layers button")[1]).click();
+    /** @type {HTMLButtonElement} */ (el.querySelectorAll(".simplex-layers button")[2]).click();
     modes.push(model.get("layers")[0].mode);
   }
   expect(modes).toEqual(["labeled", "trajectory", "labeled-trajectory", "hidden", "visible"]);
@@ -729,4 +822,65 @@ test("the link block is the same as widgets/link.js", () => {
     return t.slice(t.indexOf("// link begin"), t.indexOf("// link end"));
   };
   expect(block("./simplex.js")).toBe(block("../link.js"));
+});
+
+/**
+ * A model with three elites and two links between them: (1, 1) to (2, 0),
+ * and (2, 0) to (0, 2).
+ * @param {string} group
+ */
+const linkedModel = (group) => createModel({
+  geometry, cells: Int32Array.from([1, 1, 2, 0, 0, 2]), values: Float32Array.from([-10, -11, -12]),
+  selected: null, group, links: Int32Array.from([1, 1, 2, 0, 2, 0, 0, 2]),
+  links_label: "Minimum spanning tree",
+});
+
+test("links add a button to the layers' pill, and the button shows and hides them", async () => {
+  const model = linkedModel("K1");
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const pill = /** @type {HTMLElement} */ (el.querySelector(".simplex-layers"));
+  expect(pill.hidden).toBe(false);
+  const titles = () => Array.from(pill.querySelectorAll("button")).map((b) => b.title);
+  expect(titles()).toEqual(["Elites, shown", "Anchors, shown with names and the triangle", "Minimum spanning tree, hidden"]);
+  expect(viewOf(el).linksShown).toBe(false);
+  /** @type {HTMLButtonElement} */ (pill.querySelectorAll("button")[2]).click();
+  expect(model.get("links_shown")).toBe(true);
+  expect(viewOf(el).linksShown).toBe(true);
+  expect(titles()).toEqual(["Elites, shown", "Anchors, shown with names and the triangle", "Minimum spanning tree, shown"]);
+  cleanup();
+});
+
+test("shown links draw one line for each link whose two ends have a value", async () => {
+  const model = linkedModel("K2");
+  model.set("links_shown", true);
+  // A third link reaches a cell with no value, and is not drawn.
+  model.set("links", Int32Array.from([1, 1, 2, 0, 2, 0, 0, 2, 0, 2, 3, 3]));
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  // The simulated document has no 2D context, so a context that records.
+  const lineTo = vi.fn();
+  const ctx = /** @type {any} */ ({ beginPath() {}, moveTo() {}, lineTo, stroke() {}, save() {}, restore() {} });
+  view.paintLinks(ctx, (/** @type {number[]} */ p) => p);
+  expect(lineTo).toHaveBeenCalledTimes(2);
+  // Each line ends at the other elite's point, its cell's center here.
+  const ends = lineTo.mock.calls.map(([x, y]) => [x, y]);
+  expect(ends).toEqual([view.geometry.center(2, 0), view.geometry.center(0, 2)]);
+  lineTo.mockClear();
+  model.set("links_shown", false);
+  view.paintLinks(ctx, (/** @type {number[]} */ p) => p);
+  expect(lineTo).not.toHaveBeenCalled();
+  cleanup();
+});
+
+test("with no links the pill has no links' button", async () => {
+  const model = linkedModel("K3");
+  model.set("links", new Int32Array(0));
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const titles = Array.from(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers"))
+    .querySelectorAll("button")).map((b) => b.title);
+  expect(titles).toEqual(["Elites, shown", "Anchors, shown with names and the triangle"]);
+  cleanup();
 });

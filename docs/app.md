@@ -42,7 +42,11 @@ hide:
     **Restart** begins it again. **Download JSON** saves the survey.
     The **▾** beside it opens the run settings: the budget in variations,
     the tau of the halt rule, the checkpoint size, and the seed (the
-    default, a random one, or your own). The budget and tau can change
+    default, a random one, or your own). The budget is **Quick** at first:
+    a first look at the chart, which ends before the halt rule can stop a
+    survey of real data. **Full** is the budget of `hifuku run`, at which
+    most surveys of data of the examples' size end at the halt rule.
+    **Custom** is a budget that you type. The budget and tau can change
     during a pause, and the survey records each change as a new leg. The
     checkpoint size and the seed take effect when a survey starts.
 
@@ -64,6 +68,20 @@ hide:
     click an empty part of the chart, or press Escape. Drag the chart to
     pan it. Zoom with the wheel, a pinch, or the buttons in its corner; the
     fit button returns to the whole chart.
+
+    The three anchor trees sit at the corners of the triangle. The
+    **Anchors** button at the upper right of the chart shows them as
+    squares, then with their names, then with the triangle, and then hides
+    them. Click an anchor's square to see its neighbor-joining tree.
+
+    The **Minimum spanning tree** button at the upper right of the chart
+    joins the elites by the shortest set of lines that connects them by
+    their true tree distances. Where the chart keeps those distances, the
+    lines are short and join neighbors. Long lines across the chart join
+    trees that are near in tree space but far apart on the chart. The
+    diagnostics give the tree's extension factor: its length on the chart
+    over the shortest such tree on the chart. The factor is 1 for a chart
+    that keeps the tree. The page finds the tree again at each checkpoint.
 
     ### Your own trees
 

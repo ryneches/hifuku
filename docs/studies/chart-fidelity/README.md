@@ -1,0 +1,1 @@
+--8<-- "studies/chart-fidelity/README.md"

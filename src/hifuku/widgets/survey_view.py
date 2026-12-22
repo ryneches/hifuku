@@ -44,10 +44,22 @@ class SurveyView:
     the survey-level rows of its history at each checkpoint.  When the
     survey holds more than one chain for the gene (replicate runs), ``run``
     names the run id or the label of the run whose chain to show.
+
+    With ``mst=True`` the chart has a button that draws the minimum spanning
+    tree of the elites' exact tree distances over them, and
+    :attr:`mst_extension` holds Smith's extension factor of the chart.  The
+    tree is computed when the elites' trees are known: for a stored survey
+    when the view is made, and for a live run at the last checkpoint.
+    :meth:`show_mst` computes it again.
     """
 
-    def __init__(self, source, gene, chart=0, *, run=None, group=None):
+    def __init__(self, source, gene, chart=0, *, run=None, group=None, mst=False):
         self.source, self.gene, self.chart_index, self.run = source, gene, chart, run
+        self.mst = mst
+        #: Smith's minimum spanning tree extension factor of the chart, or
+        #: None before the tree is computed.  See
+        #: :func:`hifuku.fidelity.mst_extension`.
+        self.mst_extension = None
         # The page of a JupyterLab window holds the outputs of every notebook
         # in it, and the channels are global to the page, so a group name must
         # not repeat across kernels.
@@ -106,6 +118,42 @@ class SurveyView:
             self.trace.add([(key, int(iters), v) for key, v in self._last.items()
                             if self.trace.last_x(key) != int(iters)])
             self.sync()
+            if self.mst and self._archive() is not None:
+                self.show_mst()
+
+    def show_mst(self) -> float:
+        """Draw the minimum spanning tree of the elites' exact tree distances.
+
+        The chart's elites move to their places, so that each line ends at
+        its elite.  Returns the extension factor, which
+        :attr:`mst_extension` also holds.
+
+        Raises
+        ------
+        ValueError
+            The elites' trees are not known yet: a live run before its end.
+        """
+        from hifuku.fidelity import minimum_spanning_tree, mst_extension
+        from hifuku.ordination import split_coordinates
+
+        archive = self._archive()
+        if archive is None:
+            raise ValueError("the elites' trees are known after the run ends")
+        keys = list(archive.elites)
+        trees = [archive.tree_at(key) for key in keys]
+        lam1, lam2, logL, _z = archive.points(coords="barycentric")
+        x, y, _logL, _z = archive.points(coords="cartesian")
+        # The chart's own metric: a live run has no survey-wide one, and the
+        # coordinates read only its weight w.
+        metric = self.source.framework.charts[self.chart_index].triangle.tree_metric
+        V = split_coordinates(trees, metric)
+        edges = minimum_spanning_tree(V)
+        ij = np.array(keys, dtype=np.int64).reshape(-1, 2)
+        self.chart.set_cells(ij, logL, places=np.column_stack([lam1, lam2]))
+        self.chart.set_links(np.stack([ij[edges[:, 0]], ij[edges[:, 1]]], axis=1),
+                             label="Minimum spanning tree")
+        self.mst_extension = mst_extension(V, np.column_stack([x, y]))
+        return self.mst_extension
 
     def sync(self) -> None:
         """Set the trace rows and the trees that the view keeps on its
@@ -195,6 +243,8 @@ class SurveyView:
                                last.history[:, column].astype(float).tolist(), title=name)
         self.trace.sync()
         self.trace.fallback = "best log-likelihood"
+        if self.mst:
+            self.show_mst()
 
     def display(self):
         """Return the three widgets, laid out as the browser page lays them

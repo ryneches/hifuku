@@ -103,6 +103,18 @@ build.py                             shipped
 results_survey/<time>-<variant>      generated: python studies/ncldv-ordination/build.py --variant all-anchors
 ```
 
+### `chart-fidelity`
+
+How faithfully the chart shows the trees of a survey of the ten
+*Nucleocytoviricota* core genes. [README](chart-fidelity/README.md).
+
+```inventory title="chart-fidelity"
+build.py                             shipped
+measure.py                           shipped
+results_survey/<time>                generated: python studies/chart-fidelity/build.py survey
+results_measure/<time>               generated: python studies/chart-fidelity/build.py measure --survey <time>
+```
+
 ### `gtdb-archaea`
 
 The 122 archaeal marker alignments of GTDB release 202, downloaded.

@@ -574,7 +574,7 @@ def export_dataset(dataset: str, out: Path) -> tuple:
     page makes it (inputs.js, makeTask), the walker count, the recorded
     setup, and the digest of each kernel in each variant."""
     from hifuku.constants import (
-        ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
+        ARCHIVE_N_ITERS_QUICK, ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
         ANCHOR_Q_MIN, B_FRAC_THRESHOLD, _SMACOF_ITERS, _SMACOF_TOL,
         JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS, METRIC_MIN_SHARED_TAXA, _SATURATED_DIST,
@@ -737,6 +737,9 @@ def export_dataset(dataset: str, out: Path) -> tuple:
             # The support of the contour view's smoothed surface, as a
             # multiple of Shepard's density radius (utils.wendland_grid).
             "wendland_support_factor": WENDLAND_SUPPORT_FACTOR,
+            # The budget of the page's quick survey.  The full survey's
+            # budget is the run's own n_iters, the cap of hifuku run.
+            "budget_quick": ARCHIVE_N_ITERS_QUICK,
             "hifuku_version": _version()},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.

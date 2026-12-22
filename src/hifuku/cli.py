@@ -32,6 +32,46 @@ _OCCUPANCY_HELP = (
     "alignment, and this drops them, at the cost of the taxa it drops."
 )
 
+_FIDELITY_HELP = (
+    "do not measure how faithfully each chart shows its elites. By default the "
+    "measure is printed and stored in the survey file: trustworthiness and "
+    "continuity (estimated from a sample above a few thousand elites), the "
+    "fraction of squared tree distance the chart keeps, the out-of-plane "
+    "residual, and the tree distance between elites within one cell side")
+
+
+def _report_fidelity(survey, runs) -> None:
+    """Measure the chart fidelity of the records of ``runs``, and print it.
+
+    T and C are the trustworthiness and continuity of the chart positions, and
+    "kept" is the fraction of squared tree distance that the chart keeps.  A
+    value estimated from a sample of elites carries its standard error.
+    "in cell" is the median tree distance between elites within one cell side
+    of each other, over the median over all pairs.
+    """
+    made = survey.measure_fidelity(runs)
+    if not made:
+        return
+    print("chart fidelity, against the exact tree distances between elites:")
+    print(f"  {'chart':>5s} {'gene':<18s} {'elites':>6s} {'T':>13s} "
+          f"{'C':>13s} {'kept':>6s} {'z median':>8s} {'z p90':>6s} {'in cell':>7s}")
+
+    def value(v, se):
+        return f"{v:.3f}" + (f" ± {se:.3f}" if se > 0 else "")
+
+    for (_run, rec), f in made:
+        print(f"  {rec.chart:5d} {rec.gene:<18s} {f.n:6d} "
+              f"{value(f.trustworthiness, f.trustworthiness_se):>13s} "
+              f"{value(f.continuity, f.continuity_se):>13s} "
+              f"{f.squared_distance_kept:6.3f} {f.z_median:8.3f} {f.z_p90:6.3f} "
+              f"{f.cell_ratio:7.3f}",
+              flush=True)
+    print("  'in cell' is the median tree distance between elites within one "
+          "cell side, over the median over all pairs: near 1, one cell side "
+          "spans a typical distance in the cloud.")
+    print("  A distance on the chart is an order, not a magnitude: the chart "
+          "keeps the fraction 'kept' of the squared tree distance.")
+
 
 def _resolve_model(name, seq_type):
     """Resolve a model name to a model object and human-readable label.
@@ -89,6 +129,14 @@ def _cmd_inspect(args):
             print(f"  chart {rec.chart} {rec.gene}: n_filled={a.n_filled}  "
                   f"best_logL={a.best_logL():.2f}  cell={rec.cell:g}  "
                   f"halted={rec.halted}  halt_iter={rec.halt_iter}")
+            f = s.fidelity_of(run, rec)
+            if f is not None:
+                how = "exact" if f.exact else f"from {f.rows} sampled elites"
+                print(f"    fidelity: T={f.trustworthiness:.3f}  "
+                      f"C={f.continuity:.3f} ({how}, k={f.k})  "
+                      f"kept={f.squared_distance_kept:.3f}  "
+                      f"z median={f.z_median:.3f}  z p90={f.z_p90:.3f}  "
+                      f"in cell={f.cell_ratio:.3f} ({f.cell_pairs} pairs)")
     if not s.runs:
         print("no runs: this file holds a framework nobody has surveyed in yet")
 
@@ -427,13 +475,16 @@ def _cmd_survey(args):
               f"{record.checkpoint_every}, {record.archive.n_filled} elites "
               f"in {record.wall_seconds:.0f} s", flush=True)
     finished = run.finish(author=args.author)
+    if not existing:
+        survey = Survey(framework=framework, runs=[finished],
+                        label=args.project or "",
+                        description=args.description)
+    if args.fidelity:
+        _report_fidelity(survey, [finished])
     try:
         if existing:
             survey.append_run(args.output, finished)
         else:
-            survey = Survey(framework=framework, runs=[finished],
-                            label=args.project or "",
-                            description=args.description)
             survey.save(args.output, device=device, author=args.author)
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -581,6 +632,8 @@ def _cmd_run(args):
         run.execute(task, monitor=None if args.progress else False)
     survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
                     label=args.project or "", description=args.description)
+    if args.fidelity:
+        _report_fidelity(survey, survey.runs)
     try:
         survey.save(args.output, device=device, author=args.author)
     except (ValueError, OSError) as exc:
@@ -693,6 +746,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help=_DATA_HELP)
     p.add_argument("--progress", action="store_true",
                    help="report survey statistics to stderr while running")
+    p.add_argument("--no-fidelity", action="store_false", dest="fidelity",
+                   help=_FIDELITY_HELP)
     _add_parameter_flags(p)
     p.set_defaults(func=_cmd_survey)
 
@@ -746,6 +801,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--save-plan", default=None, metavar="PLAN.toml",
                     dest="save_plan",
                     help="write the chosen charts, so the run can be repeated")
+    pr.add_argument("--no-fidelity", action="store_false", dest="fidelity",
+                    help=_FIDELITY_HELP)
     _add_parameter_flags(pr, ((ArchiveParams, "survey parameters"),
                               (GpuParams, "device parameters"),
                               (SelectionParams, "selection thresholds")))

@@ -228,8 +228,10 @@ def merge(paths, out, *, link: bool = False, label: str | None = None,
         runs = dst.create_group("runs")
         clouds = dst.create_group("clouds")
         ordinations = dst.create_group("ordinations")
+        fidelity = dst.create_group("chart_fidelity")
 
         seen_runs: dict = {}
+        seen_fidelity: dict = {}
         seen_clouds: dict = {}
         seen_ordinations: dict = {}
         rows = []
@@ -241,6 +243,11 @@ def merge(paths, out, *, link: bool = False, label: str | None = None,
                 # copied whether or not the runs were linked: the point of
                 # linking is to not duplicate the trees.
                 _copy_named(src, clouds, "clouds", path, seen_clouds)
+                # The chart fidelity of a run is grouped under the run's own
+                # name, so a name taken twice is the run taken twice, which
+                # copying the runs has already refused.
+                _copy_named(src, fidelity, "chart_fidelity", path,
+                            seen_fidelity)
                 for name in src.get("ordinations", {}):
                     stored = src[f"ordinations/{name}"]
                     o_label = _s(stored.attrs["label"])

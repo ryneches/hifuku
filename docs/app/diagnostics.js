@@ -100,7 +100,7 @@ export function createDiagnostics() {
   const value = {};
   const names = [["device", "GPU"], ["arithmetic", "Arithmetic"], ["limit", "Largest buffer"],
     ["state", "Status"], ["walkers", "Walkers"], ["memory", "Device memory"], ["pool", "Elite pool"],
-    ["grid", "Niche grid"], ["throughput", "Throughput"]];
+    ["grid", "Niche grid"], ["throughput", "Throughput"], ["mst", "MST extension"]];
   const rows = names.map(([key, label]) => {
     value[key] = el("dd", {}, ["none"]);
     return [el("dt", {}, [label]), value[key]];
@@ -147,9 +147,22 @@ export function createDiagnostics() {
         ...table.map((r) => el("tr", r.chosen ? { class: "chosen" } : {},
           [el("td", {}, [String(r.walkers)]), el("td", {}, [formatRate(r.rate).replace(" variations/s", "")])])));
     },
+    /**
+     * The minimum spanning tree extension factor of the chart (Smith 2022):
+     * the length on the chart of the minimum spanning tree of the elites'
+     * tree distances, over the chart's own minimum.  1 when the chart keeps
+     * the tree; larger as the chart separates elites that are near in tree
+     * space.
+     * @param {number} factor @param {number} elites @param {number} iters
+     */
+    setMst(factor, elites, iters) {
+      set("mst", Number.isFinite(factor)
+        ? `${factor.toFixed(2)}, ${elites.toLocaleString("en-US")} elites at ${iters.toLocaleString("en-US")} variations`
+        : "none");
+    },
     /** Forget the last survey's fit. */
     clearFit() {
-      for (const key of ["walkers", "memory", "pool", "grid", "throughput"]) set(key, "none");
+      for (const key of ["walkers", "memory", "pool", "grid", "throughput", "mst"]) set(key, "none");
       rates.hidden = true;
       rates.replaceChildren();
     },

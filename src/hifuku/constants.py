@@ -277,8 +277,18 @@ INTEREST_LEVY_MAX_MOVES: int = 50
 ARCHIVE_CELL: float = 0.02
 # Half-extent of the device niche allocation (a memory bound, not a domain).
 ARCHIVE_GPU_EXTENT: float = 4.0
-# Survey budget cap in variations.
-ARCHIVE_N_ITERS: int = 60000
+# Survey budget cap in variations.  The halt rule is meant to end a survey,
+# and the cap stops one that does not halt.  On the ten Nucleocytoviricota
+# core genes (49 taxa, protein), one gene halted at tau = 0.25 within 600,000
+# variations, and fits to the others' QD-score histories put their halts
+# between about 260,000 and 15 million variations (studies/chart-fidelity,
+# results_survey/20261222T094751Z).  At this cap most surveys of data of that
+# size end at the halt.  A cap is a choice of cost, not a derived quantity.
+ARCHIVE_N_ITERS: int = 2_000_000
+# The budget of the browser application's "quick" survey, its default: a
+# first look at a chart in seconds to minutes, which Continue carries on.
+# Surveys of real data do not halt at this budget.
+ARCHIVE_N_ITERS_QUICK: int = 60_000
 # Variations between two checkpoints of the CPU survey.
 ARCHIVE_BATCH: int = 500
 # The halt rule a survey runs when the caller names none.  The QD-score rule
@@ -506,8 +516,15 @@ ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 METRIC_MIN_SHARED_TAXA: int = 35
 # Topology weight in [0, 1]: 0 = branch length (normalized branch score),
 # 1 = topology (RF).
-# The default gives the two terms equal weight.  Branch length alone makes some
-# anchor triples near-collinear, and the topology term separates them.
+# The default gives the two terms equal coefficients in d^2, not equal
+# contributions: each term's share of the chart position follows its spread over
+# the trees of a gene, and so on the data.  Over elite-to-anchor pairs of the
+# ten Nucleocytoviricota core genes (studies/chart-fidelity), the standard
+# deviation of the length term against the topology term was 0.036 against
+# 0.083 for dnapol, where topology dominates, and 0.205 against 0.108 for
+# capsid, where length dominates.
+# Branch length alone makes some anchor triples near-collinear, and the
+# topology term separates them.
 METRIC_W: float = 0.5
 # The squared branch score is formed as A - 2B + C, a difference of three terms
 # near A, so a result far below their magnitude is rounding and not distance.
@@ -643,6 +660,29 @@ CLOUD_LABEL_MAX_CHARS: int = 48
 # cluster or between clusters.  On the ten NCLDV marker genes this misplaced 4
 # of 10 anchor trees; 10 nearest points placed every anchor among its own gene.
 LANDMARK_NEIGHBORS: int = 10
+
+# ---- Chart fidelity ----
+# The neighborhood size of the trustworthiness and continuity of a chart.  On
+# the ten Nucleocytoviricota core genes (studies/chart-fidelity) the smallest
+# archive holds about 400 elites, so ten neighbors is a local neighborhood in
+# every archive and stays below the n / 2 that the measures need.
+FIDELITY_NEIGHBORS: int = 10
+# Above this many elites, trustworthiness and continuity are estimated from a
+# random sample of elites rather than computed from every elite.  The exact
+# measures cost time quadratic in the elite count (each elite needs the ranks of
+# every other one), and the estimate costs time linear in it.  On elites of 49
+# taxa on the NVIDIA GB10, the exact measures took 0.6 s for 2,000 elites, 1.8 s
+# for 4,000 and 6.8 s for 8,000; the estimate took 0.2 to 0.4 s.
+FIDELITY_EXACT_MAX: int = 4000
+# The elites sampled above FIDELITY_EXACT_MAX.  The standard error of the
+# estimate falls as one over the square root of this.  On capsid-polinto (1,615
+# elites), 400 sampled elites estimated a trustworthiness of 0.8232 with a
+# standard error of 0.006.
+FIDELITY_SAMPLE: int = 400
+# Elites whose distances to every other elite are computed at one time.  The
+# memory of one block is about four arrays of this many rows by the elite count,
+# in float64.
+FIDELITY_BLOCK_ROWS: int = 256
 
 # ---- Provenance digests ----
 # The digest scheme's own version, mixed into every digest this package makes.

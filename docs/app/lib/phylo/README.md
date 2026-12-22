@@ -26,8 +26,17 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `distance.js` | `taxonOccupancy`, `pDistances`, `correctedDistances`, `treeDistances` | `hifuku.nj` (Jukes-Cantor, Kimura) |
 | `nj.js` | `neighborJoin`, `njTree`, `pyCompare` | `hifuku.nj._neighbor_join`, `nj_core.nj_joins`, `nj.nj_tree` |
 | `metric.js` | `branchScore`, `sharedTaxa`, `splitArrays`, `maskedSplitArrays` | `hifuku.metric.branch_score.BranchScoreMetric` |
+| `treespace.js` | `splitCoordinates`, `minimumSpanningTree`, `mstExtension` | `hifuku.ordination.split_coordinates`, `hifuku.fidelity.minimum_spanning_tree` and `mst_extension` |
 
 `tree.js` also has `restrictTree`, as `HifukuTree.restrict`.
+
+`splitCoordinates` reads only trees that hold the same taxa. It gives each
+tree a point whose Euclidean distance to another is their branch-score
+distance. A row's norm adds its lengths in another order than Python, so a
+coordinate can differ from Python's in its last bits. With `w = 1` every
+distance is a multiple of one value, so a minimum spanning tree can have
+exact ties, and the two languages can choose different trees of the same
+length.
 
 A tree's interchange form is its record: `n_leaves`, `n_nodes`, `names`,
 `parent`, `left_child`, `right_child` and `edge_len`, with `null` for the

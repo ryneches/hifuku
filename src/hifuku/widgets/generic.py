@@ -24,29 +24,61 @@ class Simplex(anywidget.AnyWidget):
     ``geometry`` holds the three vertices, the grid origin, the cell side
     and a label for each vertex.  The key of cell ``(i, j)`` is the string
     ``"i,j"``.  ``selected`` is the key of the cell that the user clicked
-    last.
+    last.  ``links`` joins pairs of cells with lines, which a button of the
+    chart shows and hides (``links_shown``).  ``frame`` is the display mode
+    of the anchor frame, which another button cycles: ``"hidden"``,
+    ``"points"`` (each anchor at its vertex), ``"labeled"`` (with the
+    anchors' names) or ``"full"`` (with the triangle too).
     """
 
     _esm = module_source("simplex")
     geometry = traitlets.Dict().tag(sync=True)
     cells = traitlets.Bytes(b"").tag(sync=True)
     values = traitlets.Bytes(b"").tag(sync=True)
+    places = traitlets.Bytes(b"").tag(sync=True)
     selected = traitlets.Unicode(None, allow_none=True).tag(sync=True)
     group = traitlets.Unicode("").tag(sync=True)
+    links = traitlets.Bytes(b"").tag(sync=True)
+    links_label = traitlets.Unicode("Links").tag(sync=True)
+    links_shown = traitlets.Bool(False).tag(sync=True)
+    frame = traitlets.Enum(["hidden", "points", "labeled", "full"], "full").tag(sync=True)
 
-    def set_cells(self, ij, values) -> None:
+    def set_cells(self, ij, values, places=None) -> None:
         """Show ``values`` in the cells ``ij``.
 
         ``ij`` is an integer array of shape ``(n, 2)``, and ``values`` has
-        one value for each cell.  A NaN value is not drawn.
+        one value for each cell.  A NaN value is not drawn.  ``places``, of
+        shape ``(n, 2)``, is the place ``(l1, l2)`` of each cell's elite;
+        NaN, or no ``places``, puts it at the cell's center.
         """
         ij = np.asarray(ij, dtype="<i4").reshape(-1, 2)
         values = np.asarray(values, dtype="<f4").ravel()
         if len(ij) != len(values):
             raise ValueError(f"{len(ij)} cells and {len(values)} values")
+        if places is None:
+            placed = b""
+        else:
+            places = np.asarray(places, dtype="<f4").reshape(-1, 2)
+            if len(places) != len(ij):
+                raise ValueError(f"{len(ij)} cells and {len(places)} places")
+            placed = places.tobytes()
         with self.hold_sync():
             self.cells = ij.tobytes()
             self.values = values.tobytes()
+            self.places = placed
+
+    def set_links(self, pairs, label=None) -> None:
+        """Join pairs of cells with lines.
+
+        ``pairs`` is an integer array of shape ``(n, 2, 2)``: for each link,
+        the cell ``(i, j)`` of each end.  ``label`` names the links on their
+        button.
+        """
+        pairs = np.asarray(pairs, dtype="<i4").reshape(-1, 4)
+        with self.hold_sync():
+            self.links = pairs.tobytes()
+            if label is not None:
+                self.links_label = str(label)
 
 
 class Trace(anywidget.AnyWidget):

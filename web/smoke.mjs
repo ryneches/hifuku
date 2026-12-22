@@ -66,6 +66,9 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text());
   });
+  /** What the page logs of each minimum spanning tree that it finds. @type {string[]} */
+  const spanningTrees = [];
+  page.on("console", (m) => { if (/^minimum spanning tree/.test(m.text())) spanningTrees.push(m.text()); });
 
   await page.goto(`${base}/app/${software ? "?software" : ""}`);
   const status = page.locator(".hifuku-app .status");
@@ -208,6 +211,35 @@ try {
   check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace tool keeps its height with or without a trace");
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
+
+  // The minimum spanning tree of the elites: found during the run and at its
+  // end, drawn on the chart by its button, and its extension factor shown in
+  // the diagnostics.
+  const elitesAtEnd = Number(/(\d+) elites in/.exec(done)?.[1] ?? NaN);
+  await page.waitForFunction((n) => {
+    const dd = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "MST extension")?.nextElementSibling;
+    return dd && new RegExp(`^[0-9.]+, ${n.toLocaleString("en-US")} elites`).test(dd.textContent ?? "");
+  }, elitesAtEnd, { timeout: 60000 }).catch(() => {});
+  const mst = await page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    const view = m.viewOf(document.querySelector(".hifuku-app canvas.simplex"));
+    const button = [...document.querySelectorAll(".hifuku-app .simplex-layers button")]
+      .find((b) => /^Minimum spanning tree/.test(b.getAttribute("title") ?? ""));
+    const hidden = view.linksShown;
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const shown = view.linksShown;
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const dd = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "MST extension")?.nextElementSibling;
+    return { links: view.links.length / 4, hidden, shown, again: view.linksShown,
+      diagnostics: dd?.textContent ?? "" };
+  });
+  console.log(`     ${spanningTrees.at(-1) ?? "no minimum spanning tree logged"} (${spanningTrees.length} found)`);
+  console.log(`     diagnostics: MST extension ${mst.diagnostics}`);
+  check(spanningTrees.length >= 2 && mst.links === elitesAtEnd - 1 && !mst.hidden && mst.shown && !mst.again
+    && new RegExp(`^[0-9.]+, ${elitesAtEnd.toLocaleString("en-US")} elites`).test(mst.diagnostics),
+  "the minimum spanning tree of the elites is found during the run and at its end, its button shows it, and the diagnostics give its extension factor");
 
   // The contour view: a map of the archive's log-likelihoods, which the page
   // remembers, and the cell view again.
@@ -375,9 +407,20 @@ try {
   // after it keep the framework's budget.
   const budgetField = panel.getByLabel("Budget (variations)");
   const frameworkBudget = await budgetField.inputValue();
+  // The budget's choices: quick and full write their budgets in the field,
+  // and a typed budget is custom.
+  const sizes = await panel.locator(".budget-size").allTextContents();
+  await panel.getByRole("radio", { name: /^Full/ }).check();
+  const full = await budgetField.inputValue();
+  await panel.getByRole("radio", { name: /^Quick/ }).check();
+  const quick = await budgetField.inputValue();
+  console.log(`     budgets: quick ${quick}, full ${full}, shown as ${sizes.map((s) => s.trim()).join(" and ")}`);
+  check(quick === "60000" && full === "2000000" && sizes.map((s) => s.trim()).join(",") === "60,000,2,000,000",
+    "the run settings offer a quick and a full budget, which write their budgets in the field");
   await budgetField.fill("30000");
   await budgetField.dispatchEvent("change");
   const keptRun = await page.evaluate(() => JSON.parse(localStorage.getItem("hifuku.runSettings") ?? "{}").budget);
+  check(await panel.getByRole("radio", { name: /^Custom/ }).isChecked(), "a typed budget selects Custom");
   await budgetField.fill(frameworkBudget);
   await budgetField.dispatchEvent("change");
   await page.locator(".hifuku-app .run-toggle").click();
@@ -733,10 +776,36 @@ try {
   await page.locator(".hifuku-app p.note", { hasText: "runs.nwk, tree 3 of 3" }).waitFor({ timeout: 10000 });
   check(await page.locator(".hifuku-app p.note", { hasText: "runs.nwk, tree 3 of 3" }).count() === 1,
     "a click on a pin shows its tree, named by its file and its rank");
-  const layerButton = page.locator(".simplex-layers button").nth(1);
+  const layerButton = page.locator(".simplex-layers button[title^='runs.nwk']");
   await layerButton.click();
   check((await layerButton.getAttribute("title")) === "runs.nwk, shown with labels",
     "a click on a layer's button gives the layer its next mode");
+
+  // The anchor frame: a click on an anchor shows its neighbor-joining tree,
+  // and its button cycles the frame's modes.
+  const anchorAt = await page.evaluate(async () => {
+    const { viewOf } = await import("./widgets/simplex/simplex.js");
+    const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector("canvas.simplex"));
+    const view = /** @type {any} */ (viewOf(canvas));
+    const [x, y] = view.toCss(view.geometry.vertices[0]);
+    const r = canvas.getBoundingClientRect();
+    return { at: [r.left + canvas.clientLeft + x, r.top + canvas.clientTop + y], name: view.labels[0] };
+  });
+  await page.mouse.click(anchorAt.at[0], anchorAt.at[1]);
+  const anchorNote = page.locator(".hifuku-app p.note", { hasText: `Anchor ${anchorAt.name}, its neighbor-joining tree` });
+  await anchorNote.waitFor({ timeout: 10000 }).catch(() => {});
+  const anchorLines = await page.locator(".hifuku-app svg.tree line").count();
+  console.log(`     anchor: ${anchorAt.name}, ${anchorLines} lines in its tree`);
+  const frameButton = page.locator(".simplex-layers button[title^='Anchors']");
+  const frameTitles = [];
+  for (let k = 0; k < 4; k++) {
+    await frameButton.click();
+    frameTitles.push(await frameButton.getAttribute("title"));
+  }
+  check(await anchorNote.count() === 1 && anchorLines > 0
+    && JSON.stringify(frameTitles) === JSON.stringify(["Anchors, hidden", "Anchors, shown",
+      "Anchors, shown with names", "Anchors, shown with names and the triangle"]),
+  "a click on an anchor shows its neighbor-joining tree, and the anchors' button cycles the frame");
 
   check(workerFailures.length === 0,
     `every framework was built in the worker${workerFailures.length ? ": " + workerFailures.join(" | ") : ""}`);
