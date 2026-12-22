@@ -565,6 +565,25 @@ survey. These are the proposal moves of phylogenetic Markov chain Monte Carlo,
 but the survey uses only the trees they make, and computes no acceptance
 probability.
 
+The two topological moves define different neighborhoods, and the difference
+is larger than the reach of one move. Urheim et al. (2016) prove it for
+maximum parsimony on binary characters that are compatible with exactly one
+binary tree. With SPR neighbors, every other tree has a neighbor of lower
+score, so there is one local optimum. With NNI neighbors, there are data of
+this kind for every taxon count from five that give several local optima, so
+a search by NNI alone can stop away from the best tree. The survey does not
+climb, but it makes every candidate from an elite, so it can reach only what
+its moves connect. The result is for parsimony and not for likelihood, and it
+supports keeping SPR in the move mix.
+
+The two branch moves change lengths at random, and the survey computes the
+exact likelihood of each candidate. It does not optimize the branch lengths of
+a topology. St. John (2017) notes that the likelihood of one topology can have
+more than one local optimum over its branch lengths (Steel 1994), so a
+gradient method need not find the maximum "even in a single orthant". A
+survey that maps the region of reasonably likely trees has no need of that
+maximum.
+
 ### 5.4 The search loop and the log-likelihood gate
 
 The survey starts from the three anchor trees and the gene's own
@@ -611,7 +630,13 @@ same scale.
     - [:material-lock-open-variant: DOI](https://doi.org/10.48550/arXiv.1504.04909)
     - Kishino, H., & Hasegawa, M. (1989). Evaluation of the maximum likelihood estimate of the evolutionary tree topologies from DNA sequence data, and the branching order in Hominoidea. *Journal of Molecular Evolution*, **29**(2), 170-179.
     - [:material-lock: DOI](https://doi.org/10.1007/BF02100115)
-    - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md)
+    - Urheim, E., Ford, E., & St. John, K. (2016). Characterizing local optima for maximum parsimony. *Bulletin of Mathematical Biology*, **78**(5), 1058-1075. Theorem 2 (one local optimum under SPR); Theorem 3 (several under NNI).
+    - [:material-lock: DOI](https://doi.org/10.1007/s11538-016-0174-0)
+    - St. John, K. (2017). Review paper: the shape of phylogenetic treespace. *Systematic Biology*, **66**(1), e83-e94. Section "Optimality criteria on continuous treespace" (the consequence of Steel's result for gradient methods).
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syw025)
+    - Steel, M. A. (1994). The maximum likelihood point for a phylogenetic tree is not unique. *Systematic Biology*, **43**(4), 560-564.
+    - [:material-lock: DOI](https://doi.org/10.1093/sysbio/43.4.560)
+    - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: St. John 2017](literature/stjohn2017shape.md)
     - The step of each move across the chart, its fall with the taxon count, and the cell side at which one interchange crosses one cell are derived in `docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`.
     - The square-root scaling of the margin, and the per-site standard deviation at which a margin \( c\sqrt{n} \) equals the 95% half-width of the source's equation 13, are derived in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
     - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
