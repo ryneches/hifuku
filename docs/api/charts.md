@@ -22,6 +22,30 @@ having fewer terms.
 The selection thresholds default to the values `AnchorTriangle.from_anchors`
 enforces, so a chart this policy chooses is one the survey will accept.
 
+## Scoring a round at once
+
+`select` scores every candidate it might add, each round, and takes the best.
+Almost all of a score goes on reaching a configuration to start from, rather
+than on the majorization the score exists to run. Measured at 25 anchors, as
+shares of one solve: the starting configuration 84%, of it the shortest paths
+46% and the classical scaling 36%; the pseudo-inverse 8%; the majorization 8%.
+
+Each candidate reads its own pairs, so none of that arithmetic is shared
+between candidates. What batching saves is the cost of reaching for it one
+candidate at a time. `reconstruction_errors` scores a round through
+`smacof_many`: a Floyd-Warshall relaxation over the stack for the shortest
+paths, and one stacked eigendecomposition for the classical scaling. Both are
+exact, so the distances are the ones the one-at-a-time routines give, and the
+selections are identical. Each weighting still stops on its own improvement,
+and one that has stopped is dropped from the arrays the later steps touch: the
+median candidate settles in four steps while the slowest runs to the cap.
+
+A round of a large pool holds thousands of candidates, and the stacked solve
+keeps about a dozen arrays of `(C, n, n)`, so a round is scored in chunks of
+`SMACOF_BATCH`. Without that, the memory a round needs would grow as the fifth
+power of the anchor count, and a pool large enough to be slow would be a pool
+too large to fit.
+
 ## In the browser
 
 The browser application chooses charts with the same rules
@@ -49,3 +73,5 @@ Ref: deleeuw2009smacof, verified in
 ::: hifuku.charts.assign_genes
 
 ::: hifuku.charts.smacof
+
+::: hifuku.charts.smacof_many

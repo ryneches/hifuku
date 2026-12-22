@@ -11,13 +11,18 @@ Ref: deleeuw2009smacof for the weighted re-embedding, verified in
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices, _vary
-from hifuku.charts import ChartTable, assign_genes, chart_table, smacof
+from hifuku.anchor_triangle import anchor_distances
+from hifuku.charts import (ChartTable, _pairwise, assign_genes, chart_table,
+                           farthest_point_pool, framework_score, pool_table,
+                           smacof, smacof_many)
+from hifuku.constants import FRAMEWORK_SCORE_QUANTILE
 from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import mds
@@ -56,6 +61,92 @@ def table(pool):
     return chart_table(trees, labels, metric)
 
 
+# ---- measuring the misfit only where it is read ----------------------------
+
+def test_the_misfit_of_chosen_charts_matches_the_whole_table(pool):
+    """Measuring a few columns must agree with measuring all of them."""
+    trees, labels, metric = pool
+    lazy = chart_table(trees, labels, metric)
+    eager = chart_table(trees, labels, metric, measure_fit=True)
+    rows = np.array([0, 2])
+    assert lazy.fit is None
+    assert eager.fit is not None
+    np.testing.assert_allclose(lazy.misfit(rows), eager.fit[:, rows],
+                               equal_nan=True)
+
+
+def test_building_a_table_measures_no_misfit(pool):
+    """The table is the measurement a candidate pool needs, and no more."""
+    trees, labels, metric = pool
+    assert chart_table(trees, labels, metric).fit is None
+
+
+def test_the_farthest_point_pool_spans_more_than_a_near_one():
+    """The pool exists to span the set, so it must beat a huddle."""
+    from scipy.spatial.distance import pdist, squareform
+    truth = np.array([[0., 0.], [0.1, 0.], [0.2, 0.], [5., 0.], [0., 5.]])
+    D = squareform(pdist(truth))
+    picked = farthest_point_pool(D, 3)
+    assert set(picked.tolist()) == {0, 3, 4}
+
+
+def test_the_farthest_point_pool_ignores_an_unmeasurable_pair():
+    """A NaN distance carries no information and must not win a maximum."""
+    from scipy.spatial.distance import pdist, squareform
+    truth = np.array([[0., 0.], [1., 0.], [2., 0.], [3., 0.]])
+    D = squareform(pdist(truth))
+    D[0, 3] = D[3, 0] = np.nan
+    picked = farthest_point_pool(D, 3)
+    assert len(set(picked.tolist())) == 3
+    assert np.all(picked < 4)
+
+
+def test_two_identical_trees_leave_the_pool_usable(pool):
+    """A zero distance makes a degenerate triangle, not a broken pool."""
+    trees, labels, metric = pool
+    doubled = list(trees) + [trees[0]]
+    names = list(labels) + ["copy"]
+    t = chart_table(doubled, names, metric)
+    chosen = t.select()
+    assert len(chosen) > 0
+    assert np.all(np.isfinite(t.Q[chosen]))
+
+
+def test_the_score_is_the_quantile_of_each_gene_s_best_chart(pool):
+    """Each gene counts once, through the chart it sits flattest on."""
+    trees, labels, metric = pool
+    t = chart_table(trees, labels, metric)
+    chosen = t.select()
+    per_gene = np.nanmin(t.misfit(chosen), axis=1)
+    assert framework_score(t, chosen) == pytest.approx(
+        float(np.quantile(per_gene, FRAMEWORK_SCORE_QUANTILE)))
+
+
+def test_a_gene_on_no_chart_is_not_scored_away(pool):
+    """A framework that cannot chart one of its genes is not a candidate."""
+    trees, labels, metric = pool
+    t = chart_table(trees, labels, metric)
+    chosen = t.select()
+    broken = replace(t, fit=np.full((len(t.genes), t.triples.shape[0]), np.nan))
+    with pytest.raises(ValueError, match="fits none"):
+        framework_score(broken, chosen)
+
+
+def test_a_pool_table_equals_one_measured_from_scratch(pool):
+    """Slicing the whole graph must give what measuring the pool alone gives."""
+    trees, labels, metric = pool
+    D, B = anchor_distances(trees, metric)
+    picked = [0, 1, 3, 4]
+    sliced = pool_table(picked, trees, labels, D, B, metric,
+                        genes=labels, gene_trees=trees)
+    direct = chart_table([trees[i] for i in picked],
+                         [labels[i] for i in picked], metric,
+                         genes=labels, gene_trees=trees)
+    np.testing.assert_allclose(sliced.D, direct.D, equal_nan=True)
+    np.testing.assert_allclose(sliced.Q, direct.Q, equal_nan=True)
+    assert sliced.labels == direct.labels
+
+
 # ---- the table -------------------------------------------------------------
 
 def test_the_table_measures_every_triple(table):
@@ -77,7 +168,8 @@ def test_the_graph_is_square_over_the_labels(table):
 
 
 def test_the_fit_has_one_row_per_gene(table):
-    assert table.fit.shape == (len(table.genes), table.triples.shape[0])
+    every = np.arange(table.triples.shape[0])
+    assert table.misfit(every).shape == (len(table.genes), every.size)
 
 
 def test_the_dense_view_agrees_on_every_permutation(table):
@@ -244,8 +336,9 @@ def test_a_gene_goes_to_the_chart_it_fits_best(table):
     anchors, genes = assign_genes(table, table.select())
     chosen = table.select()
     by_label = dict(zip(anchors, genes))
+    measured = table.misfit(chosen)
     for gene_index, gene in enumerate(table.genes):
-        best = chosen[np.nanargmin(table.fit[gene_index, chosen])]
+        best = chosen[np.nanargmin(measured[gene_index])]
         triple = tuple(table.labels[i] for i in table.triples[best])
         assert gene in by_label[triple]
 
@@ -300,7 +393,7 @@ def wide_pool():
 def test_a_nearly_collinear_triple_does_not_raise(wide_pool):
     """A finite Q does not promise the barycentric solve will succeed."""
     trees, labels, metric = wide_pool
-    t = chart_table(trees, labels, metric)          # must not raise
+    t = chart_table(trees, labels, metric, measure_fit=True)   # must not raise
     assert t.fit.shape == (len(t.genes), t.triples.shape[0])
 
 
@@ -337,7 +430,7 @@ def test_an_unsolvable_triple_is_marked_rather_than_crashing(wide_pool):
 def test_a_solvable_triple_reports_a_number(wide_pool):
     """The companion of the case above: a real triple gives a real residual."""
     trees, labels, metric = wide_pool
-    t = chart_table(trees, labels, metric)
+    t = chart_table(trees, labels, metric, measure_fit=True)
     finite = t.fit[np.isfinite(t.fit)]
     assert finite.size > 0
     assert (finite >= 0.0).all()
@@ -441,3 +534,206 @@ class TestChartMisfit:
         assert flat_score > round_score, (
             f"a near-collinear chart the gene anchors ({flat_score:.4f}) must "
             f"lose to a well-formed chart it does not ({round_score:.4f})")
+
+
+# ---- anchor pairs the metric cannot measure --------------------------------
+#
+# The metric gives NaN for two trees that share fewer taxa than
+# METRIC_MIN_SHARED_TAXA, so a pool of sparse alignments puts NaN in D.  Such a
+# pair carries no distance, which is what a weight of zero already means to
+# smacof, so selection reads it as a pair no chart measures.
+
+def _table_with_an_unmeasurable_pair(seed=0, nan_pair=(0, 1)):
+    """A five-anchor table whose geometry is exact but for one missing pair."""
+    from scipy.spatial.distance import pdist, squareform
+
+    from hifuku.charts import triple_quality
+
+    rng = np.random.default_rng(seed)
+    truth = rng.normal(size=(5, 2))
+    D = squareform(pdist(truth))
+    i, j = nan_pair
+    D[i, j] = D[j, i] = np.nan
+    labels = [f"g{k}" for k in range(5)]
+    triples = np.array(list(itertools.combinations(range(5), 3)), dtype=int)
+    Q = np.array([triple_quality(D, a, b, c) for a, b, c in triples])
+    B = np.ones_like(D)
+    fit = np.zeros((len(labels), triples.shape[0]), dtype=np.float64)
+    return ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
+                      genes=list(labels), fit=fit), truth
+
+
+def test_the_error_is_finite_when_a_pair_cannot_be_measured():
+    """An unmeasurable pair must not make the whole score NaN.
+
+    A NaN score cannot be compared, so it disables both the tolerance test that
+    stops selection and the ``min`` that picks the best chart.
+    """
+    table, _truth = _table_with_an_unmeasurable_pair()
+    score = table.reconstruction_error(np.arange(table.triples.shape[0]))
+    assert np.isfinite(score), f"expected a finite error, got {score}"
+
+
+def test_smacof_measures_each_configuration_once(monkeypatch):
+    """The majorization moves to one configuration per step and scores it.
+
+    Measuring the distances is the cost of a step, so measuring the same
+    configuration twice doubles the work of the whole search that calls this.
+    """
+    import hifuku.charts as charts
+
+    rng = np.random.default_rng(0)
+    from scipy.spatial.distance import pdist, squareform
+    D = squareform(pdist(rng.normal(size=(12, 2))))
+    W = np.ones_like(D)
+    np.fill_diagonal(W, 0.0)
+
+    calls = []
+    real = charts._pairwise
+    monkeypatch.setattr(charts, "_pairwise",
+                        lambda X: (calls.append(1), real(X))[1])
+    _X, trace = charts.smacof(D, W, dim=2, history=True)
+    # One per configuration: the start, then one per step taken.
+    assert len(calls) == len(trace)
+
+
+def test_smacof_drops_a_pair_whose_distance_is_not_finite():
+    """A missing distance must act as the zero weight it is.
+
+    Reading it instead would spread NaN through the stress, and the entry would
+    otherwise survive into the result because stress never moves such a pair.
+    """
+    from scipy.spatial.distance import pdist, squareform
+
+    rng = np.random.default_rng(0)
+    truth = rng.normal(size=(5, 2))
+    D = squareform(pdist(truth))
+
+    unmeasured = D.copy()
+    unmeasured[0, 1] = unmeasured[1, 0] = np.nan
+    weighted = np.ones((5, 5))
+    np.fill_diagonal(weighted, 0.0)
+
+    wrong = D.copy()
+    wrong[0, 1] = wrong[1, 0] = 99.0            # a wildly wrong dissimilarity
+    excluded = weighted.copy()
+    excluded[0, 1] = excluded[1, 0] = 0.0       # which a zero weight drops
+
+    nan_fit = smacof(unmeasured, weighted, dim=2)
+    zero_weight_fit = smacof(wrong, excluded, dim=2)
+    assert np.allclose(_pairwise(nan_fit), _pairwise(zero_weight_fit),
+                       atol=1e-9)
+
+
+def test_selection_scores_every_chart_it_chooses():
+    """``min`` over the scores must not be won by a NaN that comes first."""
+    table, _truth = _table_with_an_unmeasurable_pair()
+    chosen = table.select()
+    assert len(chosen) > 0
+    assert np.isfinite(table.reconstruction_error(chosen))
+
+
+# ---- solving many candidate sets at once -----------------------------------
+
+def test_many_configurations_match_the_ones_solved_one_at_a_time(table):
+    """Solving a stack of weightings gives what solving each alone gives.
+
+    The configurations themselves may differ by a reflection or a rotation,
+    which leaves every distance alone, so this compares the distances.
+    """
+    sets = [[0], [1], [0, 1], [0, 2, 5], [1, 3]]
+    weights = np.stack([table.covered_pairs(s) for s in sets])
+    together = smacof_many(table.D, weights, dim=2)
+    assert together.shape == (len(sets), len(table.labels), 2)
+    for i, one in enumerate(sets):
+        alone = smacof(table.D, table.covered_pairs(one), dim=2)
+        assert np.allclose(_pairwise(together[i]), _pairwise(alone),
+                           atol=1e-8), f"candidate set {one} disagrees"
+
+
+def test_the_errors_of_many_sets_match_the_errors_scored_alone(table):
+    """The batched score is the one ``select`` would have read, set by set."""
+    sets = [[0], [1], [0, 1], [0, 2, 5], [1, 3], [2, 4, 6]]
+    together = table.reconstruction_errors(sets)
+    alone = np.array([table.reconstruction_error(s) for s in sets])
+    assert together.shape == (len(sets),)
+    assert np.allclose(together, alone, atol=1e-8)
+
+
+def test_a_round_larger_than_the_chunk_is_scored_in_pieces(table, monkeypatch):
+    """A pool of many anchors must not size one array by its candidate count.
+
+    The stacked solve holds about a dozen arrays of ``(C, n, n)``, so a round
+    of a large pool would otherwise ask for memory that grows as the fifth
+    power of the anchor count.
+    """
+    import hifuku.charts as charts
+
+    sets = [[0], [1], [0, 1], [0, 2, 5], [1, 3], [2, 4, 6], [3], [4]]
+    whole = table.reconstruction_errors(sets)
+
+    widths = []
+    original = charts.smacof_many
+
+    def record(D, W, **kw):
+        widths.append(len(W))
+        return original(D, W, **kw)
+
+    monkeypatch.setattr(charts, "smacof_many", record)
+    monkeypatch.setattr(charts, "SMACOF_BATCH", 3)
+    in_pieces = table.reconstruction_errors(sets)
+
+    assert max(widths) <= 3, f"a chunk held {max(widths)} candidates"
+    assert sum(widths) == len(sets)
+    assert np.allclose(in_pieces, whole, atol=1e-12)
+
+
+def test_a_free_group_leaves_the_stress_equal_and_the_placement_open():
+    """A group joined to the rest by no weighted pair sits where it likes.
+
+    The stress never reads those pairs, so moving or turning the group costs
+    nothing. Both solvers minimize that stress, so they agree on it; the
+    coordinates are not what the weighting fixes, and the two may place the
+    free group differently.
+    """
+    from hifuku.charts import smacof, smacof_many
+
+    n = 7
+    rng = np.random.default_rng(4)
+    D = rng.uniform(0.5, 2.0, size=(n, n))
+    D = (D + D.T) / 2.0
+    np.fill_diagonal(D, 0.0)
+    W = np.zeros((n, n))
+    for i, j in ((0, 1), (0, 2), (1, 2), (3, 6)):
+        W[i, j] = W[j, i] = 1.0
+
+    upper = np.triu_indices(n, 1)
+
+    def stress_of(X):
+        d = np.sqrt(((X[:, None, :] - X[None, :, :]) ** 2).sum(-1))
+        return float((W[upper] * (D[upper] - d[upper]) ** 2).sum())
+
+    alone = smacof(D, W, dim=2)
+    stacked = smacof_many(D, W[None], dim=2)[0]
+
+    assert stress_of(stacked) == pytest.approx(stress_of(alone), abs=1e-12)
+
+
+def test_the_stacked_start_is_the_one_the_single_routine_builds(table):
+    """The stacked start reimplements classical scaling and the shortest paths.
+
+    Holding the two together is what keeps a later change to
+    ``hifuku.ordination.mds`` from silently leaving this copy behind.
+    """
+    from hifuku.charts import _starting_configuration, _starting_configurations
+
+    for one in ([0], [1], [0, 1], [0, 2, 5], [1, 3]):
+        W = table.covered_pairs(one)
+        alone = _starting_configuration(table.D, W, 2, 0)
+        stacked = _starting_configurations(table.D, W[None], 2, 0)[0]
+        assert np.array_equal(stacked, alone), f"candidate set {one} differs"
+
+
+def test_an_empty_list_of_sets_is_scored_as_nothing(table):
+    """``select`` asks for the scores of whatever remains, which may be none."""
+    assert table.reconstruction_errors([]).shape == (0,)

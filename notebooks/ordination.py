@@ -299,7 +299,7 @@ def load_marker_cloud(Survey, mo):
     # variants hold all 49 taxa and give comparable maps: "no-primase-anchor", read
     # here, and "all-anchors", in which primase anchors a chart.  The file is only
     # read; nothing here saves the survey.
-    NC_RUN = "20261206T191525Z-no-primase-anchor"
+    NC_RUN = "20261222T064651Z-no-primase-anchor"
     nc_path = (mo.notebook_dir().parent / "studies" / "ncldv-ordination"
                / "results_survey" / NC_RUN / "ncldv_ordination.h5")
     nc_survey = Survey.load(nc_path)
@@ -332,7 +332,8 @@ def chart_set_replicates(Survey, mo, nc_survey):
     import dendropy as _dp
 
     REPLICATE_MIN_SPLIT = 1e-3
-    _root = mo.notebook_dir().parent / "surveys" / "ncldv-ordination"
+    _root = (mo.notebook_dir().parent / "studies" / "ncldv-ordination"
+             / "results_survey")
     _variants = {"all-anchors": "all anchors", "no-primase-anchor": "no primase anchor"}
     _runs = {}
     for _d in sorted(_root.iterdir()):
@@ -340,13 +341,23 @@ def chart_set_replicates(Survey, mo, nc_survey):
         if not _d.is_dir() or (_v is None and "-" in _d.name):
             continue
         _m = _re.search(r"-s(\d+)$", _d.name)
-        _runs[(_v or "all-anchors", int(_m.group(1)) if _m else 0)] = _d / "ncldv_ordination.h5"
+        # The merged file is written when a run finishes, so a directory
+        # without one is a run still going or one that stopped early.  Taking
+        # it would hide the finished run of the same variant and seed.
+        _merged = _d / "ncldv_ordination.h5"
+        if not _merged.exists():
+            continue
+        _runs[(_v or "all-anchors", int(_m.group(1)) if _m else 0)] = _merged
     _seeds = sorted({_s for _v, _s in _runs})
 
     _tns = _dp.TaxonNamespace()
     _rec = {}
+    _revisions = {}
     for (_v, _s), _p in _runs.items():
         _sv = Survey.load(_p)
+        _revisions[(_v, _s)] = {(_r.provenance.get("git_sha", "unknown"),
+                                 _r.provenance.get("git_dirty", "unknown"))
+                                for _r in _sv.runs}
         _idx = {_r["gene"]: _r for _r in _sv.index().iter_rows(named=True)}
         _best = {}
         for _pt in _sv.points():
@@ -361,6 +372,36 @@ def chart_set_replicates(Survey, mo, nc_survey):
             _rec[(_g, _v, _s)] = dict(logL=_idx[_g]["best_logL"], halted=_idx[_g]["halted"],
                                       niches=_idx[_g]["n_filled"], chart=_idx[_g]["chart_label"],
                                       splits=_splits)
+    # This table reads a difference between two runs as a difference between
+    # their seeds, so every run in it must come from one revision of Hifuku.
+    # The metric has changed between revisions: the branch-score terms are
+    # summed with fsum, an anchor's sum of squared split lengths is a correctly
+    # rounded sum, and a walker within rounding of an anchor reads as that
+    # anchor.  A seed surveyed under one revision and a seed under another
+    # therefore differ by the metric as well, and the table would report that
+    # as variation between seeds.  The runs above are taken newest-first for
+    # each pair of variant and seed, which does not by itself make them one
+    # revision, so the revision is read from each run and checked here.
+    _by_revision = {}
+    for (_v, _s), _marks in _revisions.items():
+        for _mark in _marks:
+            _by_revision.setdefault(_mark, []).append("%s-s%d" % (_v, _s))
+    _named = "; ".join(
+        "%s%s surveyed %s" % (_sha[:7], "" if _clean == "false" else " (dirty)",
+                              ", ".join(sorted(_who)))
+        for (_sha, _clean), _who in sorted(_by_revision.items()))
+    if len(_by_revision) != 1:
+        raise RuntimeError(
+            "the runs read here span %d revisions, and a difference between "
+            "runs of different revisions is not a difference between their "
+            "seeds: %s.  Survey the missing seeds at one revision, or narrow "
+            "the runs this cell reads." % (len(_by_revision), _named))
+    if any(_clean != "false" for _sha, _clean in _by_revision):
+        raise RuntimeError(
+            "a run read here was made from a modified working tree, so its "
+            "revision does not say what code produced it: %s" % _named)
+    REPLICATE_REVISION = next(iter(_by_revision))[0]
+
     # The genes surveyed under every seed of both variants.
     _genes = sorted(_g for _g in {_k[0] for _k in _rec}
                     if all((_g, _v, _s) in _rec for _v in _variants for _s in _seeds))
@@ -411,12 +452,14 @@ def chart_set_replicates(Survey, mo, nc_survey):
         % (_pc.n_saturated, _pc.n_pairs, _other_max, 100 * _pc.quartets_with_two_caps)
         + chr(10) + chr(10)
         + "Seeds %s of each chart set surveyed the %d genes whose chart differs between the "
-        "two.  For each gene the table compares the best tree of each run with the best tree "
-        "over all %d runs of that gene.  A run has the same tree when its best tree has no "
-        "split longer than %g that the overall best tree lacks; a shorter split resolves a "
-        "branch of zero length and is not a difference in topology."
-        % (", ".join(str(_s) for _s in _seeds), len(_genes), len(_variants) * len(_seeds),
-           REPLICATE_MIN_SPLIT)
+        "two, every run at revision `%s`, so a difference between two of them is a "
+        "difference between their seeds and not between two metrics.  For each gene the "
+        "table compares the best tree of each run with the best tree over all %d runs of "
+        "that gene.  A run has the same tree when its best tree has no split longer than %g "
+        "that the overall best tree lacks; a shorter split resolves a branch of zero length "
+        "and is not a difference in topology."
+        % (", ".join(str(_s) for _s in _seeds), len(_genes), REPLICATE_REVISION[:7],
+           len(_variants) * len(_seeds), REPLICATE_MIN_SPLIT)
         + chr(10) + chr(10)
         + "| gene | chart set | chart | log-likelihood below the best | same tree | halted | niches |"
         + chr(10) + "|---|---|---|---|---|---|---|" + chr(10) + chr(10).join(_rows)

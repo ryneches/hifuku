@@ -204,6 +204,16 @@ def halt_data(
     # tau, and the check at the end of the cell reproduces each recorded halt.
     from hifuku.constants import HALT_QD_GUARD_DOUBLINGS as _GUARD
 
+    # This figure needs the longest walk available, because it locates the halt
+    # at each tau from the recorded checkpoints and can only find a halt the
+    # walk reached. Every survey in this run ran to the 24-segment cap without
+    # halting at its tau of 0.1, so the sweep covers every tau the figure
+    # reports. The run of 20261218T200222Z halts near segment 5 of 24 under a
+    # tau of 0.25 and reaches 11 segments, which is too short.
+    #
+    # This run belongs to the move-mix surveys that the present investigation
+    # restarted, and it is read here only until a run at tau 0.1 replaces it.
+    # Read the halts it reports, not the surveys it was first made to compare.
     NCLDV_RUN = (mo.notebook_dir().parent
                  / "studies/move-mix/results_survey/20261207T050920Z")
     ncldv_projects = read_surveys(NCLDV_RUN)

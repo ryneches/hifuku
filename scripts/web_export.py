@@ -210,8 +210,8 @@ def framework_for(dataset: str):
     labels = _labels_for(paths, "stems")
     args = build_parser().parse_args(["run", *map(str, paths), "unused.h5",
                                       "--model", model])
-    spec, batch, _table, _chosen = _select_charts(args, paths, labels)
-    return Framework.build(spec), spec, batch
+    choice = _select_charts(args, paths, labels)
+    return (Framework.build(choice.spec), choice.spec, choice.batch)
 
 
 def _roles(handle) -> dict:
@@ -821,7 +821,11 @@ def selection_record(framework) -> dict:
     from hifuku.metric import BranchScoreMetric
     labels = sorted(a.label for a in framework.alignments)
     trees = [framework.alignment(label).nj_tree for label in labels]
-    table = chart_table(trees, labels, BranchScoreMetric(w=framework.metric_w))
+    # The fixture carries the misfit of every gene on every triple, which the
+    # page's tests read, so this asks for the whole array rather than the
+    # charts that were chosen.
+    table = chart_table(trees, labels, BranchScoreMetric(w=framework.metric_w),
+                        measure_fit=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LooseAnchorFrameWarning)
         rows = table.select()
@@ -1021,7 +1025,8 @@ def built_framework_record(framework) -> dict:
             path.write_bytes(framework.alignment(label).source)
             paths.append(path)
         args = types.SimpleNamespace(model="auto", w=METRIC_W, min_occupancy=MIN_TAXON_OCCUPANCY)
-        spec, batch, _table, _chosen = _select_charts(args, paths, labels)
+        choice = _select_charts(args, paths, labels)
+        spec, batch = choice.spec, choice.batch
         built = Framework.build(spec)
         run = SurveyRun.prepare(batch, built, device="wgsl")
         chart_genes = [list(unit.genes) for unit in batch.work]

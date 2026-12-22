@@ -327,3 +327,130 @@ def test_the_selection_defaults_match_what_the_survey_enforces():
     defaults = SelectionParams()
     assert defaults.q_min == ANCHOR_Q_MIN
     assert defaults.b_frac_min == B_FRAC_THRESHOLD
+
+
+# ---- searching for the anchors ---------------------------------------------
+
+_NCLDV_ABSENT = pytest.mark.skipif(
+    not (NCLDV_MARKERS / "capsid.faa").exists(), reason="NCLDV markers absent")
+
+
+def _ncldv():
+    return sorted(str(p) for p in NCLDV_MARKERS.glob("*.faa"))
+
+
+@_NCLDV_ABSENT
+def test_charts_with_an_anchor_count_searches_and_writes_the_table(tmp_path):
+    import tomllib
+
+    out = tmp_path / "f.toml"
+    main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
+          "--draws", "3", "--seed", "2"])
+    raw = tomllib.loads(out.read_text())
+    assert len(raw["charts"]) >= 1
+    assert raw["search"]["draws"] == 3
+    assert raw["search"]["seed"] == 2
+    # Every alignment is still surveyed, anchor or not.
+    assert len(raw["alignments"]) == len(_ncldv())
+
+
+@_NCLDV_ABSENT
+def test_a_searched_framework_charts_every_gene(tmp_path):
+    out = tmp_path / "f.toml"
+    main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
+          "--draws", "3", "--seed", "2"])
+    batch = Batch.from_toml(_batch_beside(out))
+    placed = sorted(g for unit in batch.work for g in unit.genes)
+    assert placed == sorted(Path(p).stem for p in _ncldv())
+
+
+@_NCLDV_ABSENT
+def test_the_anchors_are_as_many_as_were_asked_for(tmp_path):
+    import tomllib
+
+    out = tmp_path / "f.toml"
+    main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
+          "--draws", "3", "--seed", "2"])
+    raw = tomllib.loads(out.read_text())
+    named = {a for chart in raw["charts"] for a in chart["anchors"]}
+    assert len(named) <= 4
+
+
+def test_charts_without_an_anchor_count_is_unchanged(tmp_path):
+    """The existing command keeps its behavior, and writes no search table."""
+    import tomllib
+
+    out = tmp_path / "f.toml"
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    assert "search" not in tomllib.loads(out.read_text())
+
+
+def test_a_searched_framework_is_built_and_surveyed(tmp_path):
+    """A searched framework must survive the build and the survey it is for.
+
+    Searching writes a framework whose alignments outnumber its anchors, which
+    the unsearched command never produced: every alignment was an anchor there.
+    ``Framework.build`` reads them all, so the shape the search introduces is
+    taken through the build and the survey it exists to set up.
+
+    This runs on the synthetic genes rather than the marker set, so the search
+    path keeps its coverage on a checkout that carries no markers.
+    """
+    from hifuku.framework import Framework
+    from hifuku.survey_io import SurveyRun
+    import tomllib
+
+    out = tmp_path / "f.toml"
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69",
+          "--anchors", "3"])
+    raw = tomllib.loads(out.read_text())
+    assert raw["search"]["exhaustive"] is True
+    assert "confidence" not in raw["search"], \
+        "an exhaustive search states no sampling claim"
+
+    framework = Framework.build(FrameworkSpec.from_toml(out))   # must not raise
+    SurveyRun.prepare(Batch.from_toml(_batch_beside(out)), framework,
+                      device="cpu")                             # nor this
+
+
+def test_an_anchor_count_of_zero_is_refused(tmp_path):
+    """Zero anchors must not fall through to charting on every alignment."""
+    with pytest.raises(SystemExit):
+        main(["charts", *_ALNS, "--out", str(tmp_path / "f.toml"),
+              "--model", "jc69", "--anchors", "0"])
+
+
+@_NCLDV_ABSENT
+def test_the_output_states_rank_rather_than_quality(capsys, tmp_path):
+    """The sample supports a claim about rank, and the wording must say so.
+
+    The probability shown is the one the draws earn.  Three draws put the best
+    of them in the best 5% with probability 1 - 0.95^3, which is 14%, and the
+    95% that the default draw count would earn must not appear.
+    """
+    main(["charts", *_ncldv(), "--out", str(tmp_path / "f.toml"),
+          "--anchors", "4", "--draws", "3", "--seed", "2"])
+    said = capsys.readouterr().out
+    assert "best 5%" in said
+    assert "14%" in said
+    assert "95%" not in said
+    assert "best framework" not in said
+
+
+@_NCLDV_ABSENT
+def test_a_searched_framework_repeats_from_its_seed(tmp_path):
+    import tomllib
+
+    first, second = tmp_path / "a.toml", tmp_path / "b.toml"
+    for out in (first, second):
+        main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
+              "--draws", "3", "--seed", "5"])
+    a, b = (tomllib.loads(p.read_text()) for p in (first, second))
+    assert a["charts"] == b["charts"]
+    assert a["search"]["score"] == pytest.approx(b["search"]["score"])
+
+
+def test_an_anchor_count_larger_than_the_gene_set_is_refused(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["charts", *_ALNS, "--out", str(tmp_path / "f.toml"),
+              "--model", "jc69", "--anchors", "9"])

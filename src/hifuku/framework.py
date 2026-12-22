@@ -25,6 +25,7 @@ import datetime
 import getpass
 import hashlib
 import json
+import math
 import platform
 import socket
 import warnings
@@ -68,6 +69,50 @@ def toml_value(value) -> str:
             "a TOML file cannot store None; omit the key instead")
     return repr(value)
 
+
+
+def search_toml_lines(result) -> list:
+    """The ``[search]`` table of a framework whose anchors a search chose.
+
+    A framework is a coordinate system, and which genes anchor it is a fact
+    about the framework.  How those genes were picked out of the gene set is a
+    fact about the picking, so it is written as its own table rather than as
+    part of the recipe.  ``FrameworkSpec`` reads only the tables it models and
+    ignores this one, and a framework rewritten from a spec does not carry it:
+    the record belongs to the file the search wrote.
+
+    An exhaustive search gets no quantile and no confidence.  Those say how the
+    best of a sample ranks among the pools that were not drawn, and an
+    exhaustive search drew them all, so a confidence beside it would invite a
+    reader to discount a result that needs no discounting.
+
+    Parameters
+    ----------
+    result : SearchResult
+        What :func:`~hifuku.framework_search.search_frameworks` returned.
+
+    Returns
+    -------
+    list[str]
+        Lines to append to :meth:`FrameworkSpec.as_toml_lines`.
+    """
+    lines = ["", "[search]",
+             f"seed = {toml_value(int(result.seed))}",
+             f"draws = {toml_value(int(result.draws))}",
+             f"exhaustive = {toml_value(bool(result.exhaustive))}"]
+    if not result.exhaustive:
+        lines += [f"quantile = {toml_value(float(result.quantile))}",
+                  f"confidence = {toml_value(float(result.confidence))}"]
+    lines += [f"discarded = {toml_value(int(result.discarded))}",
+              f"score = {toml_value(float(result.score))}",
+              f"heuristic_won = {toml_value(bool(result.heuristic_won))}"]
+    # A pool that was discarded has no score, and a key left out is how these
+    # files say that.
+    if math.isfinite(result.heuristic_score):
+        lines.append(
+            f"heuristic_score = {toml_value(float(result.heuristic_score))}")
+    lines.append(f"loose_frame = {toml_value(bool(result.loose_frame))}")
+    return lines
 
 
 def _device_arch(device: str | None = None) -> str:
@@ -412,9 +457,20 @@ class FrameworkSpec:
                                              MIN_TAXON_OCCUPANCY)),
         )
 
-    def to_toml(self, path) -> None:
-        """Write the framework file that :meth:`from_toml` reads."""
-        Path(path).write_text("\n".join(self.as_toml_lines()) + "\n")
+    def to_toml(self, path, *, extra_lines=None) -> None:
+        """Write the framework file that :meth:`from_toml` reads.
+
+        Parameters
+        ----------
+        path : str or pathlib.Path
+            Where to write the file.
+        extra_lines : list[str], optional
+            Lines to append after the framework, such as the ``[search]`` table
+            :func:`search_toml_lines` builds. They are written here so that one
+            routine writes every framework file, whatever tables it carries.
+        """
+        lines = self.as_toml_lines() + list(extra_lines or [])
+        Path(path).write_text("\n".join(lines) + "\n")
 
     def as_toml_lines(self) -> list:
         """The framework file as lines, for writing alone or inside a batch."""

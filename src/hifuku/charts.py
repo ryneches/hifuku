@@ -22,11 +22,12 @@ from __future__ import annotations
 import itertools
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from hifuku.constants import _SMACOF_ITERS, _SMACOF_TOL
+from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, SMACOF_BATCH,
+                              _SMACOF_ITERS, _SMACOF_TOL)
 from hifuku.anchor_triangle import (
     AnchorTriangle,
     anchor_distances,
@@ -34,7 +35,8 @@ from hifuku.anchor_triangle import (
     triple_quality,
 )
 
-__all__ = ["ChartTable", "chart_table", "assign_genes", "smacof",
+__all__ = ["ChartTable", "chart_table", "pool_table", "assign_genes",
+           "framework_score", "farthest_point_pool", "smacof", "smacof_many",
            "rigid_in_plane", "independent_edge_count",
            "LooseAnchorFrameWarning"]
 
@@ -63,6 +65,10 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     a pair, which is the missing-value structure the paper describes and the way
     chart selection expresses a candidate set: a pair of anchors that no chosen
     triangle covers is simply not fitted.
+
+    A pair whose dissimilarity is not finite carries no distance to fit, so it
+    is dropped the same way.  The metric returns NaN for two trees that share
+    too few taxa to compare, and such a pair is missing rather than wrong.
 
     Weighted stress has no closed form, so each step builds a quadratic
     surrogate that sits above stress and touches it at the current
@@ -103,10 +109,23 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     n = D.shape[0]
     np.fill_diagonal(W, 0.0)
 
+    # A pair with no distance gets no weight.  The entry itself becomes zero
+    # because a weight of zero multiplies it: NaN would survive that product
+    # and spread to the stress and to every later comparison.
+    missing = ~np.isfinite(D)
+    if missing.any():
+        W[missing] = 0.0
+        D = np.where(missing, 0.0, D)
+
     upper = np.triu_indices(n, k=1)
 
-    def stress(X):
-        d = _pairwise(X)
+    def stress(d):
+        """Stress of the configuration whose distances are ``d``.
+
+        It takes the distances rather than the configuration because the step
+        that moves to a configuration already measures them, and measuring the
+        same one twice doubles the cost of the step.
+        """
         return float((W[upper] * (D[upper] - d[upper]) ** 2).sum())
 
     # V from equation 6, summed over i < j.  Its pseudo-inverse solves the
@@ -117,20 +136,192 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
 
     X = _starting_configuration(D, W, dim, seed)
 
-    trace = [stress(X)]
+    d = _pairwise(X)
+    trace = [stress(d)]
     for _ in range(iters):
-        d = _pairwise(X)
         with np.errstate(divide="ignore", invalid="ignore"):
             ratio = np.where(d > 0.0, D / np.where(d > 0.0, d, 1.0), 0.0)
         # B(Y) from equation 8, with the same i < j convention as V.
         BW = W * ratio
         B = np.diag(BW.sum(axis=1)) - BW
         X = V_pinv @ (B @ X)
-        trace.append(stress(X))
+        d = _pairwise(X)
+        trace.append(stress(d))
         if trace[-2] - trace[-1] < tol:
             break
 
     return (X, trace) if history else X
+
+
+def _pairwise_many(X):
+    """``(C, n, n)`` distances for a stack of ``(C, n, dim)`` configurations."""
+    diff = X[:, :, None, :] - X[:, None, :, :]
+    return np.sqrt(np.einsum("cijk,cijk->cij", diff, diff))
+
+
+def _weighted_laplacian(W):
+    """``diag(row sums) - W`` for a stack of hollow weight matrices."""
+    out = -W.copy()
+    index = np.arange(W.shape[-1])
+    out[..., index, index] = W.sum(axis=-1)
+    return out
+
+
+def _starting_configurations(D, W, dim: int, seed: int) -> np.ndarray:
+    """:func:`_starting_configuration` for a stack of weightings at once.
+
+    The shortest paths come from Floyd-Warshall rather than from the shortest
+    path routine of SciPy, which takes one graph at a time.  Both are exact, so
+    both give the same distances; this one runs the relaxation as ``n`` whole
+    array operations over every weighting together.
+
+    Ref: floyd1962shortest (algorithm 97) and warshall1962theorem (the theorem
+    the relaxation rests on) for the shortest paths.
+    Ref: gower1966pcoa (equation 7) for the centering the classical scaling
+    applies.
+    """
+    C, n, _ = W.shape
+    index = np.arange(n)
+    off_diagonal = ~np.eye(n, dtype=bool)
+
+    filled = np.broadcast_to(D, (C, n, n)).copy()
+    sparse = ~(W[:, off_diagonal] > 0.0).all(axis=1)
+    if sparse.any():
+        # inf marks a pair that carries no distance.  An observed distance may
+        # be exactly zero, so zero cannot mark it.
+        dense = np.where(W[sparse] > 0.0, D, np.inf)
+        dense[:, index, index] = 0.0
+        for k in range(n):
+            # One relaxation per intermediate point, over every weighting in
+            # the stack at once.
+            np.minimum(dense, dense[:, :, k:k + 1] + dense[:, k:k + 1, :],
+                       out=dense)
+        finite = np.isfinite(dense)
+        if not finite.all():
+            # A group that no weighted pair joins to the rest starts wider
+            # apart than any path in the graph, so the configuration is defined
+            # and the groups do not sit on top of one another.
+            widest = np.where(finite, dense, -np.inf).max(axis=(1, 2))
+            widest = np.where(np.isfinite(widest), widest, 1.0)
+            dense = np.where(finite, dense, (2.0 * widest + 1.0)[:, None, None])
+            dense[:, index, index] = 0.0
+        filled[sparse] = dense
+
+    # Classical scaling, as hifuku.ordination.mds performs it on one matrix:
+    # Gower equation 7 centers a_ij = -d_ij^2 / 2 by rows and columns, and each
+    # vector is scaled so its sum of squares is its root.
+    A = -0.5 * (filled ** 2)
+    alpha = (A - A.mean(axis=-1, keepdims=True) - A.mean(axis=-2, keepdims=True)
+             + A.mean(axis=(-2, -1), keepdims=True))
+    alpha = 0.5 * (alpha + alpha.transpose(0, 2, 1))
+    values, vectors = np.linalg.eigh(alpha)
+    keep = min(dim, n)
+    # eigh sorts upward, and classical scaling takes the largest roots first.
+    positive = np.clip(values[:, ::-1][:, :keep], 0.0, None)
+    X = vectors[:, :, ::-1][:, :, :keep] * np.sqrt(positive)[:, None, :]
+
+    # A weighting whose scaling supplies nothing falls back to one random
+    # configuration, the same one the single-matrix routine draws from a seed.
+    empty = (~np.isfinite(X).all(axis=(1, 2))
+             | np.isclose(X, 0.0).all(axis=(1, 2)))
+    if empty.any():
+        X[empty] = np.random.default_rng(seed).normal(size=(n, dim))
+    return X
+
+
+def smacof_many(D, W, dim: int = 2, *, seed: int = 0,
+                iters: int = _SMACOF_ITERS, tol: float = _SMACOF_TOL):
+    """:func:`smacof` for a stack of weightings over one set of dissimilarities.
+
+    Chart selection scores many candidate sets against the same anchors, and
+    the sets differ only in which pairs carry weight. Almost all of a solve
+    goes on reaching a configuration to start from, rather than on the
+    majorization the solve exists to run. Measured at 25 anchors, as shares of
+    one solve: the starting configuration 84%, of it the shortest paths 46% and
+    the classical scaling 36%; the pseudo-inverse 8%; the majorization 8%.
+
+    Each weighting reads its own pairs, so none of that arithmetic is shared
+    between candidates and none of it is skipped here. What this saves is the
+    cost of reaching for it one candidate at a time: the shortest paths become
+    one relaxation over the whole stack, and the classical scaling one stacked
+    eigendecomposition, so the same arithmetic runs as a few large array
+    operations instead of thousands of small ones.
+
+    A weighting that gives no weight to any pair joining one group of points to
+    the rest does not determine where that group sits, because the stress never
+    reads those pairs: the group can be moved or turned freely at equal stress.
+    Both solvers minimize that stress and agree on it, and on such a weighting
+    they may return configurations that differ by the placement of the free
+    group. The weightings chart selection builds are unions of triangles, whose
+    smallest group is three points joined to the rest, so selection does not
+    meet this case. A caller that builds its own weightings should read the
+    stress, not the coordinates, as the part the weighting fixes.
+
+    Each weighting stops when its own improvement falls below ``tol``, which is
+    the rule :func:`smacof` applies, so a weighting takes the steps it would
+    have taken alone. A weighting that has stopped is dropped from the arrays
+    the later steps touch, because the median candidate settles in four steps
+    while the slowest runs to the cap.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` dissimilarities, shared by every weighting.
+    W : numpy.ndarray
+        ``(C, n, n)`` weights, each symmetric, non-negative and hollow.
+    dim, seed, iters, tol
+        As :func:`smacof`.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(C, n, dim)`` configurations, one per weighting.
+    """
+    D = np.asarray(D, dtype=np.float64)
+    W = np.asarray(W, dtype=np.float64).copy()
+    if W.ndim != 3 or W.shape[1] != W.shape[2] or W.shape[1] != D.shape[0]:
+        raise ValueError(
+            f"W must be a stack of {D.shape[0]}x{D.shape[0]} weight matrices, "
+            f"got shape {W.shape}")
+    C, n, _ = W.shape
+    index = np.arange(n)
+    W[:, index, index] = 0.0
+
+    # A pair with no distance gets no weight, as in the single-matrix routine.
+    missing = ~np.isfinite(D)
+    if missing.any():
+        W[:, missing] = 0.0
+        D = np.where(missing, 0.0, D)
+
+    upper = np.triu_indices(n, k=1)
+    observed = D[upper]
+
+    def stresses(weights, d):
+        return (weights[:, upper[0], upper[1]]
+                * (observed - d[:, upper[0], upper[1]]) ** 2).sum(axis=1)
+
+    X = _starting_configurations(D, W, dim, seed)
+    V_pinv = np.linalg.pinv(_weighted_laplacian(W))
+
+    d = _pairwise_many(X)
+    stress = stresses(W, d)
+    active = np.arange(C)
+    for _ in range(iters):
+        if active.size == 0:
+            break
+        Wa, Xa, da = W[active], X[active], d[active]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(da > 0.0, D / np.where(da > 0.0, da, 1.0), 0.0)
+        BW = Wa * ratio
+        moved = V_pinv[active] @ (_weighted_laplacian(BW) @ Xa)
+        d_moved = _pairwise_many(moved)
+        stress_moved = stresses(Wa, d_moved)
+        X[active], d[active] = moved, d_moved
+        settled = stress[active] - stress_moved < tol
+        stress[active] = stress_moved
+        active = active[~settled]
+
+    return X
 
 
 def independent_edge_count(W) -> int:
@@ -344,11 +535,20 @@ class ChartTable:
         triangle.
     genes : list[str]
         The ``M`` gene labels.
-    fit : numpy.ndarray
+    anchor_trees : list[HifukuTree]
+        The anchor trees, kept so a misfit can be measured when it is asked
+        for.  Empty in a table built from arrays alone, which can hold a
+        measured ``fit`` but cannot measure a new one.
+    gene_trees : list[HifukuTree]
+        The tree of each gene, kept for the same reason.
+    metric : TreeMetric or None
+        The metric the charts use, kept for the same reason.
+    fit : numpy.ndarray or None
         ``(M, T)`` misfit of gene ``m`` on triple ``t``, as a length in the
         units of the metric: the out-of-plane residual and the anisotropy of
         the triangle combined.  Small is good.  NaN where the triple is not a
-        chart.  See :func:`_chart_misfit`.
+        chart.  See :func:`_chart_misfit`.  None when no misfit has been
+        measured, which is what :meth:`misfit` measures on demand.
 
     Notes
     -----
@@ -366,7 +566,49 @@ class ChartTable:
     triples: np.ndarray
     Q: np.ndarray
     genes: list
-    fit: np.ndarray
+    anchor_trees: list = field(default_factory=list)
+    gene_trees: list = field(default_factory=list)
+    metric: object = None
+    fit: np.ndarray = None
+
+    def misfit(self, rows) -> np.ndarray:
+        """How poorly each of these charts serves each gene.
+
+        Measuring one chart against one gene embeds the chart and reads the
+        gene's position in it, and a pool of ``N`` anchors admits ``C(N, 3)``
+        charts, of which a chosen set holds a few.  Measuring the chosen ones
+        alone is the difference between a cost that grows with the gene count
+        times the triple count and one that grows with the gene count times the
+        charts kept.
+
+        Parameters
+        ----------
+        rows : array-like of int
+            Row indices into :attr:`triples`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(M, len(rows))`` misfit, NaN where a triple is not a chart.
+        """
+        rows = np.atleast_1d(np.asarray(rows, dtype=int))
+        if self.fit is not None:
+            return self.fit[:, rows]
+        if self.metric is None or not self.anchor_trees:
+            raise ValueError(
+                "this table holds no trees, so it can report a misfit only "
+                "from a measured fit, and it holds none")
+        out = np.full((len(self.genes), rows.size), np.nan, dtype=np.float64)
+        for column, row in enumerate(rows):
+            if not np.isfinite(self.Q[row]):
+                continue
+            a, b, c = self.triples[row]
+            triangle = _triangle_for(self.anchor_trees, self.D, self.B,
+                                     a, b, c, self.metric)
+            for gene_row, tree in enumerate(self.gene_trees):
+                out[gene_row, column] = _chart_misfit(tree, triangle,
+                                                      self.metric)
+        return out
 
     def as_tensor(self) -> np.ndarray:
         """The dense ``(N, N, N)`` view of ``Q``, for interactive slicing.
@@ -465,18 +707,67 @@ class ChartTable:
         Returns
         -------
         float
-            Normalized error over all pairs, zero when the retained set
-            reproduces the whole geometry.
+            Normalized error over every pair the metric measured, zero when the
+            retained set reproduces that much of the geometry.  A pair the
+            metric could not measure carries no distance and is left out.
         """
         W = self.covered_pairs(triples)
         n = len(self.labels)
         X = smacof(self.D, W, dim=2)
         d = _pairwise(X)
         upper = np.triu_indices(n, k=1)
-        total = float((self.D[upper] ** 2).sum())
+        # Score the pairs the metric could measure.  A pair it could not is not
+        # evidence either way, so counting it would make the score unreadable
+        # rather than strict.
+        known = np.isfinite(self.D[upper])
+        observed = self.D[upper][known]
+        total = float((observed ** 2).sum())
         if total == 0.0:
             return 0.0
-        return float(np.sqrt(((self.D[upper] - d[upper]) ** 2).sum() / total))
+        return float(np.sqrt(((observed - d[upper][known]) ** 2).sum() / total))
+
+    def reconstruction_errors(self, sets) -> np.ndarray:
+        """:meth:`reconstruction_error` for many candidate sets at once.
+
+        Selection scores every candidate it might add, each round, and takes
+        the best. The sets of one round share these anchors and differ only in
+        which pairs they cover, which is what :func:`smacof_many` solves
+        together.
+
+        Parameters
+        ----------
+        sets : sequence of array-like of int
+            Each entry is a candidate set, as row indices into
+            :attr:`triples`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(len(sets),)`` errors, in the order given, each the error
+            :meth:`reconstruction_error` reports for that set.
+        """
+        sets = [list(one) for one in sets]
+        if not sets:
+            return np.zeros(0, dtype=float)
+        n = len(self.labels)
+        upper = np.triu_indices(n, k=1)
+        known = np.isfinite(self.D[upper])
+        observed = self.D[upper][known]
+        total = float((observed ** 2).sum())
+        if total == 0.0:
+            return np.zeros(len(sets), dtype=float)
+        # A round of a large pool holds thousands of candidates, and the
+        # stacked solve keeps about a dozen arrays of (C, n, n), so the round
+        # is scored in chunks rather than whole.
+        out = np.empty(len(sets), dtype=float)
+        for start in range(0, len(sets), SMACOF_BATCH):
+            piece = sets[start:start + SMACOF_BATCH]
+            weights = np.stack([self.covered_pairs(one) for one in piece])
+            X = smacof_many(self.D, weights, dim=2)
+            d = _pairwise_many(X)[:, upper[0], upper[1]][:, known]
+            out[start:start + len(piece)] = np.sqrt(
+                ((observed - d) ** 2).sum(axis=1) / total)
+        return out
 
     def select(self, *, tol: float = 0.01, q_min: float = None,
                b_frac_min: float = None) -> np.ndarray:
@@ -541,21 +832,35 @@ class ChartTable:
                           if uncovered & set(self.triples[row].tolist())]
             if not candidates:
                 break
-            best = min(candidates,
-                       key=lambda row: (
-                           -len(uncovered & set(self.triples[row].tolist())),
-                           self.reconstruction_error(chosen + [row])))
+            # Coverage decides first, and the error only separates the charts
+            # that cover equally many, so the rest are never scored.
+            gains = [len(uncovered & set(self.triples[row].tolist()))
+                     for row in candidates]
+            most = max(gains)
+            contenders = [row for row, gain in zip(candidates, gains)
+                          if gain == most]
+            if len(contenders) == 1:
+                best = contenders[0]
+            else:
+                errors = self.reconstruction_errors(
+                    [chosen + [row] for row in contenders])
+                best = contenders[int(np.argmin(errors))]
             chosen.append(best)
             uncovered -= set(self.triples[best].tolist())
 
-        error = self.reconstruction_error(chosen)
+        # Scored the same way as the candidates it is compared against, so the
+        # comparison that stops the loop reads one arithmetic path.
+        error = float(self.reconstruction_errors([chosen])[0])
         while True:
             rest = [row for row in usable if row not in chosen]
             if not rest:
                 break
-            scores = [(self.reconstruction_error(chosen + [row]), row)
-                      for row in rest]
-            best_error, best_row = min(scores)
+            errors = self.reconstruction_errors(
+                [chosen + [row] for row in rest])
+            # Ties go to the lower row, because ``rest`` rises and argmin takes
+            # the first of equal values.
+            first = int(np.argmin(errors))
+            best_error, best_row = float(errors[first]), rest[first]
             if error - best_error <= tol:
                 break
             chosen.append(best_row)
@@ -579,7 +884,8 @@ class ChartTable:
         return result
 
 
-def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTable:
+def chart_table(trees, labels, metric, genes=None, gene_trees=None,
+                measure_fit=False) -> ChartTable:
     """Measure every chart a pool of anchors admits.
 
     Parameters
@@ -595,6 +901,12 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTabl
         case: each alignment supplies both an anchor and a gene to survey.
     gene_trees : sequence of HifukuTree, optional
         The tree of each gene.  Defaults to the anchor trees.
+    measure_fit : bool
+        Measure the misfit of every gene on every triple now.  Left false, the
+        table measures a chart's misfit when :meth:`ChartTable.misfit` asks for
+        it, which is what choosing charts needs: the choice reads the distances
+        and the triangle quality, and only the charts it keeps are ever read
+        against the genes.
 
     Returns
     -------
@@ -609,30 +921,197 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTabl
         raise ValueError(f"a chart needs three anchors, and the pool holds "
                          f"{len(trees)}")
 
-    if genes is None:
-        genes, gene_trees = list(labels), list(trees)
-    else:
-        genes = list(genes)
-        if gene_trees is None:
-            index = {lab: t for lab, t in zip(labels, trees)}
-            gene_trees = [index[g] for g in genes]
-        gene_trees = list(gene_trees)
+    genes, gene_trees = _genes_and_trees(labels, trees, genes, gene_trees,
+                                         labels, trees)
 
     D, B = anchor_distances(trees, metric)
     triples = np.array(list(itertools.combinations(range(len(trees)), 3)),
                        dtype=int)
     Q = np.array([triple_quality(D, a, b, c) for a, b, c in triples])
 
-    fit = np.full((len(genes), triples.shape[0]), np.nan, dtype=np.float64)
-    for column, (a, b, c) in enumerate(triples):
-        if not np.isfinite(Q[column]):
-            continue
-        triangle = _triangle_for(trees, D, B, a, b, c, metric)
-        for row, tree in enumerate(gene_trees):
-            fit[row, column] = _chart_misfit(tree, triangle, metric)
+    table = ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
+                       genes=genes, anchor_trees=trees, gene_trees=gene_trees,
+                       metric=metric)
+    if measure_fit:
+        table = replace(table,
+                        fit=table.misfit(np.arange(triples.shape[0])))
+    return table
 
-    return ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
-                      genes=genes, fit=fit)
+
+def farthest_point_pool(D, k: int, start: int = 0) -> np.ndarray:
+    """Pick ``k`` anchors that spread over a measured distance graph.
+
+    Each anchor after the first is the one whose nearest chosen anchor is
+    furthest away, so the pool covers the set rather than huddling in one part
+    of it.  A search over random pools scores this one as well, which keeps the
+    result from losing to the heuristic.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` distances.  An entry that is not finite is a pair the metric
+        could not measure, and says nothing about how far apart the two are.
+    k : int
+        How many anchors to pick.
+    start : int
+        The first anchor.  The rest follow from it.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``k`` indices, in the order they were picked.
+
+    Notes
+    -----
+    A candidate whose distance to every chosen anchor is unmeasurable is picked
+    last, because an unknown distance is not evidence of a large one.  Ties go
+    to the lower index, so the result is the same on every run.
+    """
+    D = np.asarray(D, dtype=np.float64)
+    n = D.shape[0]
+    if not 1 <= k <= n:
+        raise ValueError(f"cannot pick {k} anchors out of {n}")
+    if not 0 <= start < n:
+        raise ValueError(f"anchor {start} is not one of the {n}")
+
+    chosen = [int(start)]
+    while len(chosen) < k:
+        remaining = [i for i in range(n) if i not in chosen]
+        spread = []
+        for i in remaining:
+            known = D[i, chosen][np.isfinite(D[i, chosen])]
+            spread.append(float(known.min()) if known.size else -np.inf)
+        chosen.append(remaining[int(np.argmax(spread))])
+    return np.array(chosen, dtype=int)
+
+
+def framework_score(table: ChartTable, chosen, *, measured=None) -> float:
+    """How well a chosen set of charts serves the genes it must carry.
+
+    Each gene is scored on whichever chosen chart it sits flattest on, which is
+    the chart :func:`assign_genes` puts it on, and the quantile of those
+    misfits scores the set.  Lower is better.
+
+    This ranks one candidate pool of anchors against another, which
+    :meth:`ChartTable.reconstruction_error` cannot: that error normalizes by its
+    own pool's distances, so its value means something different for each pool.
+    A misfit is a length in the units of the metric, and the genes are the same
+    genes whichever pool is scored.
+
+    Parameters
+    ----------
+    table : ChartTable
+    chosen : array-like of int
+        Row indices into ``table.triples``, as :meth:`ChartTable.select`
+        returns.
+    measured : numpy.ndarray, optional
+        The misfits of those charts, as :meth:`ChartTable.misfit` returns them.
+        Measuring a gene against a chart embeds the chart, so a caller that
+        also assigns the genes measures once and passes the array to both.
+
+    Returns
+    -------
+    float
+        The ``FRAMEWORK_SCORE_QUANTILE`` quantile of the per-gene misfit.
+
+    Raises
+    ------
+    ValueError
+        When a gene sits on none of the chosen charts.  A framework that cannot
+        chart one of the genes it is for is not a candidate.
+    """
+    rows = np.atleast_1d(np.asarray(chosen, dtype=int))
+    if rows.size == 0:
+        raise ValueError("no charts were given to score")
+    if measured is None:
+        measured = table.misfit(rows)
+    unplaced = np.all(np.isnan(measured), axis=1)
+    if unplaced.any():
+        first = table.genes[int(np.argmax(unplaced))]
+        raise ValueError(
+            f"gene {first!r} fits none of the {rows.size} chosen charts, so "
+            f"this set of charts is not a framework for these genes")
+    per_gene = np.nanmin(measured, axis=1)
+    return float(np.quantile(per_gene, FRAMEWORK_SCORE_QUANTILE))
+
+
+def _genes_and_trees(default_labels, default_trees, genes, gene_trees,
+                     labels, trees):
+    """The genes a table fits and the tree of each.
+
+    ``genes`` left out means the anchors themselves, which is the usual case:
+    each alignment supplies both an anchor and a gene to survey.  Named genes
+    whose trees are not given are looked up among ``labels``, which holds every
+    gene rather than only the anchors, because a gene is charted on anchors it
+    need not be one of.
+    """
+    if genes is None:
+        return list(default_labels), list(default_trees)
+    genes = list(genes)
+    if gene_trees is None:
+        index = dict(zip(labels, trees))
+        gene_trees = [index[g] for g in genes]
+    return genes, list(gene_trees)
+
+
+def pool_table(indices, trees, labels, D, B, metric, genes=None,
+               gene_trees=None, measure_fit=False) -> ChartTable:
+    """Measure the charts one candidate pool admits, out of a measured graph.
+
+    The distance between two gene trees does not depend on which pool they fall
+    in, so a search over pools measures the whole graph once and each pool reads
+    the submatrix its anchors span.  That leaves a pool with no distance to
+    measure: only the triangle quality of the triples its anchors admit.
+
+    Parameters
+    ----------
+    indices : array-like of int
+        Which of ``trees`` are this pool's anchors.
+    trees : sequence of HifukuTree
+        Every gene tree, on one namespace with ``global_leaf_indices`` set.
+    labels : sequence of str
+        One label per tree, in the same order.
+    D, B : numpy.ndarray
+        The whole-set distance and overlap graphs, from
+        :func:`~hifuku.anchor_triangle.anchor_distances` over ``trees``.
+    metric : TreeMetric
+        The metric the charts will use.
+    genes : sequence of str, optional
+        Gene labels to fit.  Defaults to this pool's own anchors.
+    gene_trees : sequence of HifukuTree, optional
+        The tree of each gene.  Looked up in ``labels`` when not given.
+    measure_fit : bool
+        Measure every gene against every triple now.  See :func:`chart_table`.
+
+    Returns
+    -------
+    ChartTable
+    """
+    rows = np.atleast_1d(np.asarray(indices, dtype=int))
+    if rows.size < 3:
+        raise ValueError(
+            f"a chart needs three anchors, and the pool names {rows.size}")
+    if len(set(rows.tolist())) != rows.size:
+        raise ValueError("an anchor cannot appear twice in one pool")
+
+    pool_labels = [labels[i] for i in rows]
+    pool_trees = [trees[i] for i in rows]
+    genes, gene_trees = _genes_and_trees(pool_labels, pool_trees,
+                                         genes, gene_trees, labels, trees)
+
+    sub_D = np.asarray(D, dtype=np.float64)[np.ix_(rows, rows)].copy()
+    sub_B = np.asarray(B, dtype=np.float64)[np.ix_(rows, rows)].copy()
+    triples = np.array(list(itertools.combinations(range(rows.size), 3)),
+                       dtype=int)
+    Q = np.array([triple_quality(sub_D, a, b, c) for a, b, c in triples])
+
+    table = ChartTable(labels=pool_labels, D=sub_D, B=sub_B, triples=triples,
+                       Q=Q, genes=genes, anchor_trees=pool_trees,
+                       gene_trees=gene_trees, metric=metric)
+    if measure_fit:
+        table = replace(table,
+                        fit=table.misfit(np.arange(triples.shape[0])))
+    return table
 
 
 def _triangle_for(trees, D, B, a, b, c, metric) -> AnchorTriangle:
@@ -703,7 +1182,7 @@ def _chart_misfit(tree, triangle, metric) -> float:
     return float(math.hypot(abs(float(z)), anisotropy))
 
 
-def assign_genes(table: ChartTable, triples) -> list:
+def assign_genes(table: ChartTable, triples, *, measured=None) -> list:
     """Put every gene on the chart it sits flattest on.
 
     Parameters
@@ -711,6 +1190,10 @@ def assign_genes(table: ChartTable, triples) -> list:
     table : ChartTable
     triples : array-like of int
         The chosen charts, as row indices into ``table.triples``.
+    measured : numpy.ndarray, optional
+        The misfits of those charts, as :meth:`ChartTable.misfit` returns them.
+        A caller that has already scored this set passes the array it scored
+        from, so a gene is placed against a chart it was measured on once.
 
     Returns
     -------
@@ -730,9 +1213,11 @@ def assign_genes(table: ChartTable, triples) -> list:
     if rows.size == 0:
         raise ValueError("no charts were given to assign genes to")
 
+    if measured is None:
+        measured = table.misfit(rows)
     placed: dict[int, list] = {int(row): [] for row in rows}
     for gene_index, gene in enumerate(table.genes):
-        candidates = table.fit[gene_index, rows]
+        candidates = measured[gene_index]
         if np.all(np.isnan(candidates)):
             raise ValueError(
                 f"gene {gene!r} does not fit any of the chosen charts")

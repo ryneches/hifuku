@@ -103,6 +103,7 @@ nav:
     - Checkpoint Monitors: api/monitor.md
     - Notebook Views: api/widgets.md
     - Chart Selection: api/charts.md
+    - Searching for the Anchors: api/framework_search.md
     - Ordination: api/ordination.md
     - Chart Fidelity: api/fidelity.md
     - Framework: api/framework.md

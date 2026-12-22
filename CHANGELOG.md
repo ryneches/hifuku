@@ -59,6 +59,30 @@ describe only what is current.
   (`ARCHIVE_N_ITERS_QUICK`, 60,000 variations, the default), Full (the
   budget of `hifuku run`, 2,000,000) and Custom (a budget that the reader
   types).
+- `hifuku charts --anchors K` draws the anchors from the alignments
+  instead of making every alignment an anchor. A framework is a
+  coordinate system, and a gene is charted on it whether or not the gene
+  is one of its anchors. Chart selection reads every triple a pool
+  admits, which costs about the fifth power of the pool size, so a gene
+  set of a few hundred genes cannot all be anchors.
+  - The command scores a sample of the pools of `K` anchors and keeps the
+    best. Drawing 59 pools puts the best of them in the best 5% of all
+    pools with 95% probability, whatever the gene count is: the bound
+    does not depend on the number of pools. `--draws`, `--quantile` and
+    `--confidence` set that, and `--seed` repeats a search. The claim is
+    about rank. It does not say how much better the best pool would be.
+  - A pool is scored by the 90th percentile of how flatly each gene sits
+    on the chart that suits it best. The percentile separates a pool that
+    charts a few genes badly from one that charts them all moderately
+    well, which a mean hides.
+  - One pool chosen to spread over the gene set is scored along with the
+    draws, so the draws have something to beat.
+  - The framework file carries a `[search]` table holding the seed, the
+    draws, the claim and the score. Readers of a framework ignore the
+    table, so a framework from a search is read by every tool that reads
+    a framework, and the survey file schema stays at 17.
+  - Ref: bergstra2012random, verified in
+    `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Changed
 - The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
@@ -69,6 +93,84 @@ describe only what is current.
 - The package `@hifuku/phylo` has the module `treespace.js`
   (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
   conformance fixtures check against Python.
+
+### Fixed
+- The walker probe merges a sweep with an earlier sweep of the same gene
+  size, keeping the highest rate measured at each walker count, rather
+  than replacing it. Other work on the machine can only slow a pass,
+  which is why the probe already keeps the fastest of the passes it
+  times; the same holds between runs. A sweep taken while another survey
+  held the device reads low at every count and lowest at the largest
+  counts, whose working set competes for the same memory, so the knee it
+  measures sits below the device's own. Such a sweep used to replace a
+  clean one and hold later surveys at that count for as long as the cache
+  lived. The browser application's probe does the same, where another tab
+  is enough to slow a sweep.
+- Four device tests read what else was using the GPU, and failed while a
+  survey ran. Two bounded a single elapsed reading of a CUDA kernel, and
+  now take the shortest of five, as the parallel transition-matrix test
+  already did. One asked the device fit for an exact walker count, which
+  comes from the timed probe, and now reads what the fit promises: a
+  whole number of resident waves within the bound. One ran the halt rule
+  at a fitted walker count, which set how many checkpoints its budget
+  held, and now pins the count.
+- Choosing charts scores a round's candidates in one set of array
+  operations rather than one at a time. Each score re-embeds the anchors
+  from the pairs a candidate set covers, and the sets of one round differ
+  only in which pairs those are. Almost all of a score went on reaching a
+  configuration to start from, rather than on the majorization the score
+  exists to run. Measured at 25 anchors, as shares of one score: the
+  starting configuration 84%, of it the shortest paths 46% and the
+  classical scaling 36%; the pseudo-inverse 8%; the majorization 8%. Each
+  candidate reads its own pairs, so none of that arithmetic is shared
+  between candidates, and what the change saves is the cost of reaching
+  for it one candidate at a time. The shortest paths now come from a
+  Floyd-Warshall relaxation over the whole stack, and the classical
+  scaling from one stacked eigendecomposition. Both are exact, so the
+  distances are the ones the former routines gave.
+  - A round is scored in chunks of `SMACOF_BATCH` candidates. The stacked
+    solve keeps about a dozen arrays of `(C, n, n)`, so without a chunk
+    the memory a round needs would grow as the fifth power of the anchor
+    count, and a pool large enough to be slow would be a pool too large
+    to fit.
+  - Over 25 Hemimastigophora alignments, 1874 of whose 2300 triples make
+    usable charts, selection takes 2.88 s where it took 16.75 s, and
+    chooses the same ten charts with the same error of 0.4000.
+  - Searching 351 alignments for a pool of 25 anchors, which scores 59
+    drawn pools and one chosen to spread, takes 5.3 min. It had not
+    finished after 20 min before and was stopped. The measurements come
+    from one 20-core Cortex-X925, and the step runs on the CPU.
+  - The covering stage no longer scores a candidate that cannot win.
+    Coverage decides before the error does, so only the charts that cover
+    equally many uncovered anchors are scored.
+- Chart selection drops an anchor pair the metric cannot measure, rather
+  than reading the NaN that stands for it. The metric gives NaN for two
+  trees that share fewer taxa than its floor of 35. That value reached
+  the reconstruction error and made the error NaN. A NaN does not compare,
+  so it defeated both the tolerance test that stops selection and the
+  comparison that picks the best chart. Selection then ran to the end of
+  its candidate list and chose by position instead of by error. Such a
+  pair now carries no weight, which is how the fit already treats a pair
+  that no chart covers, and the error scores the pairs the metric did
+  measure. A pool whose pairs all clear the floor chooses the charts it
+  chose before. The ten Nucleocytoviricota marker genes of the example
+  dataset are such a pool.
+- Chart selection over a pool that holds an unmeasurable pair costs what
+  the candidate count predicts. On 20 protein alignments of 104 taxa,
+  two pairs of which fall at or below the taxon floor, selection takes
+  11.4 s and reports an error of 0.3882. It did not finish in an hour
+  before, and reported NaN at every pool size from 8 genes up. Ten of
+  those alignments take 1.6 s where they took 42.2 s. The measurements
+  come from one 20-core Cortex-X925, and the step runs on the CPU.
+- A candidate chart's misfit against a gene is measured when something
+  reads it, rather than for every gene against every triple in advance.
+  Choosing charts reads the distances and the triangle quality, and only
+  the charts it keeps are read against the genes, so measuring them all
+  measured about 140 times what was read. For 20 anchors and 100 genes,
+  building the table and assigning every gene to a chart takes 0.14 s
+  where the table alone took 11.05 s on one 20-core Cortex-X925. The
+  misfits that are read are the same, and `chart_table` takes
+  `measure_fit=True` for a caller that wants the whole array.
 
 ## [0.30.0] - 2026-12-18
 
