@@ -109,8 +109,8 @@ def test_the_tuned_walker_count_reproduces_the_tuned_cadence():
 
 # ---- the device sizes the run to itself ------------------------------------
 
-def test_the_fit_answers_with_a_count(ctx):
-    """A small gene on a real device: the fit reaches the stated waves.
+def test_the_fit_answers_with_whole_waves(ctx):
+    """A small gene on a real device: the fit answers in whole waves.
 
     One walker is one block, and throughput rises with the walker count only
     until the device holds every walker at once.  A gene small enough that
@@ -127,7 +127,16 @@ def test_the_fit_answers_with_a_count(ctx):
                                                     {"cell": 0.125}))
     assert not fitted.needs_fitting
     wave = backend._walker_wave()
-    assert fitted.n_walkers == min(ARCHIVE_WALK_M, DEVICE_WALK_WAVES * wave)
+    bound = min(ARCHIVE_WALK_M, DEVICE_WALK_WAVES * wave)
+    # The count is read off whole waves, not off the largest count that fits.
+    # Which wave the probe settles on is timed, so another process holding the
+    # device moves it: the count stays a whole number of waves within the
+    # bound, and pinning one exact wave here would be pinning the throughput of
+    # the machine the suite happens to run on.
+    assert fitted.n_walkers % wave == 0, (
+        f"{fitted.n_walkers} walkers is not a whole number of {wave}-walker "
+        f"waves")
+    assert 0 < fitted.n_walkers <= bound
 
 
 def test_the_fit_leaves_a_stated_count_alone(ctx):

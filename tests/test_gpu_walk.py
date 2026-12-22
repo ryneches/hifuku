@@ -318,10 +318,15 @@ class TestConvergence:
     def test_short_budget_not_halted(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
+        # The walker count is pinned because the budget is read in checkpoints:
+        # per_checkpoint scales with it, so a fitted count would decide how many
+        # checkpoints this budget holds, and the fit is timed on whatever else
+        # holds the device. What this test is about is the rule, not the sizing.
         with pytest.warns(RuntimeWarning, match="rate_window"):
             res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"],
                                   s["model"], [s["r1"]], s["triangle"], s["tt"],
                                   cell=0.125, logl_margin=15.0, seed=0,
+                                  n_walkers=512, walk_steps=1,
                                   n_iters=512 * 3, halt=True,
                                   halt_rule="rate")
         assert not res.halted

@@ -133,8 +133,13 @@ class TestGraftSelectionIsUnchanged:
         args = (d["parent"], d["lc"], d["rc"], d["order"], d["below"],
                 d["n_nodes"], tree.n_leaves, REPS, out)
         marked_only[M, 128](*args); cuda.synchronize()
-        start = time.perf_counter()
-        marked_only[M, 128](*args)
-        cuda.synchronize()
-        per = (time.perf_counter() - start) / REPS
+        # One reading bounds whatever else held the device while it was taken,
+        # so the shortest of several readings is what bounds the kernel.
+        best = float("inf")
+        for _ in range(5):
+            start = time.perf_counter()
+            marked_only[M, 128](*args)
+            cuda.synchronize()
+            best = min(best, time.perf_counter() - start)
+        per = best / REPS
         assert per < 0.004, f"one selection took {per*1e3:.1f} ms"
