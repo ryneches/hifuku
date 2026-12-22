@@ -21,7 +21,7 @@ from hifuku.archive import _set_global_leaf_indices, _vary
 from hifuku.anchor_triangle import anchor_distances
 from hifuku.charts import (ChartTable, _pairwise, assign_genes, chart_table,
                            farthest_point_pool, framework_score, pool_table,
-                           smacof)
+                           smacof, smacof_many)
 from hifuku.constants import FRAMEWORK_SCORE_QUANTILE
 from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
@@ -631,3 +631,35 @@ def test_selection_scores_every_chart_it_chooses():
     chosen = table.select()
     assert len(chosen) > 0
     assert np.isfinite(table.reconstruction_error(chosen))
+
+
+# ---- solving many candidate sets at once -----------------------------------
+
+def test_many_configurations_match_the_ones_solved_one_at_a_time(table):
+    """Solving a stack of weightings gives what solving each alone gives.
+
+    The configurations themselves may differ by a reflection or a rotation,
+    which leaves every distance alone, so this compares the distances.
+    """
+    sets = [[0], [1], [0, 1], [0, 2, 5], [1, 3]]
+    weights = np.stack([table.covered_pairs(s) for s in sets])
+    together = smacof_many(table.D, weights, dim=2)
+    assert together.shape == (len(sets), len(table.labels), 2)
+    for i, one in enumerate(sets):
+        alone = smacof(table.D, table.covered_pairs(one), dim=2)
+        assert np.allclose(_pairwise(together[i]), _pairwise(alone),
+                           atol=1e-8), f"candidate set {one} disagrees"
+
+
+def test_the_errors_of_many_sets_match_the_errors_scored_alone(table):
+    """The batched score is the one ``select`` would have read, set by set."""
+    sets = [[0], [1], [0, 1], [0, 2, 5], [1, 3], [2, 4, 6]]
+    together = table.reconstruction_errors(sets)
+    alone = np.array([table.reconstruction_error(s) for s in sets])
+    assert together.shape == (len(sets),)
+    assert np.allclose(together, alone, atol=1e-8)
+
+
+def test_an_empty_list_of_sets_is_scored_as_nothing(table):
+    """``select`` asks for the scores of whatever remains, which may be none."""
+    assert table.reconstruction_errors([]).shape == (0,)

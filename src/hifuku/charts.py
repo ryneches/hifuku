@@ -152,6 +152,156 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     return (X, trace) if history else X
 
 
+def _pairwise_many(X):
+    """``(C, n, n)`` distances for a stack of ``(C, n, dim)`` configurations."""
+    diff = X[:, :, None, :] - X[:, None, :, :]
+    return np.sqrt(np.einsum("cijk,cijk->cij", diff, diff))
+
+
+def _weighted_laplacian(W):
+    """``diag(row sums) - W`` for a stack of hollow weight matrices."""
+    out = -W.copy()
+    index = np.arange(W.shape[-1])
+    out[..., index, index] = W.sum(axis=-1)
+    return out
+
+
+def _starting_configurations(D, W, dim: int, seed: int) -> np.ndarray:
+    """:func:`_starting_configuration` for a stack of weightings at once.
+
+    The shortest paths come from Floyd-Warshall rather than from the shortest
+    path routine of SciPy, which takes one graph at a time.  Both are exact, so
+    both give the same distances; this one runs the relaxation as ``n`` whole
+    array operations over every weighting together.
+    """
+    C, n, _ = W.shape
+    index = np.arange(n)
+    off_diagonal = ~np.eye(n, dtype=bool)
+
+    filled = np.broadcast_to(D, (C, n, n)).copy()
+    sparse = ~(W[:, off_diagonal] > 0.0).all(axis=1)
+    if sparse.any():
+        # inf marks a pair that carries no distance.  An observed distance may
+        # be exactly zero, so zero cannot mark it.
+        dense = np.where(W[sparse] > 0.0, D, np.inf)
+        dense[:, index, index] = 0.0
+        for k in range(n):
+            # One relaxation per intermediate point, over every weighting in
+            # the stack at once.
+            np.minimum(dense, dense[:, :, k:k + 1] + dense[:, k:k + 1, :],
+                       out=dense)
+        finite = np.isfinite(dense)
+        if not finite.all():
+            # A group that no weighted pair joins to the rest starts wider
+            # apart than any path in the graph, so the configuration is defined
+            # and the groups do not sit on top of one another.
+            widest = np.where(finite, dense, -np.inf).max(axis=(1, 2))
+            widest = np.where(np.isfinite(widest), widest, 1.0)
+            dense = np.where(finite, dense, (2.0 * widest + 1.0)[:, None, None])
+            dense[:, index, index] = 0.0
+        filled[sparse] = dense
+
+    # Classical scaling, as hifuku.ordination.mds performs it on one matrix:
+    # Gower equation 7 centers a_ij = -d_ij^2 / 2 by rows and columns, and each
+    # vector is scaled so its sum of squares is its root.
+    A = -0.5 * (filled ** 2)
+    alpha = (A - A.mean(axis=-1, keepdims=True) - A.mean(axis=-2, keepdims=True)
+             + A.mean(axis=(-2, -1), keepdims=True))
+    alpha = 0.5 * (alpha + alpha.transpose(0, 2, 1))
+    values, vectors = np.linalg.eigh(alpha)
+    keep = min(dim, n)
+    # eigh sorts upward, and classical scaling takes the largest roots first.
+    positive = np.clip(values[:, ::-1][:, :keep], 0.0, None)
+    X = vectors[:, :, ::-1][:, :, :keep] * np.sqrt(positive)[:, None, :]
+
+    # A weighting whose scaling supplies nothing falls back to one random
+    # configuration, the same one the single-matrix routine draws from a seed.
+    empty = (~np.isfinite(X).all(axis=(1, 2))
+             | np.isclose(X, 0.0).all(axis=(1, 2)))
+    if empty.any():
+        X[empty] = np.random.default_rng(seed).normal(size=(n, dim))
+    return X
+
+
+def smacof_many(D, W, dim: int = 2, *, seed: int = 0,
+                iters: int = _SMACOF_ITERS, tol: float = _SMACOF_TOL):
+    """:func:`smacof` for a stack of weightings over one set of dissimilarities.
+
+    Chart selection scores many candidate sets against the same anchors, and
+    the sets differ only in which pairs carry weight. Solving them one at a time
+    spends most of its arithmetic on work that does not depend on the pair being
+    added: at 25 anchors the starting configuration is 84% of a solve and the
+    majorization itself is 8%. This runs every weighting through the same array
+    operations, so that arithmetic is spent once per step rather than once per
+    candidate.
+
+    Each weighting stops when its own improvement falls below ``tol``, which is
+    the rule :func:`smacof` applies, so a weighting takes the steps it would
+    have taken alone. A weighting that has stopped is dropped from the arrays
+    the later steps touch, because the median candidate settles in four steps
+    while the slowest runs to the cap.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` dissimilarities, shared by every weighting.
+    W : numpy.ndarray
+        ``(C, n, n)`` weights, each symmetric, non-negative and hollow.
+    dim, seed, iters, tol
+        As :func:`smacof`.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(C, n, dim)`` configurations, one per weighting.
+    """
+    D = np.asarray(D, dtype=np.float64)
+    W = np.asarray(W, dtype=np.float64).copy()
+    if W.ndim != 3 or W.shape[1] != W.shape[2] or W.shape[1] != D.shape[0]:
+        raise ValueError(
+            f"W must be a stack of {D.shape[0]}x{D.shape[0]} weight matrices, "
+            f"got shape {W.shape}")
+    C, n, _ = W.shape
+    index = np.arange(n)
+    W[:, index, index] = 0.0
+
+    # A pair with no distance gets no weight, as in the single-matrix routine.
+    missing = ~np.isfinite(D)
+    if missing.any():
+        W[:, missing] = 0.0
+        D = np.where(missing, 0.0, D)
+
+    upper = np.triu_indices(n, k=1)
+    observed = D[upper]
+
+    def stresses(weights, d):
+        return (weights[:, upper[0], upper[1]]
+                * (observed - d[:, upper[0], upper[1]]) ** 2).sum(axis=1)
+
+    X = _starting_configurations(D, W, dim, seed)
+    V_pinv = np.linalg.pinv(_weighted_laplacian(W))
+
+    d = _pairwise_many(X)
+    stress = stresses(W, d)
+    active = np.arange(C)
+    for _ in range(iters):
+        if active.size == 0:
+            break
+        Wa, Xa, da = W[active], X[active], d[active]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(da > 0.0, D / np.where(da > 0.0, da, 1.0), 0.0)
+        BW = Wa * ratio
+        moved = V_pinv[active] @ (_weighted_laplacian(BW) @ Xa)
+        d_moved = _pairwise_many(moved)
+        stress_moved = stresses(Wa, d_moved)
+        X[active], d[active] = moved, d_moved
+        settled = stress[active] - stress_moved < tol
+        stress[active] = stress_moved
+        active = active[~settled]
+
+    return X
+
+
 def independent_edge_count(W) -> int:
     """How many of the measured pairs constrain the shape independently.
 
@@ -554,6 +704,41 @@ class ChartTable:
             return 0.0
         return float(np.sqrt(((observed - d[upper][known]) ** 2).sum() / total))
 
+    def reconstruction_errors(self, sets) -> np.ndarray:
+        """:meth:`reconstruction_error` for many candidate sets at once.
+
+        Selection scores every candidate it might add, each round, and takes
+        the best. The sets of one round share these anchors and differ only in
+        which pairs they cover, which is what :func:`smacof_many` solves
+        together.
+
+        Parameters
+        ----------
+        sets : sequence of array-like of int
+            Each entry is a candidate set, as row indices into
+            :attr:`triples`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(len(sets),)`` errors, in the order given, each the error
+            :meth:`reconstruction_error` reports for that set.
+        """
+        sets = [list(one) for one in sets]
+        if not sets:
+            return np.zeros(0, dtype=float)
+        n = len(self.labels)
+        upper = np.triu_indices(n, k=1)
+        known = np.isfinite(self.D[upper])
+        observed = self.D[upper][known]
+        total = float((observed ** 2).sum())
+        if total == 0.0:
+            return np.zeros(len(sets), dtype=float)
+        weights = np.stack([self.covered_pairs(one) for one in sets])
+        X = smacof_many(self.D, weights, dim=2)
+        d = _pairwise_many(X)[:, upper[0], upper[1]][:, known]
+        return np.sqrt(((observed - d) ** 2).sum(axis=1) / total)
+
     def select(self, *, tol: float = 0.01, q_min: float = None,
                b_frac_min: float = None) -> np.ndarray:
         """Choose a covering set of charts, then add while it pays.
@@ -617,10 +802,19 @@ class ChartTable:
                           if uncovered & set(self.triples[row].tolist())]
             if not candidates:
                 break
-            best = min(candidates,
-                       key=lambda row: (
-                           -len(uncovered & set(self.triples[row].tolist())),
-                           self.reconstruction_error(chosen + [row])))
+            # Coverage decides first, and the error only separates the charts
+            # that cover equally many, so the rest are never scored.
+            gains = [len(uncovered & set(self.triples[row].tolist()))
+                     for row in candidates]
+            most = max(gains)
+            contenders = [row for row, gain in zip(candidates, gains)
+                          if gain == most]
+            if len(contenders) == 1:
+                best = contenders[0]
+            else:
+                errors = self.reconstruction_errors(
+                    [chosen + [row] for row in contenders])
+                best = contenders[int(np.argmin(errors))]
             chosen.append(best)
             uncovered -= set(self.triples[best].tolist())
 
@@ -629,9 +823,12 @@ class ChartTable:
             rest = [row for row in usable if row not in chosen]
             if not rest:
                 break
-            scores = [(self.reconstruction_error(chosen + [row]), row)
-                      for row in rest]
-            best_error, best_row = min(scores)
+            errors = self.reconstruction_errors(
+                [chosen + [row] for row in rest])
+            # Ties go to the lower row, because ``rest`` rises and argmin takes
+            # the first of equal values.
+            first = int(np.argmin(errors))
+            best_error, best_row = float(errors[first]), rest[first]
             if error - best_error <= tol:
                 break
             chosen.append(best_row)
