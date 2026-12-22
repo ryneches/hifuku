@@ -25,7 +25,10 @@ class Simplex(anywidget.AnyWidget):
     and a label for each vertex.  The key of cell ``(i, j)`` is the string
     ``"i,j"``.  ``selected`` is the key of the cell that the user clicked
     last.  ``links`` joins pairs of cells with lines, which a button of the
-    chart shows and hides (``links_shown``).
+    chart shows and hides (``links_shown``).  ``frame`` is the display mode
+    of the anchor frame, which another button cycles: ``"hidden"``,
+    ``"points"`` (each anchor at its vertex), ``"labeled"`` (with the
+    anchors' names) or ``"full"`` (with the triangle too).
     """
 
     _esm = module_source("simplex")
@@ -38,6 +41,7 @@ class Simplex(anywidget.AnyWidget):
     links = traitlets.Bytes(b"").tag(sync=True)
     links_label = traitlets.Unicode("Links").tag(sync=True)
     links_shown = traitlets.Bool(False).tag(sync=True)
+    frame = traitlets.Enum(["hidden", "points", "labeled", "full"], "full").tag(sync=True)
 
     def set_cells(self, ij, values, places=None) -> None:
         """Show ``values`` in the cells ``ij``.

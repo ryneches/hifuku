@@ -20,7 +20,8 @@ import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
 import { channel } from "./widgets/link.js";
-import simplex from "./widgets/simplex/simplex.js";
+import simplex, { FRAME_PIN } from "./widgets/simplex/simplex.js";
+import { writeNewick } from "@hifuku/phylo/newick.js";
 import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
 
@@ -725,6 +726,10 @@ async function main() {
    * @param {string} id @param {number} index
    */
   const pinName = (id, index) => {
+    if (id === FRAME_PIN) {
+      const name = framework?.chart.anchors[index];
+      return name ? `Anchor ${name}, its neighbor-joining tree` : "An anchor of no chart";
+    }
     const layer = layers.find((l) => l.id === id);
     return layer ? `${layer.label}, tree ${index + 1} of ${layer.trees.length}` : id;
   };
@@ -735,6 +740,10 @@ async function main() {
    * @returns {{newick: string, caption: string}}
    */
   const pinEntry = (id, index) => {
+    if (id === FRAME_PIN) {
+      const anchor = framework ? prepareFramework(framework).anchors[index] : undefined;
+      return { newick: anchor ? writeNewick(anchor) : "", caption: pinName(id, index) };
+    }
     const tree = layers.find((l) => l.id === id)?.trees[index];
     if (!tree) return { newick: "", caption: `${pinName(id, index)} is no longer loaded.` };
     const why = unplaced.get(id)?.get(index);

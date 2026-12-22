@@ -65,6 +65,11 @@ hide:
     pan it. Zoom with the wheel, a pinch, or the buttons in its corner; the
     fit button returns to the whole chart.
 
+    The three anchor trees sit at the corners of the triangle. The
+    **Anchors** button at the upper right of the chart shows them as
+    squares, then with their names, then with the triangle, and then hides
+    them. Click an anchor's square to see its neighbor-joining tree.
+
     The **Minimum spanning tree** button at the upper right of the chart
     joins the elites by the shortest set of lines that connects them by
     their true tree distances. Where the chart keeps those distances, the

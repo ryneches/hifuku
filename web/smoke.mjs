@@ -765,10 +765,36 @@ try {
   await page.locator(".hifuku-app p.note", { hasText: "runs.nwk, tree 3 of 3" }).waitFor({ timeout: 10000 });
   check(await page.locator(".hifuku-app p.note", { hasText: "runs.nwk, tree 3 of 3" }).count() === 1,
     "a click on a pin shows its tree, named by its file and its rank");
-  const layerButton = page.locator(".simplex-layers button").nth(1);
+  const layerButton = page.locator(".simplex-layers button[title^='runs.nwk']");
   await layerButton.click();
   check((await layerButton.getAttribute("title")) === "runs.nwk, shown with labels",
     "a click on a layer's button gives the layer its next mode");
+
+  // The anchor frame: a click on an anchor shows its neighbor-joining tree,
+  // and its button cycles the frame's modes.
+  const anchorAt = await page.evaluate(async () => {
+    const { viewOf } = await import("./widgets/simplex/simplex.js");
+    const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector("canvas.simplex"));
+    const view = /** @type {any} */ (viewOf(canvas));
+    const [x, y] = view.toCss(view.geometry.vertices[0]);
+    const r = canvas.getBoundingClientRect();
+    return { at: [r.left + canvas.clientLeft + x, r.top + canvas.clientTop + y], name: view.labels[0] };
+  });
+  await page.mouse.click(anchorAt.at[0], anchorAt.at[1]);
+  const anchorNote = page.locator(".hifuku-app p.note", { hasText: `Anchor ${anchorAt.name}, its neighbor-joining tree` });
+  await anchorNote.waitFor({ timeout: 10000 }).catch(() => {});
+  const anchorLines = await page.locator(".hifuku-app svg.tree line").count();
+  console.log(`     anchor: ${anchorAt.name}, ${anchorLines} lines in its tree`);
+  const frameButton = page.locator(".simplex-layers button[title^='Anchors']");
+  const frameTitles = [];
+  for (let k = 0; k < 4; k++) {
+    await frameButton.click();
+    frameTitles.push(await frameButton.getAttribute("title"));
+  }
+  check(await anchorNote.count() === 1 && anchorLines > 0
+    && JSON.stringify(frameTitles) === JSON.stringify(["Anchors, hidden", "Anchors, shown",
+      "Anchors, shown with names", "Anchors, shown with names and the triangle"]),
+  "a click on an anchor shows its neighbor-joining tree, and the anchors' button cycles the frame");
 
   check(workerFailures.length === 0,
     `every framework was built in the worker${workerFailures.length ? ": " + workerFailures.join(" | ") : ""}`);

@@ -35,6 +35,7 @@ use this key to find their data for the cell.
 | `links` | read | links between elites, as int32 cell keys `i0, j0, i1, j1` for each link, for example the edges of a minimum spanning tree; empty or missing for none |
 | `links_label` | read | the name of the links, for their button; `"Links"` when the field is missing |
 | `links_shown` | read, write | true draws the links; false or missing hides them. The links' button in the layers' pill writes it |
+| `frame` | read, write | the display mode of the anchor frame: `"hidden"`, `"points"`, `"labeled"` or `"full"`; `"full"` when missing or unknown. The anchors' button in the layers' pill writes it |
 
 `cells` and `values` can be an `Int32Array` and a `Float32Array`, an
 `ArrayBuffer`, or a `DataView`, which is what an anywidget host gives for
@@ -127,9 +128,9 @@ file, from 1, beside its dot. The selected pin has a ring of the outline
 color.
 
 The layers' pill, of class `simplex-layers`, is in the upper right corner
-and is hidden while there are no layers and no links. It has a button for
-the elites, one for the links while there are links, and one for each
-layer, whose icon shows the layer's mode. A click on a layer's
+and is hidden while there is no chart. It has a button for the elites, one
+for the anchor frame, one for the links while there are links, and one for
+each layer, whose icon shows the layer's mode. A click on a layer's
 button gives the layer its next mode, in the order hidden, visible, labeled,
 trajectory, labeled trajectory, and then hidden again.
 
@@ -137,6 +138,25 @@ A click within 8 CSS pixels of a pin of a visible layer selects the nearest
 such pin, of the last layer drawn first, before any cell under it, and
 clears the cell selection. A click on the selected pin clears it. A click
 that selects a cell clears the selected pin.
+
+## The anchor frame
+
+The three anchor trees fix the chart. Each anchor sits at a vertex of the
+triangle, as its barycentric coordinates are those of the vertex. The
+anchor frame is the anchors' points, their names (the `labels` of
+`geometry`) and the triangle, drawn over the layers of trees. Each point is
+a square in the text color with an edge of the halo color. The name is
+outside the triangle, with a halo.
+
+A click on the anchors' button gives the frame its next mode, in the order
+hidden, points, labeled (the points and the names), full (the points, the
+names and the triangle), and then hidden again. The frame starts full.
+
+While the points show, a click within 8 CSS pixels of one selects it as a
+pin, before any pin of a layer or any cell: `pin` is
+`{ layer: "#anchors", index: k }` for anchor `k`, in the order of the
+vertices. The module exports the id as `FRAME_PIN`. A host shows the
+anchor's tree for it. Hiding the frame clears the selected anchor.
 
 ## Links
 

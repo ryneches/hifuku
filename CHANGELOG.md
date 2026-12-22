@@ -39,6 +39,12 @@ describe only what is current.
 - The `simplex` widget draws links between elites (`links`, `links_label`,
   `links_shown`). The notebook `Simplex` widget has the same fields, the
   elites' places (`places`), and `set_links`.
+- The anchor frame of the chart is a layer. A button in the layers pill
+  gives it its next mode: hidden, the anchors' points, the points with the
+  anchors' names, and those with the triangle. The frame starts with all
+  three. A click on an anchor's point selects it, and the browser
+  application shows the anchor's neighbor-joining tree. The `simplex`
+  widget and the notebook `Simplex` widget have the field `frame`.
 - The package `@hifuku/phylo` has the module `treespace.js`
   (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
   conformance fixtures check against Python.

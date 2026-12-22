@@ -24,6 +24,20 @@ def test_simplex_refuses_cells_and_values_of_different_lengths():
         w.set_cells(np.array([[1, 2], [3, 4]]), np.array([-1.5]))
 
 
+def test_simplex_places_links_and_frame():
+    w = Simplex(group="g")
+    assert w.frame == "full" and not w.links_shown
+    w.set_cells(np.array([[1, 2], [3, 4]]), np.array([-1.5, -2.5]),
+                places=np.array([[0.25, 0.5], [np.nan, np.nan]]))
+    assert np.frombuffer(w.places, dtype="<f4")[:2].tolist() == [0.25, 0.5]
+    w.set_links(np.array([[[1, 2], [3, 4]]]), label="Minimum spanning tree")
+    assert np.frombuffer(w.links, dtype="<i4").tolist() == [1, 2, 3, 4]
+    assert w.links_label == "Minimum spanning tree"
+    w.frame = "points"
+    with pytest.raises(Exception):
+        w.frame = "triangle"
+
+
 def test_trace_extend_sends_the_points_and_sync_keeps_them():
     w = Trace(group="g", labels={"x": "x", "y": "y"}, empty="")
     sent = []
