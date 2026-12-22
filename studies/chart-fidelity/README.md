@@ -9,8 +9,8 @@ which trees the archive keeps, as well as how a reader interprets the map.
 The measurements are those of Smith (2022) for a mapping of tree space,
 applied to the chart, and three that are specific to Hifuku: the tree distance
 across one niche, the two terms of the metric, and the share of each tree's
-length that its terminal branches hold. The study supports Section 7.3 of the
-theory overview and the review in `REVIEW_TREESPACE.md`.
+length that its terminal branches hold. The study supports Sections 5.1 and
+7.3 of the theory overview.
 
 ## Steps
 
@@ -33,7 +33,10 @@ and the log.
      dimension.
    - `niches.csv`: the tree distance between elites within a separation on
      the chart, against all pairs, for separations of one cell side and of a
-     half, a quarter and an eighth of it.
+     half, a quarter and an eighth of it. For those pairs it also gives the
+     Robinson-Foulds count, the share of the length term, and the distance
+     that the topology term alone gives, which tests steps 4 and 8 of the
+     derivation of the resonant cell.
    - `clusters.csv`: the silhouette coefficient from the exact distances and
      from the chart, and the agreement of the two clusterings.
    - `metric_terms.csv` and `anchor_terms.csv`: the length term and the
@@ -55,6 +58,23 @@ half a minute on that machine for an archive of 60,000 variations per gene.
 
 The results are not shipped. They describe one survey, and the survey step
 makes them again.
+
+## Results
+
+From the survey run `results_survey/20261222T094751Z` and its measure run,
+made on CUDA on an NVIDIA GB10 in December 2026. Sections 5.1 and 7.3 of the
+theory overview report the fidelity of the chart and the tree distance across
+one niche. Two further results do not appear there:
+
+- The share of the length term that the terminal branches hold does not
+  explain how much of the distance the chart keeps. Over the ten genes, the
+  median terminal share of the elites ran from 0.42 to 0.64. Its rank
+  correlation with the fraction of squared distance kept was 0.14 (Spearman,
+  p = 0.70).
+- The tree distance between elites within one cell side of each other is the
+  distance that the derivation of the resonant cell predicts. The topology
+  term alone, at the median Robinson-Foulds count of those pairs, gives a
+  distance less than 9% below the measured median for every gene.
 
 <div class="admonition info" markdown>
 <p class="admonition-title">Sources</p>

@@ -67,8 +67,8 @@ def _report_fidelity(survey, runs) -> None:
               f"{f.cell_ratio:7.3f}",
               flush=True)
     print("  'in cell' is the median tree distance between elites within one "
-          "cell side, over the median over all pairs: near 1, a niche is as "
-          "wide as the cloud.")
+          "cell side, over the median over all pairs: near 1, one cell side "
+          "spans a typical distance in the cloud.")
     print("  A distance on the chart is an order, not a magnitude: the chart "
           "keeps the fraction 'kept' of the squared tree distance.")
 

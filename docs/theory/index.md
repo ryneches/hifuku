@@ -527,26 +527,6 @@ sides of the anchor triangle opposite \( P_1 \) and \( P_2 \). The grid has no
 bound: every point of the chart, inside the triangle or outside it, lies in a
 niche. Many trees share a niche, and the survey keeps one of them.
 
-A niche is narrow on the chart and can be wide in tree space. The chart
-shortens tree distances (Section 7.3), so two trees one cell side apart on the
-chart can be far apart by the exact metric. Of two such trees in one niche,
-the survey keeps the more likely, and the other is not a near copy of it. In a
-survey of the ten *Nucleocytoviricota* core genes (LG model, 600,000
-variations per gene, CUDA on the NVIDIA GB10, December 2026), the median tree
-distance between elites within one cell side of each other was 41% to 56% of
-the median distance between all elites of the gene. The largest such distance
-was near the diameter of the cloud. The ratio falls steeply with the
-separation on the chart: elites within a quarter of a cell side of each other
-were near copies, with a ratio of 0.06 or less for eight of the ten genes. The
-wide distances come from elites between a quarter of a cell side and one cell
-side apart. These are elites of one archive, so the measurement does not say
-which trees a survey with a narrower cell would keep. This is a different
-effect from the trees that share one place on the chart exactly
-([`EliteArchive`][hifuku.archive.EliteArchive]). A survey measures the ratio
-at one cell side for each of its archives, prints it, and stores it in the
-survey file
-([`ChartFidelity.cell_ratio`][hifuku.fidelity.ChartFidelity.cell_ratio]).
-
 The cell side belongs to the survey, not to the chart, so two surveys with
 different cell sides divide one chart and stay comparable. By default the side
 is the step that one nearest-neighbor interchange makes across the chart. A
@@ -554,6 +534,36 @@ cell wider than that step is a cell that an interchange cannot leave, and the
 step falls as one over the taxon count, so no fixed width serves trees of
 every size. A prune-and-regraft can cross many cells at once, so no width
 resolves both topological moves. The default resolves the interchange.
+
+A niche therefore spans about one topology move, and the trees it holds can
+differ in topology. Measured as a tree distance, that span is wide by design.
+Each split that a move replaces adds \( w / (m - 3) \) to \( d^2 \), so two
+trees with equal branch lengths that differ by one interchange are
+\( \sqrt{w / (m - 3)} \) apart: 0.104 for 49 taxa at \( w = 0.5 \). The
+default cell side also takes the whole of a displacement as charted, and the
+chart records only a share of it, so one cell side spans an interchange or
+more. Both points are derived in
+`docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`, steps 4, 5
+and 8.
+
+In a survey of the ten *Nucleocytoviricota* core genes (LG model, 600,000
+variations per gene, CUDA on the NVIDIA GB10, December 2026), the median tree
+distance between elites within one cell side of each other on the chart was
+41% to 56% of the median distance between all elites of the gene. An archive
+holds one elite per niche, so these are elites of neighboring niches. Their
+distance is topological. The median Robinson-Foulds count was 2 to 10, that
+is, one to five interchanges. The length term held 4% to 13% of the squared
+distance, and 6% to 36% of the pairs had one topology. For every gene, the
+median distance was less than 9% above the distance that the topology term
+alone gives at the median count. One
+interchange alone was 24% to 40% of the median distance of the gene. Within
+an eighth of a cell side, 70% to 100% of the pairs had one topology, and the
+ratio was 0.03 or less. This is a different effect from the trees that share
+one place on the chart exactly
+([`EliteArchive`][hifuku.archive.EliteArchive]). A survey measures the ratio
+at one cell side for each of its archives, prints it, and stores it in the
+survey file
+([`ChartFidelity.cell_ratio`][hifuku.fidelity.ChartFidelity.cell_ratio]).
 
 ### 5.2 Elites: the most likely tree found in each niche
 
@@ -693,7 +703,8 @@ Here the behavior space is the chart, a projection of tree space that shortens
 distances (Sections 5.1 and 7.3). The QD-score and the coverage count niches
 of the chart. They measure how much of the chart a survey has filled, and how
 well. They do not measure how much of tree space it has covered: one niche can
-hold trees that are far apart by the exact metric.
+hold trees of different topologies, and the chart can place trees that are
+far apart in tree space in neighboring niches.
 
 The sum has a meaning only when zero is a value that no filled niche falls
 below. A log-likelihood is negative and has no natural zero, so Hifuku measures

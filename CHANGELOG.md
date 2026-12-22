@@ -23,9 +23,9 @@ describe only what is current.
   cell side of each other on the chart: the pair count, the median and the
   90th percentile, and the median over all pairs. `ChartFidelity.cell_ratio`
   is the ratio of the two medians, and the survey log prints it as "in
-  cell". A ratio near 1 says that one niche can hold trees as far apart as
-  the whole cloud. A stored measurement without these fields loads with
-  them undefined.
+  cell". A ratio near 1 says that one cell side, about one topology move,
+  spans a typical distance in the cloud. A stored measurement without these
+  fields loads with them undefined.
 - The module `hifuku.fidelity` holds the measurement (`chart_fidelity`,
   `measure_record`, `ChartFidelity`). `Survey.measure_fidelity` measures a
   survey, and `Survey.fidelity_of` reads the value for one record.

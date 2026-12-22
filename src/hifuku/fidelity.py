@@ -16,11 +16,12 @@ This module measures that for one archive, against the exact tree distances:
 
 The last measure is about the archive and not about the picture.  A niche is
 the archive's unit of difference: of two trees that a survey places in one
-cell, it keeps the more likely one.  The chart shortens tree distances, so two
-trees one cell side apart on the chart can be far apart in tree space, and
-then the tree that the archive does not keep is not a near duplicate of the
-one it keeps.  A ratio near 0 says that a cell holds trees that are near in
-tree space; a ratio near 1 says that a cell is as wide as the cloud.
+cell, it keeps the more likely one.  The default cell side is the chart step
+of one nearest-neighbor interchange, so one cell spans about one topology
+move.  The measure gives the size of that span in tree distance.  An archive
+holds one elite per niche, so the pairs are elites of neighboring niches.  A
+ratio near 0 says that one cell side on the chart is a short tree distance.
+A ratio near 1 says that it is as long as a typical distance in the cloud.
 
 On one taxon set the chart metric is the Euclidean distance between the split
 coordinates of two trees (:func:`hifuku.ordination.split_coordinates`).  Every
@@ -126,9 +127,10 @@ class ChartFidelity:
 
     @property
     def cell_ratio(self) -> float:
-        """The median tree distance within one cell over the median over all
-        pairs: near 0 when a cell holds near trees, near 1 when a cell is as
-        wide as the cloud."""
+        """The median tree distance between elites within one cell side over
+        the median over all pairs: near 0 when one cell side is a short tree
+        distance, near 1 when it is as long as a typical distance in the
+        cloud."""
         if not self.distance_median > 0.0:
             return float("nan")
         return self.cell_median / self.distance_median

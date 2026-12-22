@@ -130,10 +130,13 @@ dimension and the neighbor rank in
 ordination of Section 8.3.
 
 The measures apply equally to the chart of Section 4, where the chart is the
-thing being read. The review of these two papers,
-[`REVIEW_TREESPACE.md`](https://github.com/ryneches/hifuku/blob/main/REVIEW_TREESPACE.md),
-reports what they say about the chart, and about the fact that Hifuku's niche
-grid is built on it.
+thing being read. A survey measures trustworthiness, continuity and the
+fraction of squared distance kept for each of its archives
+([`hifuku.fidelity`](../../api/fidelity.md)). The study
+[`chart-fidelity`](../../studies/chart-fidelity/README.md) applies all of
+Smith's measures to the chart. Sections 5.1 and 7.3 of the theory overview
+report what they say about the chart, and about the niche grid that is built
+on it.
 
 !!! info "Sources"
     - Smith, M. R. (2022). *Systematic Biology*, **71**(5), 1255–1270. Materials and Methods (distances; clustering; mapping; distortion); Table 1 (metric performance); Results, Effects of Mapping (silhouette inflation; cluster composition); Number of Dimensions (intrinsic dimensionality; dimensions to reach 0.95); Figure 5 (structure in higher dimensions); Recommendations.

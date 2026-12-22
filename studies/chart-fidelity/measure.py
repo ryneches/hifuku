@@ -14,7 +14,12 @@ an output folder:
   residual, the median tree distance and the intrinsic dimension.
 - ``niches.csv``: the tree distance between elites that lie within a
   separation on the chart, against all pairs, for separations of one cell
-  side and of a half, a quarter and an eighth of it (``SEPARATIONS``).
+  side and of a half, a quarter and an eighth of it (``SEPARATIONS``).  For
+  those pairs it also gives the median Robinson-Foulds count, the share of
+  pairs with one topology, and the median share of the squared distance that
+  the length term holds.  It also gives the distance that the topology term
+  alone gives at the median count, and the distance of one interchange over
+  the median distance of all pairs.
 - ``clusters.csv``: the best silhouette coefficient of average-linkage
   clustering, from two to eight clusters, from the exact distances and from
   the chart, and the adjusted mutual information of the two clusterings.
@@ -47,7 +52,8 @@ from scipy.spatial.distance import pdist, squareform
 from sklearn.metrics import adjusted_mutual_info_score, silhouette_score
 
 from hifuku.metric.branch_score import _shared_parts
-from hifuku.ordination import distances, faithfulness, intrinsic_dimension, mds
+from hifuku.ordination import (distances, faithfulness, intrinsic_dimension, mds,
+                               split_coordinates)
 from hifuku.survey_io import Survey
 
 #: The largest number of clusters the silhouette search tries.
@@ -179,17 +185,33 @@ def measure(path: Path, out: Path) -> None:
             "intrinsic_dimension": intrinsic_dimension(D)})
 
         # Chart distance in barycentric units, the units of the cell side.
+        # The Robinson-Foulds count and the length term of each pair, from the
+        # two blocks of the split coordinates.
+        V = split_coordinates(trees, metric)
+        width = V.shape[1] // 2
+        lengths, marks = V[:, :width], V[:, width:]
+        mark = marks[marks > 0].min()
         lam1, lam2, _logL, _z = arch.points(coords="barycentric")
         B = squareform(pdist(np.column_stack([lam1, lam2])))
         for separation in SEPARATIONS:
-            near = D[iu][B[iu] <= separation * arch.cell]
+            within = B[iu] <= separation * arch.cell
+            near = D[iu][within]
             if near.size:
+                a, b = iu[0][within], iu[1][within]
+                rf = np.rint(((marks[a] - marks[b]) ** 2).sum(axis=1) / mark**2)
+                length_term = ((lengths[a] - lengths[b]) ** 2).sum(axis=1)
                 rows["niches"].append(dict(
                     **head, cell=arch.cell, separation=separation,
                     pairs_within_cell=near.size,
                     near_median=np.median(near), near_p90=np.quantile(near, 0.9),
                     near_max=near.max(), all_median=np.median(D[iu]),
-                    median_ratio=np.median(near) / np.median(D[iu])))
+                    median_ratio=np.median(near) / np.median(D[iu]),
+                    rf_median=np.median(rf), same_topology=np.mean(rf == 0),
+                    length_share_median=np.median(length_term / near**2),
+                    # The topology term alone, sqrt(w RF / (2 m - 6)); one
+                    # marked split squares to w / (2 m - 6).
+                    topology_distance=mark * np.sqrt(np.median(rf)),
+                    interchange_ratio=mark * np.sqrt(2.0) / np.median(D[iu])))
 
         s_exact, k_exact, lab_exact = best_clustering(D)
         s_chart, k_chart, lab_chart = best_clustering(squareform(pdist(X)))
