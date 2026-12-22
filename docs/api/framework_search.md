@@ -63,6 +63,12 @@ spread pool was as good as a sample of 59 could find.
 hifuku charts *.faa --out framework.toml --anchors 25
 ```
 
+Searching 351 alignments for a pool of 25 anchors scores 59 drawn pools and one
+chosen to spread, and takes 5.3 min on one 20-core Cortex-X925. The pools are
+scored one after another; what makes that practical is that each pool's
+selection scores its candidates in one set of array operations, which
+`api/charts.md` describes.
+
 The framework file then carries a `[search]` table recording the seed, the
 draws, the claim, and the score. The charts themselves are written as always,
 so a framework from a search is read by everything that reads a framework.

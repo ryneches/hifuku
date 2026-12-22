@@ -36,6 +36,26 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Fixed
+- Choosing charts scores a round's candidates in one set of array
+  operations rather than one at a time. Each score re-embeds the anchors
+  from the pairs a candidate set covers, and the sets of one round differ
+  only in which pairs those are. At 25 anchors the work that does not
+  depend on the candidate was 92% of a score: the shortest paths 46%, the
+  classical scaling 36%, and the matrix inverse 8%, against 8% for the
+  majorization the score exists to run. The shortest paths now come from
+  a Floyd-Warshall relaxation over the whole stack, and the classical
+  scaling from one stacked eigendecomposition. Both are exact, so the
+  distances are the ones the former routines gave.
+  - Over 25 Hemimastigophora alignments, 1874 of whose 2300 triples make
+    usable charts, selection takes 2.88 s where it took 16.75 s, and
+    chooses the same ten charts with the same error of 0.4000.
+  - Searching 351 alignments for a pool of 25 anchors, which scores 59
+    drawn pools and one chosen to spread, takes 5.3 min. It had not
+    finished after 20 min before and was stopped. The measurements come
+    from one 20-core Cortex-X925, and the step runs on the CPU.
+  - The covering stage no longer scores a candidate that cannot win.
+    Coverage decides before the error does, so only the charts that cover
+    equally many uncovered anchors are scored.
 - Chart selection drops an anchor pair the metric cannot measure, rather
   than reading the NaN that stands for it. The metric gives NaN for two
   trees that share fewer taxa than its floor of 35. That value reached

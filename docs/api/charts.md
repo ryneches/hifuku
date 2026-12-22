@@ -22,6 +22,24 @@ having fewer terms.
 The selection thresholds default to the values `AnchorTriangle.from_anchors`
 enforces, so a chart this policy chooses is one the survey will accept.
 
+## Scoring a round at once
+
+`select` scores every candidate it might add, each round, and takes the best.
+The candidate sets of one round share the anchors and differ only in which
+pairs they cover, so almost all of a score is work the candidate does not
+change. At 25 anchors the starting configuration is 84% of a solve, of which
+the shortest paths are 46% and the classical scaling 36%, while the
+majorization is 8%.
+
+`reconstruction_errors` scores a whole round through `smacof_many`, which runs
+every weighting through the same array operations: a Floyd-Warshall relaxation
+over the stack for the shortest paths, and one stacked eigendecomposition for
+the classical scaling. Both are exact, so the distances are the ones the
+one-at-a-time routines give, and the selections are identical. Each weighting
+still stops on its own improvement, and one that has stopped is dropped from
+the arrays the later steps touch: the median candidate settles in four steps
+while the slowest runs to the cap.
+
 ## In the browser
 
 The browser application chooses charts with the same rules
@@ -49,3 +67,5 @@ Ref: deleeuw2009smacof, verified in
 ::: hifuku.charts.assign_genes
 
 ::: hifuku.charts.smacof
+
+::: hifuku.charts.smacof_many
