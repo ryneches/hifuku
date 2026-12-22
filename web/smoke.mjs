@@ -66,6 +66,9 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text());
   });
+  /** What the page logs of each minimum spanning tree that it finds. @type {string[]} */
+  const spanningTrees = [];
+  page.on("console", (m) => { if (/^minimum spanning tree/.test(m.text())) spanningTrees.push(m.text()); });
 
   await page.goto(`${base}/app/${software ? "?software" : ""}`);
   const status = page.locator(".hifuku-app .status");
@@ -208,6 +211,35 @@ try {
   check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace tool keeps its height with or without a trace");
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
+
+  // The minimum spanning tree of the elites: found during the run and at its
+  // end, drawn on the chart by its button, and its extension factor shown in
+  // the diagnostics.
+  const elitesAtEnd = Number(/(\d+) elites in/.exec(done)?.[1] ?? NaN);
+  await page.waitForFunction((n) => {
+    const dd = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "MST extension")?.nextElementSibling;
+    return dd && new RegExp(`^[0-9.]+, ${n.toLocaleString("en-US")} elites`).test(dd.textContent ?? "");
+  }, elitesAtEnd, { timeout: 60000 }).catch(() => {});
+  const mst = await page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    const view = m.viewOf(document.querySelector(".hifuku-app canvas.simplex"));
+    const button = [...document.querySelectorAll(".hifuku-app .simplex-layers button")]
+      .find((b) => /^Minimum spanning tree/.test(b.getAttribute("title") ?? ""));
+    const hidden = view.linksShown;
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const shown = view.linksShown;
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const dd = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "MST extension")?.nextElementSibling;
+    return { links: view.links.length / 4, hidden, shown, again: view.linksShown,
+      diagnostics: dd?.textContent ?? "" };
+  });
+  console.log(`     ${spanningTrees.at(-1) ?? "no minimum spanning tree logged"} (${spanningTrees.length} found)`);
+  console.log(`     diagnostics: MST extension ${mst.diagnostics}`);
+  check(spanningTrees.length >= 2 && mst.links === elitesAtEnd - 1 && !mst.hidden && mst.shown && !mst.again
+    && new RegExp(`^[0-9.]+, ${elitesAtEnd.toLocaleString("en-US")} elites`).test(mst.diagnostics),
+  "the minimum spanning tree of the elites is found during the run and at its end, its button shows it, and the diagnostics give its extension factor");
 
   // The contour view: a map of the archive's log-likelihoods, which the page
   // remembers, and the cell view again.

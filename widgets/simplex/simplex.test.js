@@ -730,3 +730,62 @@ test("the link block is the same as widgets/link.js", () => {
   };
   expect(block("./simplex.js")).toBe(block("../link.js"));
 });
+
+/**
+ * A model with three elites and two links between them: (1, 1) to (2, 0),
+ * and (2, 0) to (0, 2).
+ * @param {string} group
+ */
+const linkedModel = (group) => createModel({
+  geometry, cells: Int32Array.from([1, 1, 2, 0, 0, 2]), values: Float32Array.from([-10, -11, -12]),
+  selected: null, group, links: Int32Array.from([1, 1, 2, 0, 2, 0, 0, 2]),
+  links_label: "Minimum spanning tree",
+});
+
+test("links add a button to the layers' pill, and the button shows and hides them", async () => {
+  const model = linkedModel("K1");
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const pill = /** @type {HTMLElement} */ (el.querySelector(".simplex-layers"));
+  expect(pill.hidden).toBe(false);
+  const titles = () => Array.from(pill.querySelectorAll("button")).map((b) => b.title);
+  expect(titles()).toEqual(["Elites, shown", "Minimum spanning tree, hidden"]);
+  expect(viewOf(el).linksShown).toBe(false);
+  /** @type {HTMLButtonElement} */ (pill.querySelectorAll("button")[1]).click();
+  expect(model.get("links_shown")).toBe(true);
+  expect(viewOf(el).linksShown).toBe(true);
+  expect(titles()).toEqual(["Elites, shown", "Minimum spanning tree, shown"]);
+  cleanup();
+});
+
+test("shown links draw one line for each link whose two ends have a value", async () => {
+  const model = linkedModel("K2");
+  model.set("links_shown", true);
+  // A third link reaches a cell with no value, and is not drawn.
+  model.set("links", Int32Array.from([1, 1, 2, 0, 2, 0, 0, 2, 0, 2, 3, 3]));
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  // The simulated document has no 2D context, so a context that records.
+  const lineTo = vi.fn();
+  const ctx = /** @type {any} */ ({ beginPath() {}, moveTo() {}, lineTo, stroke() {}, save() {}, restore() {} });
+  view.paintLinks(ctx, (/** @type {number[]} */ p) => p);
+  expect(lineTo).toHaveBeenCalledTimes(2);
+  // Each line ends at the other elite's point, its cell's center here.
+  const ends = lineTo.mock.calls.map(([x, y]) => [x, y]);
+  expect(ends).toEqual([view.geometry.center(2, 0), view.geometry.center(0, 2)]);
+  lineTo.mockClear();
+  model.set("links_shown", false);
+  view.paintLinks(ctx, (/** @type {number[]} */ p) => p);
+  expect(lineTo).not.toHaveBeenCalled();
+  cleanup();
+});
+
+test("with no links and no layers the pill stays hidden", async () => {
+  const model = linkedModel("K3");
+  model.set("links", new Int32Array(0));
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  expect(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers")).hidden).toBe(true);
+  cleanup();
+});

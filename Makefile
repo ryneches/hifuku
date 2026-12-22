@@ -35,7 +35,7 @@ sync: ## Copy widgets/ and packages/ into docs/app, where the site serves them.
 	$(PYTHON) scripts/sync_widgets.py
 	$(PYTHON) scripts/sync_packages.py
 
-bundle: web/node_modules ## Bundle the framework build's worker into docs/app/bundles (needs Node).
+bundle: web/node_modules ## Bundle the browser application's workers into docs/app/bundles (needs Node).
 	node web/bundle.mjs
 
 fixtures: ## Write the conformance fixtures of @hifuku/exact and @hifuku/phylo.

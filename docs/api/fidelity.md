@@ -24,8 +24,22 @@ Ref: venna2001neighborhood, gower1966pcoa, smith2022robust. The two identities
 are verified in
 `docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py`.
 
+The module also finds the minimum spanning tree of the elites by their exact
+tree distances, and the chart's extension factor of that tree (Smith 2022):
+the tree's length on the chart, over the length of the chart's own minimum
+spanning tree. The factor is 1 when the chart keeps the tree. It grows as the
+chart puts elites that are near in tree space far apart. Drawn on the chart,
+the tree shows where this occurs: long edges cross the chart there. The
+notebook view draws the tree with `SurveyView(..., mst=True)`, and the browser
+application draws it at each checkpoint and shows the factor in its
+diagnostics.
+
 ::: hifuku.fidelity.chart_fidelity
 
 ::: hifuku.fidelity.measure_record
 
 ::: hifuku.fidelity.ChartFidelity
+
+::: hifuku.fidelity.minimum_spanning_tree
+
+::: hifuku.fidelity.mst_extension

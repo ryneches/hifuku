@@ -456,6 +456,23 @@ class View {
     this.layers = [];
     /** The selected pin, by its layer's id and its index. @type {{layer: string, index: number}|null} */
     this.pin = null;
+    /** The links between elites, as cell keys i0, j0, i1, j1 for each. @type {Int32Array} */
+    this.links = new Int32Array(0);
+    /** Whether the links are drawn. */
+    this.linksShown = false;
+  }
+
+  /**
+   * The point of a cell's elite on the chart: its place, or the cell's
+   * center when its place is not known.
+   * @param {string} key
+   */
+  elitePoint(key) {
+    const g = /** @type {any} */ (this.geometry);
+    const place = this.places.get(key);
+    if (place) return g.point(place[0], place[1]);
+    const [i, j] = key.split(",").map(Number);
+    return g.center(i, j);
   }
 
   /**
@@ -748,12 +765,7 @@ class View {
     const keys = [...this.values.keys()];
     // Each elite at its place on the chart, or at its cell's center when its
     // place is not known.
-    const points = keys.map((key) => {
-      const place = this.places.get(key);
-      if (place) return g.point(place[0], place[1]);
-      const [i, j] = key.split(",").map(Number);
-      return g.center(i, j);
-    });
+    const points = keys.map((key) => this.elitePoint(key));
     const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
     // The support: the support factor times Shepard's density radius over
     // the area that the filled cells span (the box of their corners), so that
@@ -971,6 +983,7 @@ class View {
     ctx.lineWidth = 1;
     ctx.strokeStyle = "#888";
     ctx.stroke();
+    this.paintLinks(ctx, to);
     this.paintLayers(ctx, to);
     const style = getComputedStyle(this.canvas);
     ctx.fillStyle = style.color || "#333";
@@ -1007,6 +1020,39 @@ class View {
       const l1 = layer.points[2 * k], l2 = layer.points[2 * k + 1];
       return Number.isFinite(l1) && Number.isFinite(l2) ? to(g.point(l1, l2)) : null;
     });
+  }
+
+  /**
+   * Draw the links between elites, while they are shown and the elites are:
+   * a line from each elite's point to the other's, in the text color with a
+   * halo, under the layers.  A link whose end has no value is not drawn.
+   * @param {CanvasRenderingContext2D} ctx @param {(p: number[]) => number[]} to
+   */
+  paintLinks(ctx, to) {
+    if (!this.linksShown || !this.elites || this.links.length < 4) return;
+    const s = this.scale();
+    const style = getComputedStyle(this.canvas);
+    const text = style.color || "#333";
+    const halo = style.getPropertyValue("--simplex-halo").trim()
+      || (lightness(text) > 0.5 ? "rgb(0 0 0 / 0.75)" : "rgb(255 255 255 / 0.85)");
+    ctx.beginPath();
+    for (let k = 0; k + 3 < this.links.length; k += 4) {
+      const a = `${this.links[k]},${this.links[k + 1]}`;
+      const b = `${this.links[k + 2]},${this.links[k + 3]}`;
+      if (!this.values.has(a) || !this.values.has(b)) continue;
+      const p = to(this.elitePoint(a)), q = to(this.elitePoint(b));
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+    }
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2.5 * s;
+    ctx.strokeStyle = halo;
+    ctx.stroke();
+    ctx.lineWidth = 1 * s;
+    ctx.strokeStyle = text;
+    ctx.stroke();
+    ctx.restore();
   }
 
   /**
@@ -1296,6 +1342,21 @@ function layerIcon(color, mode, elites = false) {
 }
 
 /**
+ * The icon of the links' button: three dots joined by two lines, faint when
+ * the links are hidden.
+ * @param {boolean} shown
+ */
+function linksIcon(shown) {
+  const opacity = shown ? "" : ' opacity="0.45"';
+  const fill = shown ? "currentColor" : "none";
+  return `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"${opacity}>` +
+    '<path d="M3 12 L8 4 L13 11" stroke="currentColor" stroke-width="1.4"/>' +
+    [[3, 12], [8, 4], [13, 11]].map(([x, y]) =>
+      `<circle cx="${x}" cy="${y}" r="2" fill="${fill}" stroke="currentColor" stroke-width="1"/>`).join("") +
+    "</svg>";
+}
+
+/**
  * The layers of a model's layers field, each checked: a layer needs an id
  * and its points; a mode outside LAYER_MODES is "visible".
  * @param {any} value
@@ -1399,6 +1460,8 @@ function render({ model, el }) {
     view.layers = layersOf(model.get("layers"));
     const pin = model.get("pin");
     view.pin = pin && typeof pin.layer === "string" && Number.isInteger(pin.index) ? pin : null;
+    view.links = numbers(model.get("links"), Int32Array);
+    view.linksShown = model.get("links_shown") === true;
     drawLayerPill();
   }
   /** A change of the layers alone: no new values, so no new contour map. */
@@ -1409,7 +1472,8 @@ function render({ model, el }) {
   /** The buttons of the layers' pill, made again whenever the layers change. */
   function drawLayerPill() {
     const layers = view.layers;
-    layerPill.hidden = layers.length === 0;
+    const hasLinks = view.links.length >= 4;
+    layerPill.hidden = layers.length === 0 && !hasLinks;
     /**
      * @param {string} title @param {string} html @param {() => void} act
      */
@@ -1431,6 +1495,13 @@ function render({ model, el }) {
       model.set("elites", !view.elites);
       model.save_changes();
     })];
+    if (hasLinks) {
+      const label = String(model.get("links_label") || "Links");
+      buttons.push(make(`${label}, ${view.linksShown ? "shown" : "hidden"}`, linksIcon(view.linksShown), () => {
+        model.set("links_shown", !view.linksShown);
+        model.save_changes();
+      }));
+    }
     layers.forEach((layer, i) => {
       buttons.push(make(`${layer.label}, ${LAYER_MODE_NAMES[/** @type {keyof LAYER_MODE_NAMES} */ (layer.mode)]}`,
         layerIcon(layer.color, layer.mode), () => {
@@ -1631,7 +1702,7 @@ function render({ model, el }) {
   read();
   const fields = ["geometry", "cells", "values", "places", "gap", "mode", "support", "scale"];
   for (const f of fields) model.on(`change:${f}`, read);
-  const layerFields = ["elites", "layers", "pin"];
+  const layerFields = ["elites", "layers", "pin", "links", "links_shown", "links_label"];
   for (const f of layerFields) model.on(`change:${f}`, readLayers);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);

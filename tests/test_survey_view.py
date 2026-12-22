@@ -250,6 +250,36 @@ def test_a_real_run_feeds_the_view_live_and_as_a_stored_survey(synthetic_spec, f
     assert len(stored.trace.series["best log-likelihood"]["x"]) == len(record.history)
 
 
+def test_the_mst_option_draws_a_spanning_tree_of_the_elites(synthetic_spec, framework):
+    """n elites give n - 1 links between filled cells, at the elites' places."""
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.survey_io import Survey, SurveyRun
+
+    batch = Batch(framework=synthetic_spec, label="one",
+                  work=[WorkSpec(chart=0, genes=["gA"])],
+                  params=dict(cell=0.05, seed=0, force_full_run=True,
+                              logl_margin=50.0, n_iters=1000))
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    record = run.execute(run.tasks[0], monitor=False)
+    view = SurveyView(Survey(framework=framework, runs=[run.finish()]), gene="gA", chart=0,
+                      mst=True)
+    n = len(record.archive.elites)
+    links = np.frombuffer(view.chart.links, dtype="<i4").reshape(-1, 2, 2)
+    assert len(links) == n - 1
+    filled = {tuple(k) for k in record.archive.elites}
+    assert all(tuple(end) in filled for link in links for end in link)
+    # The links join every elite into one tree.
+    joined = {tuple(links[0, 0])}
+    for _ in range(n):
+        joined |= {tuple(e) for link in links if {tuple(link[0]), tuple(link[1])} & joined
+                   for e in link}
+    assert joined == filled
+    assert view.chart.links_label == "Minimum spanning tree"
+    assert len(np.frombuffer(view.chart.places, dtype="<f4")) == 2 * n
+    # No spanning tree is shorter on the chart than the chart's own minimum.
+    assert view.mst_extension >= 1.0 - 1e-12
+
+
 def test_without_the_extra_the_import_names_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "anywidget", None)
     for name in [n for n in sys.modules if n.startswith("hifuku.widgets")]:

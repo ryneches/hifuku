@@ -398,7 +398,8 @@ async function main() {
   const GROUP = "hifuku-app";
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
     values: new Float32Array(0), places: new Float32Array(0), selected: null, scale: "log-likelihood",
-    mark: null, group: GROUP });
+    mark: null, links: new Int32Array(0), links_label: "Minimum spanning tree", links_shown: false,
+    group: GROUP });
   // The tree's labels and the length of its transitions are settings.
   const LABELS_KEY = "hifuku.treeLabels", DURATION_KEY = "hifuku.treeDuration";
   const savedDuration = Number(settings.get(DURATION_KEY));
@@ -1046,6 +1047,86 @@ async function main() {
   let generation = 0;
   /** Restart the throughput clock of the run that goes on after a pause. */
   let restartClock = () => {};
+
+  // The minimum spanning tree of the elites by their tree distances, found
+  // in a worker (mst-worker.js) at each checkpoint and at a pause or the end,
+  // and drawn on the chart as its links.  A request made while the worker is
+  // busy waits, and a newer one replaces it, so the tree shown is at most
+  // one request behind the run.
+  /** @type {Worker|null} */
+  let mstWorker = null;
+  let mstBusy = false;
+  /** The request that waits for the worker. @type {any} */
+  let mstWaiting = null;
+  /** The generation and the variation count of each request, by its id. */
+  const mstAsked = new Map();
+  let mstId = 0;
+  /** The place (l1, l2) of each filled niche's elite at the last checkpoint. @type {Map<string, number[]>} */
+  let lastPlaces = new Map();
+
+  /** @param {any} request */
+  function postMst(request) {
+    if (mstBusy) {
+      if (mstWaiting) mstAsked.delete(mstWaiting.id);
+      mstWaiting = request;
+      return;
+    }
+    mstBusy = true;
+    mstWorker ??= startMstWorker();
+    mstWorker.postMessage(request);
+  }
+
+  function startMstWorker() {
+    const worker = new Worker(new URL("./bundles/mst-worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = (event) => {
+      mstBusy = false;
+      const { id, links, extension, elites, error } = event.data;
+      const asked = mstAsked.get(id);
+      mstAsked.delete(id);
+      if (asked && asked.generation === generation) {
+        if (error) {
+          console.warn(`minimum spanning tree: ${error}`);
+        } else {
+          chartModel.set("links", links);
+          diagnostics.setMst(extension, elites, asked.iters);
+          console.log(`minimum spanning tree: ${elites} elites at ${asked.iters} variations, extension ${extension}`);
+        }
+      }
+      if (mstWaiting) {
+        const next = mstWaiting;
+        mstWaiting = null;
+        postMst(next);
+      }
+    };
+    worker.onerror = (event) => {
+      console.warn(`minimum spanning tree worker: ${event.message}`);
+      mstBusy = false;
+      mstWorker = null;
+      worker.terminate();
+    };
+    return worker;
+  }
+
+  /**
+   * Ask for the minimum spanning tree of the elites at their last places.
+   * @param {number} iters  the variation count of the elites
+   * @param {(key: string) => string|undefined} treeOf  the tree of a niche's elite
+   */
+  function requestMst(iters, treeOf) {
+    const elites = [...lastPlaces].map(([key, place]) => ({ key, place, newick: treeOf(key) }))
+      .filter((e) => e.newick);
+    if (elites.length < 2 || !framework) return;
+    const id = ++mstId;
+    mstAsked.set(id, { generation, iters });
+    postMst({ id, elites, w: framework.metric_w, vertices: chartModel.get("geometry").vertices });
+  }
+
+  /** Forget the tree of the last run. */
+  function clearMst() {
+    lastPlaces = new Map();
+    chartModel.set("links", new Int32Array(0));
+    diagnostics.setMst(NaN, 0, 0);
+  }
   /** @type {import("./controls.js").RunState} */
   let state = "ready";
   /** True while an action is under way: a discard, a load, or a start. */
@@ -1147,6 +1228,9 @@ async function main() {
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
     treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
       [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption("Latest", e.logl) }])));
+    // The elites as the run left them, at the places of the last checkpoint.
+    const iters = result.history.at(-1)?.[0] ?? 0;
+    requestMst(iters, (key) => session.trees.get(key));
   }
 
   /**
@@ -1205,6 +1289,7 @@ async function main() {
     chartModel.set("places", new Float32Array(0));
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
+    clearMst();
     playKey = null;
     traceModel.set("playhead", null);
     traceModel.set("series", {});
@@ -1330,15 +1415,21 @@ async function main() {
               const { cells, values, byKey } = mapped;
               // The place of each cell's elite, in the order of the cells.
               const placed = new Float32Array(cells.length).fill(NaN);
+              lastPlaces = new Map();
               for (let k = 0; k < cells.length / 2; k++) {
-                const lam = places?.get(`${cells[2 * k]},${cells[2 * k + 1]}`);
-                if (lam) { placed[2 * k] = lam[0]; placed[2 * k + 1] = lam[1]; }
+                const key = `${cells[2 * k]},${cells[2 * k + 1]}`;
+                const lam = places?.get(key);
+                if (lam) {
+                  placed[2 * k] = lam[0]; placed[2 * k + 1] = lam[1];
+                  lastPlaces.set(key, [lam[0], lam[1]]);
+                }
               }
               chartModel.set("places", placed);
               chartModel.set("cells", cells);
               chartModel.set("values", values);
               session.recordCheckpoint(cp.iters, byKey);
               if (trees) session.recordTrees(cp.iters, trees);
+              requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1));
               traceModel.receive({ kind: "extend",
                 points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
               // A tree read during the run is the elite of an earlier

@@ -28,6 +28,20 @@ describe only what is current.
   group. A merge copies the group.
 - The study `studies/chart-fidelity` surveys the ten Nucleocytoviricota core
   genes and measures the chart against the exact tree distances.
+- The browser application finds the minimum spanning tree of the elites by
+  their exact tree distances at each checkpoint and at the end of a run, in
+  a worker. A button in the chart's layers pill draws the tree over the
+  elites. The diagnostics panel shows the chart's extension factor of the
+  tree (Smith 2022), which is 1 when the chart keeps the tree.
+- `hifuku.fidelity.minimum_spanning_tree` and `mst_extension` compute the
+  tree and the factor in Python. `SurveyView(..., mst=True)` draws the tree
+  on the notebook chart and holds the factor in `mst_extension`.
+- The `simplex` widget draws links between elites (`links`, `links_label`,
+  `links_shown`). The notebook `Simplex` widget has the same fields, the
+  elites' places (`places`), and `set_links`.
+- The package `@hifuku/phylo` has the module `treespace.js`
+  (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
+  conformance fixtures check against Python.
 
 ## [0.30.0] - 2026-12-18
 

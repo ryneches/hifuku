@@ -42,7 +42,8 @@ from hifuku.constants import (
     FIDELITY_SAMPLE,
 )
 
-__all__ = ["ChartFidelity", "chart_fidelity", "measure_record"]
+__all__ = ["ChartFidelity", "chart_fidelity", "measure_record",
+           "minimum_spanning_tree", "mst_extension"]
 
 
 @dataclass(frozen=True)
@@ -268,3 +269,78 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
     return chart_fidelity(split_coordinates(trees, metric),
                           np.column_stack([x, y]), z,
                           result_digest=record.result_digest, **kwargs)
+
+
+def minimum_spanning_tree(P) -> np.ndarray:
+    """The edges of a minimum spanning tree of points, by Euclidean distance.
+
+    Prim's algorithm on the complete graph, with each distance computed when
+    it is needed, so the memory is linear in the point count and the time is
+    quadratic in it.  Pass the split coordinates of trees
+    (:func:`hifuku.ordination.split_coordinates`) for the tree of their exact
+    distances, or chart positions for the tree of the chart distances.  Of two
+    equally near points, the one of lower index joins first.
+
+    Parameters
+    ----------
+    P : numpy.ndarray
+        ``(n, p)`` coordinates.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(n - 1, 2)`` int64: for each point but the first, the index of the
+        point it joined and its own index, in the order they joined.
+    """
+    P = np.asarray(P, dtype=np.float64)
+    n = P.shape[0]
+    edges = np.empty((max(n - 1, 0), 2), dtype=np.int64)
+    if n < 2:
+        return edges
+    inside = np.zeros(n, dtype=bool)
+    best = np.full(n, np.inf)
+    via = np.zeros(n, dtype=np.int64)
+    v = 0
+    for step in range(n - 1):
+        inside[v] = True
+        diff = P - P[v]
+        d = np.einsum("ij,ij->i", diff, diff)
+        closer = (d < best) & ~inside
+        best[closer] = d[closer]
+        via[closer] = v
+        v = int(np.argmin(np.where(inside, np.inf, best)))
+        edges[step] = (via[v], v)
+    return edges
+
+
+def mst_extension(V, X) -> float:
+    """Smith's minimum spanning tree extension factor of a map.
+
+    The length on the map of the minimum spanning tree of the original
+    distances, over the length of the minimum spanning tree of the map's own
+    distances.  It is 1 when the map keeps the tree, and grows as the map
+    joins points that are far apart in the original space.
+
+    Ref: smith2022robust (the minimum spanning tree extension factor).
+
+    Parameters
+    ----------
+    V : numpy.ndarray
+        ``(n, p)`` coordinates of the original distances.
+    X : numpy.ndarray
+        ``(n, 2)`` positions on the map.
+
+    Returns
+    -------
+    float
+        NaN for fewer than two points, or for a map whose points coincide.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    if X.shape[0] < 2:
+        return float("nan")
+
+    def length(edges):
+        return float(np.linalg.norm(X[edges[:, 0]] - X[edges[:, 1]], axis=1).sum())
+
+    own = length(minimum_spanning_tree(X))
+    return length(minimum_spanning_tree(V)) / own if own > 0 else float("nan")

@@ -65,6 +65,15 @@ hide:
     pan it. Zoom with the wheel, a pinch, or the buttons in its corner; the
     fit button returns to the whole chart.
 
+    The **Minimum spanning tree** button at the upper right of the chart
+    joins the elites by the shortest set of lines that connects them by
+    their true tree distances. Where the chart keeps those distances, the
+    lines are short and join neighbors. Long lines across the chart join
+    trees that are near in tree space but far apart on the chart. The
+    diagnostics give the tree's extension factor: its length on the chart
+    over the shortest such tree on the chart. The factor is 1 for a chart
+    that keeps the tree. The page finds the tree again at each checkpoint.
+
     ### Your own trees
 
     Drop a file of Newick trees on the page to see where the trees sit on

@@ -114,6 +114,33 @@ def test_too_few_elites_for_the_neighborhood_leave_the_measures_undefined():
     assert np.isfinite(f.squared_distance_kept)
 
 
+def test_the_spanning_tree_is_as_short_as_scipy_finds():
+    from scipy.sparse.csgraph import minimum_spanning_tree as scipy_mst
+
+    from hifuku.fidelity import minimum_spanning_tree
+    V, _X, _z = _cloud(250)
+    edges = minimum_spanning_tree(V)
+    D = squareform(pdist(V))
+    assert edges.shape == (249, 2)
+    assert len({int(v) for e in edges for v in e}) == 250
+    assert D[edges[:, 0], edges[:, 1]].sum() == pytest.approx(scipy_mst(D).sum(), rel=1e-12)
+
+
+def test_the_extension_factor_matches_its_definition():
+    """The map length of the tree of the original distances, over the map's
+    own minimum, computed here from scipy's tree."""
+    from scipy.sparse.csgraph import minimum_spanning_tree as scipy_mst
+
+    from hifuku.fidelity import mst_extension
+    V, X, _z = _cloud(250, seed=4)
+    T = scipy_mst(squareform(pdist(V))).tocoo()
+    M = squareform(pdist(X))
+    want = M[T.row, T.col].sum() / scipy_mst(M).sum()
+    assert mst_extension(V, X) == pytest.approx(want, rel=1e-12)
+    # A map that keeps every distance has a factor of 1.
+    assert mst_extension(X, X) == pytest.approx(1.0, rel=1e-12)
+
+
 def test_mismatched_inputs_are_refused():
     V, X, z = _cloud(40)
     with pytest.raises(ValueError, match="must agree"):
