@@ -595,14 +595,15 @@ same scale.
     ![The explored region of each Nucleocytoviricota survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
 
     The edge of the filled niches (lines) and the niche of the best tree
-    (circles) of each of 100 *Nucleocytoviricota* surveys at its stop, on the anchor triangle
+    (circles) of each of 100 *Nucleocytoviricota* surveys at its stop under the
+    default $\tau = 0.25$, on the anchor triangle
     of the chart in Cartesian chart coordinates, one panel per gene. Each
     corner carries the name of its anchor gene. Two of the genes are anchors of
     the chart, and their footprints reach their own corners. The other two lie
     inside the triangle. The five move mixes, in color, from 1% to 65%
     topological moves, trace nearly the same region. At 1% the region is
     slightly smaller on the two anchor genes. Data:
-    `studies/move-mix/results_survey/20261207T050920Z`.
+    `studies/move-mix/results_survey/20261218T200222Z`.
 
     [:material-file-pdf-box: PDF](figures/move-mix-explored-region.pdf) · [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py)
 
