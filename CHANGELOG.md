@@ -36,6 +36,25 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Fixed
+- The walker probe merges a sweep with an earlier sweep of the same gene
+  size, keeping the highest rate measured at each walker count, rather
+  than replacing it. Other work on the machine can only slow a pass,
+  which is why the probe already keeps the fastest of the passes it
+  times; the same holds between runs. A sweep taken while another survey
+  held the device reads low at every count and lowest at the largest
+  counts, whose working set competes for the same memory, so the knee it
+  measures sits below the device's own. Such a sweep used to replace a
+  clean one and hold later surveys at that count for as long as the cache
+  lived. The browser application's probe does the same, where another tab
+  is enough to slow a sweep.
+- Four device tests read what else was using the GPU, and failed while a
+  survey ran. Two bounded a single elapsed reading of a CUDA kernel, and
+  now take the shortest of five, as the parallel transition-matrix test
+  already did. One asked the device fit for an exact walker count, which
+  comes from the timed probe, and now reads what the fit promises: a
+  whole number of resident waves within the bound. One ran the halt rule
+  at a fitted walker count, which set how many checkpoints its budget
+  held, and now pins the count.
 - Choosing charts scores a round's candidates in one set of array
   operations rather than one at a time. Each score re-embeds the anchors
   from the pairs a candidate set covers, and the sets of one round differ

@@ -25,6 +25,13 @@ knee is interpolated on log-log axes; from one, it is scaled by
 its sweep answers for the fit's bound (:func:`answers_for`), and the estimate
 is never above the bound.
 
+A sweep is merged with an earlier sweep of the same size rather than replacing
+it, by keeping the highest rate measured at each count (:func:`merged`).  Other
+work on the machine can only slow a pass, so a sweep taken while something else
+held the device reads low at every count, and lowest at the largest counts.
+Without the merge, such a sweep would hold a survey at a count below the
+device's own knee for as long as the cache lived.
+
 Ref: little1961queuing; volkov2016latency (section 3.1), derived in
 docs/theory/algebra/little1961queuing-volkov2016latency-walker-knee-bucket.py.
 """
@@ -204,25 +211,65 @@ def cached(key: str) -> list:
             if isinstance(p, dict) and {"size", "walkers", "bound", "fastest"} <= p.keys()]
 
 
-def store(key: str, result: dict) -> None:
-    """Add ``result``, the sweep of one gene size, to the results under
-    ``key``, in place of an earlier sweep of the same size.
+def merged(earlier: dict | None, result: dict) -> dict:
+    """``result`` carrying the highest rate either sweep measured at a count.
+
+    Other work on the machine can only slow a pass, which is why
+    :func:`pass_rate` keeps the fastest of the passes it times.  The same holds
+    between runs.  A sweep taken while something else held the device reads low
+    at every count, and lowest at the largest counts, whose working set
+    competes for the same memory and caches, so the knee it measures sits below
+    the one the device would give on its own.  Replacing a sweep with such a
+    reading would keep a survey at that count for as long as the cache lived.
+
+    The highest rate ever measured at a count is therefore the best estimate of
+    the rate a quiet device gives, and the knee is read off those.  A sweep that
+    was bounded low still contributes the counts it did time.
+
+    This assumes the device's own throughput does not fall.  A device made
+    permanently slower, by a driver or firmware change that the cache key does
+    not name, keeps a rate it can no longer reach until the cache is cleared.
+
+    Sweeps that carry no rates are not merged: the later one stands.
+    """
+    if not (isinstance(earlier, dict) and earlier.get("rates")
+            and result.get("rates")):
+        return result
+    rates = dict(earlier["rates"])
+    for count, rate in result["rates"].items():
+        rates[count] = max(rate, rates.get(count, rate))
+    by_count = {int(count): rate for count, rate in rates.items()}
+    return {**result, "rates": rates, "walkers": knee(by_count),
+            "fastest": max(by_count, key=by_count.get), "bound": max(by_count)}
+
+
+def store(key: str, result: dict) -> dict:
+    """Add ``result``, the sweep of one gene size, to the results under ``key``,
+    merged with an earlier sweep of the same size (:func:`merged`).
 
     The file is written to a temporary name and then renamed, so a reader
     never sees a part of it.  A cache that cannot be written is not an error:
     the next fit measures again.
+
+    Returns the point now held for that size, which is what the fit reads,
+    whether or not the cache could be written.
     """
+    point = result
     path = cache_dir() / CACHE_FILE
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         entries = _read(path)
-        kept = [p for p in cached(key) if p["size"] != result["size"]]
-        entries[key] = {"points": sorted(kept + [result], key=lambda p: p["size"])}
+        points = cached(key)
+        point = merged(next((p for p in points
+                             if p["size"] == result["size"]), None), result)
+        kept = [p for p in points if p["size"] != point["size"]]
+        entries[key] = {"points": sorted(kept + [point], key=lambda p: p["size"])}
         temporary = path.with_name(f"{path.name}.{os.getpid()}.partial")
         temporary.write_text(json.dumps(entries, indent=1, sort_keys=True) + "\n")
         os.replace(temporary, path)
     except OSError:
         pass
+    return point
 
 
 def pass_rate(backend, ctx, params, walkers: int) -> float:
@@ -272,10 +319,14 @@ def probe(backend, ctx, params, bound: int, *, engine: str, device: str,
     if found is not None:
         return found["walkers"]
     rates = {m: pass_rate(backend, ctx, params, m) for m in counts}
-    walkers = knee(rates)
-    store(key, {"size": size, "taxa": int(shape["taxa"]), "patterns": int(shape["patterns"]),
-                "walkers": walkers, "bound": int(bound),
-                "fastest": max(rates, key=rates.get),
-                "rates": {str(m): r for m, r in rates.items()},
-                "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
-    return walkers
+    point = store(key, {
+        "size": size, "taxa": int(shape["taxa"]),
+        "patterns": int(shape["patterns"]),
+        "walkers": knee(rates), "bound": int(bound),
+        "fastest": max(rates, key=rates.get),
+        "rates": {str(m): r for m, r in rates.items()},
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    # The knee of this sweep merged with any earlier one, so a sweep taken
+    # while something else held the device does not set this run's count
+    # either.  The bound still limits it: it is what this device can hold now.
+    return min(int(point["walkers"]), int(bound))

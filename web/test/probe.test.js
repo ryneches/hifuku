@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { STORAGE_KEY, answersFor, cachedPoints, candidates, estimate, knee, probeWalkers, walkerSize }
-  from "../../docs/app/gpu/probe.js";
+import { STORAGE_KEY, answersFor, cachedPoints, candidates, estimate, knee, mergedPoint, probeWalkers,
+  walkerSize } from "../../docs/app/gpu/probe.js";
 import { releaseOf } from "../../docs/app/backend.js";
 
 const RULE = { fraction: 0.9, smallest: 8, octaves: 1, exponent: -1 };
@@ -70,6 +70,34 @@ test("the probe times each count once, then estimates from its cache for nearby 
   expect(await probeWalkers(192, RULE, "key", 1500, rateOf, storage)).toBe(64);
   expect(timed).toEqual([]);
   expect(cachedPoints(storage, "key").map((p) => p.size)).toEqual([1000]);
+});
+
+test("a sweep slowed by other work does not bury a faster one", async () => {
+  // Another tab or application on the same device only slows a pass, and slows
+  // the largest counts most, so the knee such a sweep measures sits too low.
+  // The highest rate seen at each count is kept, and the knee read off those.
+  const clean = { size: 1000, walkers: 96, bound: 192, fastest: 192,
+                  rates: { 48: 1900, 96: 2293, 192: 2300 } };
+  const slow = { size: 1000, walkers: 48, bound: 192, fastest: 48,
+                 rates: { 48: 900, 96: 800, 192: 600 } };
+
+  const kept = mergedPoint(clean, slow, RULE);
+  expect(kept.walkers).toBe(96);
+  expect(kept.fastest).toBe(192);
+  expect(kept.rates).toEqual({ 48: 1900, 96: 2293, 192: 2300 });
+
+  // A sweep bounded low still contributes the counts it did time.
+  const narrow = { size: 1000, walkers: 48, bound: 96, fastest: 96,
+                   rates: { 48: 1900, 96: 2400 } };
+  const wide = { size: 1000, walkers: 192, bound: 192, fastest: 192,
+                 rates: { 96: 2293, 192: 2500 } };
+  const both = mergedPoint(narrow, wide, RULE);
+  expect(both.rates).toEqual({ 48: 1900, 96: 2400, 192: 2500 });
+  expect(both.bound).toBe(192);
+
+  // A point carrying no rates is not merged: the later one stands.
+  expect(mergedPoint({ size: 1000, walkers: 8, bound: 8, fastest: 8 }, wide,
+                     RULE).walkers).toBe(192);
 });
 
 test("without a key or a storage the probe measures every time", async () => {

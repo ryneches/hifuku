@@ -66,6 +66,57 @@ def test_stored_results_are_read_back_by_size(cache):
     assert cached(cache_key("cuda", "a device", {"states": 20, "walk_steps": 1})) == []
 
 
+def test_a_slower_sweep_does_not_bury_a_faster_one(cache):
+    """Other work on the device only slows a pass, so the faster rate stands.
+
+    ``pass_rate`` keeps the fastest of several passes for this reason, and the
+    same holds between runs. A sweep taken while a survey held the device reads
+    lower at every count, and the larger counts suffer most, so the knee it
+    measures sits too low. Merging by the highest rate ever seen at each count
+    keeps that sweep from burying a clean one.
+    """
+    key = cache_key("cuda", "a device", {"states": 4, "walk_steps": 1})
+    clean = {"size": 1000, "walkers": 384, "bound": 384, "fastest": 384,
+             "rates": {"96": 1.0, "192": 1.8, "384": 3.0}}
+    contended = {"size": 1000, "walkers": 96, "bound": 384, "fastest": 96,
+                 "rates": {"96": 0.9, "192": 0.8, "384": 0.6}}
+    store(key, clean)
+    store(key, contended)
+
+    point, = cached(key)
+    assert point["walkers"] == 384
+    assert point["fastest"] == 384
+    assert point["rates"] == {"96": 1.0, "192": 1.8, "384": 3.0}
+
+
+def test_a_faster_sweep_replaces_what_a_slower_one_measured(cache):
+    """A later sweep that reads higher is the cleaner measurement."""
+    key = cache_key("cuda", "a device", {"states": 4, "walk_steps": 1})
+    store(key, {"size": 1000, "walkers": 96, "bound": 384, "fastest": 96,
+                "rates": {"96": 0.9, "192": 0.8, "384": 0.6}})
+    store(key, {"size": 1000, "walkers": 384, "bound": 384, "fastest": 384,
+                "rates": {"96": 1.0, "192": 1.8, "384": 3.0}})
+
+    point, = cached(key)
+    assert point["walkers"] == 384
+    assert point["rates"] == {"96": 1.0, "192": 1.8, "384": 3.0}
+
+
+def test_merged_rates_cover_the_counts_either_sweep_timed(cache):
+    """A sweep bounded low still contributes the counts it did time."""
+    key = cache_key("cuda", "a device", {"states": 4, "walk_steps": 1})
+    store(key, {"size": 1000, "walkers": 192, "bound": 192, "fastest": 192,
+                "rates": {"96": 1.0, "192": 2.0}})
+    store(key, {"size": 1000, "walkers": 384, "bound": 384, "fastest": 384,
+                "rates": {"192": 1.9, "384": 3.0}})
+
+    point, = cached(key)
+    assert point["rates"] == {"96": 1.0, "192": 2.0, "384": 3.0}
+    # The bound is the largest count the merged sweep holds a rate for.
+    assert point["bound"] == 384
+    assert point["fastest"] == 384
+
+
 def test_an_unreadable_cache_is_empty(cache):
     (cache / walker_probe.CACHE_FILE).write_text("not json")
     assert cached(cache_key("cuda", "a device", {})) == []

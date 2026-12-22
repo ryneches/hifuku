@@ -51,7 +51,7 @@ export function answersFor(point, bound) {
 /**
  * A cached sweep of one gene size.
  * @typedef {{size: number, walkers: number, bound: number, fastest: number,
- *   rates?: Record<string, number>}} Point
+ *   rates?: Record<string, number>, time?: string}} Point
  */
 
 /**
@@ -134,6 +134,38 @@ export function cachedPoints(storage, key) {
 }
 
 /**
+ * The later sweep carrying the highest rate either one measured at a count.
+ *
+ * Mirrors hifuku.walker_probe.merged.  Other work on the device can only slow
+ * a pass, and it slows the largest counts most, whose working set competes for
+ * the same memory, so the knee a sweep taken under load measures sits below
+ * the one the device gives on its own.  Another tab or application is enough.
+ * The highest rate ever seen at a count is therefore the best estimate of the
+ * rate a quiet device gives, and the knee is read off those.  A sweep bounded
+ * low still contributes the counts it did time.
+ *
+ * This assumes the device's own throughput does not fall.  Points carrying no
+ * rates are not merged: the later one stands.
+ * @param {Point|null|undefined} earlier
+ * @param {Point} result
+ * @param {{fraction: number}} rule
+ * @returns {Point}
+ */
+export function mergedPoint(earlier, result, rule) {
+  if (!earlier?.rates || !result.rates) return result;
+  /** @type {Map<number, number>} */
+  const rates = new Map();
+  for (const [count, rate] of Object.entries(earlier.rates)) rates.set(Number(count), rate);
+  for (const [count, rate] of Object.entries(result.rates)) {
+    const seen = rates.get(Number(count));
+    rates.set(Number(count), seen === undefined ? rate : Math.max(rate, seen));
+  }
+  const fastest = [...rates].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  return { ...result, rates: Object.fromEntries(rates), walkers: knee(rates, rule.fraction),
+           fastest, bound: Math.max(...rates.keys()) };
+}
+
+/**
  * What the probe tells its caller as it goes: the walker count it is about
  * to time (index of of), each rate it measured, or the estimate from cached
  * sweeps that it used in place of a sweep.
@@ -173,18 +205,23 @@ export async function probeWalkers(bound, rule, key, size, rateOf, storage = def
     report({ kind: "rate", walkers: m, rate });
   }
   const walkers = knee(rates, rule.fraction);
-  if (key !== null && storage) {
-    const fastest = [...rates].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
-    const all = readAll(storage);
-    const kept = cachedPoints(storage, key).filter((p) => p.size !== size);
-    const point = { size, walkers, bound, fastest, rates: Object.fromEntries(rates),
-                    time: new Date().toISOString() };
-    all[key] = { points: [...kept, point].sort((a, b) => a.size - b.size) };
-    try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(all));
-    } catch {
-      // A full or blocked storage is not an error: the next survey measures again.
-    }
+  if (key === null || !storage) return walkers;
+
+  const fastest = [...rates].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  const all = readAll(storage);
+  const points = cachedPoints(storage, key);
+  const kept = points.filter((p) => p.size !== size);
+  const point = mergedPoint(points.find((p) => p.size === size),
+                            { size, walkers, bound, fastest, rates: Object.fromEntries(rates),
+                              time: new Date().toISOString() }, rule);
+  all[key] = { points: [...kept, point].sort((a, b) => a.size - b.size) };
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // A full or blocked storage is not an error: the next survey measures again.
   }
-  return walkers;
+  // The knee of this sweep merged with any earlier one, so a sweep taken while
+  // something else held the device does not set this run's count either.  The
+  // bound still limits it: it is what this device can hold now.
+  return Math.min(point.walkers, bound);
 }
