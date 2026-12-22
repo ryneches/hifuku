@@ -975,12 +975,30 @@ closing line.
 The map shows where the reasonably likely trees of a gene lie on the chart, how
 far apart they are, and how the likelihood changes between them. A footprint
 with one high region, whose elites share a topology, says the data support one
-topology. Separate high regions, or high elites of different topologies, say the
-data divide their support among several. The out-of-plane residual of each
-elite says how faithfully the chart shows it. On one taxon set the chart is an
-orthogonal projection (Section 4.1), which never lengthens a distance, so two
-elites far from the plane can be farther apart in tree space than they appear
-on the map, but never closer.
+topology. High elites of different topologies say the data divide their support
+among several. Separate high regions on the map are evidence of the same only
+when their elites are also far apart by the exact metric. A projection into two
+dimensions exaggerates cluster structure: over 128 data sets, Smith (2022)
+finds that it raises the silhouette coefficient by 0.3 on average, and that the
+clusters found on the map often differ from those found from the original
+distances. Hifuku's archives show the same effect, so a reader who sees two
+groups on the chart must compute the exact distances between their elites
+before concluding that the data divide their support.
+
+The out-of-plane residual of each elite says how faithfully the chart shows it.
+On one taxon set the chart is an orthogonal projection (Section 4.1), which
+never lengthens a distance, so two elites far from the plane can be farther
+apart in tree space than they appear on the map, but never closer. In practice
+the projection shortens distances by a large factor. In a survey of the ten
+*Nucleocytoviricota* core genes (LG model, 600,000 variations per gene, CUDA on
+the NVIDIA GB10, December 2026), the chart kept 13% to 28% of the squared
+distance between elites, and a typical distance on the chart understated the
+tree distance by a factor between 1.9 and 2.8. On the same archives the chart
+kept the order of near neighbors about as well as the best plane for those
+trees, the two-dimensional classical scaling of their exact distances: the
+product of trustworthiness and continuity was above 0.90 for eight of the ten
+genes. Read a distance on the map as an order, which trees are nearer to
+which, and not as a magnitude.
 
 The map is not a confidence set. An archive compares thousands of topologies,
 and its best tree is selected from the same data that score it. Shimodaira and
@@ -993,7 +1011,9 @@ region the survey reached and not a test of which trees the data reject.
     - [:material-lock: DOI](https://doi.org/10.1145/800186.810616)
     - Shimodaira, H., & Hasegawa, M. (1999). Multiple comparisons of log-likelihoods with applications to phylogenetic inference. *Molecular Biology and Evolution*, **16**(8), 1114-1116. The selection of the best tree from the same data.
     - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a026201)
-    - [:material-note-text-outline: Shepard 1968](literature/shepard1968.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Datums and shorelines](datum.md)
+    - Smith, M. R. (2022). Robust analysis of phylogenetic tree space. *Systematic Biology*, **71**(5), 1255-1270. Two-dimensional mappings exaggerate cluster structure; clusters are to be found from the original distances.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syab100)
+    - [:material-note-text-outline: Shepard 1968](literature/shepard1968.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Smith 2022](literature/smith2022robust.md) · [:material-note-text-outline: Datums and shorelines](datum.md)
     - The Shepard weight is verified in `docs/theory/algebra/shepard1968-weight.py`.
     - [:material-code-tags: `EliteArchive.surface`][hifuku.archive.EliteArchive] · [:material-code-tags: `kh_scale`][hifuku.analysis.kh_scale] · [:material-code-tags: `shoreline`][hifuku.analysis.shoreline]
 
