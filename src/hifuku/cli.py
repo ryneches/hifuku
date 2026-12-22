@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from hifuku.constants import MIN_TAXON_OCCUPANCY
@@ -194,6 +195,40 @@ def _load_pool(paths, labels, model_name,
     return tt, trees, model_label
 
 
+@dataclass(frozen=True)
+class ChartChoice:
+    """What choosing the charts produced, for the commands that then use it.
+
+    Each caller reads a different part: writing the framework file needs the
+    recipe and the batch, reporting needs the table and the chosen rows, and
+    only the charts command needs the search. Naming them keeps a caller from
+    depending on their order, and lets a later field reach the one caller that
+    wants it.
+
+    Attributes
+    ----------
+    spec : FrameworkSpec
+        The recipe: the alignments, the charts, and the settings that fix the
+        coordinates.
+    batch : Batch
+        Which genes go on which chart.
+    table : ChartTable
+        The candidate table the charts were chosen from. For a searched
+        framework this is the chosen pool's table, not the whole gene set's.
+    chosen : numpy.ndarray
+        The rows of ``table.triples`` that became charts.
+    search : SearchResult or None
+        What the anchor search did, or ``None`` when every alignment was an
+        anchor and no search ran.
+    """
+
+    spec: object
+    batch: object
+    table: object
+    chosen: object
+    search: object = None
+
+
 def _select_charts(args, paths, labels):
     """Measure every candidate chart, choose a set, and split the result.
 
@@ -224,7 +259,7 @@ def _select_charts(args, paths, labels):
         _param_overrides(args, _selection_params_cls()))
 
     result = None
-    if getattr(args, "anchors", None):
+    if getattr(args, "anchors", None) is not None:
         from hifuku.framework_search import search_frameworks
 
         result = search_frameworks(
@@ -250,7 +285,8 @@ def _select_charts(args, paths, labels):
               for i, names in enumerate(gene_sets)],
         params=_param_overrides(args, _archive_params_cls()),
         gpu_params=_param_overrides(args, _gpu_params_cls()))
-    return spec, batch, table, chosen, result
+    return ChartChoice(spec=spec, batch=batch, table=table, chosen=chosen,
+                       search=result)
 
 
 def _cmd_framework_write(args):
@@ -522,8 +558,8 @@ def _search_report(result, gene_count: int) -> str:
             "claim.")
     lines.append(
         f"  Its score is {result.score:.4f}, the "
-        f"{FRAMEWORK_SCORE_QUANTILE:.0%} percentile of how flatly each gene "
-        f"sits on its chart. Lower is better.")
+        f"{round(FRAMEWORK_SCORE_QUANTILE * 100)}th percentile of how flatly "
+        f"each gene sits on its chart. Lower is better.")
     if result.heuristic_won:
         lines.append(
             "  A pool chosen to spread over the gene set scored as well, so "
@@ -533,9 +569,11 @@ def _search_report(result, gene_count: int) -> str:
             f"  A pool chosen to spread over the gene set scored "
             f"{result.heuristic_score:.4f}, which the draws beat.")
     if result.discarded:
+        was = "pool was" if result.discarded == 1 else "pools were"
         lines.append(
-            f"  {result.discarded} pools were discarded, because they made no "
-            f"usable chart or left a gene on none of their charts.")
+            f"  A further {result.discarded} {was} drawn and discarded, for "
+            f"making no usable chart or leaving a gene on none of its charts. "
+            f"Each was replaced, so it is not part of the sample above.")
     lines.append(
         f"  The {anchors} anchors are {share:.0f}% of the {gene_count} genes, "
         f"and they are scored along with the rest.")
@@ -627,8 +665,8 @@ def _cmd_charts(args):
     paths = args.alignments
     labels = _labels_for(paths, args.relabel)
     try:
-        spec, batch, table, chosen, result = _select_charts(args, paths,
-                                                            labels)
+        choice = _select_charts(args, paths, labels)
+        spec, batch, result = choice.spec, choice.batch, choice.search
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -646,7 +684,7 @@ def _cmd_charts(args):
     batch.label = batch.label or out.stem
     batch.to_toml(batch_path)
 
-    error = table.reconstruction_error(chosen)
+    error = choice.table.reconstruction_error(choice.chosen)
     print(f"wrote {out} and {batch_path}: {len(spec.charts)} charts over "
           f"{len(labels)} alignments, reconstruction error {error:.4f}.")
     if result is not None:
@@ -665,8 +703,8 @@ def _cmd_run(args):
     paths = args.alignments
     labels = _labels_for(paths, args.relabel)
     try:
-        spec, batch, _table, _chosen, _result = _select_charts(args, paths,
-                                                               labels)
+        choice = _select_charts(args, paths, labels)
+        spec, batch = choice.spec, choice.batch
         if device == "cpu":
             batch.gpu_params = {}
         if args.save_plan:

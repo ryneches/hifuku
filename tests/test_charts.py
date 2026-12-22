@@ -660,6 +660,49 @@ def test_the_errors_of_many_sets_match_the_errors_scored_alone(table):
     assert np.allclose(together, alone, atol=1e-8)
 
 
+def test_a_round_larger_than_the_chunk_is_scored_in_pieces(table, monkeypatch):
+    """A pool of many anchors must not size one array by its candidate count.
+
+    The stacked solve holds about a dozen arrays of ``(C, n, n)``, so a round
+    of a large pool would otherwise ask for memory that grows as the fifth
+    power of the anchor count.
+    """
+    import hifuku.charts as charts
+
+    sets = [[0], [1], [0, 1], [0, 2, 5], [1, 3], [2, 4, 6], [3], [4]]
+    whole = table.reconstruction_errors(sets)
+
+    widths = []
+    original = charts.smacof_many
+
+    def record(D, W, **kw):
+        widths.append(len(W))
+        return original(D, W, **kw)
+
+    monkeypatch.setattr(charts, "smacof_many", record)
+    monkeypatch.setattr(charts, "SMACOF_BATCH", 3)
+    in_pieces = table.reconstruction_errors(sets)
+
+    assert max(widths) <= 3, f"a chunk held {max(widths)} candidates"
+    assert sum(widths) == len(sets)
+    assert np.allclose(in_pieces, whole, atol=1e-12)
+
+
+def test_the_stacked_start_is_the_one_the_single_routine_builds(table):
+    """The stacked start reimplements classical scaling and the shortest paths.
+
+    Holding the two together is what keeps a later change to
+    ``hifuku.ordination.mds`` from silently leaving this copy behind.
+    """
+    from hifuku.charts import _starting_configuration, _starting_configurations
+
+    for one in ([0], [1], [0, 1], [0, 2, 5], [1, 3]):
+        W = table.covered_pairs(one)
+        alone = _starting_configuration(table.D, W, 2, 0)
+        stacked = _starting_configurations(table.D, W[None], 2, 0)[0]
+        assert np.array_equal(stacked, alone), f"candidate set {one} differs"
+
+
 def test_an_empty_list_of_sets_is_scored_as_nothing(table):
     """``select`` asks for the scores of whatever remains, which may be none."""
     assert table.reconstruction_errors([]).shape == (0,)

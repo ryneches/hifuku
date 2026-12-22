@@ -26,8 +26,8 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, _SMACOF_ITERS,
-                              _SMACOF_TOL)
+from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, SMACOF_BATCH,
+                              _SMACOF_ITERS, _SMACOF_TOL)
 from hifuku.anchor_triangle import (
     AnchorTriangle,
     anchor_distances,
@@ -228,12 +228,18 @@ def smacof_many(D, W, dim: int = 2, *, seed: int = 0,
     """:func:`smacof` for a stack of weightings over one set of dissimilarities.
 
     Chart selection scores many candidate sets against the same anchors, and
-    the sets differ only in which pairs carry weight. Solving them one at a time
-    spends most of its arithmetic on work that does not depend on the pair being
-    added: at 25 anchors the starting configuration is 84% of a solve and the
-    majorization itself is 8%. This runs every weighting through the same array
-    operations, so that arithmetic is spent once per step rather than once per
-    candidate.
+    the sets differ only in which pairs carry weight. Almost all of a solve
+    goes on reaching a configuration to start from, rather than on the
+    majorization the solve exists to run. Measured at 25 anchors, as shares of
+    one solve: the starting configuration 84%, of it the shortest paths 46% and
+    the classical scaling 36%; the pseudo-inverse 8%; the majorization 8%.
+
+    Each weighting reads its own pairs, so none of that arithmetic is shared
+    between candidates and none of it is skipped here. What this saves is the
+    cost of reaching for it one candidate at a time: the shortest paths become
+    one relaxation over the whole stack, and the classical scaling one stacked
+    eigendecomposition, so the same arithmetic runs as a few large array
+    operations instead of thousands of small ones.
 
     Each weighting stops when its own improvement falls below ``tol``, which is
     the rule :func:`smacof` applies, so a weighting takes the steps it would
@@ -734,10 +740,18 @@ class ChartTable:
         total = float((observed ** 2).sum())
         if total == 0.0:
             return np.zeros(len(sets), dtype=float)
-        weights = np.stack([self.covered_pairs(one) for one in sets])
-        X = smacof_many(self.D, weights, dim=2)
-        d = _pairwise_many(X)[:, upper[0], upper[1]][:, known]
-        return np.sqrt(((observed - d) ** 2).sum(axis=1) / total)
+        # A round of a large pool holds thousands of candidates, and the
+        # stacked solve keeps about a dozen arrays of (C, n, n), so the round
+        # is scored in chunks rather than whole.
+        out = np.empty(len(sets), dtype=float)
+        for start in range(0, len(sets), SMACOF_BATCH):
+            piece = sets[start:start + SMACOF_BATCH]
+            weights = np.stack([self.covered_pairs(one) for one in piece])
+            X = smacof_many(self.D, weights, dim=2)
+            d = _pairwise_many(X)[:, upper[0], upper[1]][:, known]
+            out[start:start + len(piece)] = np.sqrt(
+                ((observed - d) ** 2).sum(axis=1) / total)
+        return out
 
     def select(self, *, tol: float = 0.01, q_min: float = None,
                b_frac_min: float = None) -> np.ndarray:
@@ -818,7 +832,9 @@ class ChartTable:
             chosen.append(best)
             uncovered -= set(self.triples[best].tolist())
 
-        error = self.reconstruction_error(chosen)
+        # Scored the same way as the candidates it is compared against, so the
+        # comparison that stops the loop reads one arithmetic path.
+        error = float(self.reconstruction_errors([chosen])[0])
         while True:
             rest = [row for row in usable if row not in chosen]
             if not rest:

@@ -39,13 +39,22 @@ describe only what is current.
 - Choosing charts scores a round's candidates in one set of array
   operations rather than one at a time. Each score re-embeds the anchors
   from the pairs a candidate set covers, and the sets of one round differ
-  only in which pairs those are. At 25 anchors the work that does not
-  depend on the candidate was 92% of a score: the shortest paths 46%, the
-  classical scaling 36%, and the matrix inverse 8%, against 8% for the
-  majorization the score exists to run. The shortest paths now come from
-  a Floyd-Warshall relaxation over the whole stack, and the classical
+  only in which pairs those are. Almost all of a score went on reaching a
+  configuration to start from, rather than on the majorization the score
+  exists to run. Measured at 25 anchors, as shares of one score: the
+  starting configuration 84%, of it the shortest paths 46% and the
+  classical scaling 36%; the pseudo-inverse 8%; the majorization 8%. Each
+  candidate reads its own pairs, so none of that arithmetic is shared
+  between candidates, and what the change saves is the cost of reaching
+  for it one candidate at a time. The shortest paths now come from a
+  Floyd-Warshall relaxation over the whole stack, and the classical
   scaling from one stacked eigendecomposition. Both are exact, so the
   distances are the ones the former routines gave.
+  - A round is scored in chunks of `SMACOF_BATCH` candidates. The stacked
+    solve keeps about a dozen arrays of `(C, n, n)`, so without a chunk
+    the memory a round needs would grow as the fifth power of the anchor
+    count, and a pool large enough to be slow would be a pool too large
+    to fit.
   - Over 25 Hemimastigophora alignments, 1874 of whose 2300 triples make
     usable charts, selection takes 2.88 s where it took 16.75 s, and
     chooses the same ten charts with the same error of 0.4000.

@@ -227,6 +227,15 @@ MIN_TAXON_OCCUPANCY: float = 0.0
 _SMACOF_ITERS: int = 300
 _SMACOF_TOL: float = 1e-9
 
+# How many candidate chart sets one stacked solve holds.  The solve keeps about
+# a dozen arrays of shape (C, n, n) at once, so the memory a round of selection
+# needs would otherwise grow with the number of candidates, which is itself
+# cubic in the anchor count: a pool of 30 anchors admits 4059 triples, and one
+# of 50 admits 19600.  Scoring a round in chunks of this size bounds that at
+# about a dozen arrays of (SMACOF_BATCH, n, n), and a chunk this wide still
+# fills the vector units, so bounding the memory costs no measurable speed.
+SMACOF_BATCH: int = 512
+
 # ---- Scoring a candidate framework ----
 # Which quantile of the per-gene misfit scores a framework.  Each gene's misfit
 # is its flatness on whichever chosen chart suits it best, as a length in the

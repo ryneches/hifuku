@@ -90,6 +90,49 @@ def test_fewer_draws_earn_less_confidence(small_pool):
     assert result.confidence == pytest.approx(1.0 - 0.95 ** 8)
 
 
+def test_a_discarded_draw_is_replaced(small_pool):
+    """A pool the pipeline cannot use is not a draw, so another is taken.
+
+    The claim is about a sample of the pools. A pool that was drawn and then
+    thrown away is not in that sample, so a search that counted it would claim
+    more than it looked at.
+    """
+    trees, labels, metric = small_pool
+    result = search_frameworks(trees, labels, metric, k=3, draws=8, seed=1,
+                               q_min=0.2)
+    assert result.discarded > 0, "this pool should discard some draws"
+    assert result.draws == 8
+    # The replacements were scored, so the sample really holds eight pools.
+    assert len(result.scored) >= 8
+    assert result.confidence == pytest.approx(1.0 - 0.95 ** 8)
+
+
+def test_the_confidence_counts_only_the_draws_that_were_scored(small_pool):
+    """Whatever the draws cost, the claim rests on the pools in the sample."""
+    trees, labels, metric = small_pool
+    result = search_frameworks(trees, labels, metric, k=3, draws=6, seed=3,
+                               q_min=0.2)
+    # Every pool counted in the claim was scored, so the sample is no larger
+    # than what the search actually looked at.
+    assert result.draws <= len(result.scored)
+    assert result.confidence == pytest.approx(
+        1.0 - (1.0 - result.quantile) ** result.draws)
+
+
+def test_a_quantile_outside_the_unit_interval_is_refused(small_pool):
+    """The claim is a probability, and a draw count does not excuse it."""
+    trees, labels, metric = small_pool
+    with pytest.raises(ValueError, match="quantile"):
+        search_frameworks(trees, labels, metric, k=3, draws=4, quantile=1.5)
+
+
+def test_a_draw_count_below_one_is_refused(small_pool):
+    """A search with no draws has looked at nothing to make a claim about."""
+    trees, labels, metric = small_pool
+    with pytest.raises(ValueError, match="draws"):
+        search_frameworks(trees, labels, metric, k=3, draws=-5)
+
+
 def test_an_exhaustive_search_is_certain(small_pool):
     """Scoring every pool leaves nothing to be uncertain about."""
     trees, labels, metric = small_pool
@@ -170,7 +213,9 @@ def test_asking_for_more_draws_than_pools_scores_every_pool(small_pool):
     result = search_frameworks(trees, labels, metric, k=3, draws=10_000,
                                seed=0)
     assert result.exhaustive
-    assert result.draws == math.comb(len(trees), 3)
+    # Every pool was tried. Each one is either in the sample or discarded,
+    # apart from the pool chosen to spread, which is scored outside the sample.
+    assert result.draws + result.discarded >= math.comb(len(trees), 3) - 1
 
 
 def test_a_sampled_search_is_not_called_exhaustive(small_pool):

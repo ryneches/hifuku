@@ -202,6 +202,16 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     if k > n:
         raise ValueError(f"cannot draw {k} anchors out of {n} genes")
 
+    # The quantile and the confidence are read whether or not the draw count
+    # was worked out from them, because both are written down as the claim.
+    if not 0.0 < quantile < 1.0:
+        raise ValueError(f"quantile must be in (0, 1), got {quantile}")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
+    if draws is not None and int(draws) < 1:
+        raise ValueError(f"a search needs at least one pool, and draws is "
+                         f"{draws}")
+
     if genes is None:
         genes, gene_trees = list(labels), list(trees)
 
@@ -211,56 +221,75 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     exhaustive = wanted >= total
     D, B = anchor_distances(trees, metric)
 
-    if exhaustive:
-        pools = [tuple(p) for p in itertools.combinations(range(n), k)]
-    else:
-        rng = np.random.default_rng(seed)
-        pools, seen = [], set()
-        budget = SEARCH_MAX_DISCARDS * wanted + wanted
-        while len(pools) < wanted and budget > 0:
-            budget -= 1
-            pick = tuple(sorted(int(i) for i in
-                                rng.choice(n, size=k, replace=False)))
-            if pick not in seen:
-                seen.add(pick)
-                pools.append(pick)
-
-    # The claim follows the draws taken, not the draws asked for.  A caller who
-    # cuts the draws cuts the claim with them, and so does a draw that found no
-    # pool it had not already drawn, so the confidence is worked out from the
-    # pools in hand.  An exhaustive search scored every pool and is certain.
-    earned = 1.0 if exhaustive else 1.0 - (1.0 - quantile) ** len(pools)
-
     heuristic = tuple(sorted(int(i) for i in farthest_point_pool(D, k)))
-    candidates = pools + [heuristic]
 
     def score(pool):
         return _score_pool(pool, trees, labels, D, B, metric, genes,
                            gene_trees, tol, q_min, b_frac_min)
 
-    results, discarded, raw = [], 0, []
-    for candidate in candidates:
-        try:
-            raw.append((candidate, score(candidate)))
-        except ValueError:
-            raw.append((candidate, None))
+    # A pool the rest of the pipeline cannot use is not a pool the search
+    # looked at, so it is replaced rather than counted.  Drawing and scoring
+    # therefore go together: whether a pool can be used is only known once it
+    # has been scored.
+    results, discarded = [], 0
+    if exhaustive:
+        for pool in itertools.combinations(range(n), k):
+            pool = tuple(pool)
+            if pool == heuristic:
+                continue
+            try:
+                results.append((pool, score(pool)))
+            except ValueError:
+                discarded += 1
+    else:
+        rng = np.random.default_rng(seed)
+        seen = set()
+        allowed = SEARCH_MAX_DISCARDS * wanted
+        while len(results) < wanted and len(seen) < total:
+            pick = tuple(sorted(int(i) for i in
+                                rng.choice(n, size=k, replace=False)))
+            if pick in seen:
+                continue
+            seen.add(pick)
+            try:
+                results.append((pick, score(pick)))
+            except ValueError:
+                discarded += 1
+                if discarded > allowed:
+                    raise ValueError(
+                        f"no usable anchor pool after {discarded} of "
+                        f"{len(seen)} drawn were discarded, because none made "
+                        f"a usable chart or each left a gene on none of its "
+                        f"charts") from None
 
-    for candidate, outcome in raw:
-        if outcome is None:
-            discarded += 1
-        else:
-            results.append((candidate, outcome))
+    drawn = list(results)
+    # The claim rests on the pools in the sample.  A draw that was discarded is
+    # not one of them, and neither is the pool chosen to spread over the gene
+    # set, which is not drawn at random.  An exhaustive search scored every
+    # pool and is certain.
+    earned = 1.0 if exhaustive else 1.0 - (1.0 - quantile) ** len(drawn)
 
-    if not results:
+    # The pool chosen to spread over the gene set is scored beside the sample,
+    # so the draws have something to beat.  It is not drawn, so it is not part
+    # of the claim and it is not counted among the draws.
+    by_heuristic = None
+    try:
+        by_heuristic = score(heuristic)
+    except ValueError:
+        discarded += 1
+
+    scored = drawn + ([(heuristic, by_heuristic)] if by_heuristic else [])
+    if not scored:
         raise ValueError(
-            f"every one of the {len(candidates)} pools tried was discarded, "
+            f"every one of the {discarded} pools tried was discarded, "
             f"because none made a usable chart that charts every gene; the "
             f"gene set may share too few taxa across its genes, or the "
             f"quality thresholds may be too high")
 
-    drawn = [(c, out) for c, out in results if c != heuristic]
-    best_pool, best = min(drawn or results, key=lambda pair: pair[1][0])
-    by_heuristic = dict(results).get(heuristic)
+    if drawn:
+        best_pool, best = min(drawn, key=lambda pair: pair[1][0])
+    else:
+        best_pool, best = heuristic, by_heuristic
     heuristic_score = float(by_heuristic[0]) if by_heuristic else float("inf")
     if by_heuristic is not None and heuristic_score <= best[0]:
         best_pool, best = heuristic, by_heuristic
@@ -269,11 +298,12 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     return SearchResult(
         pool=np.array(best_pool, dtype=int), chosen=chosen, anchors=anchors,
         genes=placed, score=float(score_value), seed=seed,
-        draws=len(pools) if not exhaustive else total,
-        quantile=quantile, confidence=earned, discarded=discarded,
-        exhaustive=exhaustive, heuristic_score=heuristic_score,
-        heuristic_won=by_heuristic is not None
-        and heuristic_score <= min(out[0] for _c, out in (drawn or results)),
+        draws=len(drawn), quantile=quantile, confidence=earned,
+        discarded=discarded, exhaustive=exhaustive,
+        heuristic_score=heuristic_score,
+        # A sample of no pools is not something the spreading pool beat.
+        heuristic_won=bool(drawn) and by_heuristic is not None
+        and heuristic_score <= min(out[0] for _c, out in drawn),
         loose_frame=bool(loose),
-        scored=[(c, float(out[0])) for c, out in results],
+        scored=[(c, float(out[0])) for c, out in scored],
         table=table)

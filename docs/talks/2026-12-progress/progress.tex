@@ -1,0 +1,203 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usetheme{default}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamerfont{caption}{size=\footnotesize}
+
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+\title{Hifuku progress report}
+\subtitle{The $\tau$ evidence, a WebGPU engine, and Hifuku in the browser,
+  24 November to 18 December 2026}
+\author{Russell Neches}
+\date{December 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Four weeks in one table}
+  \small
+  \begin{tabular}{@{}l p{0.78\textwidth}@{}}
+    \toprule
+    Theme & Merged into \texttt{main} \\
+    \midrule
+    Halting & The NCLDV run at $\tau = 0.1$ read in full; the halt-rule page
+              rewritten as guidance; support for schema 14 and earlier
+              removed (0.26.0, 25 Nov) \\
+    Engines & A complete WGSL engine on WebGPU (0.27.0, 4 Dec); faster
+              WGSL and CUDA walk kernels; the walker count set by a probe of
+              each device (0.29.0, 11 Dec) \\
+    Benchmarks & One benchmark script, 22 simulated problem classes, runs on
+              four GPUs from a laptop to a workstation \\
+    Browser & A survey in the browser (0.28.0, 5 Dec), then the whole
+              pipeline: a reader's own alignments, charts, trees and runs \\
+    Same bits & The browser gives Python's results bit for bit; a correctly
+              rounded logarithm; three defects fixed \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  Python tests grew from 2293 to 3460, and the browser suite runs in CI.
+  The test suites run on Linux and on macOS, where the WGSL tests use Metal.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The NCLDV evidence on $\tau$}
+  \centering
+  \includegraphics[width=\textwidth,height=0.38\textheight,keepaspectratio]{halt-tau-sweep.pdf}
+
+  \raggedright
+  \footnotesize
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      100 surveys of four core genes, five move mixes, run at $\tau = 0.1$.
+      The halt at every larger $\tau$ is found exactly from the same
+      records.
+      \begin{itemize}
+        \item $\tau = 0.25$: 78 to 100\% of the final niches, but 60 to
+          71\% on 7 primase surveys; the best tree gains up to 177 log
+          units later.
+        \item $\tau = 0.1$: at least 93\% of the niches; the later gain is
+          below 1 log unit.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \begin{itemize}
+        \item Effort differs by gene: rnapol2 halts at 2.5 to 8\,M
+          variations, and no vltf3 survey halts within 24\,M.
+        \item At 1\% topological moves, only 3 of 20 surveys halt.
+        \item Of the three budget projections, the logarithmic one is
+          within $10\times$ of the halt from about 50 variations per filled
+          niche; the two saturating ones are lower bounds.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{One survey on every GPU}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \footnotesize
+      \textbf{WGSL engine.} A whole survey on WebGPU: Vulkan, Metal, and
+      the browser. Float-float arithmetic where float32 is not enough,
+      checked against the CPU and CUDA engines.
+
+      \medskip
+      \textbf{Faster kernels.} The peel reads each child's partials once
+      per node ($1.94\times$ at 20 states); only the nodes above a change
+      are peeled again; CUDA rescales by powers of two. Each change, with
+      the ideas rejected, is in the optimization history.
+
+      \medskip
+      \textbf{Walker count.} A short probe measures each device and
+      chooses the walker count; one result serves genes of nearby size.
+
+      \medskip
+      \scriptsize
+      Illumination, medium random problem, against the CPU engine of the
+      same machine: CUDA 198 to $882\times$, WGSL 152 to $454\times$; WGSL
+      on an Intel Iris Xe laptop, $35\times$.
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \centering
+      \includegraphics[width=\textwidth,height=0.82\textheight,keepaspectratio]{survey-rates.pdf}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Hifuku in the browser: desktop}
+  \centering
+  \includegraphics[width=\textwidth,height=0.72\textheight,keepaspectratio]{app-desktop.png}
+
+  \raggedright
+  \scriptsize
+  The NCLDV example, capsid-polinto on its recommended chart, in the contour
+  view: 57{,}344 variations, 657 niches, in 5.0\,s on the NVIDIA GB10
+  (headless Chromium). At the right, the trace of the selected niche, with a
+  playhead that replays its past trees, and its tree at the playhead.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Hifuku in the browser: a phone, and a reader's own data}
+  \begin{columns}[T]
+    \begin{column}{0.27\textwidth}
+      \centering
+      \includegraphics[height=0.8\textheight]{app-phone-run.png}
+    \end{column}
+    \begin{column}{0.27\textwidth}
+      \centering
+      \includegraphics[height=0.8\textheight]{app-phone-niche.png}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \footnotesize
+      The page builds everything from FASTA files that a reader drops on it,
+      or from a ZIP, tar or gzip archive:
+      \begin{itemize}
+        \item the neighbor-joining anchor trees, the choice of charts, and
+          each gene's task and digests;
+        \item a survey, paused, resumed, or continued past its halt;
+        \item Newick trees placed on the chart as layers of pins;
+        \item the survey downloaded as JSON.
+      \end{itemize}
+
+      \medskip
+      Settings are saved only with the reader's consent.
+
+      \medskip
+      \scriptsize
+      Phone, 390 by 844 pixels: a simulated gene of 8 taxa halts with 40
+      niches in 1.9\,s. A tap on a niche raises a sheet with its trace and
+      tree.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The same bits in Python and in the browser}
+  \small
+  \begin{itemize}
+    \item Two JavaScript packages: \texttt{@hifuku/exact} (\texttt{fsum},
+      numpy's PCG64, a Jacobi eigensolver, Python's number formats) and
+      \texttt{@hifuku/phylo} (Newick and FASTA reading, neighbor joining,
+      the branch-score metric). Each is tested against fixtures that Python
+      writes.
+    \item A correctly rounded natural logarithm in Python and JavaScript, so
+      the distance corrections, and the anchor trees, are the same on every
+      platform. Of 203 study alignments, 130 change a distance in its last
+      bit; 6 GTDB archaeal trees change topology at near ties.
+    \item Fixed: four entries of WAG's cysteine row; alignments with CR line
+      endings; a lower-case \texttt{x} in DNA. The last two are also fixes
+      submitted to DendroPy.
+    \item Each elite keeps its place on the chart (schema 17), which the
+      contour view uses. The task digest no longer covers the budget or
+      $\tau$, so a survey can continue under a larger budget.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Next}
+  \begin{enumerate}
+    \item Run the move-mix test on the GTDB RNA polymerase genes. Its
+      predictions, measures and decision rules are fixed before the first
+      survey.
+    \item Decide the default $\tau$ from the NCLDV evidence. The default is
+      still 0.25.
+    \item Browser: compute the distances of large alignments faster (20.6\,s
+      at 1024 taxa by 10{,}000 sites).
+    \item Manuscript: draft Figures 2 and 3, the maps of the simulated genes
+      and of the NCLDV core genes.
+  \end{enumerate}
+\end{frame}
+
+\end{document}
