@@ -173,6 +173,7 @@
 .hifuku-app .run-settings legend { padding: 0; margin-bottom: 0.2rem; }
 .hifuku-app .run-settings .seed-choice { display: flex; align-items: center; gap: 0.3rem; grid-template-columns: none; }
 .hifuku-app .run-settings .seed-choice input[type=number] { width: 7rem; margin-left: auto; }
+.hifuku-app .run-settings .budget-size { margin-left: auto; color: var(--hf-muted); font-variant-numeric: tabular-nums; }
 .hifuku-app .run-settings .seed-used, .hifuku-app .run-settings .run-note { color: var(--hf-muted); margin: 0; }
 .hifuku-app .md-button--primary { position: relative; overflow: hidden; }
 .hifuku-app .md-button--primary.running::after {

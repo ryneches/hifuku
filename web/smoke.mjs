@@ -407,9 +407,20 @@ try {
   // after it keep the framework's budget.
   const budgetField = panel.getByLabel("Budget (variations)");
   const frameworkBudget = await budgetField.inputValue();
+  // The budget's choices: quick and full write their budgets in the field,
+  // and a typed budget is custom.
+  const sizes = await panel.locator(".budget-size").allTextContents();
+  await panel.getByRole("radio", { name: /^Full/ }).check();
+  const full = await budgetField.inputValue();
+  await panel.getByRole("radio", { name: /^Quick/ }).check();
+  const quick = await budgetField.inputValue();
+  console.log(`     budgets: quick ${quick}, full ${full}, shown as ${sizes.map((s) => s.trim()).join(" and ")}`);
+  check(quick === "60000" && full === "2000000" && sizes.map((s) => s.trim()).join(",") === "60,000,2,000,000",
+    "the run settings offer a quick and a full budget, which write their budgets in the field");
   await budgetField.fill("30000");
   await budgetField.dispatchEvent("change");
   const keptRun = await page.evaluate(() => JSON.parse(localStorage.getItem("hifuku.runSettings") ?? "{}").budget);
+  check(await panel.getByRole("radio", { name: /^Custom/ }).isChecked(), "a typed budget selects Custom");
   await budgetField.fill(frameworkBudget);
   await budgetField.dispatchEvent("change");
   await page.locator(".hifuku-app .run-toggle").click();

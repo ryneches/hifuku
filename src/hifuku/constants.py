@@ -277,8 +277,18 @@ INTEREST_LEVY_MAX_MOVES: int = 50
 ARCHIVE_CELL: float = 0.02
 # Half-extent of the device niche allocation (a memory bound, not a domain).
 ARCHIVE_GPU_EXTENT: float = 4.0
-# Survey budget cap in variations.
-ARCHIVE_N_ITERS: int = 60000
+# Survey budget cap in variations.  The halt rule is meant to end a survey,
+# and the cap stops one that does not halt.  On the ten Nucleocytoviricota
+# core genes (49 taxa, protein), one gene halted at tau = 0.25 within 600,000
+# variations, and fits to the others' QD-score histories put their halts
+# between about 260,000 and 15 million variations (studies/chart-fidelity,
+# results_survey/20261222T094751Z).  At this cap most surveys of data of that
+# size end at the halt.  A cap is a choice of cost, not a derived quantity.
+ARCHIVE_N_ITERS: int = 2_000_000
+# The budget of the browser application's "quick" survey, its default: a
+# first look at a chart in seconds to minutes, which Continue carries on.
+# Surveys of real data do not halt at this budget.
+ARCHIVE_N_ITERS_QUICK: int = 60_000
 # Variations between two checkpoints of the CPU survey.
 ARCHIVE_BATCH: int = 500
 # The halt rule a survey runs when the caller names none.  The QD-score rule

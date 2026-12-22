@@ -42,7 +42,11 @@ hide:
     **Restart** begins it again. **Download JSON** saves the survey.
     The **▾** beside it opens the run settings: the budget in variations,
     the tau of the halt rule, the checkpoint size, and the seed (the
-    default, a random one, or your own). The budget and tau can change
+    default, a random one, or your own). The budget is **Quick** at first:
+    a first look at the chart, which ends before the halt rule can stop a
+    survey of real data. **Full** is the budget of `hifuku run`, at which
+    most surveys of data of the examples' size end at the halt rule.
+    **Custom** is a budget that you type. The budget and tau can change
     during a pause, and the survey records each change as a new leg. The
     checkpoint size and the seed take effect when a survey starts.
 
