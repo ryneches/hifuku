@@ -299,7 +299,7 @@ def load_marker_cloud(Survey, mo):
     # variants hold all 49 taxa and give comparable maps: "no-primase-anchor", read
     # here, and "all-anchors", in which primase anchors a chart.  The file is only
     # read; nothing here saves the survey.
-    NC_RUN = "20261206T191525Z-no-primase-anchor"
+    NC_RUN = "20261222T064651Z-no-primase-anchor"
     nc_path = (mo.notebook_dir().parent / "studies" / "ncldv-ordination"
                / "results_survey" / NC_RUN / "ncldv_ordination.h5")
     nc_survey = Survey.load(nc_path)
