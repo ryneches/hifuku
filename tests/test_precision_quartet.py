@@ -39,7 +39,7 @@ from hifuku.anchor_triangle import (AnchorTriangle, barycentric_from_squared,
 from hifuku.constants import ARITHMETIC_ERROR, QUARTET_SALT, UNIT_ROUNDOFF
 from hifuku.metric import quartet_reference as qr
 from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
-                              quartet_squared_distance_error)
+                              quartet_reduction_depth, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 from tests.quartet_oracle import QuartetOracle
@@ -471,8 +471,8 @@ def test_the_bound_needs_no_case_at_distance_zero():
 
 
 def test_the_bound_grows_with_the_sample_and_the_reduction_depth():
-    small = quartet_squared_distance_error(1000, "float32", 0.1, 50)
-    large = quartet_squared_distance_error(16384, "float32", 0.1, 50)
+    small = quartet_squared_distance_error(1000, "float32", 0.1, 50, sum_depth=999)
+    large = quartet_squared_distance_error(16384, "float32", 0.1, 50, sum_depth=16383)
     shallow = quartet_squared_distance_error(16384, "float32", 0.1, 50, sum_depth=71)
     assert small < large
     assert shallow < large
@@ -487,7 +487,35 @@ def test_the_bound_is_not_vacuous_at_the_full_sample():
     n = 16384
     assert quartet_squared_distance_error(n, "float64", 0.1, 120) < 1e-11
     assert quartet_squared_distance_error(n, "float32", 0.1, 120, sum_depth=71) < 1e-4
-    assert quartet_squared_distance_error(n, "float32", 0.1, 120) < 1e-2
+    assert quartet_squared_distance_error(n, "float32", 0.1, 120, threads=256) < 1e-4
+
+
+def test_a_float32_bound_needs_the_device_reduction():
+    """At float32 the reduction depth sets most of the bound, so the call
+    must give it, or the thread count from which it follows."""
+    with pytest.raises(ValueError, match="sum_depth or threads"):
+        quartet_squared_distance_error(16384, "float32", 0.1, 120)
+    with pytest.raises(ValueError, match="sum_depth or threads"):
+        quartet_distance_error(16384, "float32", 0.3, 120)
+    with pytest.raises(ValueError, match="not both"):
+        quartet_squared_distance_error(16384, "float32", 0.1, 120, sum_depth=71,
+                                       threads=256)
+
+
+@pytest.mark.parametrize("n", [16384, 3000, 1500, 1000, 256])
+def test_the_depth_from_the_thread_count_is_that_of_the_emulated_device(n):
+    _sum, depth = device_sum(np.ones(n, dtype=F32))
+    assert quartet_reduction_depth(n, THREADS) == depth
+    assert (quartet_squared_distance_error(n, "float32", 0.1, 50, threads=THREADS)
+            == quartet_squared_distance_error(n, "float32", 0.1, 50, sum_depth=depth))
+
+
+@pytest.mark.parametrize("n", [70, 5])
+def test_the_depth_covers_a_sample_smaller_than_the_thread_count(n):
+    """The emulation uses fewer threads when N is below THREADS.  A device
+    with THREADS threads adds zeros in its tree, so its depth is larger."""
+    _sum, depth = device_sum(np.ones(n, dtype=F32))
+    assert quartet_reduction_depth(n, THREADS) >= depth
 
 
 def test_the_bound_refuses_a_precision_it_does_not_cover():
@@ -498,4 +526,4 @@ def test_the_bound_refuses_a_precision_it_does_not_cover():
     with pytest.raises(ValueError, match="records"):
         quartet_squared_distance_error(100, "float16", 0.1, 10)
     with pytest.raises(ValueError, match="k u reaches 1"):
-        quartet_squared_distance_error(10 ** 9, "float32", 0.1, 10)
+        quartet_squared_distance_error(10 ** 9, "float32", 0.1, 10, threads=1)

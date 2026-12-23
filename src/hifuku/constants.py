@@ -124,8 +124,10 @@ UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
 #   "sqrt": the relative error of a square root.
 #   "exp": (e0, e1); the computed exp(-x) has relative error at most e0 + e1 x
 #       for a normal result.
-#   "log": (a_l, r_l); the computed log(y) has error at most a_l + r_l |log y|,
-#       and a computed log1p has relative error at most r_l.
+#   "log": (a_l, r_l); the computed log(y) has error at most a_l + r_l |log y|.
+#       At float64 a computed log1p also has relative error at most r_l.  At
+#       float32 the figures have no source for log1p, because WGSL has none,
+#       so a device log1p needs its own sourced figure.
 #   "min_normal": the smallest normal number.
 # float64 is the host.  Division and sqrt are correctly rounded (IEEE 754).
 # exp, log, log1p, log2 and cosh are taken as 2 ULP (4u): the largest maximum

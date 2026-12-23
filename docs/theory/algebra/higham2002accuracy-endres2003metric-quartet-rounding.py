@@ -20,7 +20,9 @@ steps (hifuku.metric.quartet_reference):
     rounded once, for each type.
   - JSD_q = sum_k L(P_k, Q_k) / (2 ln 2), with each term a ln(2a / (a + b))
     computed as a log1p(e), e = (a - b)/(a + b) (the host form), or as
-    a log(2a / (a + b)) (a device form, because WGSL has no log1p).
+    a log(2a / (a + b)) (the device form, because WGSL has no log1p).  The
+    float32 figures have no source for a log1p, so a device that uses log1p
+    needs its own sourced value of r_l.
   - d_s^2 = (1/N) sum_q JSD_q, a reduction of depth at most D.
   - H^2 = (sqrt(s1) - sqrt(s2))^2 / (s1 + s2).
   - d^2 = (1 - rho) d_s^2 + rho H^2, and d = sqrt(d^2).
@@ -63,8 +65,8 @@ values and sources):
   u_d   the relative error of a division;
   u_s   the relative error of a square root;
   e0, e1  the computed exp(-x) has relative error at most e0 + e1 x;
-  a_l, r_l  the computed log(y) has error at most a_l + r_l |log(y)|, and the
-        computed log1p(e) has relative error at most r_l;
+  a_l, r_l  the computed log(y) has error at most a_l + r_l |log(y)|, and, in
+        the host form, the computed log1p(e) has relative error at most r_l;
   mu    the smallest normal number at the working precision.
 Also free: N, D, k_e, rho, and the trees.
 
@@ -141,7 +143,10 @@ print("1. cited (Lemmas 3.1, 3.3, eq. (3.4)) and checked at the corners: "
 #     adds its terms i = t, t + T, ... in a chain, and a tree of log2 T levels
 #     then adds the T partial sums.  A term passes through at most
 #     ceil(N/T) - 1 chain additions and log2 T tree additions.  The count is
-#     done here on small integer cases.
+#     done here on small integer cases, with T a power of two.  Argued: for
+#     other T the tree has ceil(log2 T) levels, and hifuku.precision uses
+#     that count.  When T > N some partial sums are zero, and an addition of
+#     zero is exact, so the count is still a bound.
 
 
 def depth_of_chain_then_tree(n, threads):
@@ -365,8 +370,10 @@ total = ((1 - rho) * shape_err.subs(ds2, dd2 / (1 - rho))
 alpha = gD + 2 * ud + c_n + 7 * u
 beta = (1 - rho) * A + rho * (B + u)
 assert sp.simplify(sp.expand(total - (alpha * dd2 + beta))) == 0
-print("8. cited (eq. (3.5)) and checked: |Delta d^2| <= alpha d^2 + beta, "
-      "alpha = gamma_D + 2 u_d + c_n + 7u, beta = (1 - rho) A + rho (B + u)  [OK]")
+print("8. cited (eq. (3.5)); checked: the composition algebra only.  Its "
+      "inputs from sections 4, 5 and 7 are first order, so |Delta d^2| <= "
+      "alpha d^2 + beta is first order, alpha = gamma_D + 2 u_d + c_n + 7u, "
+      "beta = (1 - rho) A + rho (B + u)  [OK]")
 
 # ---------------------------------------------------------------------------
 # 9. The value at which the bound is read.

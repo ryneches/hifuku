@@ -944,7 +944,7 @@ def _quartet_arithmetic(kind):
     return UNIT_ROUNDOFF[kind], ARITHMETIC_ERROR[kind]
 
 
-def _scale_errors(unit, division, n_quartets, path_edges, depth):
+def _scale_errors(unit, division, path_edges, depth):
     """``(delta, sigma)``: the relative errors of the scaled lengths and of the
     mean total length.  Section 1 of the derivation."""
     total = _gamma(path_edges + 1 + depth, unit)
@@ -954,9 +954,55 @@ def _scale_errors(unit, division, n_quartets, path_edges, depth):
     return delta, sigma
 
 
+def quartet_reduction_depth(n_quartets: int, threads: int) -> int:
+    """Return the depth of a device reduction of ``n_quartets`` terms.
+
+    Each of ``threads`` threads adds the terms t, t + T, t + 2T, ... in a
+    chain, and a tree of ceil(log2 T) levels then adds the T partial sums.
+    One term passes through at most ``ceil(N / T) - 1 + ceil(log2 T)``
+    additions.  An addition of a zero partial sum is exact, so the value is
+    also a bound when T is larger than N.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py,
+    section 1c.
+
+    Raises
+    ------
+    ValueError
+        If ``threads`` or ``n_quartets`` is less than 1.
+    """
+    if threads < 1 or n_quartets < 1:
+        raise ValueError(f"a reduction of {n_quartets} terms on {threads} threads "
+                         f"has no depth: both must be at least 1.")
+    return -(-n_quartets // threads) - 1 + (threads - 1).bit_length()
+
+
+def _quartet_depth(n_quartets, kind, sum_depth, threads):
+    """The reduction depth that the bound uses.
+
+    At float64 the default is N - 1, which holds for every order of
+    summation.  At float32 the depth sets most of the bound, so the caller
+    must give it, or the thread count from which it follows.
+    """
+    if sum_depth is not None and threads is not None:
+        raise ValueError("give sum_depth or threads, not both.")
+    if sum_depth is not None:
+        return int(sum_depth)
+    if threads is not None:
+        return quartet_reduction_depth(n_quartets, int(threads))
+    if kind == "float64":
+        return n_quartets - 1
+    raise ValueError(
+        f"a quartet bound at {kind} needs the depth of the device reduction: "
+        f"give sum_depth or threads.  The default of N - 1 would give a bound "
+        f"too large to detect a wrong scale constant.")
+
+
 def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance: float,
                                    path_edges: int, rho: float = QUARTET_RHO,
-                                   sum_depth: int | None = None) -> float:
+                                   sum_depth: int | None = None,
+                                   threads: int | None = None) -> float:
     """Return a bound on the rounding error of one computed quartet ``d^2``.
 
     The bound is on the distance between ``d^2`` computed at precision
@@ -971,7 +1017,10 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     tree is read on a device.  The device holds each edge length, k and rho
     in float32, and computes every step in float32 with the functions of
     ``ARITHMETIC_ERROR["float32"]``.  It evaluates each divergence term as
-    ``a log(2a / (a + b))`` or as ``a log1p(e)``.  The second tree can be
+    ``a log(2a / (a + b))``.  WGSL has no log1p, so the float32 figures have
+    no source for a log1p.  A device that uses log1p needs its own sourced
+    figure, and the bound does not cover it.  The host evaluates each term as
+    ``a log1p(e)``, with ``e = (a - b) / (a + b)``.  The second tree can be
     read on the device in the same way, or on the host in float64 and held
     in float32 (the anchor tables).  The bound covers both.
 
@@ -1004,9 +1053,12 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     sum_depth : int or None
         The largest number of additions through which one term passes in the
         reduction of the N totals and in the reduction of the N divergences.
-        None gives N - 1, which holds for every order of summation.  A device
-        that adds a chain of terms in each of T threads and then adds the T
-        partial sums by a tree has ``ceil(N / T) - 1 + log2 T``.
+    threads : int or None
+        The thread count of a device that adds a chain of terms in each
+        thread and then adds the partial sums by a tree.  The depth is then
+        :func:`quartet_reduction_depth`.  Give ``sum_depth`` or ``threads``,
+        not both.  At "float32" one of the two is necessary.  At "float64"
+        the default depth is N - 1, which holds for every order of summation.
 
     Returns
     -------
@@ -1015,20 +1067,22 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     Raises
     ------
     ValueError
-        If ``kind`` is unrecorded, unknown or "float-float", or if a ``k u``
-        or ``alpha`` reaches 1, where the bound has no meaning.
+        If ``kind`` is unrecorded, unknown or "float-float", if the call at
+        "float32" gives neither ``sum_depth`` nor ``threads``, if it gives
+        both, or if a ``k u`` or ``alpha`` reaches 1, where the bound has no
+        meaning.
     """
     unit, figures = _quartet_arithmetic(kind)
-    depth = n_quartets - 1 if sum_depth is None else int(sum_depth)
+    depth = _quartet_depth(n_quartets, kind, sum_depth, threads)
     division, root = figures["division"], figures["sqrt"]
     e0, e1 = figures["exp"]
     a_log, r_log = figures["log"]
 
-    delta_1, sigma_1 = _scale_errors(unit, division, n_quartets, path_edges, depth)
+    delta_1, sigma_1 = _scale_errors(unit, division, path_edges, depth)
     # The second tree can come from the host in float64, held at ``kind``.
     host_delta, host_sigma = _scale_errors(UNIT_ROUNDOFF["float64"],
                                            ARITHMETIC_ERROR["float64"]["division"],
-                                           n_quartets, path_edges, n_quartets - 1)
+                                           path_edges, n_quartets - 1)
     delta_2 = max(delta_1, (1.0 + host_delta) * (1.0 + unit) - 1.0)
     sigma_2 = max(sigma_1, (1.0 + host_sigma) * (1.0 + unit) - 1.0)
 
@@ -1054,7 +1108,8 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
 
 
 def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edges: int,
-                           rho: float = QUARTET_RHO, sum_depth: int | None = None) -> float:
+                           rho: float = QUARTET_RHO, sum_depth: int | None = None,
+                           threads: int | None = None) -> float:
     """Return a bound on the rounding error of one computed quartet distance d.
 
     The computed d is the square root of the computed ``d^2``.  With Delta
@@ -1071,7 +1126,7 @@ def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edg
 
     Parameters
     ----------
-    n_quartets, kind, path_edges, rho, sum_depth
+    n_quartets, kind, path_edges, rho, sum_depth, threads
         As for :func:`quartet_squared_distance_error`.
     distance : float
         The exact d, or a d computed at precision ``kind``.
@@ -1090,7 +1145,7 @@ def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edg
     d = float(distance)
     upper = d / (1.0 - root)
     squared = quartet_squared_distance_error(n_quartets, kind, upper * upper, path_edges,
-                                             rho, sum_depth)
+                                             rho, sum_depth, threads)
     lipschitz = squared * (1.0 + root) / d if d > 0.0 else math.inf
     m = min(lipschitz, math.sqrt(squared))
     return m + root * (upper + m)
@@ -1099,7 +1154,8 @@ def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edg
 def quartet_lambda_error(squared_distances, triangle, n_quartets: int, kind: str,
                          path_edges: int, rho: float = QUARTET_RHO,
                          sum_depth: int | None = None,
-                         placement: str = "float64") -> float:
+                         placement: str = "float64",
+                         threads: int | None = None) -> float:
     """Return a bound on how far one quartet reading puts each barycentric
     coordinate from the exact one.
 
@@ -1125,7 +1181,7 @@ def quartet_lambda_error(squared_distances, triangle, n_quartets: int, kind: str
         tree, to anchors 1, 2 and 3.
     triangle : AnchorTriangle
         The chart.  Only its vertices are used.
-    n_quartets, kind, path_edges, rho, sum_depth
+    n_quartets, kind, path_edges, rho, sum_depth, threads
         As for :func:`quartet_squared_distance_error`, for the reading.
     placement : str
         The precision of the closed form, "float64" or "float-float".
@@ -1148,7 +1204,7 @@ def quartet_lambda_error(squared_distances, triangle, n_quartets: int, kind: str
                  for v in values]
     # The reference value plus its bound is an upper bound on the exact d^2.
     errors = [quartet_squared_distance_error(n_quartets, kind, v + e, path_edges, rho,
-                                             sum_depth)
+                                             sum_depth, threads)
               for v, e in zip(values, reference)]
     readings = [{"s2": v} for v in values]
     return _lambda_error(readings, triangle, errors, reference, placement)
