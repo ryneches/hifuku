@@ -341,11 +341,12 @@ def _serial_mean(values):
 # -- the quality baseline ---------------------------------------------------------
 
 @njit(cache=True, parallel=True)
-def _baseline_kernel(other1, weight1, other2, weight2):
+def _baseline_kernel(other1, big1, weight1, other2, big2, weight2):
     """Return the weighted sum of B(x1, x2) over every pair of values.
 
-    ``other`` holds e^-x / 3 for each distinct x, and ``weight`` the number
-    of quartets with that x.  For each pair, the kernel computes the
+    ``other`` holds the probability of each other type for each distinct x,
+    ``big`` the probability of the type of the tree, and ``weight`` the
+    number of quartets with that x.  For each pair, the kernel computes the
     divergences of the distributions (f, e, e) against (g, h, h) and against
     (h, g, h), in the order of the reference, and B = (J_same + 2 J_diff) / 3.
     """
@@ -353,11 +354,11 @@ def _baseline_kernel(other1, weight1, other2, weight2):
     rows = np.empty(n1, dtype=np.float64)
     for i in prange(n1):
         a = other1[i]
-        big_a = 1.0 - 2.0 * a
+        big_a = big1[i]
         row = 0.0
         for j in range(other2.shape[0]):
             b = other2[j]
-            big_b = 1.0 - 2.0 * b
+            big_b = big2[j]
             low = _pair_term(a, b)
             same = _pair_term(big_a, big_b)
             same += low
@@ -414,9 +415,26 @@ def unrelated_baseline(x1, x2) -> float:
     if (u1.shape[0], u1.tobytes()) > (u2.shape[0], u2.tobytes()):
         u1, w1, u2, w2 = u2, w2, u1, w1
     n2 = float(w1.sum()) * float(w2.sum())
-    total = _baseline_kernel(np.exp(-u1) / 3.0, w1.astype(np.float64),
-                             np.exp(-u2) / 3.0, w2.astype(np.float64))
+    o1, b1 = _baseline_distribution(u1)
+    o2, b2 = _baseline_distribution(u2)
+    total = _baseline_kernel(o1, b1, w1.astype(np.float64),
+                             o2, b2, w2.astype(np.float64))
     return total / n2
+
+
+def _baseline_distribution(x):
+    """Return the probabilities (other, big) of the distribution of each x.
+
+    other = e^-x / 3 and big = 1 - 2 other, as :func:`tree_distributions`
+    computes them.  At x = 0 both are exactly 1/3.  This is the uniform
+    distribution that the metric gives to an unresolved quartet, whose
+    central length is zero.  The value 1 - 2 (1/3) rounds to a value above
+    1/3, so the function does not compute it.
+    """
+    other = np.exp(-x) / 3.0
+    big = 1.0 - 2.0 * other
+    big[x == 0.0] = 1.0 / 3.0
+    return other, big
 
 
 # -- the sample ---------------------------------------------------------------------

@@ -410,14 +410,18 @@ def jsd_error(j: float) -> float:
 def reference_baseline(x1, x2):
     """The plug-in baseline (1/N^2) sum_q sum_q' B(x1_q, x2_q') of the
     quality-baseline derivation, with B = (J_same + 2 J_diff) / 3 from the
-    reference distributions and divergence.  Returns the mean and a bound on
+    reference distributions and divergence.  A quartet with x = 0 gets the
+    distribution of an unresolved quartet.  Returns the mean and a bound on
     the rounding error of one implementation of it."""
+    def dist(t, x):
+        return qr.distribution(t if x > 0.0 else qr.UNRESOLVED, x)
+
     total, error = 0.0, 0.0
     for a in x1:
-        p = qr.distribution(0, a)
+        p = dist(0, a)
         for b in x2:
-            j_same = qr.jsd_bits(p, qr.distribution(0, b))
-            j_diff = qr.jsd_bits(p, qr.distribution(1, b))
+            j_same = qr.jsd_bits(p, dist(0, b))
+            j_diff = qr.jsd_bits(p, dist(1, b))
             total += (j_same + 2.0 * j_diff) / 3.0
             error += (jsd_error(j_same) + 2.0 * jsd_error(j_diff)) / 3.0
     n2 = len(x1) * len(x2)
@@ -437,8 +441,17 @@ def test_quality_is_one_for_two_star_trees():
     table = TaxonTable()
     s1 = make_tree(20, rng, table, 0.0, 0.0)
     s2 = make_tree(20, rng, table, 0.0, 0.0)
-    d, quality = QuartetMetric(k=K)(s1, s2)
+    metric = QuartetMetric(k=K)
+    d, quality = metric(s1, s2)
     assert d == 0.0 and quality == 1.0
+    assert metric.terms(s1, s2).baseline == 0.0
+
+
+def test_baseline_is_zero_when_every_length_is_zero():
+    """At x = 0 the baseline uses the uniform distribution, 1/3 for each type,
+    as the metric does for an unresolved quartet.  So B(0, 0) is exactly 0."""
+    assert qm.unrelated_baseline(np.zeros(5), np.zeros(7)) == 0.0
+    assert reference_baseline(np.zeros(5), np.zeros(7))[0] == 0.0
 
 
 @pytest.mark.parametrize("factor", [1.0, 1e-9, 30.0])

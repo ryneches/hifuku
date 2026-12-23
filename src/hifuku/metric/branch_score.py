@@ -372,8 +372,9 @@ class TreeMetric(Protocol):
     distinguishes the two trees well; low quality = metric saturation (the
     metric has lost resolution; distinct from substitution saturation).
 
-    BranchScoreMetric below is the only implementation.  Code outside it must not
-    assume its internals.
+    Two classes implement this protocol: BranchScoreMetric below and
+    QuartetMetric in :mod:`hifuku.metric.quartet`.  Code outside an
+    implementation must not use its internals.
     """
 
     def __call__(
