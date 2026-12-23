@@ -141,10 +141,17 @@ def mean_over_held(values, held) -> np.ndarray:
     return np.where(held, values, 0.0).sum(axis=1) / count
 
 
-def scaled_distributions(topo, central, held, s: float = X_STAR) -> np.ndarray:
-    """Return the distributions at x = s * c / cbar, with cbar the tree's mean central length."""
-    cbar = mean_over_held(central, held)
-    x = np.where(cbar[:, None] > 0.0, s * central / np.where(cbar > 0.0, cbar, 1.0)[:, None], 0.0)
+def scaled_distributions(topo, central, held, s: float = X_STAR,
+                         pendant=None) -> np.ndarray:
+    """Return the distributions at x = s * c / D, with D a mean length of the tree.
+
+    Without ``pendant``, D is the tree's mean central length cbar.  With
+    ``pendant``, D is the tree's mean total quartet length sbar, the mean of
+    central + pendant over the quartets held.
+    """
+    lengths = central if pendant is None else central + pendant
+    D = mean_over_held(lengths, held)
+    x = np.where(D[:, None] > 0.0, s * central / np.where(D > 0.0, D, 1.0)[:, None], 0.0)
     out = np.empty(topo.shape + (3,))
     for i in range(topo.shape[0]):
         out[i] = distributions(topo[i], x[i])
