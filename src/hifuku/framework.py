@@ -35,7 +35,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from hifuku.constants import DIGEST_SCHEME, MIN_TAXON_OCCUPANCY
+from hifuku.constants import (DIGEST_SCHEME, MIN_TAXON_OCCUPANCY, QUARTET_N,
+                              QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR)
 from hifuku.digest import framework_digest
 from hifuku.provenance import as_str as _s
 from hifuku.provenance import git_sha as _git_sha
@@ -516,9 +517,69 @@ class Framework:
     #: run.  A framework read from a file written without it holds an empty
     #: mapping, so a reader gets zero rather than an error.
     timing: dict = field(default_factory=dict)
+    #: The tree metric of the framework: ``"branch_score"`` or ``"quartet"``.
+    #: A framework written before the choice existed is a branch-score one.
+    metric: str = "branch_score"
+    #: The quartet metric's scale constant for this framework.  It is required
+    #: when ``metric`` is ``"quartet"`` and not read otherwise.  Chart search
+    #: computes it from the anchor trees.
+    quartet_k: float | None = None
+    #: The quartet sample size, the salt of its seed, and the weight of the
+    #: rate term.  They are read only when ``metric`` is ``"quartet"``.
+    quartet_n: int = QUARTET_N
+    quartet_salt: int = QUARTET_SALT
+    quartet_rho: float = QUARTET_RHO
 
     def __post_init__(self):
         self._by_label = {a.label: a for a in self.alignments}
+        self.check_metric()
+
+    def check_metric(self) -> None:
+        """Refuse a metric choice that cannot define a distance.
+
+        Raises
+        ------
+        ValueError
+            The metric is not ``"branch_score"`` or ``"quartet"``, or it is
+            ``"quartet"`` and ``quartet_k`` is not a finite positive number.
+        """
+        if self.metric == "branch_score":
+            return
+        if self.metric != "quartet":
+            raise ValueError(f"unknown tree metric {self.metric!r}; use "
+                             f"'branch_score' or 'quartet'")
+        k = self.quartet_k
+        if k is None or not (math.isfinite(k) and k > 0.0):
+            raise ValueError(
+                f"a framework with the quartet metric needs a scale constant "
+                f"that is finite and greater than zero, and this one has "
+                f"{k!r}")
+
+    def tree_metric(self):
+        """The tree metric object of this framework.
+
+        Returns
+        -------
+        BranchScoreMetric or QuartetMetric
+            A branch-score metric with weight ``metric_w``, or a quartet metric
+            with the stored scale constant, rate weight, sample size and salt.
+        """
+        from hifuku.metric import BranchScoreMetric, QuartetMetric
+
+        self.check_metric()
+        if self.metric == "quartet":
+            return QuartetMetric(k=float(self.quartet_k),
+                                 rho=float(self.quartet_rho),
+                                 n=int(self.quartet_n),
+                                 salt=int(self.quartet_salt))
+        return BranchScoreMetric(w=self.metric_w)
+
+    def quartet_digest_parts(self):
+        """The tuple that the digests take for the quartet metric, or None."""
+        if self.metric != "quartet":
+            return None
+        return (self.quartet_n, self.quartet_salt, QUARTET_X_STAR,
+                self.quartet_k, self.quartet_rho)
 
     @classmethod
     def build(cls, spec: "FrameworkSpec", *, clock=None) -> "Framework":
@@ -607,7 +668,8 @@ class Framework:
                      np.stack([c.triangle.P1, c.triangle.P2, c.triangle.P3]),
                      c.triangle.dist, c.triangle.qual)
                     for c in self.charts],
-            model=self.model, metric_w=self.metric_w)
+            model=self.model, metric_w=self.metric_w, metric=self.metric,
+            quartet=self.quartet_digest_parts())
 
     def write(self, group) -> None:
         """Write this framework into one HDF5 group.
@@ -619,10 +681,18 @@ class Framework:
         """
         from hifuku.anchor_triangle import triangle_quality
 
+        self.check_metric()
         group.attrs["digest"] = self.digest()
         group.attrs["digest_scheme"] = DIGEST_SCHEME
         group.attrs["model"] = self.model
         group.attrs["metric_w"] = float(self.metric_w)
+        if self.metric == "quartet":
+            group.attrs["metric"] = "quartet"
+            group.attrs["quartet_k"] = float(self.quartet_k)
+            group.attrs["quartet_n"] = int(self.quartet_n)
+            # The salt has 64 bits, so it is stored as text.
+            group.attrs["quartet_salt"] = str(int(self.quartet_salt))
+            group.attrs["quartet_rho"] = float(self.quartet_rho)
         group.attrs["min_occupancy"] = float(self.min_occupancy)
         for key, value in self.provenance.items():
             group.attrs[key] = value
@@ -716,9 +786,19 @@ class Framework:
         from hifuku.tree_io import read_tree
 
         metric_w = float(group.attrs["metric_w"])
+        metric = _s(group.attrs.get("metric", "branch_score"))
+        quartet = {}
+        if metric == "quartet":
+            quartet = dict(
+                quartet_k=float(group.attrs["quartet_k"]),
+                quartet_n=int(group.attrs["quartet_n"]),
+                quartet_salt=int(_s(group.attrs["quartet_salt"])),
+                quartet_rho=float(group.attrs["quartet_rho"]))
         provenance = {k: _s(v) for k, v in group.attrs.items()
                       if k not in ("digest", "digest_scheme", "model",
-                                   "metric_w", "min_occupancy")
+                                   "metric_w", "min_occupancy", "metric",
+                                   "quartet_k", "quartet_n", "quartet_salt",
+                                   "quartet_rho")
                       and not k.startswith("timing/")}
         timing = {k[len("timing/"):]: (v.item() if hasattr(v, "item") else v)
                   for k, v in group.attrs.items() if k.startswith("timing/")}
@@ -772,7 +852,8 @@ class Framework:
         framework = cls(taxon_table=tt, alignments=alignments, charts=charts,
                         model=_s(group.attrs["model"]), metric_w=metric_w,
                         min_occupancy=float(group.attrs["min_occupancy"]),
-                        provenance=provenance, timing=timing)
+                        provenance=provenance, timing=timing, metric=metric,
+                        **quartet)
         scheme = _s(group.attrs.get("digest_scheme", ""))
         stored = _s(group.attrs["digest"])
         if scheme != DIGEST_SCHEME:

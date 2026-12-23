@@ -128,6 +128,7 @@ def record_task_digest(record, framework, framework_digest=None) -> str:
                  for a in chart.anchors],
         gene=(record.gene, framework.alignment(record.gene).alignment_sha256),
         model=framework.model, metric_w=framework.metric_w,
+        metric=framework.metric, quartet=framework.quartet_digest_parts(),
         params=ArchiveParams.from_record(record.task_params),
         digested=DIGESTED_FIELDS,
         parent=record.parent, parent_seal=record.parent_seal)
