@@ -132,14 +132,25 @@ UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
 # float64 is the host.  Division and sqrt are correctly rounded (IEEE 754).
 # exp, log, log1p, log2 and cosh are taken as 2 ULP (4u): the largest maximum
 # known error that the GNU C Library manual lists for these functions in
-# double precision on x86_64 and AArch64.  The list holds measured errors, not
-# guarantees, and it does not list log2.  So the value is an assumption.
+# double precision on x86_64 and AArch64 (its table of known maximum errors of
+# the math functions).  The list holds measured errors, not guarantees, and
+# it does not list log2.  So the value is an assumption.
 # float32 is a device, with the figures of the WGSL specification for f32
 # (section 15.7.4.1): a division within 2.5 ULP, sqrt inherited from
 # 1 / inverseSqrt (inverseSqrt within 2 ULP, then the division), exp within
 # 3 + 2|x| ULP, and log within an absolute 2^-21 on [0.5, 2] and 3 ULP outside.
-# A CUDA device is covered when its float32 functions meet the same figures.
-# Ref: w3c2026wgsl (section 15.7.4.1); higham2002accuracy (Theorem 2.2).
+# The CUDA guide (section 5.6) gives, for the float32 functions that numba
+# calls without fastmath, the largest observed distance from the correctly
+# rounded result: 0 ULP for a division and for sqrtf (IEEE 754), 2 ULP for
+# expf and 1 ULP for logf.  With the half ULP of the correct rounding, each is
+# within the WGSL figure above, so the same figures cover the CUDA engine.
+# The guide states that these are measured errors, not guarantees.  The fast
+# intrinsics (__logf: 3 ULP outside [0.5, 2] from the correctly rounded
+# result) are not covered, so a CUDA kernel of this bound must not use
+# fastmath.
+# Ref: w3c2026wgsl (section 15.7.4.1); glibc_manual (known maximum errors of
+# the math functions); cuda_math_accuracy (section 5.6, the accuracy tables);
+# higham2002accuracy (Theorem 2.2).
 ARITHMETIC_ERROR: dict = {
     "float64": {
         "division": UNIT_ROUNDOFF["float64"],

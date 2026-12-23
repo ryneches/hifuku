@@ -149,6 +149,7 @@ scale_denominator.py                         shipped
 quality_null.py                              shipped
 quality_floors.py                            shipped
 floor_binning.py                             shipped
+device_columns.py                            shipped
 results_compare_count_form/<time>            generated: python studies/quartet-metric/compare_count_form.py
 results_compare_forms/<time>                 generated: python studies/quartet-metric/compare_forms.py
 results_missing_taxa/<time>                  generated: python studies/quartet-metric/missing_taxa.py
@@ -163,6 +164,7 @@ results_scale_denominator/<time>             generated: python studies/quartet-m
 results_quality_null/<time>                  generated: python studies/quartet-metric/quality_null.py
 results_quality_floors/<time>                generated: python studies/quartet-metric/quality_floors.py
 results_floor_binning/<time>                 generated: python studies/quartet-metric/floor_binning.py
+results_device_columns/<time>                generated: python studies/quartet-metric/device_columns.py
 ```
 
 ### `gtdb-archaea`

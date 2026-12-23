@@ -60,7 +60,10 @@ rounding errors are dropped there, as in section 3 of
 endres2003metric-hellinger1909begrundung-quartet-reference-forms.py.
 
 Free symbols (underived here; hifuku.constants.ARITHMETIC_ERROR gives their
-values and sources):
+values and sources: glibc_manual for the float64 host, whose table lists known
+maximum errors and not guarantees; w3c2026wgsl for a float32 device; and
+cuda_math_accuracy, whose measured tables put the CUDA float32 functions
+within the WGSL figures):
   u     the unit roundoff of +, -, * at the working precision;
   u_d   the relative error of a division;
   u_s   the relative error of a square root;

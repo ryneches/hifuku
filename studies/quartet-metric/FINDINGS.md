@@ -707,8 +707,10 @@ keeps the 4-bit value of each node in a per-thread column of a scratch array
 in global memory. "walk4" advances four climbs in one thread; "post8" keeps
 eight columns in the 4-bit fields of one word.
 
-Column pass and the block sum of `c + p` alone, DNA walkers (protein walkers
-give the same times within 0.5 ms):
+Column pass and the block sum of `c + p` alone, DNA walkers. At 128 and 512
+taxa, where both runs have 192 walkers, the protein walkers give the same
+times within 0.5 ms. At 2048 taxa the protein run has 128 walkers, so its
+times do not compare.
 
 | Taxa | N | walk1 | walk4 | post1 | post8 |
 |---:|---:|---:|---:|---:|---:|
@@ -744,36 +746,45 @@ warp boundary. The net change is (+ separate − branch block) / step.
 | 2048 | protein | 128 | 4096 | 227.15 | 2.13 | 144.87 | 1.36 | 1.92 | 1.14 | -0.1% |
 | 2048 | protein | 128 | 16384 | 227.15 | 2.13 | 144.89 | 5.11 | 5.51 | 5.08 | +1.5% |
 
-- **The parent walk is 3.6 to 26 times faster than the postorder pass.** Its
+- **The parent walk is faster than the postorder pass in every case.** Its
   cost follows N times the depth of the leaves; the postorder pass follows N
-  times the number of nodes. Packing eight columns into one word cuts the
-  cost of the postorder pass by up to 3.4 times and leaves it 3.6 to 7.6
-  times slower than the walk.
+  times the number of nodes. Over the 12 cases, post1 took 3.7 to 32.1 times
+  as long as walk1 (3.9 to 25.8 on DNA), and post8 took 3.0 to 8.4 times as
+  long as walk1 (on DNA 3.6 and 3.0 at 128 taxa, 7.6 to 8.3 above).
+  Packing eight columns into one word cut the time of the postorder pass by
+  1.1 to 3.4 times on DNA and by up to 4.3 times on protein.
 - **Four climbs in one thread do not help.** walk4 needs 86 registers against
-  53 and was at most 5% faster, at 2048 taxa.
+  53. It was 11 to 14% slower at 128 and 512 taxa. At 2048 taxa it was 2 to
+  5% faster on DNA and 1 to 9% faster on protein.
 - **Fusing into the loop of the peel gives no gain.** For walk1 the fused and
   separate forms differ by at most 0.8 ms, in both directions, without a
-  pattern. The fused kernels need 123 to 128 registers against 96 to 126
+  pattern. The fused kernels need 123 to 128 registers against 96 to 128
   for the separate kernels, and the fused walk4 kernel lost up to 1.6 ms on
-  protein. The separate post8 kernel on protein was up to 46 ms slower than
+  protein. The separate post8 kernel on protein was up to 47.1 ms slower than
   its column pass and the peel together, at 128 registers. Occupancy is 4
   blocks a multiprocessor for the peel in every form, set by the pinned 128
   registers.
 - **The quartet phase costs little against the branch-score block it
   replaces, except at few taxa and large N.** At N = 4096 the net change of
-  the step is within ±5%. At N = 16384 it is +32% for 128 DNA taxa, +10%
-  for 128 protein taxa and 512 DNA taxa, and +5% or less above that. The
+  the step is at most about 5% (+5.1% for 128 DNA taxa). At N = 16384 it
+  is +32% for 128 DNA taxa, +10% for 128 protein taxa and 512 DNA taxa,
+  and +5% or less above that. The
   phase is about N · depth work against the peel's n · patterns · states²,
   so it weighs most on small trees and short alignments.
 - **A caterpillar of 2048 taxa is the worst case of the walk.** Its leaves
   have a mean depth near 1024, and walk1 took 15.7 ms at N = 4096 and 62.9 ms
   at N = 16384, against 14.3 and 53.9 ms for post8. The real trees of 2048
-  taxa here are about 28 times shallower.
+  taxa here are about 28 times shallower. Every walker of this case holds
+  the same tiled tree, and its check compares the topology and the central
+  length of walker 0 only. The real trees were read after one walk pass
+  from the start trees (mean leaf depth 14, 26 and 36, largest 29, 53 and
+  76). Trees that become deeper over a long run of SPR moves are not
+  covered.
 - The divergence pass adds 0.1 to 0.4 ms to the column pass at every size.
 - The peel's log-likelihood in the fused and separate kernels differed from
   the peel alone by at most 3.8 × 10⁻¹⁶ relative, on DNA only. The peel code
-  is the same, so the compiler contracts multiplies and adds into fma
-  differently in the larger kernels.
+  is the same, so the probable cause is that the compiler contracts
+  multiplies and adds into fma differently in the larger kernels.
 
 WGSL (Python engine through wgpu and Vulkan, workgroups of 64). The peel is
 `walker_peel.wgsl` with every node peeled, as on the first step of a pass;
@@ -785,7 +796,9 @@ workgroups to the peel dispatch. "Reduction" is one workgroup for each walker
 that reduces `s_T` and the divergences against three anchors, which the
 placement dispatch would add. The walker count is the largest that one 2 GB
 storage binding holds. A time is the best of 7 submissions of 4 copies of the
-dispatches, divided by 4.
+dispatches, divided by 4. The time runs from the start of `Resident.run` to
+the end of the device work, so it includes the encoding of the dispatches on
+the host.
 
 | Taxa | States | M | N | Peel | Columns walk1 | Columns post8 | Reduction | Peel then columns walk1 | Fused walk1 | Peel then columns post8 | Fused post8 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -804,14 +817,20 @@ dispatches, divided by 4.
 
 - **The parent walk is again the faster algorithm**, 2 to 4 times faster
   than post8.
-- **Fusing helps only where the peel leaves the device idle, and hurts at
-  2048 taxa.** With 128 protein taxa the fused dispatch hid most of the
-  column time (24.75 against 26.98 ms at N = 16384). With 2048 taxa the
-  fused walk1 dispatch was 3 to 10 ms slower than two dispatches. The
-  column workgroups declare 8 KB of workgroup memory at 2048 taxa, which
-  every workgroup of a fused pipeline then holds.
-- **Storage buffers.** The peel binds 6. The column dispatch binds 4 (the
-  quartet table, the states, the post-orders and the column buffer). The
+- **Fusing helps on protein at 128 and 512 taxa, and hurts at 2048 taxa.**
+  Against the peel then the column dispatch, the fused walk1 dispatch was
+  0.5 and 2.2 ms faster at 128 protein taxa (N = 4096 and 16384), and 1.6
+  and 4.8 ms faster at 512 protein taxa (4.8 ms is about 6% of the pair).
+  On DNA at 128 and 512 taxa the two forms differ by less than 0.7 ms.
+  With 2048 taxa the fused walk1 dispatch was 3 to 10 ms slower. Two
+  explanations are hypotheses that this study did not test: the column
+  workgroups fill a device that the protein peel leaves partly idle, and at
+  2048 taxa every workgroup of the fused pipeline holds the 8 KB of
+  workgroup memory that the column workgroups declare.
+- **Storage buffers**, counted by hand from the bindings of each kernel
+  (`WGSL_BUFFERS` in the script). The peel binds 6. The column dispatch
+  binds 4 (the quartet table, the states, the post-orders and the column
+  buffer). The
   fused peel binds 8, the browser limit: the quartet table packs into the
   peel's input buffer, and the states and the column buffer are new. The
   reduction binds 3; inside the placement dispatch, which binds 5, the
@@ -822,10 +841,13 @@ dispatches, divided by 4.
 Every kernel was checked against `quartet_columns` on the same trees. The
 topology was equal in every column. The largest relative error of a central
 or pendant length was 4.6 × 10⁻⁷, against the float32 column bound
-γ_(n_nodes−1)(u32) + γ_(n_nodes−1)(u64) of 1.5 × 10⁻⁵ to 2.4 × 10⁻⁴. `s_T` was within
-the σ of `hifuku.precision`, and every d² against an anchor was within 0.2%
-of `quartet_squared_distance_error(kind="float32")` at the depth of the
-kernel's reduction (128 threads on CUDA, 64 on WGSL).
+γ_(n_nodes−1)(u32) + γ_(n_nodes−1)(u64) of 1.5 × 10⁻⁵ to 2.4 × 10⁻⁴.
+`s_T` was within the σ of `hifuku.precision`. The error of each d² against
+an anchor was at most 0.2% of `quartet_squared_distance_error(kind="float32")`
+on WGSL and at most 0.04% on CUDA, at the depth of the kernel's reduction
+(128 threads on CUDA, 64 on WGSL). The bound is a worst case, and the
+observed errors are at least 500 times below it, so this check catches
+gross errors only.
 
 ## Open questions
 

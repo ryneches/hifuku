@@ -1034,10 +1034,20 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     bound assumes rounding to nearest for +, - and *, and every nonzero edge
     length a normal number at precision ``kind``.
 
+    The function figures are those of ``ARITHMETIC_ERROR``.  At float64 the
+    library figure for log, 4u, comes from the table of known maximum errors
+    of the GNU C Library manual, which lists measured errors, not
+    guarantees.  At float32 the figures are those of the WGSL specification.
+    The CUDA float32 functions without fastmath are within them by the
+    accuracy tables of the CUDA guide, which are also measured, not
+    guaranteed.
+
     Derived in
     docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py.
     Ref: higham2002accuracy (Lemmas 3.1 and 3.3; eqs. (3.4) and (3.5));
-    endres2003metric (Definition 1); w3c2026wgsl (section 15.7.4.1).
+    endres2003metric (Definition 1); w3c2026wgsl (section 15.7.4.1);
+    glibc_manual (known maximum errors of the math functions);
+    cuda_math_accuracy (section 5.6, the accuracy tables).
 
     Parameters
     ----------
