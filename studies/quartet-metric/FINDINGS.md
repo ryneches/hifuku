@@ -1,0 +1,539 @@
+# Quartet metric: findings so far
+
+This note records what the quartet metric study has measured, in the order
+the measurements were made. It is a working record, and the study has not
+passed its decision point. The README gives the script and the run of each
+measurement. Each finding lists the derivation that interprets it, when one exists. The
+derivations are in `docs/theory/algebra/`.
+
+All measurements so far use the *Nucleocytoviricota* run
+`studies/ncldv-ordination/results_survey/20261218T181649Z-all-anchors`. Its
+trees have m = 49 taxa, so there are C(49, 4) = 211,876 quartets. Any count
+of quartets below holds for m = 49 only, unless the text says otherwise.
+
+## The metric
+
+Each quartet of taxa gets a distribution over its three resolved types,
+π = (f, (1 − f)/2, (1 − f)/2), with f = 1 − (2/3)e^(−x). Here x is the
+length of the central path of the quartet. The squared distance between two
+trees is the mean Jensen-Shannon divergence, in bits, over a fixed set of
+quartets. On a fixed index set, the square root of this mean embeds in a
+Hilbert space, so it is a metric
+(`endres2003metric-lin1991divergence-quartet-jsd.py`).
+
+## Branch lengths as substitution counts carry no length information
+
+With x equal to the central path length in substitutions per site, the x
+values of the NCLDV elites are in the hundreds when multiplied by the
+alignment length. Most quartets are then fully resolved, and quartets of the
+same type contribute 0.6% of the squared distance. That form is a topology
+metric in practice.
+
+## Tree-scaled length: one constant, derived
+
+The adopted form is x = x*·c/c̄, where c is the central length of the quartet
+and c̄ is the mean central length over the quartets held. The constant x* =
+1.7737363239205020 maximizes the Fisher information of the quartet
+distribution with respect to ln x
+(`endres2003metric-tavare1986-quartet-scale-and-rate.py`). The choice of the
+mean for c̄ is declared, not derived.
+
+On 600 elites (60 per gene, N = 4096 quartets), length carries 35% of the
+squared distance. Ordination trustworthiness and continuity are 0.921 and
+0.970, against 0.867 and 0.949 for branch score. Spearman correlation with
+branch score is 0.81. Scaling x* by 1/4 or by 4 moves the length share to
+58% or 10%, and the ordination quality moves with it but stays above branch
+score.
+
+## The Poisson-count form separates genes by alignment length
+
+A form in which x counts substitutions over the alignment (x proportional to
+c·L) was measured beside the tree-scaled form. Its closed form is in
+`endres2003metric-tavare1986-quartet-scale-and-rate.py`. For two quartets of
+one type, its divergence is close to (√x₁ − √x₂)²/2 nats, so two trees of
+identical shape and relative lengths differ when their genes have different
+alignment lengths. On the NCLDV elites, 39% of pairs were at the distance of
+shuffled labels, and the Spearman correlation with branch score was 0.22.
+This form was dropped.
+
+## The rate term needs care to interpret
+
+A term for the overall rate is the squared Hellinger distance between two
+exponential distributions, H² = 1 − sech(ln r / 2), where r is the ratio of
+the mean quartet lengths per site of the two trees. The mixed form
+(1 − ρ)·d²_scaled + ρ·H² is still a metric. On the NCLDV genes, the median
+rate per gene lies between 3.6 and 5.1, so H² is small, and an increase of ρ
+mostly shrinks the shape term. ρ does not read as the importance of the rate,
+because the two terms have different scales.
+
+## Missing taxa must not count as distance
+
+Two treatments of missing taxa were measured, with random dropout and with
+the presence pattern of the GTDB archaeal markers.
+
+- Quartets restricted to the taxa all trees of a chart share: Spearman
+  correlation of 0.95 to 0.99 with the complete trees, relative error 5% to
+  10%, no bias, while about 25 or more taxa are shared. Below about 20
+  shared taxa the agreement falls (Spearman 0.84 at 30% dropout).
+- A missing taxon read as an unresolved quartet: coverage then makes 72% to
+  96% of the squared distance, distances are 30% to 45% too large, and the
+  Spearman correlation falls to 0.35 to 0.75.
+
+The study adopted shared taxa per chart. Per chart, the negative eigenvalue
+mass of the double-centered distance matrix is zero within rounding, so the
+chart geometry is Euclidean. Taxa shared per pair give up to 1.6% negative
+mass under the GTDB pattern.
+
+## The metric is continuous across a nearest-neighbor interchange
+
+As the length of the swapped edge goes to zero, the quartet distance across
+a nearest-neighbor interchange (NNI) goes to zero. Branch score keeps a fixed
+jump of 0.104 at zero edge length, from its Robinson-Foulds part. A move of
+one leaf to an adjacent edge gives a quartet distance of 0.018, and a move
+to a far edge gives 0.155. The same moves under branch score give 0.148 and
+0.387.
+
+## Quartet sampling converges as one over the square root of N
+
+Against all 211,876 quartets, a sample of N = 4096 quartets gives a median
+relative error of 1.0% in distance, a 95th percentile of 2.9%, and a
+Spearman correlation of 0.999. The error falls about as 1/√N. The worst
+single pair was off by about 32%. That pair is probably a pair of nearly
+identical trees, but this is not confirmed.
+
+## Cost
+
+On one CPU thread, the quartet columns of one tree take 2.4 ms at 49 taxa,
+6.7 ms at 512 taxa and 20 ms at 2048 taxa, for N = 4096. The divergence of
+one pair takes 0.18 ms at any size. Branch score per pair takes 0.03, 0.18
+and 0.98 ms at the same sizes. A full CPU likelihood evaluation takes 4.2,
+21 and 104 ms.
+
+## Surprise: the anchors' disagreement does not pick useful quartets
+
+The chart position of a tree depends only on the differences s₂² − s₁² and
+s₃² − s₁² of its squared distances to the three anchors. A quartet on which
+the three anchors have one identical distribution contributes nothing to any
+position (`estabrook1985comparison-quartet-chart-placement.py`). This
+suggested an order of quartets for the walkers: first the quartets on which
+the anchors disagree in type.
+
+The measurement shows the opposite. The anchors disagree in type on 23% to
+35% of the quartets. A random order of only those quartets gave a position
+error of 13 to 33 median NNI steps at N = 16,384, and the error did not fall
+as N grew. Only 35% to 60% of NNIs changed any quartet in that set. A
+uniform random order of all quartets gave errors of 1.7 to 4.0 steps at
+N = 4096 and 0.7 to 2.3 steps at N = 16,384. 83% to 95% of NNIs were visible
+at N = 4096.
+
+The premise of the derivation holds only when the anchors have identical
+distributions on a quartet, which needs identical central lengths as well as
+one type. With tree-scaled lengths that almost never occurs. A quartet on
+which the anchors agree in type still has a different length under each
+anchor, so a change of its type moves the position. These quartets are 65%
+to 77% of all quartets, and many NNIs change only quartets of this kind.
+
+## Surprise: slides on pendant branches do not move the chart position
+
+Pendant edges never lie on the central path of a quartet, so the quartet
+metric does not see the lengths of terminal branches. More than half of the
+branch-length slides (σ = 0.01) moved the chart position by exactly zero.
+Slides on internal edges moved it by 0.01 to 0.1 of a median NNI step. Under
+this metric, slides refine a tree inside its niche and do not move it to
+another niche. The rate term sees pendant lengths, because its statistic is
+the mean of the central and pendant lengths.
+
+## NNI steps span a wide range
+
+One NNI changes the type of exactly a·b·c·e quartets, where a, b, c and e
+are the leaf counts of the four subtrees around the swapped edge
+(`estabrook1985comparison-quartet-chart-placement.py`). It also changes the
+central length of every quartet whose central path gains or loses the
+swapped edge, and that set is usually much larger. The total count is a
+closed form in a, b, c and e. Its smallest value over all trees is
+(m − 3)², a share of about 24/m², and some NNIs change a share that does
+not fall with m
+(`estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py`).
+The visible fractions of NNIs in the previous section count only changes
+of type, so they understate how many NNIs move the position. On the NCLDV charts,
+the chart steps of NNIs span 2.5 decades from the 10th to the 90th
+percentile. The median step is between 0.0043 and 0.0048 in barycentric
+units on all four charts. There is no single NNI step, so a cell size has to
+be a declared quantile of the distribution of steps.
+
+## Scaling with the number of taxa
+
+`estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py`
+gives three rules for the quartet count N. The position error against the
+position on all quartets falls as 1/√N, with a factor that does not depend
+on m. The relative error of one move's step depends on the share of
+quartets the move changes. A cell tied to a move's step shrinks with that
+share.
+
+The measurement used NJ trees of six GTDB archaeal RNA polymerase markers
+(release 202). The three largest subunits were the anchors, and the NJ
+trees of three other markers were the placed trees. The trees were pruned
+to nested random subsets of the 967 taxa that all six share, at m = 49,
+100, 200, 400 and 800. The reference was 2^18 quartets, or all of them at
+m = 49. The step of an NNI was computed on the full metric, from samples
+drawn inside each class of changed quartets.
+
+- **Position error does not grow with m.** The root-mean-square position
+  error, in barycentric units, was 0.029 to 0.054 at N = 4096, 0.018 to
+  0.021 at N = 16,384 and 0.007 to 0.010 at N = 65,536, at every m. The
+  error times √N, corrected for the finite reference, was 2.4 to 2.9.
+- **The NNI step shrinks about as m⁻².** The median full-metric step fell
+  from 1.2 × 10⁻² at m = 49 to 3.0 × 10⁻⁵ at m = 800, an exponent of
+  about −2.1. The 90th percentile fell from 0.12 to 3.1 × 10⁻³, an exponent
+  of about −1.3.
+- **Changed shares follow the derivation.** The median share of quartets
+  that an NNI changes was 120/m² to 210/m². The median share that changes
+  type fell as m⁻³. An internal slide changed a median share of about
+  70/m².
+- **The scale c̄ adds 5% to 12% of the step.** Every central length that a
+  move changes also moves the mean central length, and so the x of every
+  quartet.
+- **Step fidelity needs N to grow as m².** The median relative error of a
+  sampled step was about constant along N ∝ m²: 0.53 at m = 49 and
+  N = 1024, 0.45 at m = 100 and N = 4096, 0.31 at m = 200 and N = 16,384,
+  and 0.40 at m = 400 and N = 65,536.
+- **A cell of one median NNI step needs a fixed share of all quartets.**
+  The N at which the position error equals the median step grew as about
+  m^4.3, from 4.6 × 10⁴ at m = 49 (22% of all quartets) to 9.3 × 10⁹ at
+  m = 800 (55% of all quartets).
+
+At m = 49 the median step here is larger than on the NCLDV charts, because
+the placed trees are NJ trees of other genes, farther from the anchors
+than elites are. The factor 2.4 to 2.9 depends on how far the placed trees
+are from the anchors, so a chart has to measure it for its own trees.
+
+The rule for walkers that follows: the niche cell is a fixed fraction of
+the chart, and N is set by that fraction, the same at every m. At a cell
+of 1/32 of the chart and an error of one cell, N is about (2.7 × 32)²,
+about 7500. The NCLDV values N = 4096 and N = 16,384 are this rule at
+m = 49. A cell tied to the median NNI step cannot be used past about 50
+taxa, because it needs a large share of all quartets.
+
+## Chart steps of each walk move
+
+The moves of the walk were applied to NCLDV elites on their four charts
+(m = 49), and to GTDB NJ trees pruned to m = 49 to 800 on a chart of three
+NJ anchors. NNIs and slides used a version of each move that records the
+edge. SPR and the global scale used the library kernels. Slides had
+σ = 0.01 and the scale had width 0.2, the defaults. Steps were computed on
+a fixed sample of 2^17 quartets, in barycentric units.
+
+- **A global scale move does not move the chart position.** All steps
+  were below 2 × 10⁻¹⁵. The tree-scaled length divides by the mean central
+  length, so a common factor on all branch lengths cancels. Only the rate
+  term would see this move.
+- **A slide on a pendant edge does not move the chart position.** All
+  pendant slides gave a step of zero, about half of all slides.
+- **NNI and slide steps follow edge length and changed share.** A
+  regression of log step on the log of the edge length over c̄ and the log
+  of the changed share gave exponents near 1 for both moves, with R² of
+  0.66 to 0.93. A step is roughly the changed share times the scaled edge
+  length, or the scaled change of length for a slide.
+- **Medians fall with m at different rates.** From m = 49 to 800, the
+  median SPR step fell from about 0.06 to 0.004 (about m⁻¹), the median
+  NNI step from about 5 × 10⁻³ to 1.2 × 10⁻⁵ (about m⁻²·¹), and the median
+  internal slide step from about 10⁻⁴ to 1.4 × 10⁻⁶ (about m⁻¹·⁵).
+
+With the default mix (SPR 0.10, NNI 0.25, slide 0.60, scale 0.05) and a
+square cell of side h, the share of moves that stay in the cell
+("refine"), go one to three cells ("mix") or go farther ("explore") was:
+
+| chart | h = 1/16 | h = 1/64 | h = 1/256 |
+|---|---|---|---|
+| NCLDV, four charts | 0.82–0.85 / 0.13–0.14 / 0.01–0.04 | 0.76–0.78 / 0.11–0.15 / 0.08–0.13 | 0.67–0.71 / 0.12–0.15 / 0.16–0.19 |
+| GTDB m = 200 | 0.92 / 0.07 / 0.01 | 0.86 / 0.11 / 0.03 | 0.78 / 0.14 / 0.09 |
+| GTDB m = 800 | 0.97 / 0.03 / 0.00 | 0.94 / 0.06 / 0.01 | 0.89 / 0.08 / 0.03 |
+
+The refine share never fell below about 0.67, because slides and scale
+moves make 65% of the mix and almost all of them stay in the cell. SPR and
+the NNIs on long, deep edges supply nearly all of the exploration. At large
+m, the steps are smaller than the sampling error of N = 2^17 for many
+moves, so the small steps in this table are those of the sampled metric.
+
+## Move mix and cell size from a target split
+
+A survey variation is one move (`ARCHIVE_WALK_K = 1`), so the single-move
+steps above are the steps that the archive receives. The quality-diversity
+literature gives no target for the split of variations into refine, mix and
+explore. Each paper has an opinion in its setup, and the opinions agree in
+shape:
+
+- Most offspring land near their parent. The parents of new elites are
+  mostly within 0.2 of the map width, and none are more than half of it
+  away. Many good elites descend from a parent at a medium distance, not
+  from an adjacent cell. Ref: mouret2015mapelites (Fig. 4).
+- A tail of larger steps helps. Coverage rises with the mutation size, and
+  precision falls only at the largest size tested.
+  Ref: samuelsen2018multi (Fig. 5, Table III).
+- Exploration comes early and refinement late. Examples are a map that
+  starts coarse and is subdivided, and a mutation size that falls with
+  coverage. Ref: mouret2015mapelites (Sect. 9.3); nordmoen2018dynamic (Fig. 7).
+- The feedback is the rate at which offspring change the archive.
+  Ref: fontaine2020covarience (Alg. 2); fontaine2023covariance (Sect. 7);
+  chatzilygeroudis2021qd (Sect. 3.2.3).
+
+We chose refine 0.6, mix 0.3 and explore 0.1 as the default target. This
+is a judgment in the shape that the literature shares, not a value from it.
+
+The classes use the extent of the gene's landscape, so that they mean the
+same thing for any cell size and any chart. A variation refines if it
+stays in its cell. It explores if its displacement (the larger of |Δλ₁|
+and |Δλ₂|) is D = W/16 or more. W is the extent of the region that the
+gene's elites fill: the larger of the 5 to 95 percentile ranges of λ₁ and
+λ₂ over those elites. Any other variation mixes.
+
+W, and not the anchor triangle, sets the scale. The anchor triangle is the
+slice of tree space for which the data give reference points, and it was
+one of several slices available. Its size has no fixed relation to the
+size of a gene's landscape.
+
+With this definition the explore share depends on the move mix only, and
+the cell size moves variations between refine and mix only. The two
+choices separate:
+
+1. Choose the move mix that gives the explore share.
+2. Choose the cell size that gives the refine share.
+
+Each move type has a floor and a ceiling: NNI 0.10 to 0.50, SPR 0.05 to
+0.50, slide 0.20 to 0.60 and scale 0.05 to 0.10. Slides and scale moves do
+not move the chart position, but they refine branch lengths, so their
+floors keep that refinement going. The NNI floor keeps the local
+topology search going.
+
+### NCLDV, against the region of each gene's elites
+
+All 9351 elites of the NCLDV survey were placed on their quartet charts
+(N = 2^17), and the moves were applied to three elites of each gene.
+
+| gene | elites | W | D = W/16 | explore, NNI / SPR |
+|---|---|---|---|---|
+| capsid | 1276 | 0.41 | 0.026 | 0.24 / 0.67 |
+| primase | 1641 | 0.52 | 0.033 | 0.19 / 0.67 |
+| capsid-polinto | 1030 | 0.45 | 0.028 | 0.24 / 0.68 |
+| vltf3 | 1935 | 0.65 | 0.041 | 0.17 / 0.47 |
+| dnapol | 427 | 0.66 | 0.041 | 0.31 / 0.66 |
+| pATPase-polinto | 751 | 0.90 | 0.057 | 0.18 / 0.52 |
+| rnapol2 | 488 | 0.73 | 0.045 | 0.29 / 0.65 |
+| pATPase | 566 | 0.68 | 0.042 | 0.22 / 0.58 |
+| rnapol1 | 235 | 0.49 | 0.031 | 0.23 / 0.76 |
+| tf2s | 1002 | 1.01 | 0.063 | 0.19 / 0.47 |
+
+- **The NCLDV landscapes are a few topology moves wide.** W is 0.4 to 1.0
+  of the anchor triangle. One SPR moves a tree by 1/16 of its gene's
+  landscape in half to three quarters of the cases, and one NNI in a fifth
+  to a third.
+- **The bounds and the target conflict at m = 49.** The smallest explore
+  share inside the bounds is 0.07 to 0.11. The mix that gives explore 0.1
+  is near that corner: NNI 0.20 to 0.45, SPR 0.05 to 0.10, slide 0.40 to
+  0.60 and scale 0.10. Slides and scale moves almost always stay in the
+  cell, so refine is then at least 0.65.
+- **The placement error sets a smallest useful cell.** At N = 2^17 the RMS
+  position error is about 0.0075. A cell of W/32 (0.013 to 0.032) is about
+  the smallest that is well above it. At W/32 the split is refine 0.74 to
+  0.83, mix 0.06 to 0.16 and explore 0.10 to 0.11. At W/64 refine falls to
+  0.70 to 0.80, but the cell is then near the placement error. The mix
+  class stays below its target at every cell size that is useful.
+
+### Moves with a set step size
+
+A change of the move frequencies cannot repair the NCLDV split. The split
+of any mix is a weighted mean of the profiles of its move types, and no
+move type sends more than about 0.37 of its variations to mix. Without
+any bounds, the best split at h = W/32 was about 0.60 / 0.14–0.26 /
+0.15–0.26. The same is true of a mix that changes during the run. The
+repair must come from moves whose step size can be set. Two standard
+controls give this:
+
+- **SPR with a regraft radius.** The subtree is regrafted on an edge at d
+  edges from its pruned place. d = 1 gives the NNI neighbors. A limit on d
+  is the rearrangement radius of lazy subtree rearrangement in RAxML.
+  Hifuku's `spr_move` regrafts on any edge.
+- **NNI with the edge chosen by its predicted step.** The predicted step
+  is the share of quartets that the NNI changes, S(a, b, c, e)/Q, times the
+  edge length over c̄. It needs only the subtree sizes and the edge length.
+
+The experiment applied SPR at d = 1, 2, 3, 4, 6, 8, 12 and with no limit
+(20 per radius per tree), and up to 120 NNIs per tree, to three elites of
+each NCLDV gene and to three GTDB test trees at m = 200 and 800. NCLDV
+classes use h = W/32 and D = W/16. GTDB classes use the anchor triangle
+(h = 1/64, D = 1/16).
+
+- **The predicted NNI step agrees with the measured step.** The correlation
+  of their logarithms was 0.92 to 0.98 on NCLDV and 0.90 to 0.91 on GTDB.
+  In quintiles of the predicted step, NCLDV NNIs fall into clear bands.
+  The two lowest quintiles refine (0.82 to 0.99). The middle quintile
+  refines or mixes. The fourth quintile mostly mixes (0.41 to 0.64). The
+  top quintile mostly explores (0.64 to 0.89).
+- **The SPR radius orders the steps.** On NCLDV, d = 1 refines about half
+  the time and explores 0.12 to 0.30. At d = 4 and more, half or more of
+  the SPRs explore. On GTDB at m = 200, the explore share rises from 0.03
+  at d = 1 to 0.20 at d = 12. At m = 800 it is 0.12 even with no limit.
+- **With these moves the target is reached inside the bounds.** A linear
+  program over the moves (SPR at each radius, NNI in each quintile, slide
+  and scale) reached 0.60 / 0.27–0.30 / 0.10–0.13 for all ten NCLDV genes,
+  and 0.60 / 0.30 / 0.10 for GTDB at m = 200. At m = 800 it reached
+  0.70 / 0.24 / 0.07 in triangle units. The solutions are not unique, and
+  each one sits on a corner, so the fitted mixes differ from gene to gene.
+  They are evidence that the target can be reached, not a rule.
+
+Ref: stamatakis2005raxml (Figs. 1 and 2); stamatakis2006raxml;
+nguyen2015iqtree (Materials and Methods). RAxML-III reinserts each subtree
+at node distances from 1 up to a set limit (default 5). RAxML-VI chooses
+the limit by trying 5, 10, ..., 25 on the starting tree and keeping the
+smallest that gives the best likelihood. That is the same principle as a
+static mix chosen from trial moves on the seed tree. IQ-TREE uses two
+related controls. Its hill-climbing NNI tries only the branches
+at most two branches from those that changed, and its perturbation
+applies 0.5(n − 3) random NNIs at once.
+
+### A rule that aims each move at a class
+
+The chart displacement of an NNI is about k times its predicted step. With
+the slope fixed at 1, k was 0.34 to 0.46 for nine NCLDV genes, 0.23 for
+primase, and 0.37 to 0.40 for GTDB at m = 200 and 800. Single moves scatter
+about this line by a factor of about 3. The free slope was 0.95 to 1.27.
+
+The rule aims each variation at a class. With the predicted displacement
+k × share × x_edge / c̄ (k = 0.38):
+
+- Refine: a slide (0.20), a scale move (0.05), or an NNI whose predicted
+  displacement is below h (0.35).
+- Mix: an NNI whose predicted displacement is from h to D (0.30).
+- Explore: an SPR with no radius limit (0.10).
+
+Each kind of move was applied 40 times to each of three trees per NCLDV
+gene and per GTDB size, and the classes were measured. The NNI share of
+this rule is 0.65, so the NNI ceiling was raised to 0.70 for the test.
+
+- **The ratio D/h decides whether the mix NNIs stay in mix.** At h = W/32
+  and D = W/16, the mix band is a factor of 2 wide, less than the scatter.
+  Between 0.25 and 0.78 of the mix NNIs then landed beyond D. At D = W/8
+  (D/h = 4), the mix NNIs mixed 0.68 to 0.86 of the time for capsid,
+  capsid-polinto, primase, vltf3 and tf2s. For dnapol, pATPase,
+  pATPase-polinto, rnapol1 and rnapol2 they still landed beyond D 0.47 to
+  0.66 of the time. These are mostly the genes with the steepest free
+  slope (1.17 to 1.27), so k is too small for their larger NNIs.
+- **The fixed rule, without calibration,** gave refine / mix / explore of
+  0.49–0.57 / 0.33–0.42 / 0.07–0.13 for the first five genes, and
+  0.51–0.54 / 0.23–0.32 / 0.17–0.25 for the other five (D = W/8). For GTDB
+  (triangle units, D/h = 4) it gave 0.57 / 0.31 / 0.12 at m = 200 and
+  0.66 / 0.24 / 0.09 at m = 800. The refine share falls short because
+  about a quarter of the refine NNIs cross a cell edge.
+- **A k fitted per tree does not help.** k was fitted on each tree from 40
+  NNIs drawn uniformly, as the median of the log ratio of measured to
+  predicted displacement. It came out at 0.24 to 0.53 on NCLDV and 0.37 to
+  0.68 on GTDB, with no pattern by gene. The five genes whose mix NNIs
+  overshoot still overshot: 0.46 to 0.68 of their mix NNIs landed beyond
+  D, as before. The cause is the scatter of single moves about the line,
+  not the level of the line. A band of a factor of 4 cannot hold moves that
+  scatter by a factor of 3 to each side.
+- **A predictor from the changed quartets removes most of the scatter.**
+  The step of an NNI is a sum over the quartets it changes. A flip adds
+  +g(x, x_A) where an anchor shows the old type, -g where it shows the new
+  type, and nothing where it shows the third type or no type. g is linear
+  in x for short edges and tends to a finite limit for long ones
+  (`endres2003metric-estabrook1985comparison-quartet-nni-step.py`). So the
+  direction of the step depends on the anchors, and share × x overstates
+  long edges. The predictor draws 256 quartets from the changed set by
+  their count vectors, reads the tree, the moved tree and the anchors on
+  them, and maps (S/Q) times the mean change of each squared distance
+  through the chart. It holds c̄ fixed. The standard deviation of
+  log(measured/predicted) fell from 0.85–1.12 to 0.30–0.56 on NCLDV, and
+  from about 1.2 to 0.53 and 0.88 on GTDB at m = 200 and 800. The share of
+  mix NNIs that mixed rose to 0.80–1.00 on NCLDV.
+- **Redrawing near the band edges helps less.** With the share predictor,
+  a mix band narrowed to [√2 h, D/√2] changed the share of mix NNIs that
+  mixed by −0.06 to +0.19 per gene. With the changed-quartet predictor it
+  raised that share to 0.87–1.00 on NCLDV and 0.92–0.98 on GTDB.
+- **With clean operators, a fixed mix reaches the target.** With the
+  changed-quartet predictor and the narrowed band (D = W/8), the mix slide
+  0.55, scale 0.05, mix NNI 0.30, explore NNI 0.05 and SPR 0.05 gave
+  0.59–0.62 / 0.31–0.35 / 0.04–0.10 for all ten genes and both GTDB sizes,
+  without calibration. With the explore NNI at 0.08 and the mix NNI at
+  0.27, it gave 0.59–0.62 / 0.29–0.34 / 0.06–0.12, centered on the target. The operators are close to pure: slides and scale
+  moves refine, mix NNIs mix (0.87 to 1.00), and explore NNIs explore
+  (0.47 to 0.98), so each frequency is close to its class target.
+- **With the frequencies calibrated on the measured profiles,** the split
+  came within 0.04 of the target for every gene and both GTDB sizes.
+- **The mix band holds few NNIs.** An NCLDV tree had 15 to 27 NNIs in the
+  mix band at D = W/8, of about 92. A GTDB tree at m = 800 had about 24 of
+  about 1590. Mix variations therefore reuse a small set of edges.
+
+The test runs one tree per process in a pool of 10 processes with two numba
+threads each. Numba must use its workqueue threading layer, because the
+OpenMP layer cannot fork. A run over 36 trees took 90 s.
+
+### GTDB, against the anchor triangle
+
+The GTDB measurements have no survey elites, so they use the anchor
+triangle (D = 1/16) in place of W. They show how the steps change with m,
+but their explore shares must be measured again against a gene's elites.
+The share of variations that explore, per move type:
+
+| chart | NNI, D = 1/16 | SPR, D = 1/16 | SPR, D = 1/32 |
+|---|---|---|---|
+| NCLDV, four charts (m = 49) | 0.11–0.26 | 0.38–0.51 | 0.64–0.71 |
+| GTDB m = 49 | 0.13 | 0.54 | 0.74 |
+| GTDB m = 100 | 0.08 | 0.32 | 0.59 |
+| GTDB m = 200 | 0.03 | 0.13 | 0.31 |
+| GTDB m = 400 | 0.02 | 0.08 | 0.16 |
+| GTDB m = 800 | 0.01 | 0.06 | 0.09 |
+
+The mix within the bounds that came closest to the target (in steps of
+0.05) was:
+
+| chart | NNI / SPR / slide / scale | h | refine / mix / explore |
+|---|---|---|---|
+| NCLDV, four charts | 0.35–0.50 / 0.05–0.15 / 0.30–0.45 / 0.05–0.10 | 1/128–1/256 | 0.60 / 0.25–0.31 / 0.09–0.16 |
+| GTDB m = 100 | 0.45 / 0.20 / 0.25 / 0.10 | 1/128 | 0.60 / 0.30 / 0.10 |
+| GTDB m = 200 | 0.25 / 0.45 / 0.20 / 0.10 | 1/64 | 0.60 / 0.33 / 0.07 |
+| GTDB m = 400 | 0.15 / 0.50 / 0.25 / 0.10 | 1/128 | 0.60 / 0.35 / 0.04 |
+| GTDB m = 800 | 0.25 / 0.50 / 0.20 / 0.05 | 1/256 | 0.61 / 0.36 / 0.03 |
+
+The current default mix gave an explore share of 0.06 to 0.12 at m = 49
+and 0.01 at m = 800. Its refine share is 0.7 to 0.96.
+
+- **At small m, SPR overshoots.** Half of all SPRs explore, so the SPR
+  share is kept low and NNIs make most of the topology moves. Against the
+  NCLDV elite regions this is stronger (see above).
+- **At large m, the explore target is out of reach on the triangle.** The SPR share
+  reaches its ceiling, and the explore share stays at 0.03 to 0.04. The
+  median SPR step falls as about m⁻¹, so one SPR seldom moves an 800-taxon
+  tree by 1/16 of the chart. A smaller D, or a variation of more than one
+  move, would change this. Uniform parent selection over the filled niches
+  also places offspring across the whole archive, whatever the step size.
+- **A static mix can be chosen per survey.** The step distributions come
+  from trial moves on the seed tree. The mix and the cell size then follow
+  from the two steps above and stay fixed for the run. An adaptive mix
+  would probably do better. We keep the mix static, so that a reader from
+  phylogenetics can follow how it was chosen.
+
+The success rate is the share of variations that fill an empty niche or
+improve an elite. It is a diagnostic, not a target. For an evolution
+strategy, the success probability goes to 1/2 for small steps and to 0
+for large steps. Its optimum is 0.18 to 0.27 on two model functions, and
+Rechenberg proposed 1/5 as a compromise. Ref: beyer2002evolution (Sect.
+4.1, Figs. 9 and 10). The rate changes over a run and between runs. During
+tuning, a rate that moves away from 1/5 shows a step in the wrong
+direction. A rate above 1/5 asks for larger steps, and a rate below 1/5
+asks for smaller steps. `Archive.place_batch(..., outcomes=True)` already returns an
+outcome code for each candidate (1: a new niche, 2: an improved elite), so the rate costs
+nothing to report.
+
+## Open questions
+
+- How to know W before a survey, when the mix and the cell size are
+  chosen. W comes from the elites, so a static choice needs an estimate
+  first, for example from a short pilot survey.
+- How W changes with m. The GTDB trees have no survey elites to measure it.
+- What a fixed cell means for walkers. On a large tree most NNIs move a
+  tree much less than one cell, and a few NNIs on deep edges move it far.
+  The resonance of the cell with one move, as in the branch-score
+  derivation, does not hold.
+- How large the factor of the position error is for elites near their
+  anchors, at large m.
