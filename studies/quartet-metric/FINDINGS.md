@@ -681,6 +681,152 @@ pair on 8 threads.
   binning run compared the floor before V_quartet took the larger of its two
   orders.
 
+## Quartet columns on the GPU
+
+`device_columns.py`, run `results_device_columns/20261223T190320Z`, on an
+NVIDIA GB10 (48 multiprocessors). The trees are neighbor-joining trees of
+seven concatenations of the nine GTDB archaeal RNA polymerase markers, pruned
+to 128, 512 and 2048 taxa. No seven single markers share 2048 taxa. A CUDA
+survey of one wave of M = 192 walkers (128 at 2048 taxa and protein, where
+192 do not fit in device memory) runs one pass from these trees, and every
+kernel then reads the walkers' trees. The mean leaf depth is 14, 26 and 36
+edges, and the largest is 29, 53 and 76. The alignments are random, with
+1000 DNA patterns or 400 protein patterns. CUDA kernels run one block of 128
+threads for each walker, with at most 128 registers, as the walk kernel
+does. A time is the best of 7 launches of all M walkers, launch to
+synchronize, in milliseconds.
+
+Two column algorithms were measured. The **parent walk** climbs from the four
+leaves of the quartet together. The climb at the node lowest in the
+post-order (a leaf, or the least `node_order_pos`) moves up first, so all
+leaves of the quartet below a node are at it when its edge is read, and the
+mask of those leaves is the value of the postorder pass. The climb stops
+where the four meet. It needs `node_order_pos`, which the walk kernel keeps
+current, and no scratch. The **postorder pass** traverses `node_order` and
+keeps the 4-bit value of each node in a per-thread column of a scratch array
+in global memory. "walk4" advances four climbs in one thread; "post8" keeps
+eight columns in the 4-bit fields of one word.
+
+Column pass and the block sum of `c + p` alone, DNA walkers (protein walkers
+give the same times within 0.5 ms):
+
+| Taxa | N | walk1 | walk4 | post1 | post8 |
+|---:|---:|---:|---:|---:|---:|
+| 128 | 4096 | 0.42 | 0.47 | 1.64 | 1.52 |
+| 128 | 16384 | 1.44 | 1.62 | 6.25 | 4.30 |
+| 512 | 4096 | 0.61 | 0.68 | 8.59 | 5.07 |
+| 512 | 16384 | 2.16 | 2.44 | 33.96 | 17.04 |
+| 2048 | 4096 | 1.57 | 1.50 | 39.42 | 11.98 |
+| 2048 | 16384 | 6.05 | 5.94 | 156.37 | 45.81 |
+
+The walk column with one column per thread against the walk step. "Step" is
+one step of the branch-score walk kernel, from the slope of its kernel time
+over passes of 2 and 6 steps. "Branch block" is the anchor-distance block of
+that kernel alone, which the quartet phase replaces. "Peel" is a copy of
+`_peel_local_logL` alone. The "walk1 phase" is the column pass, `s_T`, and the
+divergence pass against three anchors. "+ separate" is the time that the
+phase adds to the peel in one kernel; "+ fused" is the time that it adds when
+the column items extend the loop of the peel, after the patterns padded to a
+warp boundary. The net change is (+ separate − branch block) / step.
+
+| Taxa | States | M | N | Step | Branch block | Peel | walk1 phase | + separate | + fused | Net change of step |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | DNA | 192 | 4096 | 4.47 | 0.20 | 4.51 | 0.50 | 0.43 | 0.43 | +5.1% |
+| 128 | DNA | 192 | 16384 | 4.47 | 0.20 | 4.52 | 1.84 | 1.64 | 1.77 | +32.3% |
+| 128 | protein | 192 | 4096 | 16.09 | 0.20 | 11.65 | 0.54 | 0.45 | 0.41 | +1.6% |
+| 128 | protein | 192 | 16384 | 16.09 | 0.20 | 11.65 | 1.93 | 1.83 | 1.66 | +10.2% |
+| 512 | DNA | 192 | 4096 | 18.34 | 0.55 | 17.87 | 0.69 | 0.62 | 0.66 | +0.4% |
+| 512 | DNA | 192 | 16384 | 18.34 | 0.55 | 17.93 | 2.55 | 2.36 | 2.54 | +9.9% |
+| 512 | protein | 192 | 4096 | 63.35 | 0.55 | 46.75 | 0.69 | 0.69 | 0.54 | +0.2% |
+| 512 | protein | 192 | 16384 | 63.35 | 0.55 | 46.87 | 2.52 | 2.39 | 2.16 | +2.9% |
+| 2048 | DNA | 192 | 4096 | 73.80 | 2.13 | 72.47 | 1.67 | 1.26 | 1.30 | -1.2% |
+| 2048 | DNA | 192 | 16384 | 73.80 | 2.13 | 72.41 | 6.48 | 5.63 | 6.22 | +4.7% |
+| 2048 | protein | 128 | 4096 | 227.15 | 2.13 | 144.87 | 1.36 | 1.92 | 1.14 | -0.1% |
+| 2048 | protein | 128 | 16384 | 227.15 | 2.13 | 144.89 | 5.11 | 5.51 | 5.08 | +1.5% |
+
+- **The parent walk is 3.6 to 26 times faster than the postorder pass.** Its
+  cost follows N times the depth of the leaves; the postorder pass follows N
+  times the number of nodes. Packing eight columns into one word cuts the
+  cost of the postorder pass by up to 3.4 times and leaves it 3.6 to 7.6
+  times slower than the walk.
+- **Four climbs in one thread do not help.** walk4 needs 86 registers against
+  53 and was at most 5% faster, at 2048 taxa.
+- **Fusing into the loop of the peel gives no gain.** For walk1 the fused and
+  separate forms differ by at most 0.8 ms, in both directions, without a
+  pattern. The fused kernels need 123 to 128 registers against 96 to 126
+  for the separate kernels, and the fused walk4 kernel lost up to 1.6 ms on
+  protein. The separate post8 kernel on protein was up to 46 ms slower than
+  its column pass and the peel together, at 128 registers. Occupancy is 4
+  blocks a multiprocessor for the peel in every form, set by the pinned 128
+  registers.
+- **The quartet phase costs little against the branch-score block it
+  replaces, except at few taxa and large N.** At N = 4096 the net change of
+  the step is within ±5%. At N = 16384 it is +32% for 128 DNA taxa, +10%
+  for 128 protein taxa and 512 DNA taxa, and +5% or less above that. The
+  phase is about N · depth work against the peel's n · patterns · states²,
+  so it weighs most on small trees and short alignments.
+- **A caterpillar of 2048 taxa is the worst case of the walk.** Its leaves
+  have a mean depth near 1024, and walk1 took 15.7 ms at N = 4096 and 62.9 ms
+  at N = 16384, against 14.3 and 53.9 ms for post8. The real trees of 2048
+  taxa here are about 28 times shallower.
+- The divergence pass adds 0.1 to 0.4 ms to the column pass at every size.
+- The peel's log-likelihood in the fused and separate kernels differed from
+  the peel alone by at most 3.8 × 10⁻¹⁶ relative, on DNA only. The peel code
+  is the same, so the compiler contracts multiplies and adds into fma
+  differently in the larger kernels.
+
+WGSL (Python engine through wgpu and Vulkan, workgroups of 64). The peel is
+`walker_peel.wgsl` with every node peeled, as on the first step of a pass;
+later steps peel only the changed nodes, so the peel times are an upper
+bound. "Columns" is a dispatch of 4 workgroups for each walker whose
+invocations take the column items in strides; the walk builds the post-order
+position of each internal node in workgroup memory first. "Fused" adds those
+workgroups to the peel dispatch. "Reduction" is one workgroup for each walker
+that reduces `s_T` and the divergences against three anchors, which the
+placement dispatch would add. The walker count is the largest that one 2 GB
+storage binding holds. A time is the best of 7 submissions of 4 copies of the
+dispatches, divided by 4.
+
+| Taxa | States | M | N | Peel | Columns walk1 | Columns post8 | Reduction | Peel then columns walk1 | Fused walk1 | Peel then columns post8 | Fused post8 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | DNA | 192 | 4096 | 3.00 | 0.97 | 2.59 | 0.33 | 4.03 | 3.83 | 5.28 | 4.91 |
+| 128 | DNA | 192 | 16384 | 3.24 | 3.57 | 7.21 | 1.24 | 6.41 | 6.68 | 9.88 | 9.41 |
+| 128 | protein | 192 | 4096 | 22.81 | 1.22 | 2.58 | 0.29 | 23.52 | 23.06 | 25.09 | 22.51 |
+| 128 | protein | 192 | 16384 | 23.55 | 3.61 | 7.20 | 1.08 | 26.98 | 24.75 | 30.14 | 24.22 |
+| 512 | DNA | 192 | 4096 | 11.88 | 1.67 | 5.13 | 0.26 | 12.97 | 12.32 | 16.33 | 16.52 |
+| 512 | DNA | 192 | 16384 | 11.88 | 5.50 | 17.78 | 1.06 | 16.97 | 17.16 | 30.42 | 30.50 |
+| 512 | protein | 131 | 4096 | 77.40 | 1.15 | 3.85 | 0.28 | 78.40 | 76.81 | 81.08 | 81.62 |
+| 512 | protein | 131 | 16384 | 77.43 | 4.34 | 13.27 | 1.09 | 82.14 | 77.37 | 90.43 | 87.84 |
+| 2048 | DNA | 65 | 4096 | 16.58 | 1.66 | 5.85 | 0.36 | 17.70 | 20.88 | 22.28 | 26.50 |
+| 2048 | DNA | 65 | 16384 | 16.48 | 5.92 | 21.39 | 0.89 | 22.24 | 26.16 | 42.16 | 42.10 |
+| 2048 | protein | 32 | 4096 | 144.64 | 1.70 | 5.24 | 0.34 | 145.72 | 155.88 | 149.06 | 162.33 |
+| 2048 | protein | 32 | 16384 | 144.71 | 5.52 | 19.24 | 0.84 | 149.70 | 155.69 | 163.92 | 163.03 |
+
+- **The parent walk is again the faster algorithm**, 2 to 4 times faster
+  than post8.
+- **Fusing helps only where the peel leaves the device idle, and hurts at
+  2048 taxa.** With 128 protein taxa the fused dispatch hid most of the
+  column time (24.75 against 26.98 ms at N = 16384). With 2048 taxa the
+  fused walk1 dispatch was 3 to 10 ms slower than two dispatches. The
+  column workgroups declare 8 KB of workgroup memory at 2048 taxa, which
+  every workgroup of a fused pipeline then holds.
+- **Storage buffers.** The peel binds 6. The column dispatch binds 4 (the
+  quartet table, the states, the post-orders and the column buffer). The
+  fused peel binds 8, the browser limit: the quartet table packs into the
+  peel's input buffer, and the states and the column buffer are new. The
+  reduction binds 3; inside the placement dispatch, which binds 5, the
+  anchor tables pack into its data buffer and the column buffer is a sixth.
+- At 192 walkers (128 and 512 DNA taxa) the WGSL column dispatch took 2.3
+  to 2.7 times the CUDA column pass.
+
+Every kernel was checked against `quartet_columns` on the same trees. The
+topology was equal in every column. The largest relative error of a central
+or pendant length was 4.6 × 10⁻⁷, against the float32 column bound
+γ_(n_nodes−1)(u32) + γ_(n_nodes−1)(u64) of 1.5 × 10⁻⁵ to 2.4 × 10⁻⁴. `s_T` was within
+the σ of `hifuku.precision`, and every d² against an anchor was within 0.2%
+of `quartet_squared_distance_error(kind="float32")` at the depth of the
+kernel's reduction (128 threads on CUDA, 64 on WGSL).
+
 ## Open questions
 
 - How to know W before a survey, when the mix and the cell size are

@@ -69,6 +69,14 @@ The steps that make runs, in the order of the findings:
 14. `floor_binning.py`: the change of the library quality floor from the
     grouping of scaled lengths, against the exact floor or a finer grouping,
     and against the floors of the stored run of `quality_floors.py`.
+15. `device_columns.py`: the quartet columns on the GPU. On CUDA, the
+    parent walk and the postorder pass, with one or several columns for each
+    thread, alone, beside the peel in one kernel, and fused into the loop of
+    the peel, against a step of the branch-score walk kernel. On WGSL, a
+    column dispatch, the columns fused into the peel dispatch, and the
+    reduction that the placement dispatch would add. It checks every kernel
+    against the host columns. It needs a CUDA device and a WebGPU adapter.
+    `--quick` runs 128 taxa and N = 4096 only.
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,
