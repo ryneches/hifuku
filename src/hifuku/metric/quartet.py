@@ -499,6 +499,62 @@ def _rate_slopes(a: float, b: float) -> tuple[float, float]:
     return -b * (b - a) / root, -a * (a - b) / root
 
 
+def _divergence_curvatures(top1, x1, top2, x2):
+    """The first and second derivatives of J_q in l = ln x, in bits.
+
+    The function returns (g1, g2, h11, h22, h12), each float64 of shape (N,):
+    g1 = dJ/dl1, g2 = dJ/dl2, h11 = d2J/dl1^2, h22 = d2J/dl2^2 and
+    h12 = d2J/dl1 dl2.  With p and q the two distributions and m their mean,
+
+        dJ/dp_t = (1/2) log2(p_t / m_t),
+        d2J/dp_t^2 = (1 / (2 ln 2)) (1/p_t - 1/(2 m_t)),
+        d2J/dp_t dq_t = -1 / (4 ln 2 m_t),
+
+    and the derivatives of p in l are p' = x dp/dx and p'' = x (1 - x) dp/dx
+    (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3f).  A type with probability zero adds zero.
+    """
+    p, dp = _type_probabilities(top1, x1)
+    q, dq = _type_probabilities(top2, x2)
+    m = 0.5 * (p + q)
+    x1c, x2c = x1[:, None], x2[:, None]
+    dp_l, dq_l = x1c * dp, x2c * dq
+    ddp_l, ddq_l = x1c * (1.0 - x1c) * dp, x2c * (1.0 - x2c) * dq
+    ln2 = math.log(2.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        slope_p = np.where(p > 0.0, np.log2(p / m) / 2.0, 0.0)
+        slope_q = np.where(q > 0.0, np.log2(q / m) / 2.0, 0.0)
+        bend_p = np.where(p > 0.0, (1.0 / p - 0.5 / m) / (2.0 * ln2), 0.0)
+        bend_q = np.where(q > 0.0, (1.0 / q - 0.5 / m) / (2.0 * ln2), 0.0)
+        cross = np.where(m > 0.0, -0.25 / (ln2 * m), 0.0)
+    g1 = (slope_p * dp_l).sum(axis=1)
+    g2 = (slope_q * dq_l).sum(axis=1)
+    h11 = (bend_p * dp_l ** 2 + slope_p * ddp_l).sum(axis=1)
+    h22 = (bend_q * dq_l ** 2 + slope_q * ddq_l).sum(axis=1)
+    h12 = (cross * dp_l * dq_l).sum(axis=1)
+    return g1, g2, h11, h22, h12
+
+
+def _rate_curvatures(a: float, b: float) -> tuple[float, float, float]:
+    """The second derivatives of H^2(a, b) = (sqrt(a) - sqrt(b))^2 / (a + b).
+
+    The function returns (d2H^2/da^2, d2H^2/da db, d2H^2/db^2) (docs/theory/
+    algebra/estabrook1985comparison-horvitz1952generalization-quartet-sample-
+    scaling.py, section 3g).  When a or b is zero, the derivatives are not
+    finite, and the function returns zeros.
+    """
+    if a <= 0.0 or b <= 0.0:
+        return 0.0, 0.0, 0.0
+    cube = (a + b) ** 3
+    h_aa = -math.sqrt(b) * (3.0 * a * a - 6.0 * a * b - b * b) / (
+        2.0 * a ** 1.5 * cube)
+    h_ab = (a * a - 6.0 * a * b + b * b) / (2.0 * math.sqrt(a * b) * cube)
+    h_bb = math.sqrt(a) * (a * a + 6.0 * a * b - 3.0 * b * b) / (
+        2.0 * b ** 1.5 * cube)
+    return h_aa, h_ab, h_bb
+
+
 # -- the quality baseline ---------------------------------------------------------
 
 @njit(cache=True, parallel=True)
@@ -1184,6 +1240,34 @@ class AnchorTable(NamedTuple):
     s: np.ndarray
 
 
+class SecondOrderTerms(NamedTuple):
+    """The second-order terms of the squared distances from a tree to anchors.
+
+    For n anchors, zeta is the vector of the deviations of 1 + 3n sample
+    means from their means over all quartets, in this order: u_T, then u_A
+    of each anchor, then dg_T of each anchor, then dg_A of each anchor.  u
+    is s / S - 1 of a tree, with s the mean total quartet length on the
+    sample.  dg_T and dg_A are the deviations of the sample means of the
+    slopes of J_q in ln x_T and in ln x_A, for the pair of the tree and
+    that anchor.  The second-order term of the squared distance to anchor j
+    is (1/2) zeta^T forms[j] zeta (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3h).
+
+    Attributes
+    ----------
+    values : np.ndarray
+        float64, shape (1 + 3n, N).  Row r holds the value per quartet whose
+        sample mean has deviation zeta_r.
+    forms : np.ndarray
+        float64, shape (n, 1 + 3n, 1 + 3n).  The symmetric matrix E_j of
+        each anchor.
+    """
+
+    values: np.ndarray
+    forms: np.ndarray
+
+
 class QuartetAssessment(NamedTuple):
     """The distance, the quality and the quality floor of one pair of trees.
 
@@ -1530,6 +1614,88 @@ class QuartetMetric:
                      + rho * (h_a * (total_t - s_t) + h_b * (total_a - s_a)))
             out[j] = y
         return out
+
+    def second_order_terms(self, tree, anchors) -> SecondOrderTerms:
+        """Return the second-order terms of each squared distance on a sample.
+
+        The squared distance from ``tree`` to anchor j on a sample is a
+        smooth function of sample means.  Its second-order term is
+        (1/2) zeta^T E_j zeta, with zeta and E_j as
+        :class:`SecondOrderTerms` gives them.  With w = 1 - rho, a the mean
+        of a second derivative of J_q in ln x, beta the mean of a slope and
+        H2 the second derivatives of the rate term at the two values of S,
+
+            E[u_T, u_T] = w (a_TT + beta_T) + rho S_T^2 H2_aa,
+            E[u_A, u_A] = w (a_AA + beta_A) + rho S_A^2 H2_bb,
+            E[u_T, u_A] = w a_TA + rho S_T S_A H2_ab,
+            E[u_T, dg_T] = E[u_A, dg_A] = -w,
+
+        and zero elsewhere (docs/theory/algebra/
+        estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+        section 3h).  The derivation takes the means over all quartets.  This
+        function takes them over the sample, so the result is a plug-in
+        estimate.  A tree with S = 0 has u = 0, so its rows of ``values`` are
+        zero.
+
+        Parameters
+        ----------
+        tree : HifukuTree
+            The tree, with ``global_leaf_indices`` set.
+        anchors : sequence of HifukuTree
+            The anchor trees, with ``global_leaf_indices`` set.
+
+        Returns
+        -------
+        SecondOrderTerms
+
+        Raises
+        ------
+        ValueError
+            If the metric has no fixed sample, or if the sample is empty.
+        """
+        if self.sample is None:
+            raise ValueError("second_order_terms needs a metric with a fixed "
+                             "sample; use with_sample first")
+        quartets = self.sample.quartets
+        if quartets.shape[0] == 0:
+            raise ValueError("second_order_terms needs a sample with at least "
+                             "one quartet")
+
+        def parts(t):
+            topology, central, pendant = quartet_columns(t, quartets)
+            total = central + pendant
+            s = float(_mean_total_length(central, pendant))
+            relative = total / s - 1.0 if s > 0.0 else np.zeros_like(total)
+            return (topology, _scaled_lengths(central, pendant, float(self.k)),
+                    s, relative)
+
+        n = len(anchors)
+        size = 1 + 3 * n
+        values = np.zeros((size, quartets.shape[0]), dtype=np.float64)
+        forms = np.zeros((n, size, size), dtype=np.float64)
+        top_t, x_t, s_t, rel_t = parts(tree)
+        values[0] = rel_t
+        rho = float(self.rho)
+        w = 1.0 - rho
+        for j, anchor in enumerate(anchors):
+            top_a, x_a, s_a, rel_a = parts(anchor)
+            g_t, g_a, h_tt, h_aa, h_ta = _divergence_curvatures(top_t, x_t,
+                                                                top_a, x_a)
+            u_a, dg_t, dg_a = 1 + j, 1 + n + j, 1 + 2 * n + j
+            values[u_a] = rel_a
+            values[dg_t] = g_t
+            values[dg_a] = g_a
+            r_aa, r_ab, r_bb = _rate_curvatures(s_t, s_a)
+            form = forms[j]
+            form[0, 0] = (w * (float(np.mean(h_tt)) + float(np.mean(g_t)))
+                          + rho * s_t * s_t * r_aa)
+            form[u_a, u_a] = (w * (float(np.mean(h_aa)) + float(np.mean(g_a)))
+                              + rho * s_a * s_a * r_bb)
+            form[0, u_a] = form[u_a, 0] = (w * float(np.mean(h_ta))
+                                           + rho * s_t * s_a * r_ab)
+            form[0, dg_t] = form[dg_t, 0] = -w
+            form[u_a, dg_a] = form[dg_a, u_a] = -w
+        return SecondOrderTerms(values=values, forms=forms)
 
     def pair_distances(self, trees, pairs) -> np.ndarray:
         """Return the distances of the listed pairs of trees on the fixed sample.

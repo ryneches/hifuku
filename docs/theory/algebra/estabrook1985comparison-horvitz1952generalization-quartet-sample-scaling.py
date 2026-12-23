@@ -32,6 +32,20 @@ three sample-size rules and the dependence of their inputs on m.
      N = Q B/(B + Q - 1) with B = (z sigma_i/h)^2.  If h is fixed, N does not
      grow with m.  If h is a fixed multiple of a move's step, B grows as
      1/phi^2.
+     The first-order result is a floor on N as well as a rule.  Each scaled
+     length is x_q = k c_q / s, with s a sample mean, so a squared distance
+     on a sample is a smooth function of sample means: a ratio estimator.
+     Its second-order term is a quadratic form (1/2) zeta^T H_i zeta in the
+     deviations zeta of the sample means of four kinds of value per quartet:
+     t_q / S - 1 of the tree and of each anchor, and the slope of J_q in
+     ln x of each tree for each anchor.  If zeta is normal with covariance
+     f^2 C, with f^2 = (Q - N)/(N (Q - 1)) and C the covariance of those
+     values over all quartets, the root mean square of the second-order term
+     of coordinate i is (1/2) f^2 R_i, with
+     R_i^2 = (tr H_i C)^2 + 2 tr(H_i C H_i C).  Against the first-order error
+     sigma_i f, its share is f R_i/(2 sigma_i), which grows as N falls.  A
+     share of at most eps needs N >= Q B/(B + Q - 1) with
+     B = (R_i/(2 eps sigma_i))^2.  eps is a declared tolerance, not derived.
   4. An interchange across an edge with subtrees of a, b, c and e leaves, which
      exchanges the subtrees of b and c leaves, changes the type of a b c e
      quartets.  It also changes the central length of every quartet whose
@@ -55,10 +69,11 @@ share S/Q, depending on how large a change of length is against a change of
 type.  With phi_eff between about 1/m^2 and a constant, rule 2 needs N of
 order m^2 at most, and rule 3 with a cell tied to the step needs N of order
 m^4 at most, which is a fixed share of Q.  The rule for a fixed cell does not
-grow with m.  sigma, sigma_i, c and z are not fixed by the theory; they are
-free symbols here.  sigma_i depends on the tree, the anchors and their
-quartets.  A program can estimate it from a sample, which this script does
-not do.
+grow with m.  sigma, sigma_i, c, z, R_i and eps are not fixed by the theory;
+they are free symbols here.  The normal form of zeta is the limit of the
+sample mean of a large sample; at a small N it is an approximation.
+sigma_i and R_i depend on the tree, the anchors and their quartets.  A
+program can estimate them from a sample, which this script does not do.
 
 The denominator s of the tree-scaled length, the mean total quartet length,
 is a mean over the quartets of the sample, for each of the two trees
@@ -283,6 +298,156 @@ print("3e. N for position error h/z: Q B/(B + Q - 1), B = (z sigma_i/h)^2; "
 B_step = B.subs(h, kappa * phi * mu)
 assert sp.simplify(B_step * phi ** 2 - (z * sigma / (kappa * mu)) ** 2) == 0
 print("   with h = kappa phi mu, B is proportional to 1/phi^2  [OK]")
+
+# (f) The second derivatives of a quartet's divergence in ln x.  With
+#     l = ln x, p_t = pi_1t, q_t = pi_2t, m = (p + q)/2 and J in bits,
+#         dJ/dp_t = (1/2) log2(p_t/m_t),
+#         d2J/dp_t^2 = (1/(2 ln 2)) (1/p_t - 1/(2 m_t)),
+#         d2J/dp_t dq_t = -1/(4 ln 2 m_t),
+#     and J has no cross term between two types.  With p' = dp/dl = x dp/dx
+#     and p'' = d2p/dl2 = x dp/dx + x^2 d2p/dx2,
+#         d2J/dl1^2 = sum_t [d2J/dp_t^2 p_t'^2 + dJ/dp_t p_t''],
+#         d2J/dl1 dl2 = sum_t d2J/dp_t dq_t p_t' q_t'.
+#     The second derivative of pi in x is -1 times the first, so
+#     p'' = x (1 - x) dp/dx.  The check differentiates J in l1 and l2 and
+#     compares it with the formulas at two points, for equal types and for
+#     different types.
+la, lb = sp.symbols("l_a l_b", real=True)
+for tau_a, tau_b in ((0, 0), (0, 1)):
+    pa = dist(sp.exp(la), tau_a)
+    pb = dist(sp.exp(lb), tau_b)
+    mm = [(u_ + w_) / 2 for u_, w_ in zip(pa, pb)]
+    dpa = [sp.diff(pa[t_], la) for t_ in range(3)]
+    dpb = [sp.diff(pb[t_], lb) for t_ in range(3)]
+    d2pa = [sp.diff(pa[t_], la, 2) for t_ in range(3)]
+    xa_ = sp.exp(la)
+    for t_ in range(3):
+        dpdx = sp.diff(dist(xa, tau_a)[t_], xa).subs(xa, xa_)
+        assert sp.simplify(d2pa[t_] - xa_ * (1 - xa_) * dpdx) == 0
+    hess_aa = sum(((1 / pa[t_] - 1 / (2 * mm[t_])) / (2 * LN2)) * dpa[t_] ** 2
+                  + sp.log(pa[t_] / mm[t_]) / (2 * LN2) * d2pa[t_]
+                  for t_ in range(3))
+    hess_ab = sum(-dpa[t_] * dpb[t_] / (4 * LN2 * mm[t_]) for t_ in range(3))
+    jj = jsd(pa, pb)
+    for lv, mv in ((sp.Rational(-1, 2), sp.Rational(1, 3)), (1, sp.Rational(-3, 2))):
+        at = {la: lv, lb: mv}
+        got_aa = sp.diff(jj, la, 2).subs(at)
+        got_ab = sp.diff(jj, la, lb).subs(at)
+        assert abs(sp.N(got_aa - hess_aa.subs(at), 30)) < 1e-25
+        assert abs(sp.N(got_ab - hess_ab.subs(at), 30)) < 1e-25
+print("3f. d2J/dl^2 and d2J/dl1 dl2 in l = ln x, at two points for equal and "
+      "for different types  [OK]")
+
+# (g) The second derivatives of the rate term H^2(a, b).
+H2aa = -sp.sqrt(sb) * (3 * sa ** 2 - 6 * sa * sb - sb ** 2) / (
+    2 * sa ** sp.Rational(3, 2) * (sa + sb) ** 3)
+H2ab = (sa ** 2 - 6 * sa * sb + sb ** 2) / (2 * sp.sqrt(sa * sb) * (sa + sb) ** 3)
+H2bb = sp.sqrt(sa) * (sa ** 2 + 6 * sa * sb - 3 * sb ** 2) / (
+    2 * sb ** sp.Rational(3, 2) * (sa + sb) ** 3)
+assert sp.simplify(sp.diff(H2, sa, 2) - H2aa) == 0
+assert sp.simplify(sp.diff(H2, sa, sb) - H2ab) == 0
+assert sp.simplify(sp.diff(H2, sb, 2) - H2bb) == 0
+print("3g. d2H^2/da^2, d2H^2/da db and d2H^2/db^2 as stated  [OK]")
+
+# (h) The second-order term of a squared distance on a sample.  For the tree
+#     T and anchor A, let u = s/S - 1 on the sample for each tree, with s the
+#     sample mean of t_q.  Then x_q = k c_q/s, so l_q moves by
+#     v = -ln(1 + u) for every quartet of the tree.  By Taylor's theorem for
+#     each quartet,
+#         mean_s J_q(l_T + v_T, l_A + v_A) = mean_s J
+#             + (beta_T + dg_T) v_T + (beta_A + dg_A) v_A
+#             + (1/2) a_TT v_T^2 + a_TA v_T v_A + (1/2) a_AA v_A^2 + ...,
+#     with g the slope of J_q in l, beta its mean over all quartets and dg the
+#     deviation of its sample mean, and a the mean over all quartets of the
+#     second derivatives of (f).  The deviation of the sample mean of a
+#     second derivative multiplies v^2, so it is of third order.  The
+#     squared distance is e = (1 - rho) mean_s J + rho H^2(s_T, s_A).  So, in
+#     zeta = (u_T, u_A, dg_T, dg_A), the second-order term of e is
+#     (1/2) zeta^T E zeta, with
+#         E[u_T, u_T] = (1 - rho)(a_TT + beta_T) + rho S_T^2 H2_aa,
+#         E[u_A, u_A] = (1 - rho)(a_AA + beta_A) + rho S_A^2 H2_bb,
+#         E[u_T, u_A] = (1 - rho) a_TA + rho S_T S_A H2_ab,
+#         E[u_T, dg_T] = E[u_A, dg_A] = -(1 - rho),
+#     and zero elsewhere.  The check expands e along t zeta and compares the
+#     coefficient of t^2 with (1/2) zeta^T E zeta.
+tt_ = sp.symbols("t")
+uT, uA, gT, gA = sp.symbols("u_T u_A dg_T dg_A", real=True)
+bT, bA, aTT, aTA, aAA, Jbar = sp.symbols("beta_T beta_A a_TT a_TA a_AA Jbar",
+                                         real=True)
+ST, SA, rho_ = sp.symbols("S_T S_A rho", positive=True)
+
+
+def v_of(u_):
+    return -sp.log(1 + u_)
+
+
+vT, vA = v_of(tt_ * uT), v_of(tt_ * uA)
+shape_e = (Jbar + (bT + tt_ * gT) * vT + (bA + tt_ * gA) * vA
+           + aTT * vT ** 2 / 2 + aTA * vT * vA + aAA * vA ** 2 / 2)
+rate_e = H2.subs({sa: ST * (1 + tt_ * uT), sb: SA * (1 + tt_ * uA)})
+e_full = (1 - rho_) * shape_e + rho_ * rate_e
+second = sp.series(e_full, tt_, 0, 3).removeO().coeff(tt_, 2)
+at_S = {sa: ST, sb: SA}
+Emat = sp.zeros(4, 4)
+Emat[0, 0] = (1 - rho_) * (aTT + bT) + rho_ * ST ** 2 * H2aa.subs(at_S)
+Emat[1, 1] = (1 - rho_) * (aAA + bA) + rho_ * SA ** 2 * H2bb.subs(at_S)
+Emat[0, 1] = Emat[1, 0] = (1 - rho_) * aTA + rho_ * ST * SA * H2ab.subs(at_S)
+Emat[0, 2] = Emat[2, 0] = -(1 - rho_)
+Emat[1, 3] = Emat[3, 1] = -(1 - rho_)
+zeta = sp.Matrix([uT, uA, gT, gA])
+assert sp.simplify(second - (zeta.T * Emat * zeta)[0, 0] / 2) == 0
+print("3h. the second-order term of a squared distance is (1/2) zeta^T E zeta, "
+      "E as stated  [OK]")
+
+# (i) The mean square of a quadratic form in a normal vector.  For zeta
+#     normal with mean zero and covariance Sigma, and H symmetric,
+#         E[((1/2) zeta^T H zeta)^2] = (1/4) ((tr H Sigma)^2
+#                                             + 2 tr(H Sigma H Sigma)).
+#     The mean (1/2) tr(H Sigma) is in this mean square: the second-order
+#     term moves the expected position as well as spreading it.  The check
+#     writes zeta = A z with z three independent standard normal values and
+#     takes the expectation with E z^2 = 1 and E z^4 = 3.
+dim = 3
+Az = sp.Matrix(dim, dim, sp.symbols(f"A0:{dim * dim}", real=True))
+hs = sp.symbols(f"H0:{dim * (dim + 1) // 2}", real=True)
+Hq = sp.zeros(dim, dim)
+it_ = iter(hs)
+for i_ in range(dim):
+    for j_ in range(i_, dim):
+        Hq[i_, j_] = Hq[j_, i_] = next(it_)
+zs = sp.symbols(f"z0:{dim}", real=True)
+zeta3 = Az * sp.Matrix(zs)
+form = sp.expand(((zeta3.T * Hq * zeta3)[0, 0] / 2) ** 2)
+moments = {0: 1, 1: 0, 2: 1, 3: 0, 4: 3}
+expect = 0
+for term in sp.Add.make_args(form):
+    powers = sp.Poly(term, *zs).monoms()[0]
+    coeff = term / sp.prod([z_ ** p_ for z_, p_ in zip(zs, powers)])
+    expect += coeff * sp.prod([moments[p_] for p_ in powers])
+Sig = Az * Az.T
+claim = ((Hq * Sig).trace() ** 2 + 2 * (Hq * Sig * Hq * Sig).trace()) / 4
+assert sp.expand(expect - claim) == 0
+print("3i. E[((1/2) zeta^T H zeta)^2] = ((tr H Sigma)^2 + 2 tr(H Sigma H Sigma))/4 "
+      "for normal zeta  [OK]")
+
+# (j) The floor on N.  For coordinate i, lambda_i = lambda_0 - L Delta, so
+#     its second-order term is (1/2) zeta^T H_i zeta with
+#     H_i = -sum_k L_ik (E_(k+1) - E_1), E_j the matrix of (h) for anchor j in
+#     the zeta of all four trees.  With Sigma = f^2 C, by (i) its root mean
+#     square is (1/2) f^2 R_i, R_i^2 = (tr H_i C)^2 + 2 tr(H_i C H_i C).  Its
+#     share of the first-order error sigma_i f is f R_i/(2 sigma_i), which
+#     rises as f rises, so as N falls.  A share of at most eps holds when
+#     N >= Q B/(B + Q - 1) with B = (R_i/(2 eps sigma_i))^2, the form of (e).
+Rs, epsn, fs = sp.symbols("R_i epsilon_2 f", positive=True)
+share = (fs ** 2 * Rs / 2) / (sigma * fs)
+assert sp.simplify(share - fs * Rs / (2 * sigma)) == 0
+assert sp.diff(share, fs).is_positive
+fN = sp.sqrt((Q - N) / (N * (Q - 1)))
+N_floor = sp.solve(sp.Eq(fN * Rs / (2 * sigma), epsn), N)[0]
+B_floor = (Rs / (2 * epsn * sigma)) ** 2
+assert sp.simplify(N_floor - Q * B_floor / (B_floor + Q - 1)) == 0
+print("3j. the second-order share f R_i/(2 sigma_i) rises as N falls; a share "
+      "of at most eps needs N = Q B/(B + Q - 1), B = (R_i/(2 eps sigma_i))^2  [OK]")
 
 # ---------------------------------------------------------------------------
 # 4. The quartets one interchange changes.

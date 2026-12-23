@@ -631,28 +631,32 @@ ANCHOR_SNAP_MAX_SPLITS: int = 2 ** 23
 ANCHOR_SNAP_MARGIN: float = 2.0
 
 # ---- Tree metric (quartet Jensen-Shannon distance) ----
-# The number of quartets in the sample that the quartet distance compares two
-# trees on.  When the taxa give at most this many quartets, the metric uses all
-# of them.
+# The largest quartet sample, and the size of the sample that the chart
+# search, the quality floor and ordination compare two trees on.  When the taxa
+# give at most this many quartets, the metric uses all of them.
 #
-# The error of a chart position falls as k / sqrt(N), and k does not depend on
-# the number of taxa (derived in docs/theory/algebra/
-# estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py).
-# The default comes from a measurement of the quartet metric study
-# (studies/quartet-metric, taxa_scaling.py), where k was 2.4 to 2.9.  For an
-# RMS error of one cell of side ARCHIVE_CELL = 0.02, N = (k / 0.02)^2 is
-# 14,400 to 21,025, and the value is the power of two in that range.
+# A survey places each gene on each chart from a sample of N_g quartets, the
+# smallest size at which the position error of the gene matches the cell
+# (anchor_triangle.quartet_sample_size).  N_g is estimated on a pilot of this
+# many quartets and is at most this value.  So the value is the pilot size and
+# the cap.
 #
-# The study measured a different quantity from the one the code now
-# estimates.  It took the 2-D norm of the position error, built the triangle
-# again on each sample, used the earlier scale with the mean central length
-# in the denominator, and used pruned trees from other genes.  The code
-# estimates the error of each coordinate for each gene from the gene's own
-# sample, with the triangle fixed (anchor_triangle.check_quartet_cell).  On
-# the ten Nucleocytoviricota marker genes, that estimate is smaller: sigma_i
-# is 0.55 to 1.38, and N = 1,666 to 4,674 matches a cell of 0.02.  The value
-# here has not changed.  The project owner decides the default.
+# The value is a declared limit of cost, not a property of a dataset.  The
+# reason is a timing: on the NVIDIA GB10, the quartet phase of a CUDA walk step
+# added up to 32% to the step at 16,384 quartets and at most 5% at 4,096
+# (studies/quartet-metric, device_columns.py).  A gene that needs more
+# quartets than the cap gets the cap, and the survey warns.
 QUARTET_N: int = 16384
+# The largest share of the first-order position error that the second-order
+# term of a quartet placement may have.  The first-order error of a coordinate
+# is sigma_i f and the root mean square of its second-order term is
+# (1/2) f^2 R_i, f^2 = (Q - N) / (N (Q - 1)), so the share rises as N falls.
+# The placement sample of a gene is at least the size at which the share is at
+# most this value (docs/theory/algebra/
+# estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+# section 3j; anchor_triangle.quartet_sample_floor).  The value is a declared
+# tolerance, not derived and not measured.
+QUARTET_SECOND_ORDER_TOLERANCE: float = 0.1
 # The largest quartet sample on which the host survey computes the distances
 # from a walker to the three anchors on one thread.  A larger sample uses
 # every numba thread.  The value is a declared limit of cost, not a property

@@ -53,7 +53,11 @@ from hifuku.framework import (
 #: as ``halted`` and asks for a halt with the parameter ``halt``.  Version 15
 #: named these ``converged`` and ``converge``.  Each elite has its chart
 #: coordinates, ``lam``, where placement put it within its niche, and its seal
-#: covers them; version 16 had none.
+#: covers them; version 16 had none.  A record of a quartet survey also holds
+#: ``quartet_n``, the size of the quartet sample that placed its gene, and its
+#: seal covers it.  A branch-score record does not hold it, so the attribute
+#: needs no new version: a record without it reads as zero, and a quartet
+#: record without it fails the check on load.
 _SCHEMA_VERSION = 17
 
 #: The last commit of hifuku that reads each earlier version, as
@@ -459,6 +463,11 @@ class SurveyRecord:
     #: The seal: the parent's seal, the inputs and the end state, hashed.
     #: Empty for a record that was never sealed.  See :mod:`hifuku.seal`.
     seal: str = ""
+    #: N_g, the size of the quartet sample that placed the gene on the chart
+    #: (:func:`~hifuku.anchor_triangle.quartet_sample_size`).  Zero for the
+    #: branch score.  The seal covers it, and :meth:`Survey.load` computes it
+    #: again and refuses a record whose value is different.
+    quartet_n: int = 0
     #: The schema the record was written in.
     schema_version: int = _SCHEMA_VERSION
 
@@ -1607,6 +1616,7 @@ class SurveyRun:
             parent=task.parent, parent_seal=task.parent_seal,
             snapshot=result.snapshot,
             precision=dict(self.backend.caps.precision),
+            quartet_n=int(result.quartet_n),
             task_params=params_dict(self.asked), params=params_dict(shape),
             gpu_params=params_dict(getattr(self.backend, "gpu_params", None)),
             engine=str(self.backend.caps.name),
@@ -1684,6 +1694,7 @@ def _digest_problems(runs, framework) -> list:
 
     digest = framework.digest()
     problems = []
+    sizes = {}
     for run in runs:
         if run.run_id != run.expected_id():
             problems.append(f"run {run.group_name}: its id does not match its "
@@ -1691,8 +1702,50 @@ def _digest_problems(runs, framework) -> list:
         for rec in run.surveys:
             problems += [f"run {run.group_name}: {p}"
                          for p in _missing_problems(rec)
-                         + record_problems(rec, framework, digest)]
+                         + record_problems(rec, framework, digest)
+                         + _quartet_sample_problems(rec, framework, sizes)]
     return problems
+
+
+def _quartet_sample_problems(rec, framework, sizes: dict) -> list:
+    """A record whose quartet sample is not the one its inputs give.
+
+    The function computes N_g again
+    (:func:`~hifuku.anchor_triangle.quartet_sample_size`) from the gene, its
+    neighbor-joining tree, the anchors and the metric of the chart, the cell
+    of the record and the cap, which is the sample size of the metric.  A
+    record of the branch score must state zero.  ``sizes`` keeps each value
+    by chart, gene and cell, so that records of one gene in several runs
+    compute it once.
+    """
+    from hifuku.anchor_triangle import PlacementFloorError, quartet_sample_size
+    from hifuku.metric import QuartetMetric
+
+    where = f"the record of {rec.gene!r} on chart {rec.chart}"
+    triangle = framework.charts[rec.chart].triangle
+    metric = triangle.tree_metric
+    if not isinstance(metric, QuartetMetric):
+        if rec.quartet_n:
+            return [f"{where} states a quartet sample of {rec.quartet_n} "
+                    f"quartets, and its chart does not use the quartet metric"]
+        return []
+    key = (rec.chart, rec.gene, float(rec.cell))
+    if key not in sizes:
+        try:
+            sizes[key] = quartet_sample_size(
+                rec.cell, triangle, framework.alignment(rec.gene).nj_tree,
+                framework.taxon_table, warn=False)
+        except PlacementFloorError as exc:
+            sizes[key] = exc
+    found = sizes[key]
+    if isinstance(found, PlacementFloorError):
+        return [f"{where} cannot be placed on its chart: {found}"]
+    if int(rec.quartet_n) != int(found):
+        return [f"{where} states a quartet sample of N = {rec.quartet_n} "
+                f"quartets, and its gene, its tree, the anchors, the scale "
+                f"constant, the cell {float(rec.cell):.6g} and the cap "
+                f"{int(metric.n)} give N = {int(found)}"]
+    return []
 
 
 #: What a record holds of each checkpoint besides its history.
@@ -1789,6 +1842,10 @@ def _write_run(runs, run) -> None:
         s.attrs["start_state"] = rec.start_state
         s.attrs["state_digest"] = rec.state_digest
         s.attrs["seal"] = rec.seal
+        # Only a quartet survey states its sample, so a branch-score record
+        # keeps the attributes it had before the quartet metric.
+        if rec.quartet_n:
+            s.attrs["quartet_n"] = int(rec.quartet_n)
         for quantity, kind in rec.precision.items():
             s.attrs[f"precision/{quantity}"] = kind
         s.create_dataset("niche_ij",
@@ -2014,6 +2071,7 @@ def _read_run(g, framework) -> Run:
             start_state=_s(s.attrs["start_state"]),
             state_digest=_s(s.attrs["state_digest"]),
             seal=_s(s.attrs["seal"]),
+            quartet_n=int(s.attrs.get("quartet_n", 0)),
             schema_version=_SCHEMA_VERSION,
             precision={name[len("precision/"):]: _s(value)
                        for name, value in s.attrs.items()

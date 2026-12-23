@@ -29,11 +29,14 @@ Part 2 - barycentric solve + TreeMetric protocol:
 Part 3 - the cell:
   resonant_cell             the cell of the branch score; ARCHIVE_CELL for
                             the quartet metric
-  check_quartet_cell        warns when a cell is smaller than the position
-                            error of a gene's quartet sample
+  quartet_sample_size       N_g, the placement sample of a gene on a chart,
+                            with a warning above the cap
+  quartet_sample_bounds     the sizes for the cell and for the first order
   quartet_position_spread   the spread per quartet of each coordinate
+  quartet_second_order_spread  the scale of the second-order term
   quartet_position_error    the error of a coordinate placed from a sample
   quartet_sample_for_cell   the sample size whose position error is a cell
+  quartet_sample_floor      the sample size at which the first order holds
 
 Ref: kuhner1994branch (branch score distance; B_frac quality score).
 Ref: spilker1996gdop (GDOP; geometric dilution of precision).
@@ -43,13 +46,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
 from hifuku.tree_io import HifukuTree
 from hifuku.constants import (
     B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W, QUARTET_MIN_TAXA,
-    _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
+    QUARTET_SECOND_ORDER_TOLERANCE, _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
 )
 from hifuku.metric import BranchScoreMetric, QuartetMetric, TreeMetric
 from hifuku.metric.quartet import placement_sample, placement_taxa
@@ -592,7 +596,8 @@ class PlacementFloorError(ValueError):
 def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
                   gene_label: str | None = None,
                   chart_label: str | None = None,
-                  columns: dict | None = None) -> AnchorTriangle:
+                  columns: dict | None = None,
+                  n: int | None = None) -> AnchorTriangle:
     """Return the triangle that places one gene on a chart.
 
     For the quartet metric, the function draws the placement sample of the
@@ -627,6 +632,10 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
         ``QuartetMetric.distance_matrix`` takes it.  A caller that places
         many genes on the same anchors keeps one store, so that each anchor
         is read once on each sample.
+    n : int, optional
+        The size of the placement sample.  The default is the sample size
+        ``n`` of the metric, which is the cap ``QUARTET_N`` of a framework.
+        A survey gives the size of :func:`quartet_sample_size`.
 
     Returns
     -------
@@ -647,7 +656,8 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
     # The floor is read from this module at each call, not from the default
     # of placement_sample, which is fixed when that function is defined.  A
     # test can then lower the module constant for genes with few taxa.
-    sample = placement_sample(gene_taxa, anchors, n=metric.n, salt=metric.salt,
+    size = metric.n if n is None else int(n)
+    sample = placement_sample(gene_taxa, anchors, n=size, salt=metric.salt,
                               min_taxa=QUARTET_MIN_TAXA)
     if sample is None:
         count = len(placement_taxa(gene_taxa, anchors))
@@ -1009,17 +1019,16 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
     The derivation above is for the branch score.  For a chart with the
     quartet metric, no single move sets a resonant cell, so the function
     returns ``ARCHIVE_CELL`` and does not read ``resonance`` or
-    ``taxa_override``.  It first calls :func:`check_quartet_cell`, which gives
-    a warning when the sample of the gene is too small for that cell.
+    ``taxa_override``.  The sample of each gene is then sized to the cell
+    (:func:`quartet_sample_size`).
     """
     from hifuku.archive import _set_global_leaf_indices
     from hifuku.constants import ARCHIVE_CELL
 
     metric = triangle.tree_metric
     if isinstance(metric, QuartetMetric):
-        # No single move sets a resonant cell for the quartet metric, and the
-        # default sample size is tied to the fixed cell.
-        check_quartet_cell(ARCHIVE_CELL, triangle, tree, taxon_table)
+        # No single move sets a resonant cell for the quartet metric.  The
+        # sample of each gene is sized to the fixed cell instead.
         return ARCHIVE_CELL
     from hifuku.metric.branch_score import require_branch_score_metric
     require_branch_score_metric(metric, "the cell size from the cell resonance")
@@ -1046,7 +1055,7 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
 
 
 class QuartetCellWarning(UserWarning):
-    """The cell of a quartet survey is smaller than its position error."""
+    """A gene needs a quartet sample larger than the cap to match the cell."""
 
 
 def quartet_position_spread(triangle: AnchorTriangle,
@@ -1101,6 +1110,59 @@ def quartet_position_spread(triangle: AnchorTriangle,
     return w.std(axis=0)
 
 
+def quartet_second_order_spread(triangle: AnchorTriangle,
+                                tree: HifukuTree) -> np.ndarray:
+    """Return R_1 and R_2, the scale of the second-order term of each coordinate.
+
+    ``triangle`` is the triangle of a gene (:func:`gene_triangle`).  A
+    coordinate placed from a sample of N of Q quartets has a second-order
+    term with root mean square (1/2) f^2 R_i, f^2 = (Q - N) / (N (Q - 1)).
+    The term is (1/2) zeta^T H_i zeta, with zeta and the matrices E_j of
+    :meth:`~hifuku.metric.quartet.QuartetMetric.second_order_terms` and
+
+        H_i = -sum_k L_ik (E_(k+1) - E_1),   L = M A^-1,
+        R_i^2 = (tr H_i C)^2 + 2 tr(H_i C H_i C),
+
+    with C the covariance of the values per quartet of zeta (docs/theory/
+    algebra/estabrook1985comparison-horvitz1952generalization-quartet-sample-
+    scaling.py, sections 3h to 3j).  The root mean square includes the
+    mean of the term, which moves the expected position.
+
+    What is derived and what is not: the expansion to second order is exact.
+    The root mean square takes zeta as normal, which is the limit for a
+    large sample.  C and the means in E_j are taken over the sample, so R_i
+    is a plug-in estimate.  As in :func:`quartet_position_spread`, the
+    triangle is held fixed.
+
+    Parameters
+    ----------
+    triangle : AnchorTriangle
+        The triangle of the gene, with a quartet metric that has a sample.
+    tree : HifukuTree
+        The tree at which the scale is computed, with
+        ``global_leaf_indices`` set.
+
+    Returns
+    -------
+    numpy.ndarray
+        float64, shape (2,).
+    """
+    metric = triangle.tree_metric
+    terms = metric.second_order_terms(tree, (triangle.r1, triangle.r2,
+                                             triangle.r3))
+    A_inv, Mbary_inv, _rhs_off, _p3 = trilateration_arrays(triangle)
+    L = Mbary_inv.reshape(2, 2) @ A_inv.reshape(2, 2)
+    C = np.cov(terms.values, bias=True)
+    E = terms.forms
+    out = np.empty(2, dtype=np.float64)
+    for i in range(2):
+        H = -(L[i, 0] * (E[1] - E[0]) + L[i, 1] * (E[2] - E[0]))
+        HC = H @ C
+        out[i] = math.sqrt(float(np.trace(HC)) ** 2
+                           + 2.0 * float(np.trace(HC @ HC)))
+    return out
+
+
 def quartet_position_error(n_sample: int, n_quartets: int,
                            spread: float) -> float:
     """Return the standard deviation of a coordinate placed from a sample.
@@ -1137,33 +1199,111 @@ def quartet_position_error(n_sample: int, n_quartets: int,
 def quartet_sample_for_cell(cell: float, n_quartets: int, spread: float) -> int:
     """Return the least sample size N whose coordinate error is at most ``cell``.
 
-    The size is N = Q B / (B + Q - 1) with B = (sigma / cell)^2, rounded up,
-    from section 3e of the derivation of :func:`quartet_position_error`.  It
-    is at most Q.
+    The function computes N = Q B / (B + Q - 1) with B = (sigma / cell)^2,
+    rounded up, from section 3e of the derivation of
+    :func:`quartet_position_error`.  Then it evaluates
+    :func:`quartet_position_error` at N and at N - 1, and moves N until the
+    error at N is at most ``cell`` and the error at N - 1 is larger.  Thus
+    rounding in the closed form does not change the result.  N is in
+    [1, Q].  A spread of zero gives 1, and a cell of zero or less gives Q.
     """
     q = int(n_quartets)
-    b = (float(spread) / float(cell)) ** 2
-    return min(q, math.ceil(q * b / (b + q - 1)))
+    spread, cell = float(spread), float(cell)
+    if q <= 1:
+        return max(q, 0)
+    if spread == 0.0:
+        return 1
+    if cell <= 0.0:
+        return q
+    b = (spread / cell) ** 2
+    n = min(q, max(1, math.ceil(q * b / (b + q - 1))))
+    while n < q and quartet_position_error(n, q, spread) > cell:
+        n += 1
+    while n > 1 and quartet_position_error(n - 1, q, spread) <= cell:
+        n -= 1
+    return n
 
 
-def check_quartet_cell(cell: float, triangle: AnchorTriangle,
-                       tree: HifukuTree, taxon_table) -> float:
-    """Compare a cell with the position error of a gene's quartet sample.
+def quartet_sample_floor(n_quartets: int, spread, curvature,
+                         tolerance: float = QUARTET_SECOND_ORDER_TOLERANCE) -> int:
+    """Return the least sample size N at which the first-order error holds.
 
-    The function computes the triangle of the gene of ``tree`` on its
-    placement sample (:func:`gene_triangle`).  It estimates the spread of
-    each coordinate at ``tree`` from that sample
-    (:func:`quartet_position_spread`), and takes the larger of the two.  A
-    niche is a square of side h on each of the two lambda axes, so the
-    coordinate with the larger error sets the bound.  The 2-D RMS error is
-    larger by a factor of at most sqrt(2).  The estimate is conditional on
-    the triangle of the gene: it does not include the sampling variation of
-    the triangle itself.  The position error is
-    :func:`quartet_position_error` of that spread.  When
-    the cell is smaller than the error, the function gives a
-    :class:`QuartetCellWarning` that names the sample size N that would
-    match the cell.  A gene below the placement floor gives no warning here,
-    because the survey refuses it when it prepares.
+    For each coordinate, the second-order term has root mean square
+    (1/2) f^2 R_i and the first-order error is sigma_i f, with
+    f^2 = (Q - N) / (N (Q - 1)).  The share f R_i / (2 sigma_i) rises as N
+    falls (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3j).  The function returns the least N at which the share is at
+    most ``tolerance`` for both coordinates.  That is the N of
+    :func:`quartet_sample_for_cell` with sigma = R_i and a cell of
+    2 tolerance sigma_i, the larger of the two.
+
+    Parameters
+    ----------
+    n_quartets : int
+        Q, the number of quartets of the placement taxa.
+    spread : array_like
+        sigma_1 and sigma_2, from :func:`quartet_position_spread`.
+    curvature : array_like
+        R_1 and R_2, from :func:`quartet_second_order_spread`.
+    tolerance : float
+        The largest share of the second-order term.
+
+    Returns
+    -------
+    int
+    """
+    return max(quartet_sample_for_cell(2.0 * float(tolerance) * float(s),
+                                       n_quartets, float(r))
+               for s, r in zip(spread, curvature))
+
+
+class QuartetSampleBounds(NamedTuple):
+    """The two least sample sizes of one gene on one chart.
+
+    Attributes
+    ----------
+    n_quartets : int
+        Q, the number of quartets of the placement taxa.
+    cell_n : int
+        The least N at which the error of each coordinate is at most the
+        cell (:func:`quartet_sample_for_cell` of the larger sigma_i).
+    floor_n : int
+        The least N at which the first-order error holds
+        (:func:`quartet_sample_floor`).
+    spread : numpy.ndarray
+        sigma_1 and sigma_2 on the pilot sample.
+    curvature : numpy.ndarray
+        R_1 and R_2 on the pilot sample.
+    """
+
+    n_quartets: int
+    cell_n: int
+    floor_n: int
+    spread: np.ndarray
+    curvature: np.ndarray
+
+    @property
+    def needed(self) -> int:
+        """The larger of the two sizes: the sample the gene needs."""
+        return max(self.cell_n, self.floor_n)
+
+
+def quartet_sample_bounds(cell: float, triangle: AnchorTriangle,
+                          tree: HifukuTree, taxon_table, *,
+                          cap: int | None = None,
+                          gene_label: str | None = None,
+                          chart_label: str | None = None) -> QuartetSampleBounds:
+    """Return the least sample sizes of the gene of ``tree`` on a chart.
+
+    The pilot sample is the first ``cap`` rows of the placement sample of
+    the gene.  The function computes the triangle of the gene on the pilot
+    (:func:`gene_triangle`), and at ``tree`` it estimates sigma_i
+    (:func:`quartet_position_spread`) and R_i
+    (:func:`quartet_second_order_spread`).  A niche is a square of side h on
+    each of the two lambda axes, so the larger sigma_i sets the size for the
+    cell.  The 2-D RMS error is larger by a factor of at most sqrt(2).  Both
+    estimates hold the triangle of the gene fixed.
 
     Parameters
     ----------
@@ -1172,35 +1312,102 @@ def check_quartet_cell(cell: float, triangle: AnchorTriangle,
     triangle : AnchorTriangle
         The chart, with a quartet metric.
     tree : HifukuTree
-        A tree of the gene, for example its neighbor-joining tree.
+        A tree of the gene, normally its neighbor-joining tree.
     taxon_table : TaxonTable
         The namespace of the tree and the anchors.
+    cap : int, optional
+        The size of the pilot.  The default is the sample size ``n`` of the
+        metric of the chart.
+    gene_label, chart_label : str, optional
+        The names of the gene and the chart in an error message.
 
     Returns
     -------
-    float
-        The position error, or NaN for a gene below the placement floor.
-    """
-    import warnings
+    QuartetSampleBounds
 
+    Raises
+    ------
+    PlacementFloorError
+        If the gene has fewer than ``QUARTET_MIN_TAXA`` placement taxa.
+    """
     from hifuku.archive import _set_global_leaf_indices
 
     anchors = (triangle.r1, triangle.r2, triangle.r3)
     for t in (tree, *anchors):
         _set_global_leaf_indices(t, taxon_table)
-    try:
-        gene = gene_triangle(triangle, tree)
-    except PlacementFloorError:
-        return float("nan")
-    sample = gene.tree_metric.sample
-    n_quartets = math.comb(len(sample.taxa), 4)
-    spread = float(np.max(quartet_position_spread(gene, tree)))
-    error = quartet_position_error(len(sample), n_quartets, spread)
-    if float(cell) < error:
-        needed = quartet_sample_for_cell(cell, n_quartets, spread)
+    pilot_n = triangle.tree_metric.n if cap is None else int(cap)
+    pilot = gene_triangle(triangle, tree, gene_label=gene_label,
+                          chart_label=chart_label, n=pilot_n)
+    n_quartets = math.comb(len(pilot.tree_metric.sample.taxa), 4)
+    spread = quartet_position_spread(pilot, tree)
+    curvature = quartet_second_order_spread(pilot, tree)
+    return QuartetSampleBounds(
+        n_quartets=n_quartets,
+        cell_n=quartet_sample_for_cell(cell, n_quartets, float(np.max(spread))),
+        floor_n=quartet_sample_floor(n_quartets, spread, curvature),
+        spread=spread, curvature=curvature)
+
+
+def quartet_sample_size(cell: float, triangle: AnchorTriangle,
+                        tree: HifukuTree, taxon_table, *,
+                        cap: int | None = None,
+                        gene_label: str | None = None,
+                        chart_label: str | None = None,
+                        warn: bool = True) -> int:
+    """Return N_g, the size of the placement sample of a gene on a chart.
+
+    N_g is the smallest sample size at which the error of each coordinate,
+    with the finite-population correction, is at most the cell side.  N_g is
+    also at least the size at which the first-order error holds, which is
+    the size at which the second-order term is at most a share
+    ``QUARTET_SECOND_ORDER_TOLERANCE`` of the first-order error.  Both sizes
+    come from :func:`quartet_sample_bounds`, on the pilot sample of ``cap``
+    rows at ``tree``.  N_g is at most ``cap``, and it is Q, every quartet,
+    when Q is at most the size that the gene needs.
+
+    When Q is more than ``cap``, the placement sample is the first N_g rows
+    of the pilot, because samples of one taxon set with different sizes are
+    prefixes of each other.  When Q is at most ``cap``, the pilot holds
+    every quartet, and a placement sample of fewer than Q rows is the draw
+    of :class:`~hifuku.metric.quartet.QuartetSample` with n = N_g.
+
+    N_g is a deterministic function of the taxa of the gene, its tree, the
+    anchors, the scale constant, the cell and the cap.
+
+    When the gene needs more than ``cap`` quartets, N_g is ``cap`` and, if
+    ``warn`` is True, the function gives a :class:`QuartetCellWarning` that
+    names the gene, the chart and the N that the gene needs.
+
+    Parameters
+    ----------
+    cell, triangle, tree, taxon_table, cap, gene_label, chart_label
+        As for :func:`quartet_sample_bounds`.
+    warn : bool
+        False gives no warning, for a caller that computes N_g again.
+
+    Returns
+    -------
+    int
+
+    Raises
+    ------
+    PlacementFloorError
+        If the gene has fewer than ``QUARTET_MIN_TAXA`` placement taxa.
+    """
+    import warnings
+
+    cap = triangle.tree_metric.n if cap is None else int(cap)
+    bounds = quartet_sample_bounds(cell, triangle, tree, taxon_table, cap=cap,
+                                   gene_label=gene_label,
+                                   chart_label=chart_label)
+    needed = bounds.needed
+    if needed > cap and warn:
+        gene_name = "the gene" if gene_label is None else f"gene {gene_label!r}"
+        chart_name = ("the chart" if chart_label is None
+                      else f"chart {chart_label!r}")
         warnings.warn(
-            f"the cell {float(cell):.4g} is smaller than the position error "
-            f"{error:.4g} of the quartet sample of {len(sample)} quartets; a "
-            f"sample of N = {needed} quartets would match the cell",
-            QuartetCellWarning, stacklevel=2)
-    return error
+            f"{gene_name} on {chart_name} needs a quartet sample of "
+            f"N = {needed} quartets to match the cell {float(cell):.4g}, "
+            f"which is more than the cap of {cap}.  The survey uses {cap} "
+            f"quartets", QuartetCellWarning, stacklevel=2)
+    return min(needed, cap)

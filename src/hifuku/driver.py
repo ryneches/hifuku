@@ -108,6 +108,10 @@ class ArchiveResult:
     halted: bool = False
     halt_iter: int = -1
     params: object = None
+    #: N_g, the size of the quartet sample that placed the gene
+    #: (:func:`~hifuku.anchor_triangle.quartet_sample_size`).  Zero for the
+    #: branch score.
+    quartet_n: int = 0
     #: Everything a further call needs to carry this survey on.  See
     #: :class:`RunSnapshot`.
     snapshot: "RunSnapshot | None" = None
@@ -425,20 +429,15 @@ def _resolve_cell(ctx, params):
     is the scripted backend of the tests, which measures no tree and so has to
     state its cell rather than ask for one.
 
-    For a chart with the quartet metric, ``"auto"`` is ``ARCHIVE_CELL``.  An
-    explicit cell is kept, and :func:`~hifuku.anchor_triangle.check_quartet_cell`
-    gives a warning when it is smaller than the position error of the gene's
-    quartet sample.
+    For a chart with the quartet metric, ``"auto"`` is ``ARCHIVE_CELL``, and
+    an explicit cell is kept.  The placement sample of the gene is then sized
+    to the cell (:func:`_resolve_quartet_sample`).
     """
-    from hifuku.anchor_triangle import check_quartet_cell, resonant_cell
-    from hifuku.metric import QuartetMetric
+    from hifuku.anchor_triangle import resonant_cell
 
     triangle = getattr(ctx, "triangle", None)
     seeds = getattr(ctx, "start_trees", None)
     if not params.needs_a_cell:
-        if seeds and isinstance(getattr(triangle, "tree_metric", None),
-                                QuartetMetric):
-            check_quartet_cell(params.cell, triangle, seeds[0], ctx.taxon_table)
         return params
 
     if triangle is None or not seeds:
@@ -448,6 +447,39 @@ def _resolve_cell(ctx, params):
             "cell explicitly")
 
     return params.with_cell(resonant_cell(triangle, seeds[0], ctx.taxon_table))
+
+
+def _resolve_quartet_sample(ctx, params, task=None):
+    """Return the context with N_g, the placement sample of its gene, set.
+
+    For a chart with the quartet metric, N_g is
+    :func:`~hifuku.anchor_triangle.quartet_sample_size` of the cell of
+    ``params`` at the first start tree, which is the neighbor-joining tree of
+    the gene in a survey.  The cap is the sample size of the chart metric.
+    N_g is a function of the data and not of the machine, so the driver
+    computes it once, as it does the cell, and every engine places the gene
+    on the same sample.  The warning for a gene that needs more than the cap
+    comes from here, once for each gene and chart.  ``task`` names the gene
+    and the chart in that warning.
+
+    For the branch score, or a context without a chart or a start tree, the
+    function returns the context unchanged.
+    """
+    import dataclasses
+
+    from hifuku.anchor_triangle import quartet_sample_size
+    from hifuku.metric import QuartetMetric
+
+    triangle = getattr(ctx, "triangle", None)
+    seeds = getattr(ctx, "start_trees", None)
+    if not seeds or not isinstance(getattr(triangle, "tree_metric", None),
+                                   QuartetMetric):
+        return ctx
+    gene = None if task is None else str(task.gene)
+    chart = None if task is None else str(task.chart)
+    n = quartet_sample_size(params.cell, triangle, seeds[0], ctx.taxon_table,
+                            gene_label=gene, chart_label=chart)
+    return dataclasses.replace(ctx, quartet_n=n)
 
 
 def fit_survey(backend, ctx, params):
@@ -467,13 +499,16 @@ def fit_survey(backend, ctx, params):
     (:mod:`hifuku.walker_probe`) then times passes up to the bound.  So
     each device runs the smallest count near its best throughput.
 
-    :func:`run_survey` calls this first.  A caller that runs one survey in
-    segments calls it once, against the budget of the whole survey, and
-    gives each segment the result with the segment's own ``n_iters``.  Under
-    a halt rule the cadence depends on the budget, so a segment fitted alone
-    gets the cadence of its own short budget.
+    :func:`run_survey` does these steps first, and between them it sets the
+    quartet sample of the gene (:func:`_resolve_quartet_sample`), so that
+    the engine sizes the run against it.  A caller that runs one survey in
+    segments calls this function once, against the budget of the whole
+    survey, and gives each segment the result with the segment's own
+    ``n_iters``.  Under a halt rule the cadence depends on the budget, so a
+    segment fitted alone gets the cadence of its own short budget.
     """
-    return backend.fit(ctx, _resolve_cell(ctx, params))
+    params = _resolve_cell(ctx, params)
+    return backend.fit(_resolve_quartet_sample(ctx, params), params)
 
 
 def _shape_of(resume, params, backend):
@@ -559,9 +594,13 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         serve.  The check runs before any survey work starts.
     """
     called = time.perf_counter()
-    # The cell, then the walker count and the cadence.  Every line below reads
-    # the answer.
-    params = fit_survey(backend, ctx, params)
+    # The cell, then the quartet sample of the gene, then the walker count and
+    # the cadence, as fit_survey settles them.  The engine sizes the run
+    # against the context with its quartet sample set.  Every line below
+    # reads the answer.
+    params = _resolve_cell(ctx, params)
+    ctx = _resolve_quartet_sample(ctx, params, task)
+    params = backend.fit(ctx, params)
 
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
@@ -844,6 +883,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         halted=halted,
         halt_iter=halt_iter,
         params=params,
+        quartet_n=int(getattr(ctx, "quartet_n", None) or 0),
         snapshot=snapshot,
         start_state=start_state,
         shoreline=shore,

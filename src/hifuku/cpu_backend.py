@@ -106,20 +106,27 @@ class QuartetPlacement:
     triangle : AnchorTriangle
         The triangle of the gene
         (:func:`~hifuku.anchor_triangle.gene_triangle`).  Its metric compares
-        trees on the placement sample of the gene.
+        trees on the placement sample of the gene, of ``n`` quartets.
     table : AnchorTable
         The topology and the scaled length of each quartet of each anchor on
         that sample (:meth:`~hifuku.metric.quartet.QuartetMetric.anchor_table`).
+    n : int
+        N_g, the size of the placement sample
+        (:func:`~hifuku.anchor_triangle.quartet_sample_size`).
     """
 
     triangle: Any
     table: Any
+    n: int
 
     @classmethod
-    def build(cls, ctx: RunContext) -> "QuartetPlacement":
+    def build(cls, ctx: RunContext, cell: float) -> "QuartetPlacement":
         """Compute the triangle and the anchor table of the gene of ``ctx``.
 
-        The gene is the first start tree.  Every walker holds its taxa.
+        The gene is the first start tree.  Every walker holds its taxa.  The
+        placement sample has ``ctx.quartet_n`` quartets, which the driver
+        sets.  When the context does not set it, the function computes it
+        from ``cell`` with :func:`~hifuku.anchor_triangle.quartet_sample_size`.
 
         Raises
         ------
@@ -127,7 +134,7 @@ class QuartetPlacement:
             If the gene shares fewer than ``QUARTET_MIN_TAXA`` taxa with the
             three anchors.
         """
-        from hifuku.anchor_triangle import gene_triangle
+        from hifuku.anchor_triangle import gene_triangle, quartet_sample_size
         from hifuku.archive import _set_global_leaf_indices
 
         chart = ctx.triangle
@@ -135,9 +142,12 @@ class QuartetPlacement:
         anchors = (chart.r1, chart.r2, chart.r3)
         for tree in (gene, *anchors):
             _set_global_leaf_indices(tree, ctx.taxon_table)
-        triangle = gene_triangle(chart, gene)
+        n = ctx.quartet_n
+        if n is None:
+            n = quartet_sample_size(cell, chart, gene, ctx.taxon_table)
+        triangle = gene_triangle(chart, gene, n=n)
         return cls(triangle=triangle,
-                   table=triangle.tree_metric.anchor_table(anchors))
+                   table=triangle.tree_metric.anchor_table(anchors), n=int(n))
 
     def locate(self, tree) -> tuple[float, float, float]:
         """Return ``(lambda1, lambda2, z)`` of a tree that holds the gene's taxa.
@@ -195,7 +205,8 @@ class CpuBackend:
 
         For a chart with the quartet metric, this computes the triangle of
         the gene and the terms of the three anchors on the placement sample
-        of the gene (:class:`QuartetPlacement`).  A gene below the placement
+        of the gene, of ``ctx.quartet_n`` quartets
+        (:class:`QuartetPlacement`).  A gene below the placement
         floor raises ``PlacementFloorError`` here.  The archive keeps the
         triangle of the chart, as an archive read back from a survey file
         does.
@@ -204,7 +215,7 @@ class CpuBackend:
             raise ValueError("a survey needs at least one start tree to seed")
         placement = None
         if isinstance(ctx.triangle.tree_metric, QuartetMetric):
-            placement = QuartetPlacement.build(ctx)
+            placement = QuartetPlacement.build(ctx, params.cell)
         else:
             require_branch_score_metric(ctx.triangle.tree_metric,
                                         "the CPU backend")

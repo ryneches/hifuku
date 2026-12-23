@@ -193,6 +193,11 @@ def record_facts(record) -> dict:
     if record.checkpoint_seconds is not None:
         facts["checkpoint_seconds"] = [float(v)
                                        for v in record.checkpoint_seconds]
+    # Only a quartet survey states its sample, so a branch-score record keeps
+    # the seal it had before the quartet metric.
+    quartet_n = int(getattr(record, "quartet_n", 0) or 0)
+    if quartet_n:
+        facts["quartet_n"] = quartet_n
     return plain(facts)
 
 

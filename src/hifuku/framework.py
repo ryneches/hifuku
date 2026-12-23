@@ -1111,15 +1111,15 @@ class Framework:
         """
         return self.charts[self.chart_index(key)]
 
-    def gene_triangle(self, chart, gene: str):
+    def gene_triangle(self, chart, gene: str, n: int | None = None):
         """Return the triangle that places one gene on one chart.
 
         The framework stores the triangle of each chart from the chart
         search.  Under the quartet metric, a gene is placed with its own
         triangle, measured on the sample of the taxa that the gene shares
-        with the three anchors.  This triangle depends only on the taxa, so
-        it is computed here and is not stored.  Under the branch score, the
-        function returns the triangle of the chart.
+        with the three anchors.  This triangle depends only on the taxa and
+        the sample size, so it is computed here and is not stored.  Under the
+        branch score, the function returns the triangle of the chart.
 
         Parameters
         ----------
@@ -1127,6 +1127,11 @@ class Framework:
             A position in ``charts``, or a chart label.
         gene : str
             An alignment label.
+        n : int, optional
+            The size of the sample.  The default is the cap ``quartet_n``.
+            A survey places the gene on a sample of N_g quartets, which its
+            record states as ``quartet_n``.  Give that value to get the
+            triangle of the survey.
 
         Returns
         -------
@@ -1145,7 +1150,7 @@ class Framework:
         return gene_triangle(found.triangle, self.alignment(gene).nj_tree,
                              gene_label=gene,
                              chart_label=found.label
-                             or chart_label(found.anchors))
+                             or chart_label(found.anchors), n=n)
 
     def chart_index(self, key) -> int:
         """Return the position of a chart, given its label or its position.

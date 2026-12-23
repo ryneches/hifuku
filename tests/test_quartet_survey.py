@@ -27,10 +27,15 @@ from hifuku.anchor_triangle import (AnchorTriangle, QuartetCellWarning,
                                     embed_anchor_triangle, gene_triangle,
                                     quartet_position_error,
                                     quartet_position_spread,
-                                    quartet_sample_for_cell, resonant_cell)
+                                    quartet_sample_bounds,
+                                    quartet_sample_floor,
+                                    quartet_sample_for_cell,
+                                    quartet_sample_size,
+                                    quartet_second_order_spread, resonant_cell)
 from hifuku.archive import _set_global_leaf_indices, locate_tree, run_archive
 from hifuku.backend import RunContext
-from hifuku.constants import ARCHIVE_CELL, QUARTET_N
+from hifuku.constants import (ARCHIVE_CELL, QUARTET_N,
+                              QUARTET_SECOND_ORDER_TOLERANCE)
 from hifuku.cpu_backend import CpuBackend
 from hifuku.driver import fit_survey
 from hifuku.metric import QuartetMetric, QuartetSample
@@ -128,6 +133,7 @@ def test_quartet_survey_runs_and_is_deterministic(synthetic_quartet):
     assert runs[0].archive.cell == ARCHIVE_CELL
     assert runs[0].archive.n_filled > 1
     assert first == second
+    assert runs[0].quartet_n == runs[1].quartet_n > 0
 
 
 @needs_synthetic
@@ -136,7 +142,9 @@ def test_survey_positions_are_those_of_locate_tree(synthetic_quartet):
     tt, alns, trees, chart = synthetic_quartet
     result = run_archive(*trees, alns[0], jc69(), [trees[0]], chart, tt,
                          n_iters=400, seed=4, halt=False)
-    triangle = gene_triangle(chart, trees[0])
+    n = quartet_sample_size(ARCHIVE_CELL, chart, trees[0], tt)
+    assert result.quartet_n == n
+    triangle = gene_triangle(chart, trees[0], n=n)
     for key in result.archive.keys:
         elite = result.archive.elites[key]
         lam1, lam2, z = locate_tree(result.archive.tree_at(key), tt, triangle)
@@ -180,6 +188,56 @@ def test_a_gene_below_the_floor_is_refused_when_the_survey_prepares(monkeypatch)
                     n_iters=10, halt=False, cell=0.02)
 
 
+@needs_synthetic
+def test_a_survey_above_the_cap_warns_once(synthetic_quartet):
+    """A chart metric with a cap of 30 quartets, below the 70 of the genes."""
+    tt, alns, trees, chart = synthetic_quartet
+    capped = ungated_chart(QuartetMetric(k=chart.tree_metric.k, n=30), *trees)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = run_archive(*trees, alns[0], jc69(), [trees[0]], capped, tt,
+                             n_iters=200, seed=3, halt=False, cell=1e-5)
+    cap_warnings = [w for w in caught
+                    if issubclass(w.category, QuartetCellWarning)]
+    assert len(cap_warnings) == 1
+    assert "cap of 30" in str(cap_warnings[0].message)
+    assert result.quartet_n == 30
+
+
+@needs_synthetic
+def test_quartet_survey_is_the_same_at_every_thread_count(synthetic_quartet):
+    import numba
+    tt, alns, trees, chart = synthetic_quartet
+    threads = numba.get_num_threads()
+    rows = []
+    try:
+        for count in sorted({1, threads}):
+            numba.set_num_threads(count)
+            result = run_archive(*trees, alns[0], jc69(), [trees[0]], chart,
+                                 tt, n_iters=300, seed=5, halt=False)
+            rows.append((result.quartet_n, elite_rows(result.archive)))
+    finally:
+        numba.set_num_threads(threads)
+    assert all(r == rows[0] for r in rows)
+
+
+def test_sample_size_is_the_same_at_every_thread_count(sampled_chart):
+    """The pilot of 16,384 quartets runs in parallel kernels."""
+    import numba
+    table, trees, chart = sampled_chart
+    threads = numba.get_num_threads()
+    found = []
+    try:
+        for count in sorted({1, 2, threads}):
+            numba.set_num_threads(count)
+            bounds = quartet_sample_bounds(ARCHIVE_CELL, chart, trees[3], table)
+            found.append((bounds.cell_n, bounds.floor_n,
+                          bounds.spread.tobytes(), bounds.curvature.tobytes()))
+    finally:
+        numba.set_num_threads(threads)
+    assert all(f == found[0] for f in found)
+
+
 # -- the cell -------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -194,40 +252,183 @@ def sampled_chart():
 
 def test_auto_cell_is_the_archive_cell(sampled_chart):
     table, trees, chart = sampled_chart
+    assert resonant_cell(chart, trees[3], table) == ARCHIVE_CELL
+
+
+def pilot_spread(chart, tree):
+    """sigma_1 and sigma_2 on the pilot: the first QUARTET_N rows."""
+    return quartet_position_spread(gene_triangle(chart, tree, n=QUARTET_N),
+                                   tree)
+
+
+@pytest.mark.parametrize("cell", [0.02, 0.05])
+def test_sample_size_is_the_least_that_matches_the_cell(sampled_chart, cell):
+    """At N_g the larger coordinate error is within the cell, at N_g - 1 not."""
+    table, trees, chart = sampled_chart
+    q = math.comb(40, 4)
+    spread = float(np.max(pilot_spread(chart, trees[3])))
+    n = quartet_sample_size(cell, chart, trees[3], table)
+    bounds = quartet_sample_bounds(cell, chart, trees[3], table)
+    assert bounds.n_quartets == q > QUARTET_N
+    assert bounds.cell_n >= bounds.floor_n
+    assert 1 < n < QUARTET_N
+    assert quartet_position_error(n, q, spread) <= cell
+    assert quartet_position_error(n - 1, q, spread) > cell
+
+
+def test_sample_for_cell_agrees_with_the_closed_form():
+    """The checked N is the rounded-up closed form Q B / (B + Q - 1)."""
+    for q, spread, cell in ((91390, 0.9, 0.02), (70, 0.5, 0.1), (10 ** 9, 1.3, 0.001)):
+        b = (spread / cell) ** 2
+        want = min(q, math.ceil(q * b / (b + q - 1)))
+        assert abs(quartet_sample_for_cell(cell, q, spread) - want) <= 1
+    assert quartet_sample_for_cell(0.02, 91390, 0.0) == 1
+    assert quartet_sample_for_cell(0.0, 91390, 0.5) == 91390
+
+
+def test_sample_floor_is_the_least_at_which_the_first_order_holds(sampled_chart):
+    """At the floor the second-order share is within the tolerance."""
+    table, trees, chart = sampled_chart
+    q = math.comb(40, 4)
+    pilot = gene_triangle(chart, trees[3], n=QUARTET_N)
+    spread = quartet_position_spread(pilot, trees[3])
+    curvature = quartet_second_order_spread(pilot, trees[3])
+    floor = quartet_sample_floor(q, spread, curvature)
+    assert floor >= 1
+
+    def share(n):
+        f = math.sqrt((q - n) / (n * (q - 1)))
+        return np.max(f * curvature / (2.0 * spread))
+
+    assert share(floor) <= QUARTET_SECOND_ORDER_TOLERANCE
+    if floor > 1:
+        assert share(floor - 1) > QUARTET_SECOND_ORDER_TOLERANCE
+
+
+def test_a_wide_cell_gives_the_floor(sampled_chart):
+    """A cell wider than the chart needs one quartet; the floor sets N_g."""
+    table, trees, chart = sampled_chart
+    bounds = quartet_sample_bounds(10.0, chart, trees[3], table)
+    assert bounds.cell_n < bounds.floor_n
+    assert quartet_sample_size(10.0, chart, trees[3], table) == bounds.floor_n
+
+
+def test_few_quartets_give_every_quartet(monkeypatch):
+    """When Q is at most the size the gene needs, N_g is Q."""
+    monkeypatch.setattr(anchor_triangle_module, "QUARTET_MIN_TAXA", 4)
+    rng = np.random.default_rng(29)
+    table = TaxonTable()
+    trees = [make_tree(10, rng, table, zero_fraction=0.0) for _ in range(4)]
+    chart = ungated_chart(QuartetMetric.from_anchors(trees[:3]), *trees[:3])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", QuartetCellWarning)
-        assert resonant_cell(chart, trees[3], table) == ARCHIVE_CELL
+        warnings.simplefilter("error", QuartetCellWarning)
+        assert quartet_sample_size(1e-6, chart, trees[3], table) == math.comb(10, 4)
 
 
-def gene_spread(chart, tree):
-    return float(np.max(quartet_position_spread(gene_triangle(chart, tree),
-                                                tree)))
+def test_a_gene_above_the_cap_gets_the_cap_and_a_warning(sampled_chart):
+    table, trees, chart = sampled_chart
+    cell = 1e-4
+    q = math.comb(40, 4)
+    needed = quartet_sample_for_cell(cell, q,
+                                     float(np.max(pilot_spread(chart, trees[3]))))
+    assert needed > QUARTET_N
+    with pytest.warns(QuartetCellWarning) as caught:
+        n = quartet_sample_size(cell, chart, trees[3], table,
+                                gene_label="geneX", chart_label="chartY")
+    assert n == QUARTET_N
+    message = str(caught[0].message)
+    assert f"N = {needed} quartets" in message
+    assert "'geneX'" in message and "'chartY'" in message
+    assert f"cap of {QUARTET_N}" in message
 
 
-def test_small_explicit_cell_warns_and_names_the_matching_sample(sampled_chart):
+def test_fit_survey_warns_for_a_gene_above_the_cap(sampled_chart):
     table, trees, chart = sampled_chart
     ctx = RunContext(anchors=tuple(trees[:3]), alignment=None, model=None,
                      start_trees=[trees[3]], triangle=chart, taxon_table=table)
-    cell = 1e-4
-    q = math.comb(40, 4)
-    spread = gene_spread(chart, trees[3])
-    needed = quartet_sample_for_cell(cell, q, spread)
-    assert needed > QUARTET_N
-    with pytest.warns(QuartetCellWarning, match=f"N = {needed} quartets"):
-        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=cell, n_iters=10))
-    assert quartet_position_error(needed, q, spread) <= cell
-    assert quartet_position_error(needed - 1, q, spread) > cell
+    with pytest.warns(QuartetCellWarning, match="N = "):
+        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=1e-4, n_iters=10))
 
 
-def test_a_cell_above_the_position_error_does_not_warn(sampled_chart):
+def test_a_gene_within_the_cap_does_not_warn(sampled_chart):
     table, trees, chart = sampled_chart
-    q = math.comb(40, 4)
-    error = quartet_position_error(QUARTET_N, q, gene_spread(chart, trees[3]))
     ctx = RunContext(anchors=tuple(trees[:3]), alignment=None, model=None,
                      start_trees=[trees[3]], triangle=chart, taxon_table=table)
     with warnings.catch_warnings():
         warnings.simplefilter("error", QuartetCellWarning)
-        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=2.0 * error, n_iters=10))
+        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=ARCHIVE_CELL, n_iters=10))
+
+
+def test_the_placement_sample_is_a_prefix_of_the_pilot(sampled_chart):
+    """Samples of one taxon set are prefixes of each other, so the first N_g
+    rows of the pilot are the placement sample."""
+    table, trees, chart = sampled_chart
+    n = quartet_sample_size(ARCHIVE_CELL, chart, trees[3], table)
+    pilot = gene_triangle(chart, trees[3], n=QUARTET_N).tree_metric.sample
+    placed = gene_triangle(chart, trees[3], n=n).tree_metric.sample
+    assert len(placed) == n < len(pilot)
+    assert np.array_equal(placed.quartets, pilot.quartets[:n])
+    for size in (1, 7, 1000, n + 1):
+        drawn = QuartetSample(pilot.taxa, n=size).quartets
+        assert np.array_equal(drawn, pilot.quartets[:size])
+
+
+def test_the_host_backend_places_on_the_first_rows(sampled_chart):
+    table, trees, chart = sampled_chart
+    from hifuku.cpu_backend import QuartetPlacement
+    ctx = RunContext(anchors=tuple(trees[:3]), alignment=None, model=None,
+                     start_trees=[trees[3]], triangle=chart, taxon_table=table)
+    n = quartet_sample_size(ARCHIVE_CELL, chart, trees[3], table)
+    placement = QuartetPlacement.build(ctx, ARCHIVE_CELL)
+    assert placement.n == n
+    pilot = gene_triangle(chart, trees[3], n=QUARTET_N).tree_metric.sample
+    assert np.array_equal(placement.table.quartets, pilot.quartets[:n])
+    import dataclasses
+    fixed = QuartetPlacement.build(dataclasses.replace(ctx, quartet_n=123),
+                                   ARCHIVE_CELL)
+    assert fixed.n == 123 and len(fixed.table.quartets) == 123
+
+
+def test_second_order_spread_predicts_the_residual_over_samples():
+    """The second-order scale matches the part of the position that the first
+    order leaves out.
+
+    The population is every quartet of 20 taxa, so sigma_i and R_i are exact.
+    For each salt, the residual is the position on the sample less the
+    position on all quartets and the first-order term.  Its root mean square
+    is predicted as (1/2) f^2 R_i.
+    """
+    from hifuku.anchor_triangle import barycentric, trilateration_arrays
+    rng = np.random.default_rng(23)
+    table = TaxonTable()
+    trees = [make_tree(20, rng, table, zero_fraction=0.0) for _ in range(4)]
+    metric = QuartetMetric.from_anchors(trees[:3])
+    taxa = trees[0].global_leaf_indices[:20]
+    q = math.comb(20, 4)
+    population = metric.with_sample(QuartetSample(taxa, n=q))
+    chart = ungated_chart(population, *trees[:3])
+    tree = trees[3]
+    curvature = quartet_second_order_spread(chart, tree)
+    y = population.squared_distance_terms(tree, trees[:3])
+    A_inv, M_inv, _rhs, _p3 = trilateration_arrays(chart)
+    L = M_inv.reshape(2, 2) @ A_inv.reshape(2, 2)
+    w = -(np.stack([y[1] - y[0], y[2] - y[0]], axis=1) @ L.T)
+    row_of = {tuple(r): i for i, r in enumerate(population.sample.quartets)}
+    at_all = np.array(barycentric(
+        *[population.distance(tree, a) for a in trees[:3]], chart)[0][:2])
+    n = 20
+    residuals = []
+    for salt in range(1, 201):
+        sample = QuartetSample(taxa, n=n, salt=salt)
+        on = metric.with_sample(sample)
+        lam = np.array(barycentric(*[on.distance(tree, a) for a in trees[:3]],
+                                   chart)[0][:2])
+        rows = [row_of[tuple(r)] for r in sample.quartets]
+        residuals.append(lam - at_all - (w[rows].mean(axis=0) - w.mean(axis=0)))
+    observed = np.sqrt(np.mean(np.square(residuals), axis=0))
+    predicted = 0.5 * (q - n) / (n * (q - 1)) * curvature
+    assert np.all(observed / predicted > 0.8)
+    assert np.all(observed / predicted < 1.25)
 
 
 def test_a_complete_sample_has_no_position_error():
@@ -400,6 +601,110 @@ def test_run_with_the_quartet_metric_writes_a_quartet_survey(tmp_path, capsys):
     records = [rec for _run, rec in survey.records()]
     assert records and all(rec.archive.n_filled > 0 for rec in records)
     assert all(rec.archive.cell == ARCHIVE_CELL for rec in records)
+
+
+@pytest.fixture(scope="module")
+def quartet_survey_file(tmp_path_factory):
+    """A short quartet survey of three marker genes, written to a file."""
+    from hifuku.cli import main
+    out = tmp_path_factory.mktemp("quartet") / "s.h5"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        main(["run", *_ncldv_paths()[:3], str(out), "--model", "lg",
+              "--metric", "quartet", "--device", "cpu", "--n-iters", "40",
+              "--no-halt", "--no-fidelity"])
+    return out
+
+
+@needs_markers
+def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
+    from hifuku.survey_io import Survey
+    survey = Survey.load(quartet_survey_file)
+    framework = survey.framework
+    records = [rec for _run, rec in survey.records()]
+    assert records
+    for rec in records:
+        chart = framework.charts[rec.chart].triangle
+        want = quartet_sample_size(rec.cell, chart,
+                                   framework.alignment(rec.gene).nj_tree,
+                                   framework.taxon_table, warn=False)
+        assert rec.quartet_n == want
+        assert 1 < want <= framework.quartet_n
+        # The triangle on that sample puts each stored elite where the
+        # survey put it.
+        triangle = framework.gene_triangle(rec.chart, rec.gene,
+                                           n=rec.quartet_n)
+        for key in rec.archive.keys:
+            lam1, lam2, _z = locate_tree(rec.archive.tree_at(key),
+                                         framework.taxon_table, triangle)
+            assert (lam1, lam2) == rec.archive.elites[key].lam
+
+
+@needs_markers
+def test_a_stored_sample_that_differs_is_refused_on_load(quartet_survey_file,
+                                                         tmp_path):
+    import shutil
+
+    import h5py
+
+    from hifuku.seal import ProvenanceError
+    from hifuku.survey_io import Survey
+    changed = tmp_path / "changed.h5"
+    shutil.copy(quartet_survey_file, changed)
+    with h5py.File(changed, "r+") as f:
+        run = f["runs"][sorted(f["runs"])[0]]
+        record = run["surveys"][sorted(run["surveys"])[0]]
+        stored = int(record.attrs["quartet_n"])
+        record.attrs["quartet_n"] = stored + 1
+    with pytest.raises(ProvenanceError,
+                       match=f"states a quartet sample of N = {stored + 1} "
+                             f"quartets.*give N = {stored}"):
+        Survey.load(changed)
+
+
+@needs_markers
+def test_the_sample_check_names_the_mismatch(quartet_survey_file):
+    """The check is apart from the seal: it computes N_g again."""
+    from hifuku.survey_io import Survey, _quartet_sample_problems
+    survey = Survey.load(quartet_survey_file)
+    rec = next(rec for _run, rec in survey.records())
+    assert _quartet_sample_problems(rec, survey.framework, {}) == []
+    rec.quartet_n = 7
+    problems = _quartet_sample_problems(rec, survey.framework, {})
+    assert len(problems) == 1 and "N = 7 quartets" in problems[0]
+    assert f"cap {survey.framework.quartet_n}" in problems[0]
+
+
+def test_the_task_digest_covers_the_cap_and_the_cell():
+    from hifuku.digest import task_digest
+    from hifuku.params import DIGESTED_FIELDS
+
+    def digest(n, cell):
+        return task_digest(
+            framework_digest="f" * 64, anchors=[("a", "1"), ("b", "2"),
+                                                ("c", "3")],
+            gene=("g", "4"), model="lg", metric_w=0.0, metric="quartet",
+            quartet=(n, 1, 1.0, 10.0, 0.0),
+            params=ArchiveParams(cell=cell, n_iters=10),
+            digested=DIGESTED_FIELDS)
+
+    assert digest(QUARTET_N, 0.02) != digest(QUARTET_N // 2, 0.02)
+    assert digest(QUARTET_N, 0.02) != digest(QUARTET_N, 0.03)
+
+
+def test_the_seal_covers_the_sample_of_a_quartet_record():
+    from types import SimpleNamespace
+
+    from hifuku.seal import record_facts
+    archive = SimpleNamespace(cell=0.02, origin=0.0, capacity=0, n_dropped=0)
+    base = dict(gene="g", chart=0, model="lg", device="cpu", n_iters=1,
+                seed=0, n_walkers=1, checkpoint_every=1, halted=False,
+                halt_iter=-1, archive=archive, precision={}, wall_seconds=0.0,
+                cpu_seconds=0.0, device_seconds=0.0, checkpoint_seconds=None)
+    branch = record_facts(SimpleNamespace(**base, quartet_n=0))
+    quartet = record_facts(SimpleNamespace(**base, quartet_n=2184))
+    assert "quartet_n" not in branch
+    assert quartet["quartet_n"] == 2184
 
 
 @needs_markers
