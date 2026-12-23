@@ -13,11 +13,13 @@ The distance between two trees on a fixed sample Q of N quartets is
 
 with these steps for each tree:
 
-1. The quartet column of q gives its topology and its central length c_q
-   (:func:`column`).  Derivation: docs/theory/algebra/
+1. The quartet column of q gives its topology, its central length c_q and its
+   pendant length p_q (:func:`column`).  Derivation: docs/theory/algebra/
    estabrook1985comparison-quartet-columns.py.
-2. The scaled length is x_q = x* c_q / cbar, with cbar the mean central length
-   over the sample (:func:`scaled_lengths`).  Derivation: docs/theory/algebra/
+2. The scaled length is x_q = k c_q / s, with s the mean total quartet
+   length c_q + p_q over the sample (:func:`scaled_lengths`).  k is the scale
+   constant of the framework, from its anchor trees (:func:`scale_constant`).
+   Derivation: docs/theory/algebra/
    endres2003metric-tavare1986-quartet-scale-and-rate.py and
    lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py.
 3. The distribution of q over its three types gives f(x_q) = 1 - (2/3) e^-x_q
@@ -150,20 +152,40 @@ def column(tree, quartet) -> tuple:
 
 # -- the scale, the distribution and the divergence ---------------------------
 
-def scaled_lengths(central) -> np.ndarray:
-    """Return the scaled length x_q = x* (c_q / cbar) of each quartet.
+def _mean_total_length(central, pendant) -> float:
+    """Return s = (1/N) sum_q (c_q + p_q), with the sum in sample order."""
+    total = 0.0
+    for c, p in zip(central, pendant):
+        total += c + p
+    return total / len(central)
 
-    cbar is the mean central length over the sample.  The function adds the
-    central lengths in sample order, divides the sum by N, divides each c_q
-    by cbar, and multiplies the ratio by x* (QUARTET_X_STAR).  The result does
-    not change when every edge of the tree is multiplied by one factor.
 
-    When every central length is zero, cbar is zero, and the function gives
-    x_q = 0 for every quartet.  So every quartet has the uniform distribution.
-    No value at cbar = 0 is continuous: along a ray of central lengths that
-    go to zero together, x does not change.  The uniform distribution is the
-    only distribution that treats the three types alike, and the star tree,
-    which has cbar = 0, treats them alike.  Derivation: docs/theory/algebra/
+def _mean(values) -> float:
+    """Return the mean of the values, with the sum in sample order."""
+    total = 0.0
+    for v in values:
+        total += v
+    return total / len(values)
+
+
+def scaled_lengths(central, pendant, k: float) -> np.ndarray:
+    """Return the scaled length x_q = k (c_q / s) of each quartet.
+
+    s is the mean total quartet length over the sample, the mean of
+    c_q + p_q.  The function adds c_q + p_q in sample order, divides the sum
+    by N, divides each c_q by s, and multiplies the ratio by k.  With k
+    fixed, the result does not change when every edge of the tree is
+    multiplied by one factor.
+
+    A star tree has every c_q = 0 and s > 0 when its leaf edges are
+    positive, so every x_q is 0 and every quartet has the uniform
+    distribution.  When the internal edges shrink to zero with the leaf edges
+    fixed, every x_q goes to 0, so the distance to the star tree goes to 0.
+    s = 0 only when every edge of every sampled quartet is zero.  The function
+    then gives x_q = 0, the uniform distribution.  No value at s = 0 is
+    continuous, because x does not change along a ray of lengths that go to
+    zero together, and the uniform distribution is the only distribution
+    that treats the three types alike.  Derivation: docs/theory/algebra/
     lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py,
     item 7.
 
@@ -171,23 +193,93 @@ def scaled_lengths(central) -> np.ndarray:
     ----------
     central : sequence of float
         The central length c_q of each quartet of the sample, N >= 1 values.
+    pendant : sequence of float
+        The pendant length p_q of each quartet, in the same order.
+    k : float
+        The scale constant of the framework, from :func:`scale_constant`.
 
     Returns
     -------
     np.ndarray
         float64, shape (N,).
     """
-    values = [float(c) for c in central]
-    total = 0.0
-    for c in values:
-        total += c
-    cbar = total / len(values)
-    out = np.zeros(len(values), dtype=np.float64)
-    if cbar == 0.0:
+    c_values = [float(c) for c in central]
+    p_values = [float(p) for p in pendant]
+    if len(c_values) != len(p_values):
+        raise ValueError("central and pendant must have the same length")
+    s = _mean_total_length(c_values, p_values)
+    out = np.zeros(len(c_values), dtype=np.float64)
+    if s == 0.0:
         return out
-    for q, c in enumerate(values):
-        out[q] = QUARTET_X_STAR * (c / cbar)
+    for q, c in enumerate(c_values):
+        out[q] = float(k) * (c / s)
     return out
+
+
+def scale_constant(anchor_trees, n: int = QUARTET_N,
+                   salt: int = QUARTET_SALT) -> float:
+    """Return the scale constant k_F = x* r_F of a framework.
+
+    For each anchor tree A, the function draws the sample of the taxa of A
+    with :func:`sample`, reads the columns, and computes the ratio
+    s_A / cbar_A.  s_A is the mean total quartet length and cbar_A is the
+    mean central length over that sample.  r_F is the geometric mean of the
+    ratios, computed as exp(fsum(ln r) / n_anchors).  x* is QUARTET_X_STAR.
+
+    With this k_F, a quartet of an anchor whose central length is that
+    anchor's mean central length has a scaled length near x*, where a
+    relative change of length moves its distribution most.  Each ratio is a
+    ratio of lengths of one anchor, so k_F does not change when one anchor is
+    multiplied by a factor.  Derivation: docs/theory/algebra/
+    endres2003metric-tavare1986-quartet-scale-and-rate.py, item 1.
+
+    Parameters
+    ----------
+    anchor_trees : sequence of HifukuTree
+        The anchor tree of each gene of the framework.
+    n : int
+        The sample size.
+    salt : int
+        The salt of the sample seed.
+
+    Returns
+    -------
+    float
+        k_F.
+
+    Raises
+    ------
+    ValueError
+        If there is no anchor tree, if an anchor has fewer than four taxa, or
+        if an anchor has cbar_A = 0 (every sampled quartet unresolved) or
+        s_A = 0 (every sampled edge zero).
+    """
+    trees = list(anchor_trees)
+    if not trees:
+        raise ValueError("the scale constant needs at least one anchor tree")
+    logs = []
+    for index, tree in enumerate(trees):
+        taxa = [int(g) for g in tree.global_leaf_indices[:tree.n_leaves]]
+        quartets = sample(taxa, n, salt)
+        if len(quartets) == 0:
+            raise ValueError(
+                f"anchor {index} has {len(taxa)} taxa, and a quartet needs four")
+        central, pendant = [], []
+        for row in quartets:
+            _, c, p = column(tree, row)
+            central.append(c)
+            pendant.append(p)
+        s = _mean_total_length(central, pendant)
+        cbar = _mean(central)
+        if s == 0.0:
+            raise ValueError(
+                f"anchor {index} has every sampled edge of length zero")
+        if cbar == 0.0:
+            raise ValueError(
+                f"anchor {index} has no resolved quartet in its sample: every "
+                f"sampled central length is zero")
+        logs.append(math.log(s / cbar))
+    return QUARTET_X_STAR * math.exp(math.fsum(logs) / len(logs))
 
 
 def distribution(topology: int, x: float) -> np.ndarray:
@@ -329,9 +421,13 @@ class SplitMix64:
 
     Each call of :meth:`next` adds the increment 0x9E3779B97F4A7C15 to the
     state modulo 2^64 and returns the three mixing rounds of the new state.
+    The state update is the one of SplittableRandom with its default gamma.
+    The mixing rounds are mix64variant13, which is Stafford's Mix13 variant
+    of the MurmurHash3 finalizer.  SplittableRandom's own nextLong uses the
+    MurmurHash3 finalizer, so its words differ from these words.
 
-    Ref: blackman2021scrambled (section 5.3, SplitMix as the generator that
-         seeds another generator).
+    Ref: steele2014fast (Figure 16: nextSeed, mix64variant13 and
+         GOLDEN_GAMMA; Figure 17: the constructor with a given seed).
     """
 
     def __init__(self, seed: int):
@@ -439,15 +535,16 @@ def sample(taxa_global, n: int = QUARTET_N, salt: int = QUARTET_SALT) -> np.ndar
 
 # -- the distance ---------------------------------------------------------------
 
-def distance(tree1, tree2, quartets, rho: float = QUARTET_RHO) -> float:
+def distance(tree1, tree2, quartets, k: float, rho: float = QUARTET_RHO) -> float:
     """Return the quartet Jensen-Shannon distance between two trees.
 
     The function reads the column of each quartet from each tree, scales the
     central lengths of each tree with :func:`scaled_lengths`, and adds the
     divergences of the distributions in sample order.  The mean of the
     divergences is d_shape^2.  The mean quartet length of a tree is
-    s = (1/N) sum_q (c_q + p_q), and the rate term is H^2 = rate_term(s1, s2).
-    The squared distance is d^2 = (1 - rho) d_shape^2 + rho H^2.
+    s = (1/N) sum_q (c_q + p_q).  It is the denominator of the scaled
+    lengths, and the rate term is H^2 = rate_term(s1, s2).  The squared
+    distance is d^2 = (1 - rho) d_shape^2 + rho H^2.
 
     Parameters
     ----------
@@ -456,6 +553,8 @@ def distance(tree1, tree2, quartets, rho: float = QUARTET_RHO) -> float:
     quartets : array_like of int
         Shape (N, 4), N >= 1.  Each row holds four global indices in
         ascending order, as from :func:`sample`.
+    k : float
+        The scale constant of the framework, from :func:`scale_constant`.
     rho : float
         The weight of the rate term, in [0, 1].
 
@@ -476,13 +575,14 @@ def distance(tree1, tree2, quartets, rho: float = QUARTET_RHO) -> float:
 
     parts = []
     for tree in (tree1, tree2):
-        topology, central, total = [], [], 0.0
+        topology, central, pendant = [], [], []
         for row in rows:
             t, c, p = column(tree, row)
             topology.append(t)
             central.append(c)
-            total += c + p
-        parts.append((topology, scaled_lengths(central), total / n))
+            pendant.append(p)
+        parts.append((topology, scaled_lengths(central, pendant, k),
+                      _mean_total_length(central, pendant)))
     (top1, x1, s1), (top2, x2, s2) = parts
 
     shape = 0.0

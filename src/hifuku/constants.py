@@ -608,10 +608,14 @@ QUARTET_N: int = 16384
 # also a non-negative int64.  A change to it changes every sample, and so every
 # quartet distance.
 QUARTET_SALT: int = 0x2F6A9C35D1E84B07
-# The scale constant x* of the tree-scaled length x = x* c / cbar.  A quartet
-# whose central length c equals the mean central length cbar of its tree gets
-# x = x*, where the Fisher information of the quartet distribution with
-# respect to ln x has its maximum.  Derived in docs/theory/algebra/
+# The scaled length x* where the Fisher information of the quartet
+# distribution with respect to ln x has its maximum, so where a relative change
+# of length moves the distribution most.  The tree-scaled length is
+# x = k_F c / s, with s the mean total quartet length of the tree and
+# k_F = x* r_F a constant of each framework.  r_F is the geometric mean of
+# s_A / cbar_A over the anchor trees, computed from the anchors and not stored
+# here.  So a quartet of an anchor at its mean central length cbar_A gets x
+# near x*.  Derived in docs/theory/algebra/
 # endres2003metric-tavare1986-quartet-scale-and-rate.py, section 1.
 QUARTET_X_STAR: float = 1.7737363239205020
 # The default weight of the rate term in the squared quartet distance,

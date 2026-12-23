@@ -66,9 +66,22 @@ G_MAX = _X_MAX / 3.0 * math.exp(-_X_MAX) * (_A + _B * _X_MAX)
 
 def scale_error(n: int, k: int) -> float:
     """delta: the relative error of a computed scaled length, for a sample of
-    n quartets and central paths of at most k edges (mean-length script,
-    section 6b): gamma_(n-1) + 2 gamma_(k-1) + 3u."""
-    return gamma(n - 1) + 2.0 * gamma(k - 1) + 3.0 * U64
+    n quartets and central and pendant paths of at most k edges (mean-length
+    script, section 6b): gamma_(n-1) + 2 gamma_(k-1) + 4u."""
+    return gamma(n - 1) + 2.0 * gamma(k - 1) + 4.0 * U64
+
+
+#: The scale constant of the distance in the tests that do not build it from
+#: anchor trees.  The value is arbitrary.  Every property that these tests
+#: check holds for any fixed positive k.
+K = 10.0
+
+
+def kappa_bound(x: float) -> float:
+    """B(x) = (2/3) log2 3 x + x^2 / (6 ln 2), a bound on the divergence of a
+    quartet at scaled length x from the uniform distribution (mean-length
+    script, section 7b)."""
+    return 2.0 / 3.0 * math.log2(3.0) * x + x * x / (6.0 * math.log(2.0))
 
 
 def rate_error(n: int, k: int) -> float:
@@ -180,6 +193,12 @@ def scaled(tree, factor):
     out = copy.deepcopy(tree)
     out.edge_len = tree.edge_len * factor
     return out
+
+
+def scaled_lengths_of(tree, quartets, k):
+    """The scaled lengths of a tree on a sample, from the reference columns."""
+    columns = [qr.column(tree, row) for row in quartets]
+    return qr.scaled_lengths([c[1] for c in columns], [c[2] for c in columns], k)
 
 
 def global_taxa(tree):
@@ -339,23 +358,32 @@ def test_column_refuses_a_bad_quartet():
 
 # -- scale, mapping and divergence ------------------------------------------
 
-def test_scaled_lengths_have_mean_x_star():
-    """Against exact fractions.  The central lengths are exact inputs, so the
-    error is the sum of N terms (gamma_(N-1)) and three roundings: the
-    division by N, the division by cbar and the product with x*."""
+def test_scaled_lengths_against_exact_fractions():
+    """x_q = k c_q / s.  The central and pendant lengths are exact inputs, so
+    the error is the rounding of each c_q + p_q (u), the sum of the N totals
+    (gamma_(N-1)), the division by N, the division by s and the product with
+    k (u each)."""
     central = [0.1, 0.0, 0.3, 0.25, 0.05]
-    x = qr.scaled_lengths(central)
-    cbar = sum(Fraction(c) for c in central) / len(central)
-    bound = gamma(len(central) - 1) + 3.0 * U64
+    pendant = [0.7, 0.4, 1.1, 0.35, 0.9]
+    x = qr.scaled_lengths(central, pendant, K)
+    s = sum(Fraction(c) + Fraction(p) for c, p in zip(central, pendant)) / len(central)
+    bound = gamma(len(central) - 1) + 4.0 * U64
     assert x.dtype == np.float64
     for xq, c in zip(x, central):
-        exact = Fraction(QUARTET_X_STAR) * Fraction(c) / cbar
+        exact = Fraction(K) * Fraction(c) / s
         assert abs(Fraction(float(xq)) - exact) <= bound * exact
     assert x[1] == 0.0
 
 
-def test_scaled_lengths_are_zero_when_every_central_length_is_zero():
-    x = qr.scaled_lengths(np.zeros(6))
+def test_scaled_lengths_of_a_star_are_zero_without_a_special_case():
+    """Every central length zero and the pendant lengths positive: s > 0 and
+    every x is zero."""
+    x = qr.scaled_lengths(np.zeros(6), np.full(6, 0.4), K)
+    assert np.array_equal(x, np.zeros(6))
+
+
+def test_scaled_lengths_are_zero_when_every_length_is_zero():
+    x = qr.scaled_lengths(np.zeros(6), np.zeros(6), K)
     assert np.array_equal(x, np.zeros(6))
 
 
@@ -430,8 +458,10 @@ def test_jsd_where_the_ratio_rounds_to_one():
 
 
 def test_distance_with_a_long_internal_edge():
-    """A caterpillar with one long internal edge above a cherry gives scaled
-    lengths near 50, where the ratio in the divergence rounds to one."""
+    """A caterpillar with one long internal edge above a cherry, with a large
+    scale constant, gives scaled lengths above 37, where the ratio in the
+    divergence rounds to one."""
+    k = 4.0 * K
     table = TaxonTable()
     labels = [f"t{i}" for i in range(30)]
     text = labels[0] + ":0.1"
@@ -442,11 +472,12 @@ def test_distance_with_a_long_internal_edge():
     rng = np.random.default_rng(28)
     b = make_tree(random_topology(30, rng), rng, table)
     q = qr.sample(global_taxa(a), 2000, QUARTET_SALT)
-    central = [qr.column(a, row)[1] for row in q]
-    assert max(qr.scaled_lengths(central)) > 37.0
-    d = qr.distance(a, b, q)
+    columns = [qr.column(a, row) for row in q]
+    x = qr.scaled_lengths([c[1] for c in columns], [c[2] for c in columns], k)
+    assert max(x) > 37.0
+    d = qr.distance(a, b, q, k)
     assert math.isfinite(d)
-    assert d == qr.distance(b, a, q)
+    assert d == qr.distance(b, a, q, k)
 
 
 def test_jsd_of_identical_distributions_is_zero():
@@ -584,16 +615,16 @@ def _forest(n_trees, n_taxa, seed, zero_fraction=0.1):
 def test_distance_from_a_tree_to_itself_is_zero():
     (tree,), rng = _forest(1, 30, 21)
     q = qr.sample(global_taxa(tree), 1000, QUARTET_SALT)
-    assert qr.distance(tree, tree, q) == 0.0
-    assert qr.distance(tree, copy.deepcopy(tree), q, rho=0.5) == 0.0
+    assert qr.distance(tree, tree, q, K) == 0.0
+    assert qr.distance(tree, copy.deepcopy(tree), q, K, rho=0.5) == 0.0
 
 
 def test_doubling_every_edge_gives_distance_zero_exactly():
     """Doubling is exact in every operation: the edge lengths, the sums, the
-    mean and the ratio c / cbar all scale by two without rounding."""
+    mean and the ratio c / s all scale by two without rounding.  k is fixed."""
     (tree,), _ = _forest(1, 40, 22)
     q = qr.sample(global_taxa(tree), 2000, QUARTET_SALT)
-    assert qr.distance(tree, scaled(tree, 2.0), q) == 0.0
+    assert qr.distance(tree, scaled(tree, 2.0), q, K) == 0.0
 
 
 def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
@@ -606,12 +637,13 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     d^2 changes by at most (delta_1 + delta_2) G_max (section 6a), with
     G_max the maximum of G(x) = (x/3) e^-x (2 log2 3 + x / ln 2) (section 4).
 
-    delta_1 = gamma_(N-1) + 2 gamma_(k-1) + 3u (section 6b): the sum of the N
-    central lengths for cbar, the sum of the k edges of a central path, once
-    in c_q and once through cbar, and the division by N, the division by cbar
-    and the product with x*.  k is at most the edge count n_nodes - 1.
-    delta_2 = delta_1 + 2u: each edge of 2.5 T is rounded once, which changes
-    c_q and cbar by a relative u each.
+    delta_1 = gamma_(N-1) + 2 gamma_(k_e-1) + 4u (section 6b): the sum of the
+    N totals c_q + p_q for s, the sums of at most k_e edges for c_q and p_q,
+    whose error enters once in c_q and once through s, and four roundings:
+    c_q + p_q, the division by N, the division by s and the product with k.
+    k_e is at most the edge count n_nodes - 1.  delta_2 = delta_1 + 2u: each
+    edge of 2.5 T is rounded once, which changes c_q and s by a relative u
+    each.  The scale constant k is the same for both trees.
 
     J and its gradient are zero where the two distributions are equal
     (endres2003metric-lin1991divergence-quartet-jsd.py, section 4), so the
@@ -629,15 +661,15 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     k = tree.n_nodes - 1
     delta_1 = scale_error(n, k)
     delta_2 = delta_1 + 2.0 * U64
-    x1 = qr.scaled_lengths([qr.column(tree, row)[1] for row in q])
-    x2 = qr.scaled_lengths([qr.column(big, row)[1] for row in q])
+    x1 = scaled_lengths_of(tree, q, K)
+    x2 = scaled_lengths_of(big, q, K)
     for a, b in zip(x1, x2):
         assert abs(a - b) <= (delta_1 + delta_2) * min(a, b) / (1.0 - delta_2)
     # A of the forms script, section 3, at d = 0: the evaluation of the
     # distributions and the divergences, and the scaled-length errors.
     bound = ((3.0 / math.log(2.0) + 14.0) * U64 + 6.0 * U_F
              + (delta_1 + delta_2) * G_MAX)
-    d = qr.distance(tree, big, q)
+    d = qr.distance(tree, big, q, K)
     assert d * d <= bound
 
 
@@ -651,7 +683,8 @@ def test_metric_axioms_on_random_triples():
     n = len(q)
     edges = max(t.n_nodes for t in trees) - 1
     for rho in (QUARTET_RHO, 0.3, 1.0):
-        D = np.array([[qr.distance(a, b, q, rho=rho) for b in trees] for a in trees])
+        D = np.array([[qr.distance(a, b, q, K, rho=rho) for b in trees]
+                      for a in trees])
         assert np.array_equal(D, D.T)
         assert np.array_equal(np.diag(D), np.zeros(len(trees)))
         assert D.min() >= 0.0 and D.max() <= 1.0
@@ -663,8 +696,7 @@ def test_metric_axioms_on_random_triples():
 
 def test_distance_goes_to_zero_through_an_interchange():
     """((P,Q),(R,S)) against ((P,R),(Q,S)), with central edge e.  As e goes to
-    zero both trees go to the same tree, and the distance goes to zero.  The
-    other internal edges keep cbar positive."""
+    zero both trees go to the same tree, and the distance goes to zero."""
     sub = {"P": "(a:0.1,b:0.2):0.05", "Q": "(c:0.15,d:0.1):0.07",
            "R": "(e:0.2,f:0.05):0.04", "S": "(g:0.1,h:0.12):0.06"}
 
@@ -679,7 +711,7 @@ def test_distance_goes_to_zero_through_an_interchange():
         t2 = tree(f"((P,R):{e!r},(Q,S):0.0);", table)
         q = qr.sample(global_taxa(t1), 10_000, QUARTET_SALT)
         assert len(q) == 70
-        return qr.distance(t1, t2, q)
+        return qr.distance(t1, t2, q, K)
 
     lengths = (1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6)
     values = [dist(e) for e in lengths]
@@ -700,24 +732,69 @@ def test_distance_goes_to_zero_through_an_interchange():
 
 
 def test_star_tree_cases():
-    """A star tree has cbar = 0, so every quartet is uniform.  Its distance to
-    itself is zero, and its squared distance to a resolved tree lies in
-    (0, kappa], with no division by zero."""
+    """A star tree has every central length zero and s > 0, so every quartet
+    is uniform without a special case.  Its distance to itself is zero, and
+    its squared distance to a resolved tree lies in (0, kappa].  A tree whose
+    every edge is zero has s = 0 and also gives uniform quartets."""
     table = TaxonTable()
     labels = [f"t{i}" for i in range(8)]
     star = read_tree("(" + ",".join(f"{x}:0.{i + 1}" for i, x in enumerate(labels))
                      + ");", table, from_string=True)
     q = qr.sample(global_taxa(star), 10_000, QUARTET_SALT)
     assert all(qr.column(star, row)[0] == -1 for row in q)
-    assert qr.distance(star, star, q) == 0.0
+    assert qr.distance(star, star, q, K) == 0.0
+    assert qr.distance(star, scaled(star, 0.0), q, K) == 0.0
     rng = np.random.default_rng(25)
     resolved = make_tree(random_topology(8, rng), rng, table)
-    d = qr.distance(star, resolved, q)
+    d = qr.distance(star, resolved, q, K)
     assert math.isfinite(d)
     k = resolved.n_nodes - 1
     assert 0.0 < d * d <= (KAPPA + KAPPA_ERROR
                            + squared_distance_error(KAPPA, len(q), k, QUARTET_RHO))
-    assert math.isfinite(qr.distance(star, resolved, q, rho=0.5))
+    assert math.isfinite(qr.distance(star, resolved, q, K, rho=0.5))
+
+
+def shrink_internal_edges(tree, t):
+    """A copy of the tree with every internal edge times t and every leaf
+    edge unchanged."""
+    out = copy.deepcopy(tree)
+    for v in range(tree.n_leaves, tree.n_nodes):
+        if v != tree.root:
+            out.edge_len[v] = tree.edge_len[v] * t
+    return out
+
+
+def test_distance_to_the_star_goes_to_zero_as_internal_edges_shrink():
+    """Mean-length script, section 7.  With every internal edge times t and
+    the leaf edges fixed, x_q(t) <= k t c_q / s_leaf, with c_q the central
+    length in T and s_leaf the sample mean of the four leaf edges of each
+    quartet.  So d^2(T_t, star) <= (1/N) sum_q B(k t c_q / s_leaf), plus the
+    rounding bound at that d^2 (forms script, section 3).  The star is T_0.
+
+    The distance from T to T_t then goes to the distance from T to the star:
+    by the triangle inequality the two differ by at most d(T_t, star), plus
+    the rounding of the three distances."""
+    rng = np.random.default_rng(29)
+    tree = make_tree(random_topology(12, rng), rng, TaxonTable())
+    star = shrink_internal_edges(tree, 0.0)
+    q = qr.sample(global_taxa(tree), 10_000, QUARTET_SALT)
+    n = len(q)
+    edges = tree.n_nodes - 1
+    leaf_of = {int(tree.global_leaf_indices[i]): i for i in range(tree.n_leaves)}
+    s_leaf = sum(float(tree.edge_len[leaf_of[int(g)]]) for row in q for g in row) / n
+    central = [qr.column(tree, row)[1] for row in q]
+    to_star = qr.distance(tree, star, q, K)
+    previous = math.inf
+    for t in (1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6):
+        near = shrink_internal_edges(tree, t)
+        d = qr.distance(near, star, q, K)
+        bound = sum(kappa_bound(K * t * c / s_leaf) for c in central) / n
+        assert d * d <= bound + squared_distance_error(bound, n, edges, QUARTET_RHO)
+        assert d < previous
+        previous = d
+        gap = abs(qr.distance(tree, near, q, K) - to_star)
+        assert gap <= d + distance_error(d, n, edges, QUARTET_RHO) + 2.0 * (
+            distance_error(to_star, n, edges, QUARTET_RHO))
 
 
 def test_rate_mixture():
@@ -735,10 +812,100 @@ def test_rate_mixture():
         expected = math.sqrt(rho * h2)
         dd2 = rho * (2.0 * (2.0 * U64 + 5.0 * U64 * h2) + 2.0 * U64 * h2)
         bound = dd2 / (2.0 * expected) + 2.0 * U64 * expected
-        assert abs(qr.distance(tree, double, q, rho=rho) - expected) <= bound
+        assert abs(qr.distance(tree, double, q, K, rho=rho) - expected) <= bound
 
 
 def test_distance_refuses_an_empty_sample():
     (tree,), _ = _forest(1, 10, 27)
     with pytest.raises(ValueError):
-        qr.distance(tree, tree, np.empty((0, 4), dtype=np.int64))
+        qr.distance(tree, tree, np.empty((0, 4), dtype=np.int64), K)
+
+
+# -- the scale constant of a framework --------------------------------------
+
+def geometric_mean_error(ratios) -> float:
+    """The relative error of exp(fsum(log r_i) / n) for computed ratios.
+
+    Each log adds u_f |ln r_i|.  fsum is correctly rounded (u) and the
+    division by n adds u, on a value of at most mean |ln r_i|.  The exp
+    turns an absolute argument error into the same relative error and adds
+    u_f.
+    """
+    mean_abs_log = sum(abs(math.log(r)) for r in ratios) / len(ratios)
+    return (U_F + 2.0 * U64) * mean_abs_log + U_F
+
+
+def ratio_error(n: int, k: int) -> float:
+    """The relative error of a computed s_A / cbar_A: s_A has sigma =
+    gamma_(n-1) + gamma_(k-1) + 2u (forms script, section 3f), cbar_A has
+    gamma_(n-1) + gamma_(k-1) + u (the sums and the division by N), and the
+    division adds u."""
+    return 2.0 * gamma(n - 1) + 2.0 * gamma(k - 1) + 4.0 * U64
+
+
+def test_scale_constant_of_one_anchor_by_hand():
+    """One quartet: c = 0.5 + 0.25 and p = 1 + 2 + 3 + 4, so s / cbar = 10.75
+    / 0.75 and k = x* 10.75 / 0.75.  The sums of these binary fractions are
+    exact.  On each side the division and the product with x* add u each,
+    and the reference adds the error of the geometric mean."""
+    table = TaxonTable()
+    anchor = read_tree("((a:1,b:2):0.5,(c:3,d:4):0.25);", table, from_string=True)
+    expected = QUARTET_X_STAR * (10.75 / 0.75)
+    got = qr.scale_constant([anchor])
+    bound = geometric_mean_error([10.75 / 0.75]) + 4.0 * U64
+    assert abs(got - expected) <= bound * expected
+
+
+def test_scale_constant_against_exact_columns():
+    """One anchor on 30 taxa: the ratio from the reference columns in exact
+    fractions, against the reference's float sums.  The columns are exact
+    inputs here, so the ratio has the error of the sums and divisions only
+    (ratio_error with no edge sums).  The test rounds the exact ratio once
+    and multiplies by x* (2u), and the reference multiplies by x* (u)."""
+    (anchor,), _ = _forest(1, 30, 31)
+    n = 2000
+    q = qr.sample(global_taxa(anchor), n, QUARTET_SALT)
+    columns = [qr.column(anchor, row) for row in q]
+    total = sum(Fraction(c) + Fraction(p) for _, c, p in columns)
+    central = sum(Fraction(c) for _, c, _ in columns)
+    ratio = float(total / central)
+    expected = QUARTET_X_STAR * ratio
+    bound = ratio_error(n, 1) + geometric_mean_error([ratio]) + 3.0 * U64
+    assert abs(qr.scale_constant([anchor], n=n) - expected) <= bound * expected
+
+
+def test_scale_constant_does_not_change_when_one_anchor_is_rescaled():
+    """Each ratio s_A / cbar_A is a ratio of lengths of one anchor.  Doubling
+    an anchor is exact.  Scaling by 2.5 rounds each edge once, which changes
+    c_q and the totals by a relative u, so the ratio by at most 2u beyond the
+    rounding of the two evaluations."""
+    trees, _ = _forest(3, 20, 32)
+    n = 1000
+    base = qr.scale_constant(trees, n=n)
+    assert qr.scale_constant([trees[0], scaled(trees[1], 2.0), trees[2]], n=n) == base
+    moved = qr.scale_constant([trees[0], scaled(trees[1], 2.5), trees[2]], n=n)
+    edges = max(t.n_nodes for t in trees) - 1
+    per_ratio = 2.0 * ratio_error(n, edges) + 2.0 * U64
+    # A relative change e of one of three ratios changes the geometric mean
+    # by e / 3 to first order.  Both evaluations of the mean add their own
+    # error.  Every ratio is at least 1, because s_A >= cbar_A, so the mean
+    # of |ln r| is ln r_F = ln(k / x*).
+    ratio = base / QUARTET_X_STAR
+    bound = per_ratio / 3.0 + 2.0 * (geometric_mean_error([ratio]) + U64)
+    assert abs(moved - base) <= bound * base
+
+
+def test_scale_constant_refuses_degenerate_anchors():
+    table = TaxonTable()
+    labels = [f"t{i}" for i in range(6)]
+    star = read_tree("(" + ",".join(f"{x}:0.1" for x in labels) + ");", table,
+                     from_string=True)
+    with pytest.raises(ValueError):
+        qr.scale_constant([star])                 # cbar_A = 0
+    with pytest.raises(ValueError):
+        qr.scale_constant([scaled(star, 0.0)])    # s_A = 0
+    with pytest.raises(ValueError):
+        qr.scale_constant([])
+    small = read_tree("(a:0.1,b:0.2,c:0.3);", table, from_string=True)
+    with pytest.raises(ValueError):
+        qr.scale_constant([small])                # no quartet
