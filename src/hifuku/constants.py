@@ -117,6 +117,44 @@ FF_MUL_RELATIVE_ERROR: float = (
 # sum and product, so that each satisfies the standard model with it.
 # Derived in docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
 UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
+# The error of the operations and library functions that a computation at each
+# precision uses, beyond the unit roundoff of +, - and *.  One unit in the last
+# place (ULP) of a result y is at most 2u |y|.
+#   "division": the relative error of a division.
+#   "sqrt": the relative error of a square root.
+#   "exp": (e0, e1); the computed exp(-x) has relative error at most e0 + e1 x
+#       for a normal result.
+#   "log": (a_l, r_l); the computed log(y) has error at most a_l + r_l |log y|,
+#       and a computed log1p has relative error at most r_l.
+#   "min_normal": the smallest normal number.
+# float64 is the host.  Division and sqrt are correctly rounded (IEEE 754).
+# exp, log, log1p, log2 and cosh are taken as 2 ULP (4u): the largest maximum
+# known error that the GNU C Library manual lists for these functions in
+# double precision on x86_64 and AArch64.  The list holds measured errors, not
+# guarantees, and it does not list log2.  So the value is an assumption.
+# float32 is a device, with the figures of the WGSL specification for f32
+# (section 15.7.4.1): a division within 2.5 ULP, sqrt inherited from
+# 1 / inverseSqrt (inverseSqrt within 2 ULP, then the division), exp within
+# 3 + 2|x| ULP, and log within an absolute 2^-21 on [0.5, 2] and 3 ULP outside.
+# A CUDA device is covered when its float32 functions meet the same figures.
+# Ref: w3c2026wgsl (section 15.7.4.1); higham2002accuracy (Theorem 2.2).
+ARITHMETIC_ERROR: dict = {
+    "float64": {
+        "division": UNIT_ROUNDOFF["float64"],
+        "sqrt": UNIT_ROUNDOFF["float64"],
+        "exp": (4 * UNIT_ROUNDOFF["float64"], 0.0),
+        "log": (0.0, 4 * UNIT_ROUNDOFF["float64"]),
+        "min_normal": 2.0 ** -1022,
+    },
+    "float32": {
+        "division": 5 * UNIT_ROUNDOFF["float32"],
+        "sqrt": ((1 + 5 * UNIT_ROUNDOFF["float32"])
+                 / (1 - 4 * UNIT_ROUNDOFF["float32"]) - 1),
+        "exp": (6 * UNIT_ROUNDOFF["float32"], 4 * UNIT_ROUNDOFF["float32"]),
+        "log": (2.0 ** -21, 6 * UNIT_ROUNDOFF["float32"]),
+        "min_normal": 2.0 ** -126,
+    },
+}
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand

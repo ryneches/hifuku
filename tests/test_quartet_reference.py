@@ -28,8 +28,9 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from hifuku.constants import QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
+from hifuku.constants import ARITHMETIC_ERROR, QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
 from hifuku.metric import quartet_reference as qr
+from hifuku.precision import quartet_distance_error, quartet_squared_distance_error
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import leaf_value, read_tree
 from hifuku.wgsl.xoroshiro import _splitmix64
@@ -46,22 +47,20 @@ def gamma(k: int) -> float:
 
 # -- rounding bounds ---------------------------------------------------------
 #
-# The bounds below are first order in u.  They come from section 3 of
-# docs/theory/algebra/endres2003metric-hellinger1909begrundung-quartet-
-# reference-forms.py and section 6 of docs/theory/algebra/
+# The bounds of single functions below are first order in u.  They come from
+# section 3 of docs/theory/algebra/endres2003metric-hellinger1909begrundung-
+# quartet-reference-forms.py and section 6 of docs/theory/algebra/
 # lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py.
+# The bounds of the distance come from hifuku.precision
+# (quartet_squared_distance_error and quartet_distance_error), derived in
+# docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py.
 
-#: The relative error of the C library functions exp, log, log1p and cosh.
-#: Underived: the C library documents these as accurate to below one unit in
-#: the last place, which is a relative error below 2u.
-U_F = 2.0 * U64
-
-# G_max, the maximum of G(x) = (x/3) e^-x (a + b x), a = 2 log2 3,
-# b = 1 / ln 2 (mean-length script, section 4).  G'(x) is (e^-x / 3) times
-# a + (2b - a) x - b x^2, which has one positive root.
-_A, _B = 2.0 * math.log2(3.0), 1.0 / math.log(2.0)
-_X_MAX = (-(_A - 2 * _B) + math.sqrt((_A - 2 * _B) ** 2 + 4 * _A * _B)) / (2 * _B)
-G_MAX = _X_MAX / 3.0 * math.exp(-_X_MAX) * (_A + _B * _X_MAX)
+#: The relative error of the C library functions exp, log, log1p, log2 and
+#: cosh in float64: 2 units in the last place, 4u.  This is an assumption
+#: from the maximum known errors that the GNU C Library lists, which are
+#: measured and not guaranteed (hifuku.constants.ARITHMETIC_ERROR).
+U_F = ARITHMETIC_ERROR["float64"]["log"][1]
+assert U_F == ARITHMETIC_ERROR["float64"]["exp"][0] == 4.0 * U64
 
 
 def scale_error(n: int, k: int) -> float:
@@ -84,12 +83,6 @@ def kappa_bound(x: float) -> float:
     return 2.0 / 3.0 * math.log2(3.0) * x + x * x / (6.0 * math.log(2.0))
 
 
-def rate_error(n: int, k: int) -> float:
-    """sigma: the relative error of a computed mean quartet length (forms
-    script, section 3f): gamma_(n-1) + gamma_(k-1) + 2u."""
-    return gamma(n - 1) + gamma(k - 1) + 2.0 * U64
-
-
 def jsd_error(j: float) -> float:
     """The error of jsd_bits for given distributions (forms script, section
     3c): (3 / ln 2 + 8) u + 2 u_f + (u_f + u) JSD."""
@@ -110,24 +103,16 @@ def entropy_form_error() -> float:
 
 
 def squared_distance_error(d2: float, n: int, k: int, rho: float) -> float:
-    """The error of a computed d^2 for a sample of n quartets and trees of at
-    most k + 1 nodes (forms script, section 3g):
-    (gamma_(n-1) + 10u + u_f) d^2 + (1 - rho) A + rho B, with
-    A = (3/ln 2 + 14) u + 6 u_f + G_max (delta_1 + delta_2) and
-    B = (sigma_1 + sigma_2)/4 + 2u."""
-    a = ((3.0 / math.log(2.0) + 14.0) * U64 + 6.0 * U_F
-         + G_MAX * 2.0 * scale_error(n, k))
-    b = 2.0 * rate_error(n, k) / 4.0 + 2.0 * U64
-    return (gamma(n - 1) + 10.0 * U64 + U_F) * d2 + (1.0 - rho) * a + rho * b
+    """The float64 bound on a computed d^2, for a sample of n quartets and
+    central and pendant lengths of at most k edges.  d2 is the exact d^2, the
+    computed d^2, or an upper bound on the exact d^2."""
+    return quartet_squared_distance_error(n, "float64", d2, k, rho)
 
 
 def distance_error(d: float, n: int, k: int, rho: float) -> float:
-    """The error of a computed d: |Delta d^2| / (2d) + u d (forms script,
-    section 3h).  At d = 0 the computed d is at most sqrt(|Delta d^2|)."""
-    dd2 = squared_distance_error(d * d, n, k, rho)
-    if d == 0.0:
-        return math.sqrt(dd2)
-    return dd2 / (2.0 * d) + U64 * d
+    """The float64 bound on a computed d, read at the exact or the computed
+    d.  It holds at d = 0 without a special case."""
+    return quartet_distance_error(n, "float64", d, k, rho)
 
 
 #: The error of KAPPA as computed above: log2 3 (u_f) times 1/2, the division
@@ -489,7 +474,7 @@ def test_jsd_of_identical_distributions_is_zero():
 # -- rate term ---------------------------------------------------------------
 
 def test_rate_term():
-    """rate_term has error 2u + 5u H^2 (forms script, section 3f).
+    """rate_term has error 2u + 5u H^2 (forms script, section 3e).
 
     The definition form 1 - 2 sqrt(s1 s2)/(s1 + s2): the product (u), the
     sqrt (u, plus u/2 from the product), the sum (u) and the division (u)
@@ -665,19 +650,17 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     x2 = scaled_lengths_of(big, q, K)
     for a, b in zip(x1, x2):
         assert abs(a - b) <= (delta_1 + delta_2) * min(a, b) / (1.0 - delta_2)
-    # A of the forms script, section 3, at d = 0: the evaluation of the
-    # distributions and the divergences, and the scaled-length errors.
-    bound = ((3.0 / math.log(2.0) + 14.0) * U64 + 6.0 * U_F
-             + (delta_1 + delta_2) * G_MAX)
+    # The exact d^2 is 0.  The float64 bound counts one rounding of each held
+    # edge length, which covers the rounding of each edge of 2.5 T.
     d = qr.distance(tree, big, q, K)
-    assert d * d <= bound
+    assert d * d <= squared_distance_error(0.0, n, k, QUARTET_RHO)
 
 
 def test_metric_axioms_on_random_triples():
     """Non-negative, at most one, zero on the diagonal, symmetric bit for bit,
     and the triangle inequality.  Each computed distance can differ from the
-    exact one by distance_error (forms script, section 3), so the inequality
-    holds within the sum of the three errors."""
+    exact one by distance_error (the float64 bound of hifuku.precision), so
+    the inequality holds within the sum of the three errors."""
     trees, _ = _forest(6, 20, 24)
     q = qr.sample(global_taxa(trees[0]), 2000, QUARTET_SALT)
     n = len(q)
@@ -725,7 +708,7 @@ def test_distance_goes_to_zero_through_an_interchange():
     assert all(b < a for a, b in zip(steps, steps[1:]))
     # The two trees at e = 0 are one tree, but their columns can sum the same
     # edges in another order.  So the distance is zero within the rounding
-    # bound at d = 0 (forms script, section 3), for 70 quartets.
+    # bound at d = 0 (the float64 bound of hifuku.precision), for 70 quartets.
     table = TaxonTable()
     k = tree("((P,Q):0.0,(R,S):0.0);", table).n_nodes - 1
     assert dist(0.0) <= distance_error(0.0, 70, k, QUARTET_RHO)
@@ -749,8 +732,10 @@ def test_star_tree_cases():
     d = qr.distance(star, resolved, q, K)
     assert math.isfinite(d)
     k = resolved.n_nodes - 1
-    assert 0.0 < d * d <= (KAPPA + KAPPA_ERROR
-                           + squared_distance_error(KAPPA, len(q), k, QUARTET_RHO))
+    # KAPPA + KAPPA_ERROR is an upper bound on the exact squared distance.
+    kappa_upper = KAPPA + KAPPA_ERROR
+    assert 0.0 < d * d <= (kappa_upper
+                           + squared_distance_error(kappa_upper, len(q), k, QUARTET_RHO))
     assert math.isfinite(qr.distance(star, resolved, q, K, rho=0.5))
 
 
@@ -769,7 +754,7 @@ def test_distance_to_the_star_goes_to_zero_as_internal_edges_shrink():
     the leaf edges fixed, x_q(t) <= k t c_q / s_leaf, with c_q the central
     length in T and s_leaf the sample mean of the four leaf edges of each
     quartet.  So d^2(T_t, star) <= (1/N) sum_q B(k t c_q / s_leaf), plus the
-    rounding bound at that d^2 (forms script, section 3).  The star is T_0.
+    float64 rounding bound of hifuku.precision at that d^2.  The star is T_0.
 
     The distance from T to T_t then goes to the distance from T to the star:
     by the triangle inequality the two differ by at most d(T_t, star), plus
@@ -800,10 +785,12 @@ def test_distance_to_the_star_goes_to_zero_as_internal_edges_shrink():
 def test_rate_mixture():
     """T against 2 T: the shape term is exactly zero, and s2 = 2 s1 exactly,
     so both sides evaluate H^2 of the same ratio.  Each evaluation of
-    rate_term has error 2u + 5u H^2 (forms script, section 3f).  The products
-    with rho add u rho H^2 on each side.  So d^2 differs by at most
-    rho (2 (2u + 5u H^2) + 2u H^2), d by that over 2d, and the two square
-    roots add u d each."""
+    rate_term has error 2u + 5u H^2 (forms script, section 3e).  The products
+    with rho add u rho H^2 on each side.  So the two values of d^2, a and b,
+    differ by at most dd2 = rho (2 (2u + 5u H^2) + 2u H^2).  Then
+    |sqrt(a) - sqrt(b)| <= |a - b| / sqrt(b) (quartet rounding derivation,
+    section 10), with sqrt(b) >= expected / (1 + u), and the two square roots
+    add u sqrt(a) + u sqrt(b)."""
     (tree,), _ = _forest(1, 20, 26)
     q = qr.sample(global_taxa(tree), 1000, QUARTET_SALT)
     double = scaled(tree, 2.0)
@@ -811,7 +798,8 @@ def test_rate_mixture():
     for rho in (1.0, 0.25):
         expected = math.sqrt(rho * h2)
         dd2 = rho * (2.0 * (2.0 * U64 + 5.0 * U64 * h2) + 2.0 * U64 * h2)
-        bound = dd2 / (2.0 * expected) + 2.0 * U64 * expected
+        m = dd2 * (1.0 + U64) / expected
+        bound = m + U64 * (2.0 * expected / (1.0 - U64) + m)
         assert abs(qr.distance(tree, double, q, K, rho=rho) - expected) <= bound
 
 
@@ -836,9 +824,10 @@ def geometric_mean_error(ratios) -> float:
 
 
 def ratio_error(n: int, k: int) -> float:
-    """The relative error of a computed s_A / cbar_A: s_A has sigma =
-    gamma_(n-1) + gamma_(k-1) + 2u (forms script, section 3f), cbar_A has
-    gamma_(n-1) + gamma_(k-1) + u (the sums and the division by N), and the
+    """The relative error of a computed s_A / cbar_A, to first order.  s_A
+    has gamma_(n-1) + gamma_(k-1) + 2u: the edge sums of at most k terms,
+    c_q + p_q, the sum of the n totals and the division by n.  cbar_A has
+    gamma_(n-1) + gamma_(k-1) + u (the sums and the division by n), and the
     division adds u."""
     return 2.0 * gamma(n - 1) + 2.0 * gamma(k - 1) + 4.0 * U64
 

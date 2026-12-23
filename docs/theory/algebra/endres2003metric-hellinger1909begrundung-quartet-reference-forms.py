@@ -3,8 +3,7 @@
 The quartet reference (hifuku.metric.quartet_reference) computes two
 quantities in forms that differ from the definitions in the derivations.  The
 forms avoid the subtraction of nearly equal numbers.  This script derives that
-each form equals its definition, and bounds the rounding error of the
-reference distance.
+each form equals its definition, and bounds the rounding error of each form.
 
   1. The divergence.  With L(p, q) = p ln(2p/(p+q)) + q ln(2q/(p+q)) of
      endres2003metric (Definition 1), JSD_q in bits is sum_k L(P_k, Q_k) /
@@ -22,20 +21,15 @@ reference distance.
      (endres2003metric-tavare1986-quartet-scale-and-rate.py, section 3) is
          H^2 = (sqrt(s1) - sqrt(s2))^2 / (s1 + s2),
      a ratio of non-negative terms, which is exactly 0 when s1 = s2.
-  3. The rounding error of the reference distance, to first order in the
-     unit roundoff u.  The result is
-         |Delta d^2| <= (gamma_(N-1) + 10 u + u_f) d^2
-                        + (1 - rho) A + rho B,
-         A = (3 / ln 2 + 14) u + 6 u_f + G_max (delta_1 + delta_2),
-         B = (sigma_1 + sigma_2) / 4 + 2 u,
-     and |Delta d| <= |Delta d^2| / (2 d) + u d for d > 0.  delta_i is the
-     relative error of the scaled lengths of tree i and G_max the bound on
-     |x dJ/dx| (lin1991divergence-higham2002accuracy-quartet-mean-length-
-     sensitivity.py, sections 4 and 6).  sigma_i = gamma_(N-1) + gamma_(k-1)
-     + 2u is the relative error of the mean quartet length s_i.  For given
-     distributions, the evaluation of one divergence has the error
+  3. The rounding error of each form, to first order in the unit roundoff
+     u.  For given distributions, the evaluation of one divergence has the
+     error
          |Delta JSD_q| <= (3 / ln 2 + 8) u + 2 u_f + (u_f + u) JSD_q,
-     and the rounding of the two distributions adds 6u + 4 u_f.
+     and the rounding of the two distributions adds 6u + 4 u_f.  The
+     evaluation of H^2 has the error 2u + 5u H^2, and a relative error
+     sigma_i of s_i adds at most (sigma_1 + sigma_2) / 4.  The bound on the
+     whole distance, for a general unit roundoff, is in
+     higham2002accuracy-endres2003metric-quartet-rounding.py.
 
 Underived, carried as a free symbol: u_f, the relative error of the library
 functions exp, log and log1p.  The basic operations +, -, *, / and sqrt are
@@ -149,16 +143,7 @@ J_dist = sp.expand(2 * eta * T_MAX / (2 * sp.log(2)))
 assert sp.simplify(J_dist - (6 * u + 4 * uf)) == 0
 print("3d. the rounding of the two distributions adds at most 6u + 4 u_f  [OK]")
 
-# (e) The mean over N quartets.  Recursive summation of the N computed
-#     divergences adds gamma_(N-1) d_s^2, the division by N adds u d_s^2, and
-#     the scaled-length errors add G_max (delta_1 + delta_2) (mean-length
-#     script, section 6).
-gN, Gm, d1, d2, ds2 = sp.symbols("gamma_N G_max delta_1 delta_2 d_s2", positive=True)
-mean_err = (gN + u) * ds2 + J_eval + (uf + u) * ds2 + J_dist + Gm * (d1 + d2)
-A = (3 / sp.log(2) + 14) * u + 6 * uf + Gm * (d1 + d2)
-assert sp.simplify(mean_err - ((gN + 2 * u + uf) * ds2 + A)) == 0
-
-# (f) The rate term.  s_i has relative error sigma_i.  H^2 = 1 - sech(r/2)
+# (e) The rate term.  s_i has relative error sigma_i.  H^2 = 1 - sech(r/2)
 #     with r = ln(s1/s2), and dH^2/dr = sech(r/2) tanh(r/2) / 2 <= 1/4,
 #     because sech tanh has its maximum 1/2.  So the errors of s add
 #     (sigma_1 + sigma_2)/4.  The evaluation: each sqrt adds u, so the
@@ -185,23 +170,5 @@ assert sp.simplify(D * (sp.sqrt(s1) + sp.sqrt(s2)) - (s1 - s2)) == 0
 H2s = sp.Symbol("H2", positive=True)
 H2_eval = 2 * u + 3 * u * H2s + 2 * u * H2s
 assert sp.simplify(H2_eval - (2 * u + 5 * u * H2s)) == 0
-sg1, sg2 = sp.symbols("sigma_1 sigma_2", positive=True)
-B = (sg1 + sg2) / 4 + 2 * u
-
-# (g) The mixture d^2 = (1 - rho) d_s^2 + rho H^2: 1 - rho, the two products
-#     and the sum add at most 3u d^2.  (1 - rho) d_s^2 <= d^2 and
-#     rho H^2 <= d^2, so each relative part is bounded with d^2 in place of
-#     (1 - rho) d_s^2 or rho H^2.
-rho, dd2 = sp.symbols("rho d2", positive=True)
-total = ((1 - rho) * mean_err.subs(ds2, dd2 / (1 - rho))
-         + rho * (B + 5 * u * H2s).subs(H2s, dd2 / rho) + 3 * u * dd2)
-claim = (gN + 10 * u + uf) * dd2 + (1 - rho) * A + rho * B
-assert sp.simplify(sp.expand(total - claim)) == 0
-
-# (h) The square root: d = sqrt(d^2) changes by Delta / (2 d) to first order
-#     for a change Delta of d^2, and the rounding of sqrt adds u d.
-dd, eps = sp.symbols("d epsilon", positive=True)
-assert sp.simplify(sp.diff(sp.sqrt(dd ** 2 + eps), eps).subs(eps, 0) - 1 / (2 * dd)) == 0
-print("3e-h. |Delta d^2| <= (gamma_(N-1) + 10u + u_f) d^2 + (1 - rho) A + rho B, "
-      "A = (3/ln 2 + 14) u + 6 u_f + G_max (delta_1 + delta_2), "
-      "B = (sigma_1 + sigma_2)/4 + 2u; |Delta d| <= |Delta d^2|/(2d) + u d  [OK]")
+print("3e. |dH^2/dr| <= 1/4, so relative errors sigma_i of s_i add at most "
+      "(sigma_1 + sigma_2)/4; the evaluation of H^2 adds 2u + 5u H^2  [OK]")
