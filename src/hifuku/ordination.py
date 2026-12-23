@@ -38,6 +38,7 @@ from hifuku.constants import LANDMARK_NEIGHBORS
 
 __all__ = [
     "split_coordinates", "distances", "quartet_distances", "QuartetDistances",
+    "cloud_sample",
     "mds", "ScalingReport",
     "Faithfulness", "faithfulness", "intrinsic_dimension",
     "project_landmarks", "ordinate",
@@ -308,6 +309,68 @@ def _direct_count(n: int, max_pairs: int) -> int:
     return low
 
 
+def cloud_sample(trees, metric):
+    """Return the one quartet sample on which a set of trees is compared.
+
+    The sample is the fixed sample of the metric when it has one.  If not,
+    the sample is that of the taxa that every tree holds, with the sample
+    size and the salt of the metric.  Thus every distance of the set uses
+    one sample, and the distances embed together.
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        The trees, each with ``global_leaf_indices`` set.  They can hold
+        different taxa.
+    metric : QuartetMetric
+        The metric.
+
+    Returns
+    -------
+    QuartetSample
+
+    Raises
+    ------
+    ValueError
+        If a tree has no global indices, or if the trees hold fewer than
+        ``QUARTET_MIN_TAXA`` taxa in common.
+
+    Warns
+    -----
+    UserWarning
+        The trees hold different taxa.  The warning gives the number of taxa
+        that the sample does not use.
+    """
+    import warnings
+
+    from hifuku.constants import QUARTET_MIN_TAXA
+    from hifuku.metric import QuartetSample
+
+    if metric.sample is not None:
+        return metric.sample
+    trees = list(trees)
+    sets = []
+    for tree in trees:
+        if tree.global_leaf_indices is None:
+            raise ValueError("each tree needs global_leaf_indices for the "
+                             "quartet distance")
+        sets.append(frozenset(int(g) for g in
+                              tree.global_leaf_indices[:tree.n_leaves]))
+    common = frozenset.intersection(*sets) if sets else frozenset()
+    if trees and len(common) < QUARTET_MIN_TAXA:
+        raise ValueError(
+            f"the trees hold {len(common)} taxa in common, below the "
+            f"{QUARTET_MIN_TAXA} that the quartet distance needs")
+    if trees and any(s != common for s in sets):
+        left_out = len(frozenset.union(*sets) - common)
+        warnings.warn(
+            f"the trees hold different taxa; the quartet sample is drawn "
+            f"from the {len(common)} taxa all of them hold, and leaves out "
+            f"{left_out} taxa that only some of them hold", UserWarning,
+            stacklevel=3)
+    return QuartetSample(common, n=metric.n, salt=metric.salt)
+
+
 def quartet_distances(trees, metric, *,
                       max_pairs: int | None = None) -> QuartetDistances:
     """The quartet distances among trees on one sample.
@@ -368,34 +431,12 @@ def quartet_distances(trees, metric, *,
     """
     import warnings
 
-    from hifuku.constants import QUARTET_MIN_TAXA, QUARTET_ORDINATION_MAX_PAIRS
-    from hifuku.metric import QuartetSample
+    from hifuku.constants import QUARTET_ORDINATION_MAX_PAIRS
 
     trees = list(trees)
     n = len(trees)
     limit = QUARTET_ORDINATION_MAX_PAIRS if max_pairs is None else int(max_pairs)
-    sample = metric.sample
-    if sample is None:
-        sets = []
-        for tree in trees:
-            if tree.global_leaf_indices is None:
-                raise ValueError("each tree needs global_leaf_indices for the "
-                                 "quartet distance")
-            sets.append(frozenset(int(g) for g in
-                                  tree.global_leaf_indices[:tree.n_leaves]))
-        common = frozenset.intersection(*sets) if sets else frozenset()
-        if n and len(common) < QUARTET_MIN_TAXA:
-            raise ValueError(
-                f"the trees hold {len(common)} taxa in common, below the "
-                f"{QUARTET_MIN_TAXA} that the quartet distance needs")
-        if n and any(s != common for s in sets):
-            left_out = len(frozenset.union(*sets) - common)
-            warnings.warn(
-                f"the trees hold different taxa; the quartet sample is drawn "
-                f"from the {len(common)} taxa all of them hold, and leaves out "
-                f"{left_out} taxa that only some of them hold", UserWarning,
-                stacklevel=2)
-        sample = QuartetSample(common, n=metric.n, salt=metric.salt)
+    sample = cloud_sample(trees, metric)
     on_sample = metric.with_sample(sample)
 
     D = np.zeros((n, n), dtype=np.float64)

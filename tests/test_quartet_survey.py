@@ -634,12 +634,13 @@ def test_run_with_the_quartet_metric_writes_a_quartet_survey(tmp_path, capsys):
         main(["run", *_ncldv_paths()[:3], str(out), "--model", "lg",
               "--metric", "quartet", "--device", "cpu", "--n-iters", "60",
               "--no-halt"])
-    assert "chart fidelity is not measured" in capsys.readouterr().err
+    assert "chart fidelity, against the exact tree distances" in capsys.readouterr().out
     survey = Survey.load(out)
     assert survey.framework.metric == "quartet"
-    records = [rec for _run, rec in survey.records()]
-    assert records and all(rec.archive.n_filled > 0 for rec in records)
-    assert all(rec.archive.cell == ARCHIVE_CELL for rec in records)
+    records = [(run, rec) for run, rec in survey.records()]
+    assert records and all(rec.archive.n_filled > 0 for _run, rec in records)
+    assert all(rec.archive.cell == ARCHIVE_CELL for _run, rec in records)
+    assert all(survey.fidelity_of(run, rec) is not None for run, rec in records)
 
 
 @pytest.fixture(scope="module")
@@ -677,6 +678,36 @@ def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
             lam1, lam2, _z = locate_tree(rec.archive.tree_at(key),
                                          framework.taxon_table, triangle)
             assert (lam1, lam2) == rec.archive.elites[key].lam
+
+
+@needs_markers
+def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
+    """The chart fidelity of a quartet record compares all its elites on one
+    sample, so its distances are those of quartet_distances, bit for bit."""
+    import dataclasses
+
+    from hifuku.fidelity import distance_fidelity, measure_record
+    from hifuku.ordination import quartet_distances
+    from hifuku.survey_io import Survey
+    survey = Survey.load(quartet_survey_file)
+    for _run, rec in survey.records():
+        archive = rec.archive
+        trees = [archive.tree_at(key) for key in archive.elites]
+        found = quartet_distances(trees, survey.metric)
+        assert len(found.direct) == len(trees)
+        D = found.D
+        x, y, _logL, z = archive.points(coords="cartesian")
+        lam1, lam2, _logL, _z = archive.points(coords="barycentric")
+        want = distance_fidelity(lambda p: D[p[:, 0], p[:, 1]],
+                                 np.column_stack([x, y]), z,
+                                 places=np.column_stack([lam1, lam2]),
+                                 cell=archive.cell, seed=int(rec.seed),
+                                 result_digest=rec.result_digest)
+        got = measure_record(rec, survey.metric)
+        # NaN agrees with NaN: a short survey can hold too few elites for the
+        # neighborhood measures.
+        for a, b in zip(dataclasses.astuple(got), dataclasses.astuple(want)):
+            assert a == b or (isinstance(a, float) and math.isnan(a) and math.isnan(b))
 
 
 @needs_markers

@@ -56,14 +56,10 @@ def _report_fidelity(survey, runs) -> None:
     "in cell" is the median tree distance between elites within one cell side
     of each other, over the median over all pairs.
 
-    The measure reads explicit tree coordinates, which only the branch score
-    has.  For a framework with the quartet metric, this prints one line that
-    says so and measures nothing.
+    For the branch score, the measures come from the split coordinates of
+    the elites.  For the quartet metric, they come from the distances of
+    pairs of elites on one quartet sample (:func:`hifuku.fidelity.distance_fidelity`).
     """
-    if getattr(survey.framework, "metric", "branch_score") == "quartet":
-        print("chart fidelity is not measured: it reads explicit tree "
-              "coordinates, and the quartet metric has none", file=sys.stderr)
-        return
     made = survey.measure_fidelity(runs)
     if not made:
         return

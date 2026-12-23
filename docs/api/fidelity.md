@@ -23,8 +23,19 @@ blocks of rows. Above `FIDELITY_EXACT_MAX` elites they are estimated from a
 sample of `FIDELITY_SAMPLE` elites, and the result records the sample size and
 the standard error.
 
-Ref: venna2001neighborhood, gower1966pcoa, smith2022robust. The two identities
-are verified in
+The quartet metric has no finite explicit coordinates. For a survey with the
+quartet metric, `measure_record` compares all the elites of a record on one
+quartet sample and calls `distance_fidelity`, which gives the same measures
+from the distances of pairs of elites. Up to `FIDELITY_EXACT_MAX` elites it
+reads every pair. Above it, it reads the distances from each sampled elite to
+every elite, and estimates the squared distance over all pairs from those
+rows. Each measure of the module needs only distances, so none is missing for
+the quartet metric. The out-of-plane residual is the residual that the survey
+stored for each elite. The minimum spanning tree of the notebook view still
+reads split coordinates, and so it is for the branch score only.
+
+Ref: venna2001neighborhood, gower1966pcoa, smith2022robust, endres2003metric.
+The identities are verified in
 `docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py`.
 
 The module also finds the minimum spanning tree of the elites by their exact
@@ -38,6 +49,8 @@ application draws it at each checkpoint and shows the factor in its
 diagnostics.
 
 ::: hifuku.fidelity.chart_fidelity
+
+::: hifuku.fidelity.distance_fidelity
 
 ::: hifuku.fidelity.measure_record
 

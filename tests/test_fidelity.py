@@ -113,6 +113,60 @@ def test_one_seed_gives_one_sample():
     assert _same(a, b)
 
 
+def _pair_function(V):
+    """Tree distances of listed pairs from the coordinates ``V``."""
+    def pair_distances(pairs):
+        return np.linalg.norm(V[pairs[:, 0]] - V[pairs[:, 1]], axis=1)
+    return pair_distances
+
+
+def _close(a, b, rel=1e-9):
+    """Two measurements agree in every field, to rounding."""
+    from dataclasses import astuple
+    for x, y in zip(astuple(a), astuple(b)):
+        if isinstance(x, float):
+            assert (np.isnan(x) and np.isnan(y)) or x == pytest.approx(y, rel=rel, abs=1e-12)
+        else:
+            assert x == y
+
+
+@pytest.mark.parametrize("exact_max", [10_000, 100])
+def test_the_distance_measures_are_the_coordinate_measures(exact_max):
+    """From the distances of pairs, every measure has the value that the
+    coordinates give, exact and from a sample of rows.  The fraction kept
+    from a sample of rows is an estimate, so it agrees only when every row
+    is read."""
+    from hifuku.fidelity import distance_fidelity
+    V, X, z = _cloud(400, seed=5)
+    places = X / 10.0
+    kwargs = dict(places=places, cell=0.05, exact_max=exact_max, sample=150, seed=4)
+    want = chart_fidelity(V, X, z, **kwargs)
+    got = distance_fidelity(_pair_function(V), X, z, **kwargs)
+    if exact_max < 400:
+        assert got.rows == 150
+        assert got.squared_distance_kept == pytest.approx(
+            want.squared_distance_kept, rel=0.2)
+        got = type(got)(**{**got.__dict__,
+                           "squared_distance_kept": want.squared_distance_kept})
+    _close(got, want)
+
+
+def test_the_sampled_spread_of_distances_has_no_bias():
+    """The mean of the sampled estimates of the fraction kept approaches the
+    exact value.  The bound is four standard errors of the mean of the
+    draws, from their own spread."""
+    from hifuku.fidelity import distance_fidelity
+    V, X, z = _cloud(300, seed=8)
+    exact = chart_fidelity(V, X, z).squared_distance_kept
+    # The estimate is a ratio with the spread of the trees as denominator, so
+    # the test compares the inverse, which is linear in the estimate.
+    draws = np.array([1.0 / distance_fidelity(_pair_function(V), X, z, exact_max=0,
+                                              sample=40, seed=s).squared_distance_kept
+                      for s in range(80)])
+    se = draws.std(ddof=1) / np.sqrt(draws.size)
+    assert abs(draws.mean() - 1.0 / exact) < 4 * se
+
+
 def test_too_few_elites_for_the_neighborhood_leave_the_measures_undefined():
     """k must be below n / 2; the fraction kept is still defined."""
     V, X, z = _cloud(15)

@@ -1727,6 +1727,38 @@ class QuartetMetric:
             If the metric has no fixed sample, if the sample is empty, or if
             a position is out of range.
         """
+        return self.pair_distance_function(trees)(pairs)
+
+    def pair_distance_function(self, trees):
+        """Return a function that gives the distances of listed pairs of trees.
+
+        This function reads the columns of each tree once, when you call
+        it.  The function that it returns then uses these columns again at
+        each call.  Each pair costs N divergences, and the pairs run in
+        parallel.  Use this function when you get the distances of one set
+        of trees in more than one part, for example in blocks of rows.
+
+        Parameters
+        ----------
+        trees : sequence of HifukuTree
+            The trees, with ``global_leaf_indices`` set.  Each tree must hold
+            every taxon of the sample.
+
+        Returns
+        -------
+        callable
+            A function of ``pairs``, an array_like of int with shape (P, 2),
+            where each row holds two positions in ``trees``.  The function
+            returns a float64 array with shape (P,).  Entry p is the value
+            of ``distance(trees[i], trees[j])`` for ``(i, j) = pairs[p]``,
+            bit for bit.  The function raises ValueError if a position is
+            out of range.
+
+        Raises
+        ------
+        ValueError
+            If the metric has no fixed sample, or if the sample is empty.
+        """
         if self.sample is None:
             raise ValueError("pair_distances needs a metric with a fixed "
                              "sample; use with_sample first")
@@ -1735,10 +1767,6 @@ class QuartetMetric:
             raise ValueError("pair_distances needs a sample with at least one "
                              "quartet")
         trees = list(trees)
-        index = np.ascontiguousarray(pairs, dtype=np.int64).reshape(-1, 2)
-        if index.size and (index.min() < 0 or index.max() >= len(trees)):
-            raise ValueError(f"a pair names a tree outside the {len(trees)} "
-                             f"trees given")
         n = len(trees)
         top = np.empty((n, quartets.shape[0]), dtype=np.int8)
         other = np.empty((n, quartets.shape[0]), dtype=np.float64)
@@ -1746,9 +1774,18 @@ class QuartetMetric:
         for row, tree in enumerate(trees):
             top[row], x, s[row] = self._tree_terms(tree, quartets)
             _other_probabilities(x, other[row])
-        out = np.empty(index.shape[0], dtype=np.float64)
-        _pair_distances_kernel(top, other, s, index, float(self.rho), out)
-        return out
+        rho = float(self.rho)
+
+        def distances(pairs) -> np.ndarray:
+            index = np.ascontiguousarray(pairs, dtype=np.int64).reshape(-1, 2)
+            if index.size and (index.min() < 0 or index.max() >= n):
+                raise ValueError(f"a pair names a tree outside the {n} "
+                                 f"trees given")
+            out = np.empty(index.shape[0], dtype=np.float64)
+            _pair_distances_kernel(top, other, s, index, rho, out)
+            return out
+
+        return distances
 
     def terms(self, t1, t2) -> QuartetTerms | None:
         """Return the parts of the distance of two trees, or None when the
