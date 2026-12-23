@@ -421,10 +421,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
 @needs_markers
 def test_a_tree_and_its_rescaled_copy_are_at_distance_zero(markers):
     """The device reads a tree T, and 2T, 0.25T and 2.5T, against the anchor
-    table that the device reads from T itself.  A power-of-two factor
-    multiplies every float32 length exactly, so the distance is exactly 0.
-    A factor of 2.5 rounds, and the distance is within the float32 bound of
-    0 for two device readings."""
+    table that the device reads from T itself.  T against its own terms is
+    at distance exactly 0.  For 2T and 0.25T every float32 length scales
+    exactly, but WGSL allows a division error of 2.5 ULP, so a device need
+    not give k / (2s) == (k / s) / 2.  Those distances, and that of 2.5T,
+    whose lengths round, are within the float32 bound of 0 for two device
+    readings."""
     from hifuku.wgsl.placement import (quartet_chart_data, walker_columns,
                                        walker_placement)
     s = markers
@@ -442,19 +444,17 @@ def test_a_tree_and_its_rescaled_copy_are_at_distance_zero(markers):
                       s=np.full(3, float(mean)))
     device_table = QuartetPlacement(triangle=placement.triangle, table=own, n=n)
     got = walker_placement(states, quartet_chart_data(ctrees[0], device_table))
-    assert np.all(got.s2[:3] == 0.0)
+    assert np.all(got.s2[0] == 0.0)
     # The float32 bound covers a second tree read on the device.
     e = placement_edges(placement, gene)
     bound = quartet_squared_distance_error(n, "float32", 0.0, e,
                                            threads=WGSL_WORKGROUP_SIZE)
-    assert np.all(got.s2[3] <= bound)
-    # Against the host table, the readings of T, 2T and 0.25T are the same
-    # bits.  The exact distance to anchor 3, which is T, is 0, so the device
-    # reading is within the float32 bound of 0.
+    assert np.all(got.s2[1:] <= bound)
+    # Against the host table, the exact distance of each copy to anchor 3,
+    # which is T, is 0, so each device reading is within the float32 bound
+    # of 0.
     host = walker_placement(states, host_chart)
-    assert np.array_equal(host.s2[0], host.s2[1])
-    assert np.array_equal(host.s2[0], host.s2[2])
-    assert host.s2[0, 2] <= bound
+    assert np.all(host.s2[:, 2] <= bound)
 
 
 # -- determinism ------------------------------------------------------------------

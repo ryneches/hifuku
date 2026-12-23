@@ -58,11 +58,12 @@ WGSL_RUNTIME_GROUP: int = 1
 
 #: The limits that the WebGPU specification grants every device unless a
 #: page asks for more: the largest storage buffer that one binding holds, the
-#: largest buffer, and the largest workgroup count of one dispatch dimension.
+#: largest buffer, the largest workgroup count of one dispatch dimension, and
+#: the largest workgroup memory of one kernel, in bytes.
 #: A survey exported for the browser is sized to these, so that it runs on
 #: any WebGPU device.
 WEBGPU_DEFAULT_LIMITS: dict = {"storage": 134217728, "buffer": 268435456,
-                               "workgroups": 65535}
+                               "workgroups": 65535, "workgroup_storage": 16384}
 
 # Invocations per workgroup in the WGSL likelihood kernels, one invocation per
 # site pattern.  64 is a multiple of the SIMD width of NVIDIA, Apple and AMD

@@ -248,6 +248,9 @@ def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
         If ``triangle`` holds the quartet metric and ``placement`` is None,
         or if an anchor's sum of squared split lengths is outside the domain
         of the float-float reciprocal square root.
+    NotImplementedError
+        If ``triangle`` holds a metric that is neither the quartet metric nor
+        the branch score.
     """
     from hifuku.metric import QuartetMetric
     if triangle is not None and isinstance(triangle.tree_metric, QuartetMetric):
@@ -255,6 +258,9 @@ def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
             raise ValueError("the WGSL placement on a quartet chart needs the "
                              "placement of the gene (QuartetPlacement)")
         return quartet_chart_data(walk_tree, placement, cell, origin, extent)
+    if triangle is not None:
+        from hifuku.metric.branch_score import require_branch_score_metric
+        require_branch_score_metric(triangle.tree_metric, "the WGSL placement")
     from hifuku.chain_tree import _anchor_reference
     tables = []
     for anchor in anchors:
@@ -410,11 +416,14 @@ def require_column_fit(n_leaves: int) -> None:
         If those bytes exceed the workgroup memory of the device.
     """
     need = 4 * (int(n_leaves) - 1)
-    if need > workgroup_storage_limit():
+    limit = workgroup_storage_limit()
+    if need > limit:
         raise ValueError(
             f"the quartet column dispatch holds {need} bytes of post-order rows "
             f"for a tree of {n_leaves} leaves, and a workgroup of this device "
-            f"holds {workgroup_storage_limit()} bytes")
+            f"holds {limit} bytes, so the WGSL quartet path takes at most "
+            f"{limit // 4 + 1} leaves.  Run this gene on the CUDA engine, or "
+            f"use the branch-score metric.")
 
 
 def _run_columns(states: np.ndarray, orders: np.ndarray, chart: ChartData,

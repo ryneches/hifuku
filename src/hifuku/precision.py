@@ -1021,7 +1021,10 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     tree is read on a device.  The device holds each edge length, k and rho
     in float32, and computes every step in float32 with the functions of
     ``ARITHMETIC_ERROR["float32"]``.  It evaluates each divergence term as
-    ``a log(2a / (a + b))``.  WGSL has no log1p, so the float32 figures have
+    ``a log(2a / (a + b))``, and gives exactly 0 at a = 0 or a = b, where the
+    exact term is 0.  It can form each scaled length as ``(k / s) c``, which
+    has the same rounding factors as ``k (c / s)`` (section 1a of the
+    derivation).  WGSL has no log1p, so the float32 figures have
     no source for a log1p.  A device that uses log1p needs its own sourced
     figure, and the bound does not cover it.  The host evaluates each term as
     ``a log1p(e)``, with ``e = (a - b) / (a + b)``.  The second tree can be

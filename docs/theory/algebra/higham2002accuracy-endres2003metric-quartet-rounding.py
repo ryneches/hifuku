@@ -14,7 +14,9 @@ steps (hifuku.metric.quartet_reference):
     the working precision.  A float32 device rounds each float64 length once.
   - s = (1/N) sum_q (c_q + p_q), a reduction in which no term passes through
     more than D additions, then one division.
-  - x_q = k (c_q / s), with k held at the working precision.
+  - x_q = k (c_q / s), with k held at the working precision.  The order
+    x_q = (k / s) c_q, which the WGSL engine uses, has the same factors
+    (section 1a).
   - off = exp(-x_q) / 3 for the two types that are not the type of the tree,
     and 1 - 2 off for the type of the tree.  An unresolved quartet gets 1/3,
     rounded once, for each type.
@@ -22,7 +24,8 @@ steps (hifuku.metric.quartet_reference):
     computed as a log1p(e), e = (a - b)/(a + b) (the host form), or as
     a log(2a / (a + b)) (the device form, because WGSL has no log1p).  The
     float32 figures have no source for a log1p, so a device that uses log1p
-    needs its own sourced value of r_l.
+    needs its own sourced value of r_l.  A device term is exactly 0 at
+    a = 0 or a = b, where the exact term is 0, so that rule adds no error.
   - d_s^2 = (1/N) sum_q JSD_q, a reduction of depth at most D.
   - H^2 = (sqrt(s1) - sqrt(s2))^2 / (s1 + s2).
   - d^2 = (1 - rho) d_s^2 + rho H^2, and d = sqrt(d^2).
