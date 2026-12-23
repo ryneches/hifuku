@@ -166,6 +166,7 @@ KEYS=(
   smith2020information
   floyd1962shortest
   warshall1962theorem
+  steele2014fast
 )
 
 declare -A DOI=(
@@ -303,6 +304,7 @@ declare -A DOI=(
   [smith2020information]="10.1093/bioinformatics/btaa614"
   [floyd1962shortest]="10.1145/367766.368168"
   [warshall1962theorem]="10.1145/321105.321107"
+  [steele2014fast]="10.1145/2660193.2660195"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
