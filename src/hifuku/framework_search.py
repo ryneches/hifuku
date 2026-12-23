@@ -29,9 +29,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from hifuku.anchor_triangle import anchor_distances
-from hifuku.charts import (LooseAnchorFrameWarning, assign_genes,
-                           farthest_point_pool, framework_score, pool_table)
+from hifuku.anchor_triangle import anchor_assessments
+from hifuku.charts import (LooseAnchorFrameWarning, PlacementFloorWarning,
+                           assign_genes, farthest_point_pool, framework_score,
+                           pool_table, warn_placement_refusals)
 from hifuku.constants import (SEARCH_CONFIDENCE, SEARCH_MAX_DISCARDS,
                               SEARCH_QUANTILE)
 
@@ -126,14 +127,16 @@ class SearchResult:
 
 
 def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
-                tol, q_min, b_frac_min):
+                tol, q_min, b_frac_min, floor=None):
     """Score one candidate pool, or report why it is not a candidate.
 
     Returns ``(score, chosen, anchors, genes, loose)``, or raises ValueError
     when the pool makes no usable chart or leaves a gene on none of its charts.
+    The placement floor warnings of a pool are not issued here: the search
+    issues them for the chosen pool only.
     """
     table = pool_table(indices, trees, labels, D, B, metric,
-                       genes=genes, gene_trees=gene_trees)
+                       genes=genes, gene_trees=gene_trees, floor=floor)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LooseAnchorFrameWarning)
         chosen = table.select(tol=tol, q_min=q_min, b_frac_min=b_frac_min)
@@ -141,7 +144,9 @@ def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
     # measuring one is what embeds a chart, so they are measured once.
     measured = table.misfit(chosen)
     score = framework_score(table, chosen, measured=measured)
-    anchors, placed = assign_genes(table, chosen, measured=measured)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PlacementFloorWarning)
+        anchors, placed = assign_genes(table, chosen, measured=measured)
     return (score, chosen, anchors, placed, not table.frame_holds(chosen),
             table)
 
@@ -171,7 +176,11 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     labels : sequence of str
         One label per tree.
     metric : TreeMetric
-        The metric the charts will use.
+        The metric the charts will use.  For the quartet metric, give the
+        metric of the framework, with k from the anchor tree of every gene
+        (``QuartetMetric.from_anchors``).  Each pair is measured on the sample
+        of the taxa that it shares, and passes the gate when its quality is
+        above its quality floor.
     k : int
         How many anchors the pool holds.
     genes, gene_trees : optional
@@ -222,13 +231,13 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     wanted = draws_for_confidence(quantile, confidence) if draws is None \
         else int(draws)
     exhaustive = wanted >= total
-    D, B = anchor_distances(trees, metric)
+    D, B, F = anchor_assessments(trees, metric)
 
     heuristic = tuple(sorted(int(i) for i in farthest_point_pool(D, k)))
 
     def score(pool):
         return _score_pool(pool, trees, labels, D, B, metric, genes,
-                           gene_trees, tol, q_min, b_frac_min)
+                           gene_trees, tol, q_min, b_frac_min, floor=F)
 
     # A pool the rest of the pipeline cannot use is not a pool the search
     # looked at, so it is replaced rather than counted.  Drawing and scoring
@@ -298,6 +307,7 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
         best_pool, best = heuristic, by_heuristic
 
     score_value, chosen, anchors, placed, loose, table = best
+    warn_placement_refusals(table, chosen)
     return SearchResult(
         pool=np.array(best_pool, dtype=int), chosen=chosen, anchors=anchors,
         genes=placed, score=float(score_value), seed=seed,

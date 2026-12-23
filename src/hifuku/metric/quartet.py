@@ -49,8 +49,8 @@ import numba
 import numpy as np
 from numba import njit, prange
 
-from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_N, QUARTET_QUALITY_DELTA,
-                              QUARTET_RHO, QUARTET_SALT)
+from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N,
+                              QUARTET_QUALITY_DELTA, QUARTET_RHO, QUARTET_SALT)
 from hifuku.metric import quartet_reference as _reference
 
 #: The topology code of each 4-bit value with two bits set, as in the
@@ -711,6 +711,64 @@ class QuartetSample:
                 f"n={self.n}, salt={self.salt:#x})")
 
 
+def placement_taxa(gene_taxa, anchor_trees) -> tuple:
+    """Return the placement taxa of a gene on a chart.
+
+    The placement taxa are the taxa that the gene shares with each anchor
+    tree of the chart.
+
+    Parameters
+    ----------
+    gene_taxa : iterable of int
+        The global taxon indices of the gene.
+    anchor_trees : sequence of HifukuTree
+        The anchor trees of the chart, with ``global_leaf_indices`` set.
+
+    Returns
+    -------
+    tuple of int
+        The placement taxa, in ascending order.
+    """
+    held = {int(t) for t in gene_taxa}
+    for tree in anchor_trees:
+        held &= {int(t) for t in tree.global_leaf_indices[:tree.n_leaves]}
+    return tuple(sorted(held))
+
+
+def placement_sample(gene_taxa, anchor_trees, *, n: int = QUARTET_N,
+                     salt: int = QUARTET_SALT,
+                     min_taxa: int = QUARTET_MIN_TAXA) -> "QuartetSample | None":
+    """Return the quartet sample that places a gene on a chart.
+
+    The sample is drawn from the placement taxa of :func:`placement_taxa`.
+    The trees of the gene, the three anchors and the triangle of the gene are
+    all compared on this one sample, so their distances embed together in the
+    plane.  The sample depends only on the taxa, so a gene added later gets
+    the same sample.
+
+    Parameters
+    ----------
+    gene_taxa : iterable of int
+        The global taxon indices of the gene.
+    anchor_trees : sequence of HifukuTree
+        The anchor trees of the chart, with ``global_leaf_indices`` set.
+    n, salt : int
+        The sample size and the salt of the sample seed of the framework.
+    min_taxa : int
+        The least number of placement taxa.
+
+    Returns
+    -------
+    QuartetSample or None
+        The sample, or None when there are fewer than ``min_taxa`` placement
+        taxa.
+    """
+    taxa = placement_taxa(gene_taxa, anchor_trees)
+    if len(taxa) < min_taxa:
+        return None
+    return QuartetSample(taxa, n=n, salt=salt)
+
+
 @functools.lru_cache(maxsize=256)
 def _sample_rows(taxa: tuple, n: int, salt: int) -> np.ndarray:
     """The reference sample of a taxon set, kept for repeated pairs."""
@@ -812,18 +870,22 @@ class QuartetMetric:
 
     @classmethod
     def from_anchors(cls, anchor_trees, *, rho: float = QUARTET_RHO,
-                     n: int = QUARTET_N, salt: int = QUARTET_SALT) -> "QuartetMetric":
+                     n: int = QUARTET_N, salt: int = QUARTET_SALT,
+                     labels=None) -> "QuartetMetric":
         """Return the metric of a framework, with k from its anchor trees.
 
         k is :func:`quartet_reference.scale_constant` of the anchor trees
-        with the same n and salt.
+        with the same n and salt.  For a framework, give the anchor tree of
+        every gene, so that k is known before the chart search.  ``labels``
+        names each anchor tree in an error message.
 
         Raises
         ------
         ValueError
             For the reasons of :func:`quartet_reference.scale_constant`.
         """
-        k = _reference.scale_constant(anchor_trees, n=n, salt=salt)
+        k = _reference.scale_constant(anchor_trees, n=n, salt=salt,
+                                      labels=labels)
         return cls(k=k, rho=rho, n=n, salt=salt)
 
     def with_sample(self, sample: QuartetSample | None) -> "QuartetMetric":

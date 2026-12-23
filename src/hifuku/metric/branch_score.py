@@ -414,6 +414,16 @@ class TreeMetric(Protocol):
         """
         ...
 
+    def distance(self, t1: HifukuTree, t2: HifukuTree) -> float:
+        """
+        Return the distance of a call without the quality.
+
+        A caller that does not use the quality calls this method.  An
+        implementation whose quality costs more than its distance does not
+        compute the quality here.
+        """
+        ...
+
 
 @dataclass
 class BranchScoreMetric:
@@ -462,6 +472,15 @@ class BranchScoreMetric:
         self, t1: HifukuTree, t2: HifukuTree
     ) -> tuple[float, float]:
         return _branch_score_dist_quality(t1, t2, self.w, self._reference_cache)
+
+    def distance(self, t1: HifukuTree, t2: HifukuTree) -> float:
+        """Return the distance of a call.
+
+        The quality of the branch score costs almost nothing beside the
+        distance, so this method makes the call and keeps the distance.  The
+        value is the same as the first value of the call, bit for bit.
+        """
+        return self(t1, t2)[0]
 
     @staticmethod
     def shared_taxa(t1: HifukuTree, t2: HifukuTree) -> int:

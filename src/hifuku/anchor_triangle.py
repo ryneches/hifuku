@@ -13,6 +13,7 @@ branch score (Kuhner and Felsenstein 1994) with the Robinson-Foulds count
 Code here talks to distance and quality scalars, not to metric internals.
 
 Part 1 - anchor geometry:
+  anchor_assessments         pairwise distance, quality and quality floor
   compute_anchor_distances   3x3 pairwise (distance, quality) matrices
   embed_anchor_triangle      law-of-cosines triangle embedding
   triangle_quality           Q = lambda_min / lambda_max of anchor covariance
@@ -22,6 +23,7 @@ Part 2 - barycentric solve + TreeMetric protocol:
   BranchScoreMetric   the implementation of TreeMetric
   AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors;
                       AnchorTriangle.from_anchors builds+validates one from trees
+  gene_triangle       the triangle of one gene on its placement sample
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
 
 Ref: kuhner1994branch (branch score distance; B_frac quality score).
@@ -37,14 +39,67 @@ import numpy as np
 
 from hifuku.tree_io import HifukuTree
 from hifuku.constants import (
-    B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W,
+    B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W, QUARTET_MIN_TAXA,
     _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
 )
-from hifuku.metric import BranchScoreMetric, TreeMetric
+from hifuku.metric import (BranchScoreMetric, QuartetMetric, QuartetSample,
+                           TreeMetric)
+from hifuku.metric.quartet import placement_taxa
 
 
 # ---------------------------------------------------------------------------
 # Part 1 - Pairwise anchor distances
+
+def anchor_assessments(
+    trees,
+    metric: TreeMetric,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """
+    Pairwise distances, quality scores and quality floors over anchor trees.
+
+    A metric with an ``assess`` method, such as ``QuartetMetric``, sets its
+    own quality floor for each pair.  For such a metric, the function calls
+    ``assess`` once for each pair and keeps the distance, the quality and the
+    floor.  A pair passes the gate of the metric when its quality is above
+    its floor.  A metric without ``assess``, such as ``BranchScoreMetric``,
+    has no floor of its own: the function calls the metric once for each
+    pair, and the caller gates the pairs with a fixed threshold
+    (``B_FRAC_THRESHOLD``).
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        Anchor trees on one global taxon namespace, with
+        ``global_leaf_indices`` set.
+    metric : TreeMetric
+        The metric of the charts.
+
+    Returns
+    -------
+    (dist, qual, floor)
+        ``dist`` and ``qual`` are as :func:`anchor_distances` gives them.
+        ``floor`` is the (N, N) symmetric matrix of quality floors, with a
+        zero diagonal, or None when the metric has no floor.
+    """
+    anchors = list(trees)
+    n = len(anchors)
+    dist_matrix = np.zeros((n, n), dtype=np.float64)
+    qual = np.ones((n, n), dtype=np.float64)  # diagonal = 1 (self-quality)
+    assess = getattr(metric, "assess", None)
+    floor = None if assess is None else np.zeros((n, n), dtype=np.float64)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if assess is None:
+                s, q = metric(anchors[i], anchors[j])
+            else:
+                s, q, f = assess(anchors[i], anchors[j])
+                floor[i, j] = floor[j, i] = f
+            dist_matrix[i, j] = dist_matrix[j, i] = s
+            qual[i, j] = qual[j, i] = q
+
+    return dist_matrix, qual, floor
+
 
 def anchor_distances(
     trees,
@@ -70,21 +125,12 @@ def anchor_distances(
     -------
     (dist, qual) : two (N, N) float64 arrays
         ``dist[i,j]`` = the metric distance between anchor i and anchor j.
-        ``qual[i,j]`` = B_frac quality score in [0, 1]; 1 = identical trees,
-        0 = metric saturation.  Both are symmetric.  ``dist`` has a zero
-        diagonal and ``qual`` has a diagonal of 1, the self-quality.
+        ``qual[i,j]`` = the quality score of the metric in [0, 1] (B_frac for
+        the branch score); 1 = identical trees, 0 = metric saturation.  Both
+        are symmetric.  ``dist`` has a zero diagonal and ``qual`` has a
+        diagonal of 1, the self-quality.
     """
-    anchors = list(trees)
-    n = len(anchors)
-    dist_matrix = np.zeros((n, n), dtype=np.float64)
-    qual = np.ones((n, n), dtype=np.float64)  # diagonal = 1 (self-quality)
-
-    for i in range(n):
-        for j in range(i + 1, n):
-            s, q = metric(anchors[i], anchors[j])
-            dist_matrix[i, j] = dist_matrix[j, i] = s
-            qual[i, j] = qual[j, i] = q
-
+    dist_matrix, qual, _floor = anchor_assessments(trees, metric)
     return dist_matrix, qual
 
 
@@ -373,6 +419,7 @@ class AnchorTriangle:
         r3: HifukuTree,
         *,
         w: float = METRIC_W,
+        metric: TreeMetric | None = None,
         b_frac_threshold: float = B_FRAC_THRESHOLD,
         anchor_q_min: float = ANCHOR_Q_MIN,
     ) -> "AnchorTriangle":
@@ -380,8 +427,9 @@ class AnchorTriangle:
         Build a validated chart from three anchor trees.
 
         This is the entry point that turns three anchor trees into a chart.  It
-        does the work the plain constructor does not: it builds the chart's
-        metric with topology weight ``w``, measures the three pairwise distances,
+        does the work the plain constructor does not: it takes the chart's
+        metric (a branch-score metric with topology weight ``w`` when
+        ``metric`` is None), measures the three pairwise distances,
         checks that the anchors form a usable chart (any failure raises), solves
         the triangle embedding, and returns a fully populated instance.  The
         plain constructor is the low-level counterpart: it takes the already
@@ -392,11 +440,15 @@ class AnchorTriangle:
 
         Three checks run in order (any failure raises ValueError and stops):
 
-        1. **Metric saturation** - the B_frac quality score for each of the
-           three anchor pairs must be >= b_frac_threshold.  Near-zero B_frac
-           means the branch-score metric has lost resolution for that pair
-           (metric saturation; distinct from substitution saturation, which is
-           a property of the sequence model).
+        1. **Metric saturation** - for the branch score, the B_frac quality
+           score for each of the three anchor pairs must be >=
+           b_frac_threshold.  Near-zero B_frac means the branch-score metric
+           has lost resolution for that pair (metric saturation; distinct from
+           substitution saturation, which is a property of the sequence
+           model).  For a metric with its own quality floor (the quartet
+           metric, see :func:`anchor_assessments`), the quality of each pair
+           must be above the floor of that pair, and ``b_frac_threshold`` is
+           not used.
 
         2. **Chartability** (triangle inequality / Euclidean-embeddability) -
            the three distances must form a valid planar triangle.  Equivalently,
@@ -417,10 +469,14 @@ class AnchorTriangle:
         w : float
             Topology weight in [0, 1] for the chart's metric (default METRIC_W).
             The metric is normalized per pair of trees, so every chart built
-            with one ``w`` shares one metric.
+            with one ``w`` shares one metric.  Not used when ``metric`` is
+            given.
+        metric : TreeMetric, optional
+            The chart's metric, for example the ``QuartetMetric`` of a
+            framework.  None gives ``BranchScoreMetric(w=w)``.
         b_frac_threshold : float
             Minimum B_frac quality score per anchor pair (default
-            B_FRAC_THRESHOLD).
+            B_FRAC_THRESHOLD), for a metric without its own quality floor.
         anchor_q_min : float
             Minimum triangle quality Q (default ANCHOR_Q_MIN).
 
@@ -437,14 +493,29 @@ class AnchorTriangle:
             quality.  The error message names the failing pair/triple and the
             relevant diagnostic values.
         """
-        metric = BranchScoreMetric(w=w)
-        dist_matrix, qual = compute_anchor_distances(r1, r2, r3, metric)
+        if metric is None:
+            metric = BranchScoreMetric(w=w)
+        if hasattr(metric, "assess"):
+            dist_matrix, qual, floor = anchor_assessments((r1, r2, r3), metric)
+        else:
+            dist_matrix, qual = compute_anchor_distances(r1, r2, r3, metric)
+            floor = None
 
         # 1. Metric saturation check.
         pair_names = [("r1", "r2"), ("r1", "r3"), ("r2", "r3")]
         pair_indices = [(0, 1), (0, 2), (1, 2)]
         for (i, j), (na, nb) in zip(pair_indices, pair_names):
             q = qual[i, j]
+            if floor is not None:
+                if not q > floor[i, j]:
+                    raise ValueError(
+                        f"Metric saturation: anchor pair ({na}, {nb}) has "
+                        f"quality {q:.4f}, which is not above its quality "
+                        f"floor {floor[i, j]:.4f}.  The metric cannot tell "
+                        f"this pair from two unrelated trees on the same "
+                        f"taxa.  Distance d = {dist_matrix[i, j]:.4f}."
+                    )
+                continue
             if q < b_frac_threshold:
                 raise ValueError(
                     f"Metric saturation: anchor pair ({na}, {nb}) has B_frac = "
@@ -482,6 +553,97 @@ class AnchorTriangle:
             qual=qual,
             metric=metric,
         )
+
+
+class PlacementFloorError(ValueError):
+    """A gene shares too few taxa with the anchors of a chart to be placed.
+
+    Attributes
+    ----------
+    gene, chart : str or None
+        The names of the gene and the chart, when the caller gave them.
+    count : int
+        The number of placement taxa: the taxa that the gene shares with all
+        three anchors.
+    floor : int
+        The least number of placement taxa, ``QUARTET_MIN_TAXA``.
+    """
+
+    def __init__(self, gene, chart, count: int, floor: int):
+        self.gene, self.chart = gene, chart
+        self.count, self.floor = int(count), int(floor)
+        gene_name = "the gene" if gene is None else f"gene {gene!r}"
+        chart_name = "the chart" if chart is None else f"chart {chart!r}"
+        super().__init__(
+            f"{gene_name} shares {self.count} taxa with all three anchors of "
+            f"{chart_name}, below the floor of {self.floor} taxa that the "
+            f"quartet distance needs to place a gene; the gene is not placed "
+            f"on this chart")
+
+
+def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
+                  gene_label: str | None = None,
+                  chart_label: str | None = None) -> AnchorTriangle:
+    """Return the triangle that places one gene on a chart.
+
+    For the quartet metric, the function draws the placement sample of the
+    gene: the sample of the taxa that the gene shares with all three anchors
+    (:func:`~hifuku.metric.quartet.placement_sample`).  It measures the three
+    anchor-pair distances on this sample and embeds them.  The metric of the
+    result compares trees on the same sample, so the trees of the gene and
+    the triangle embed together in the plane.  The framework stores the
+    triangle of each chart from the chart search; the triangle of each gene
+    depends only on the taxa, so it is computed when it is necessary and is
+    not stored.
+
+    The function does not compute the quality of the three pairs, because a
+    chart passed its pair gate when it was built.  The off-diagonal entries
+    of ``qual`` in the result are NaN.
+
+    For the branch score, every distance is measured on the taxa of its own
+    pair and there is no placement sample, so the function returns the chart
+    itself.
+
+    Parameters
+    ----------
+    chart : AnchorTriangle
+        The triangle of the chart, with its metric.
+    gene : HifukuTree
+        A tree of the gene, with ``global_leaf_indices`` set.  Only its taxa
+        are read.
+    gene_label, chart_label : str, optional
+        The names of the gene and the chart in an error message.
+
+    Returns
+    -------
+    AnchorTriangle
+
+    Raises
+    ------
+    PlacementFloorError
+        If the gene has fewer than ``QUARTET_MIN_TAXA`` placement taxa.
+    ValueError
+        If the three distances on the sample do not embed in the plane.
+    """
+    metric = chart.tree_metric
+    if not isinstance(metric, QuartetMetric):
+        return chart
+    anchors = (chart.r1, chart.r2, chart.r3)
+    taxa = placement_taxa(gene.global_leaf_indices[:gene.n_leaves], anchors)
+    if len(taxa) < QUARTET_MIN_TAXA:
+        raise PlacementFloorError(gene_label, chart_label, len(taxa),
+                                  QUARTET_MIN_TAXA)
+    on_sample = metric.with_sample(
+        QuartetSample(taxa, n=metric.n, salt=metric.salt))
+    d12 = on_sample.distance(chart.r1, chart.r2)
+    d13 = on_sample.distance(chart.r1, chart.r3)
+    d23 = on_sample.distance(chart.r2, chart.r3)
+    P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)
+    dist = np.array([[0.0, d12, d13], [d12, 0.0, d23], [d13, d23, 0.0]])
+    qual = np.full((3, 3), np.nan)
+    np.fill_diagonal(qual, 1.0)
+    return AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=chart.r1, r2=chart.r2,
+                          r3=chart.r3, dist=dist, qual=qual, metric=on_sample)
 
 
 def barycentric(

@@ -217,7 +217,7 @@ def scaled_lengths(central, pendant, k: float) -> np.ndarray:
 
 
 def scale_constant(anchor_trees, n: int = QUARTET_N,
-                   salt: int = QUARTET_SALT) -> float:
+                   salt: int = QUARTET_SALT, labels=None) -> float:
     """Return the scale constant k_F = x* r_F of a framework.
 
     For each anchor tree A, the function draws the sample of the taxa of A
@@ -241,6 +241,10 @@ def scale_constant(anchor_trees, n: int = QUARTET_N,
         The sample size.
     salt : int
         The salt of the sample seed.
+    labels : sequence of str, optional
+        The gene label of each anchor tree.  An error message names the
+        anchor by its label when the labels are given, and by its position
+        when they are not.
 
     Returns
     -------
@@ -257,13 +261,17 @@ def scale_constant(anchor_trees, n: int = QUARTET_N,
     trees = list(anchor_trees)
     if not trees:
         raise ValueError("the scale constant needs at least one anchor tree")
+    if labels is not None and len(labels) != len(trees):
+        raise ValueError(f"{len(trees)} anchor trees and {len(labels)} labels; "
+                         f"they must match")
     logs = []
     for index, tree in enumerate(trees):
+        name = f"{labels[index]!r}" if labels is not None else f"{index}"
         taxa = [int(g) for g in tree.global_leaf_indices[:tree.n_leaves]]
         quartets = sample(taxa, n, salt)
         if len(quartets) == 0:
             raise ValueError(
-                f"anchor {index} has {len(taxa)} taxa, and a quartet needs four")
+                f"anchor {name} has {len(taxa)} taxa, and a quartet needs four")
         central, pendant = [], []
         for row in quartets:
             _, c, p = column(tree, row)
@@ -273,10 +281,10 @@ def scale_constant(anchor_trees, n: int = QUARTET_N,
         cbar = _mean(central)
         if s == 0.0:
             raise ValueError(
-                f"anchor {index} has every sampled edge of length zero")
+                f"anchor {name} has every sampled edge of length zero")
         if cbar == 0.0:
             raise ValueError(
-                f"anchor {index} has no resolved quartet in its sample: every "
+                f"anchor {name} has no resolved quartet in its sample: every "
                 f"sampled central length is zero")
         logs.append(math.log(s / cbar))
     return QUARTET_X_STAR * math.exp(math.fsum(logs) / len(logs))

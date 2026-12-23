@@ -477,7 +477,11 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
 
     ``triangle`` provides the anchor trees, their embedded geometry, and the
     metric.  The chart owns its metric so a tree cannot be placed under a metric
-    inconsistent with the chart it lands on.
+    inconsistent with the chart it lands on.  The distances come from
+    ``metric.distance``, which does not compute the quality.  For the quartet
+    metric, give the triangle of the gene
+    (:func:`~hifuku.anchor_triangle.gene_triangle`), so that the tree, the
+    anchors and the triangle are compared on one sample.
     """
     from hifuku.utils import barycentric_to_cartesian
     metric = triangle.tree_metric
@@ -485,7 +489,7 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     _set_global_leaf_indices(tree, taxon_table)
     for a in anchors:
         _set_global_leaf_indices(a, taxon_table)
-    s = [float(metric(tree, a)[0]) for a in anchors]
+    s = [float(metric.distance(tree, a)) for a in anchors]
     lam, z = barycentric(s[0], s[1], s[2], triangle)
     lam1, lam2 = float(lam[0]), float(lam[1])
     if coords == "barycentric":
