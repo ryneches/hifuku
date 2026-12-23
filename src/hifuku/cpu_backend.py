@@ -134,17 +134,34 @@ class QuartetPlacement:
             If the gene shares fewer than ``QUARTET_MIN_TAXA`` taxa with the
             three anchors.
         """
+        return cls.for_gene(ctx.triangle, ctx.start_trees[0], ctx.taxon_table,
+                            cell, n=ctx.quartet_n)
+
+    @classmethod
+    def for_gene(cls, chart, gene, taxon_table, cell: float,
+                 n: int | None = None, warn: bool = True) -> "QuartetPlacement":
+        """Compute the triangle and the anchor table of a gene on a chart.
+
+        ``gene`` is a tree of the gene, normally its neighbor-joining tree.
+        The placement sample has ``n`` quartets.  When ``n`` is None, the
+        function computes it from ``cell`` with
+        :func:`~hifuku.anchor_triangle.quartet_sample_size`.  With ``warn``
+        False, that function does not give the warning for the cap.
+
+        Raises
+        ------
+        PlacementFloorError
+            If the gene shares fewer than ``QUARTET_MIN_TAXA`` taxa with the
+            three anchors.
+        """
         from hifuku.anchor_triangle import gene_triangle, quartet_sample_size
         from hifuku.archive import _set_global_leaf_indices
 
-        chart = ctx.triangle
-        gene = ctx.start_trees[0]
         anchors = (chart.r1, chart.r2, chart.r3)
         for tree in (gene, *anchors):
-            _set_global_leaf_indices(tree, ctx.taxon_table)
-        n = ctx.quartet_n
+            _set_global_leaf_indices(tree, taxon_table)
         if n is None:
-            n = quartet_sample_size(cell, chart, gene, ctx.taxon_table)
+            n = quartet_sample_size(cell, chart, gene, taxon_table, warn=warn)
         triangle = gene_triangle(chart, gene, n=n)
         return cls(triangle=triangle,
                    table=triangle.tree_metric.anchor_table(anchors), n=int(n))

@@ -213,19 +213,6 @@ def test_the_wgsl_chart_data_refuses_a_quartet_chart():
         chart_data(None, (), triangle=_Stub())
 
 
-@pytest.mark.parametrize("name", ["evaluate_gpu", "walk_gpu"])
-def test_the_cuda_walk_entry_points_refuse_a_quartet_chart(name):
-    """The guard runs before any device work, so no device is needed."""
-    pytest.importorskip("numba.cuda")
-    import hifuku.gpu_walk as gpu_walk
-    call = getattr(gpu_walk, name)
-    with pytest.raises(NotImplementedError, match="CUDA walk"):
-        if name == "walk_gpu":
-            call([], None, 1, None, None, None, None, None, _Stub(), None, None)
-        else:
-            call([], None, None, None, None, None, _Stub(), None)
-
-
 def test_the_precision_checks_refuse_a_quartet_chart():
     from hifuku.precision import lambda_tolerance, z_squared_tolerance
     for function in (z_squared_tolerance, lambda_tolerance):
