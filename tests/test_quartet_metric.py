@@ -30,7 +30,8 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.constants import ARITHMETIC_ERROR, QUARTET_N, QUARTET_RHO, QUARTET_SALT
+from hifuku.constants import (ARITHMETIC_ERROR, QUARTET_N, QUARTET_QUALITY_DELTA,
+                              QUARTET_RHO, QUARTET_SALT)
 from hifuku.metric import QuartetMetric, QuartetSample, TreeMetric
 from hifuku.metric import quartet as qm
 from hifuku.metric import quartet_reference as qr
@@ -489,3 +490,209 @@ def test_quality_is_one_minus_shape_over_baseline():
     assert d == math.sqrt(0.5 * terms.shape + 0.5 * terms.rate)
     assert d == metric.distance(t1, t2)
     assert 0.0 < quality < 1.0
+
+
+# -- the quality floor ----------------------------------------------------------
+#
+# docs/theory/algebra/hubert1976quadratic-hoeffding1951combinatorial-quartet-
+# quality-floor.py: q_min = sqrt((1 - delta)/delta) sqrt(V_pair + V_quartet) / E0,
+# V_pair = (9/8) tr(Delta' M1 Delta M2) / (m (m - 3)).
+
+PAIRS_OF_TYPE = (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2)))
+POSITION_PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
+
+
+def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
+    """The floor of the derivation from the reference divergences, with one
+    group for each distinct x, and float64 bounds on its difference from
+    another implementation of the same formula.
+
+    The bounds add, for the two implementations: e = jsd_error(1) for each
+    divergence (each J <= 1), gamma_N for each sum over quartets, and
+    gamma_(F1 F2 + 2) for each bilinear form h1' Delta h2.  They carry these
+    to the trace, to V_quartet and to the square root, to first order, with
+    the error of E0 from reference_baseline.
+
+    Returns
+    -------
+    dict
+        floor, floor_bound, v_pair, v_pair_bound.
+    """
+    taxa = sorted({int(t) for row in quartets for t in row})
+    index = {t: i for i, t in enumerate(taxa)}
+    pairs = {}
+    n = len(quartets)
+
+    def histograms(topology, x, scale):
+        values = sorted({float(v) for v, t in zip(x, topology) if t >= 0})
+        col = {v: i for i, v in enumerate(values)}
+        rows = {}
+        for row, t, v in zip(quartets, topology, x):
+            if t < 0:
+                continue
+            for i, j in POSITION_PAIRS:
+                key = (index[int(row[i])], index[int(row[j])])
+                pairs.setdefault(key, len(pairs))
+                p = (1.0 if (i, j) in PAIRS_OF_TYPE[t] else 0.0) - 1.0 / 3.0
+                rows.setdefault(key, {}).setdefault(col[float(v)], []).append(scale * p)
+        return values, rows
+
+    v1, r1 = histograms(top1, x1, 1.0 / n)
+    v2, r2 = histograms(top2, x2, math.comb(n_taxa, 2) / (6.0 * n))
+    H1 = np.zeros((len(pairs), len(v1)))
+    H2 = np.zeros((len(pairs), len(v2)))
+    A1 = np.zeros_like(H1)
+    A2 = np.zeros_like(H2)
+    for rows, H, A in ((r1, H1, A1), (r2, H2, A2)):
+        for key, cols in rows.items():
+            for c, terms in cols.items():
+                H[pairs[key], c] = math.fsum(terms)
+                A[pairs[key], c] = sum(abs(t) for t in terms)
+    delta_m = np.array([[qr.jsd_bits(qr.distribution(0, a), qr.distribution(1, b))
+                         - qr.jsd_bits(qr.distribution(0, a), qr.distribution(0, b))
+                         for b in v2] for a in v1]).reshape(len(v1), len(v2))
+    G = H1 @ delta_m @ H2.T
+    trace = 4.0 * float(np.sum(G * G))
+    scale = 9.0 / 8.0 / (n_taxa * (n_taxa - 3))
+    v_pair = scale * trace
+
+    e = jsd_error(1.0)
+    a1 = A1.sum(axis=1)
+    a2 = A2.sum(axis=1)
+    c = 2.0 * (2.0 * e + 2.0 * gamma(n) + gamma(len(v1) * len(v2) + 2))
+    dg = c * np.outer(a1, a2)
+    d_trace = (4.0 * float(np.sum(2.0 * np.abs(G) * dg + dg * dg))
+               + 2.0 * gamma(len(pairs) ** 2 + 2) * trace)
+    d_pair = scale * d_trace + 4.0 * U64 * v_pair
+
+    u1, w1 = np.unique(np.asarray(x1), return_counts=True)
+    u2, w2 = np.unique(np.asarray(x2), return_counts=True)
+
+    def dist(t, v):
+        return qr.distribution(t if v > 0.0 else qr.UNRESOLVED, v)
+
+    v_quartet = 0.0
+    for a, wa in zip(u1, w1):
+        first = second = 0.0
+        for b, wb in zip(u2, w2):
+            js = qr.jsd_bits(dist(0, a), dist(0, b))
+            jd = qr.jsd_bits(dist(0, a), dist(1, b))
+            first += wb * (js + 2.0 * jd) / 3.0
+            second += wb * (js * js + 2.0 * jd * jd) / 3.0
+        first /= n
+        second /= n
+        v_quartet += wa * (second - first * first)
+    v_quartet /= n * n
+    g_n = gamma(n + 4)
+    d_quartet = 2.0 * (5.0 * e + 3.0 * g_n) / n + 2.0 * g_n * v_quartet
+
+    e0, e0_error = reference_baseline(x1, x2)
+    e0_bound = 2.0 * e0_error + 2.0 * (gamma(n * n - 1) + 4.0 * U64) * e0
+    v = v_pair + v_quartet
+    floor = math.sqrt((1.0 - delta) / delta) * math.sqrt(v) / e0
+    rel = (d_pair + d_quartet) / (2.0 * v) + e0_bound / e0 + 8.0 * U64
+    return {"floor": floor, "floor_bound": rel * floor,
+            "v_pair": v_pair, "v_pair_bound": d_pair}
+
+
+def floor_inputs(t1, t2, sample):
+    top1, c1, p1 = qm.quartet_columns(t1, sample.quartets)
+    top2, c2, p2 = qm.quartet_columns(t2, sample.quartets)
+    return (top1, qm.scaled_lengths(c1, p1, K), top2, qm.scaled_lengths(c2, p2, K))
+
+
+@pytest.mark.parametrize("n_taxa,n", [(30, 300), (8, QUARTET_N)])
+def test_floor_matches_the_reference(n_taxa, n):
+    """The library floor agrees with the reference floor within the stated
+    float64 bound.  At 8 taxa the sample holds every one of the 70 quartets,
+    fewer than N."""
+    rng = np.random.default_rng(31)
+    table = TaxonTable()
+    t1 = make_tree(n_taxa, rng, table, 0.1)
+    t2 = make_tree(n_taxa, rng, table, 0.1)
+    sample = QuartetSample(global_taxa(t1), n=n)
+    assert len(sample) == min(n, math.comb(n_taxa, 4))
+    top1, x1, top2, x2 = floor_inputs(t1, t2, sample)
+    e0 = qm.unrelated_baseline(x1, x2)
+    got = qm.quality_floor(sample.quartets, n_taxa, top1, x1, top2, x2, e0)
+    ref = floor_reference(sample.quartets, n_taxa, top1, x1, top2, x2,
+                          QUARTET_QUALITY_DELTA)
+    assert 0.0 < got < math.inf
+    assert abs(got - ref["floor"]) <= ref["floor_bound"]
+
+
+def test_floor_is_inf_for_two_star_trees():
+    """When E0 = 0 the metric reads no resolved quartet in either tree, so
+    the floor is infinite and the pair does not pass."""
+    rng = np.random.default_rng(32)
+    table = TaxonTable()
+    s1 = make_tree(20, rng, table, 0.0, 0.0)
+    s2 = make_tree(20, rng, table, 0.0, 0.0)
+    result = QuartetMetric(k=K).assess(s1, s2)
+    assert result.quality == 1.0
+    assert result.floor == math.inf
+    assert not result.passes
+
+
+def test_identical_trees_pass_the_floor():
+    """Identical trees have quality 1 and a finite floor below 1."""
+    rng = np.random.default_rng(33)
+    tree = make_tree(40, rng, TaxonTable(), 0.1)
+    result = QuartetMetric(k=K).assess(tree, copy.deepcopy(tree))
+    assert result.quality == 1.0
+    assert 0.0 < result.floor < 1.0
+    assert result.passes
+
+
+def test_assess_reuses_the_terms_of_the_pair():
+    """assess gives the distance and quality of a call, and the floor of
+    quality_floor on the columns of the pair's sample."""
+    rng = np.random.default_rng(34)
+    table = TaxonTable()
+    t1 = make_tree(30, rng, table, 0.1)
+    t2 = make_tree(30, rng, table, 0.1)
+    metric = QuartetMetric(k=K, n=500)
+    result = metric.assess(t1, t2)
+    assert (result.distance, result.quality) == metric(t1, t2)
+    sample = QuartetSample(global_taxa(t1), n=500)
+    top1, x1, top2, x2 = floor_inputs(t1, t2, sample)
+    floor = qm.quality_floor(sample.quartets, 30, top1, x1, top2, x2,
+                             qm.unrelated_baseline(x1, x2))
+    assert result.floor == floor
+    assert result.passes == (result.quality > result.floor)
+
+
+def test_floor_pair_variance_is_symmetric_and_quartet_variance_is_not():
+    """V_pair does not change when the two trees change places: each order
+    agrees with the reference within its bound.  V_quartet is a variance
+    over the second tree for each quartet of the first tree, so it changes
+    when the trees change places, and so does the floor."""
+    rng = np.random.default_rng(35)
+    table = TaxonTable()
+    t1 = make_tree(30, rng, table, 0.1, 3.0)
+    t2 = make_tree(30, rng, table, 0.1, 0.3)
+    sample = QuartetSample(global_taxa(t1), n=300)
+    top1, x1, top2, x2 = floor_inputs(t1, t2, sample)
+    p12, q12 = qm.floor_variances(sample.quartets, 30, top1, x1, top2, x2)
+    p21, q21 = qm.floor_variances(sample.quartets, 30, top2, x2, top1, x1)
+    ref = floor_reference(sample.quartets, 30, top1, x1, top2, x2, 0.01)
+    assert abs(p12 - ref["v_pair"]) <= ref["v_pair_bound"]
+    assert abs(p21 - ref["v_pair"]) <= ref["v_pair_bound"]
+    assert q12 != q21
+
+
+def test_floor_bins_group_lengths_when_values_are_many():
+    """With fewer bins than distinct lengths the floor uses binned lengths.
+    With at least as many bins as distinct lengths it is the exact floor."""
+    rng = np.random.default_rng(36)
+    table = TaxonTable()
+    t1 = make_tree(30, rng, table, 0.1)
+    t2 = make_tree(30, rng, table, 0.1)
+    sample = QuartetSample(global_taxa(t1), n=300)
+    top1, x1, top2, x2 = floor_inputs(t1, t2, sample)
+    e0 = qm.unrelated_baseline(x1, x2)
+    exact = qm.quality_floor(sample.quartets, 30, top1, x1, top2, x2, e0, bins=10 ** 6)
+    default = qm.quality_floor(sample.quartets, 30, top1, x1, top2, x2, e0)
+    binned = qm.quality_floor(sample.quartets, 30, top1, x1, top2, x2, e0, bins=4)
+    assert exact == default
+    assert binned != exact and 0.0 < binned < math.inf

@@ -17,9 +17,11 @@ For 2 and 3, V = V_pair + V_quartet from docs/theory/algebra/
 hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py, at
 R = 0 (the parts that the derivation does not fix are left out).  V_pair is
 (9/8) tr(Delta' M1 Delta M2) / (m (m - 3)) on the sample of the pair.
-V_quartet is (1/N^2) sum_q v_q.  The quartets are grouped by distinct x when
-a tree has at most F_MAX distinct values, and otherwise into F_MAX bins of
-equal count, with Delta at the mean x of each bin.
+V_quartet is (1/N^2) sum_q v_q.  Floor 2 and both variances come from
+quality_floor and floor_variances of hifuku.metric.quartet.  The quartets are
+grouped by distinct x when a tree has at most F_MAX = QUARTET_FLOOR_BINS
+distinct values, and otherwise into F_MAX bins of equal count, with Delta at
+the mean x of each bin.
 
 The false-pass rate of each floor is the share of N_EVAL further shuffles of
 the pair, independent of the shuffles of floor 1, whose quality exceeds the
@@ -56,6 +58,7 @@ from runs import GTDB_RNAPOL, new_run
 import evaluate as ev
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
+from hifuku.constants import QUARTET_FLOOR_BINS
 from hifuku.metric import QuartetMetric
 from hifuku.metric import quartet as qm
 from hifuku.nj import nj_tree
@@ -69,13 +72,9 @@ REPLICATES = 3
 NCLDV_SIZES = (49, 35, 25)
 GTDB_SIZES = (100, 200)
 GTDB_MARKERS = ["TIGR02390", "TIGR03670", "TIGR02389", "TIGR00448", "PF03874", "PF01000"]
-F_MAX = 512
+F_MAX = QUARTET_FLOOR_BINS
 Z_CANTELLI = math.sqrt((1.0 - DELTA) / DELTA)
 Z_NORMAL = NormalDist().inv_cdf(1.0 - DELTA)
-
-#: The pairs of positions that each topology code puts together.
-PAIRS_OF_TYPE = (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2)))
-POSITION_PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
 
 
 def shuffled(tree, rng):
@@ -86,107 +85,21 @@ def shuffled(tree, rng):
     return out
 
 
-# -- the divergences of the two types, as in the quality-baseline derivation ----
+# -- floors 2 and 3 --------------------------------------------------------------
 
-def _entropy_bits(p):
-    p = np.where(p > 0.0, p, 1.0)
-    return -(p * np.log2(p)).sum(-1)
-
-
-def _jsd(p, q):
-    return np.maximum(_entropy_bits(0.5 * (p + q))
-                      - 0.5 * (_entropy_bits(p) + _entropy_bits(q)), 0.0)
-
-
-def _dist(x, t):
-    other = np.exp(-x) / 3.0
-    p = np.repeat(other[..., None], 3, -1)
-    p[..., t] = 1.0 - 2.0 * other
-    p[x == 0.0] = 1.0 / 3.0
-    return p
-
-
-def same_and_diff(u1, u2):
-    a = _dist(np.repeat(u1[:, None], len(u2), 1), 0)
-    b = np.repeat(u2[None, :], len(u1), 0)
-    return _jsd(a, _dist(b, 0)), _jsd(a, _dist(b, 1))
-
-
-# -- the variance V of the derivation ------------------------------------------
-
-def _bins(x, resolved):
-    """Bin index of each resolved quartet and the mean x of each bin."""
-    xr = x[resolved]
-    values = np.unique(xr)
-    if len(values) <= F_MAX:
-        index = np.searchsorted(values, xr)
-        return index, values
-    edges = np.quantile(xr, np.linspace(0.0, 1.0, F_MAX + 1)[1:-1])
-    index = np.searchsorted(edges, xr, side="right")
-    count = np.bincount(index, minlength=F_MAX)
-    total = np.bincount(index, weights=xr, minlength=F_MAX)
-    keep = count > 0
-    remap = np.cumsum(keep) - 1
-    return remap[index], total[keep] / count[keep]
-
-
-def pair_histograms(pair_index, topology, x, n_pairs, scale):
-    """H[pair, bin] = scale * sum of p_q(pair) over the quartets of the bin."""
-    resolved = topology >= 0
-    bins, reps = _bins(x, resolved)
-    top = topology[resolved]
-    pidx = pair_index[resolved]
-    H = np.zeros((n_pairs, len(reps)))
-    for k, (i, j) in enumerate(POSITION_PAIRS):
-        together = np.zeros(len(top), dtype=bool)
-        for code, pairs in enumerate(PAIRS_OF_TYPE):
-            if (i, j) in pairs:
-                together |= top == code
-        p = together.astype(float) - 1.0 / 3.0
-        np.add.at(H, (pidx[:, k], bins), scale * p)
-    return H, reps
-
-
-def variance(metric, t1, t2):
-    """Return (V_pair, V_quartet, E0) of a pair on the metric's sample."""
-    quartets = metric._sample_for(t1, t2)
-    taxa = np.unique(quartets)
-    m, n = len(taxa), quartets.shape[0]
-    pos = np.searchsorted(taxa, quartets)
-    n_pairs = m * (m - 1) // 2
-
-    def unordered(a, b):
-        return a * (2 * m - a - 1) // 2 + (b - a - 1)
-
-    pair_index = np.stack([unordered(pos[:, i], pos[:, j]) for i, j in POSITION_PAIRS], 1)
+def derived_floors(metric, t1, t2):
+    """Floors 2 and 3 of a pair, from the library functions of
+    hifuku.metric.quartet on the metric's sample of the pair."""
+    quartets, m = metric._sample_and_taxa(t1, t2)
     top1, c1, p1 = qm.quartet_columns(t1, quartets)
     top2, c2, p2 = qm.quartet_columns(t2, quartets)
     x1 = qm.scaled_lengths(c1, p1, metric.k)
     x2 = qm.scaled_lengths(c2, p2, metric.k)
-    H1, r1 = pair_histograms(pair_index, top1, x1, n_pairs, 1.0 / n)
-    H2, r2 = pair_histograms(pair_index, top2, x2, n_pairs,
-                             math.comb(m, 2) / (6.0 * n))
-    j_same, j_diff = same_and_diff(r1, r2)
-    delta = j_diff - j_same
-    M1 = 2.0 * H1.T @ H1          # the sum over ordered pairs a != b
-    M2 = 2.0 * H2.T @ H2
-    v_pair = 9.0 / 8.0 * float(np.trace(delta.T @ M1 @ delta @ M2)) / (m * (m - 3))
-
-    u1, w1 = np.unique(x1, return_counts=True)
-    u2, w2 = np.unique(x2, return_counts=True)
-    js, jd = same_and_diff(u1, u2)
-    prob2 = w2 / w2.sum()
-    first = ((js + 2.0 * jd) / 3.0) @ prob2
-    second = ((js ** 2 + 2.0 * jd ** 2) / 3.0) @ prob2
-    v_quartet = float((w1 * (second - first ** 2)).sum()) / n ** 2
-    e0 = float((w1 * first).sum()) / n
-    return v_pair, v_quartet, e0
-
-
-def derived_floors(metric, t1, t2):
-    v_pair, v_quartet, e0 = variance(metric, t1, t2)
+    e0 = qm.unrelated_baseline(x1, x2)
+    v_pair, v_quartet = qm.floor_variances(quartets, m, top1, x1, top2, x2)
     sd = math.sqrt(v_pair + v_quartet)
-    return {"cantelli": Z_CANTELLI * sd / e0, "normal": Z_NORMAL * sd / e0,
+    cantelli = qm.quality_floor(quartets, m, top1, x1, top2, x2, e0, DELTA)
+    return {"cantelli": cantelli, "normal": Z_NORMAL * sd / e0,
             "sd_quality": sd / e0, "v_pair": v_pair, "v_quartet": v_quartet}
 
 

@@ -673,6 +673,25 @@ QUARTET_RHO: float = 0.0
 # about 25 or more taxa were shared.  Below about 20 shared taxa the agreement
 # fell.
 QUARTET_MIN_TAXA: int = 25
+# The false-pass level of the quality floor of the quartet metric.  A pair of
+# trees passes the floor when its quality is above
+#     q_min = sqrt((1 - delta)/delta) sqrt(V) / E0,
+# with V the variance of d_shape^2 under a random relabeling of the taxa.
+# Cantelli's inequality limits the probability that an unrelated pair passes
+# to delta, apart from the parts of V that the derivation does not fix.  The
+# formula is derived in docs/theory/algebra/
+# hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py.
+# delta is declared, not derived and not measured.  The study run
+# studies/quartet-metric/results_quality_floors/20261223T151143Z compares the
+# floor with a shuffle test.
+QUARTET_QUALITY_DELTA: float = 0.01
+# The largest number of groups of scaled lengths in each tree when the quality
+# floor computes V_pair.  A tree with more distinct lengths in the sample is
+# put into this number of groups of equal count, and each group takes its mean
+# length.  The value is a declared limit of cost and memory: the floor keeps
+# two matrices of this size squared.  The change of the floor from the groups
+# is measured in studies/quartet-metric (floor_binning.py).
+QUARTET_FLOOR_BINS: int = 512
 
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle

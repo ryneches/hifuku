@@ -26,6 +26,10 @@ plug-in baseline of docs/theory/algebra/
 endres2003metric-lin1991divergence-quartet-quality-baseline.py: the mean of
 B(x1_q, x2_q') over every pair of quartets of the sample, with B the expected
 divergence of one quartet for unrelated types (:func:`unrelated_baseline`).
+A pair passes the quality floor of :func:`quality_floor` when its quality is
+above it.  The floor comes from the variance of d_shape^2 under a random
+relabeling of the taxa (docs/theory/algebra/
+hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py).
 
 The sums over the sample are serial and in sample order, as in the
 reference, so a result does not depend on the thread count.
@@ -45,7 +49,8 @@ import numba
 import numpy as np
 from numba import njit, prange
 
-from hifuku.constants import QUARTET_N, QUARTET_RHO, QUARTET_SALT
+from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_N, QUARTET_QUALITY_DELTA,
+                              QUARTET_RHO, QUARTET_SALT)
 from hifuku.metric import quartet_reference as _reference
 
 #: The topology code of each 4-bit value with two bits set, as in the
@@ -353,27 +358,62 @@ def _baseline_kernel(other1, big1, weight1, other2, big2, weight2):
     n1 = other1.shape[0]
     rows = np.empty(n1, dtype=np.float64)
     for i in prange(n1):
-        a = other1[i]
-        big_a = big1[i]
         row = 0.0
         for j in range(other2.shape[0]):
-            b = other2[j]
-            big_b = big2[j]
-            low = _pair_term(a, b)
-            same = _pair_term(big_a, big_b)
-            same += low
-            same += low
-            diff = _pair_term(big_a, b)
-            diff += _pair_term(a, big_b)
-            diff += low
-            j_same = max(0.0, same / _TWO_LN2)
-            j_diff = max(0.0, diff / _TWO_LN2)
+            j_same, j_diff = _type_divergences(other1[i], big1[i], other2[j], big2[j])
             row += weight2[j] * ((j_same + 2.0 * j_diff) / 3.0)
         rows[i] = weight1[i] * row
     total = 0.0
     for i in range(n1):
         total += rows[i]
     return total
+
+
+@njit(cache=True, inline="always")
+def _type_divergences(a, big_a, b, big_b):
+    """Return (J_same, J_diff) in bits for the distributions (big_a, a, a)
+    and (big_b, b, b), and (big_a, a, a) and (b, big_b, b)."""
+    low = _pair_term(a, b)
+    same = _pair_term(big_a, big_b)
+    same += low
+    same += low
+    diff = _pair_term(big_a, b)
+    diff += _pair_term(a, big_b)
+    diff += low
+    return max(0.0, same / _TWO_LN2), max(0.0, diff / _TWO_LN2)
+
+
+@njit(cache=True, parallel=True)
+def _row_moments_kernel(other1, big1, other2, big2, weight2):
+    """Return the means over the second tree of B and of the second moment
+    (J_same^2 + 2 J_diff^2) / 3, for each value of the first tree."""
+    n1 = other1.shape[0]
+    total2 = 0.0
+    for j in range(other2.shape[0]):
+        total2 += weight2[j]
+    first = np.empty(n1, dtype=np.float64)
+    second = np.empty(n1, dtype=np.float64)
+    for i in prange(n1):
+        s1 = 0.0
+        s2 = 0.0
+        for j in range(other2.shape[0]):
+            j_same, j_diff = _type_divergences(other1[i], big1[i], other2[j], big2[j])
+            s1 += weight2[j] * ((j_same + 2.0 * j_diff) / 3.0)
+            s2 += weight2[j] * ((j_same * j_same + 2.0 * j_diff * j_diff) / 3.0)
+        first[i] = s1 / total2
+        second[i] = s2 / total2
+    return first, second
+
+
+@njit(cache=True, parallel=True)
+def _type_contrast_kernel(other1, big1, other2, big2):
+    """Return the matrix Delta = J_diff - J_same over two sets of values."""
+    out = np.empty((other1.shape[0], other2.shape[0]), dtype=np.float64)
+    for i in prange(other1.shape[0]):
+        for j in range(other2.shape[0]):
+            j_same, j_diff = _type_divergences(other1[i], big1[i], other2[j], big2[j])
+            out[i, j] = j_diff - j_same
+    return out
 
 
 def unrelated_baseline(x1, x2) -> float:
@@ -435,6 +475,167 @@ def _baseline_distribution(x):
     big = 1.0 - 2.0 * other
     big[x == 0.0] = 1.0 / 3.0
     return other, big
+
+
+# -- the quality floor ------------------------------------------------------------
+
+#: The positions of the six pairs of taxa of a quartet.
+_POSITION_PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
+#: The pair of each position pair that is together for each topology code.
+_TOGETHER = np.array([[1, 0, 0, 0, 0, 1],     # 0: ab|cd
+                      [0, 1, 0, 0, 1, 0],     # 1: ac|bd
+                      [0, 0, 1, 1, 0, 0]],    # 2: ad|bc
+                     dtype=np.float64)
+
+
+def _length_groups(x, resolved, bins):
+    """Return the group of each resolved quartet and the length of each group.
+
+    When the resolved quartets have at most ``bins`` distinct lengths, each
+    distinct length is one group.  Otherwise the function makes ``bins``
+    groups of equal count by quantiles, and each group takes the mean of its
+    lengths.
+    """
+    xr = x[resolved]
+    values = np.unique(xr)
+    if values.shape[0] <= bins:
+        return np.searchsorted(values, xr), values
+    edges = np.quantile(xr, np.linspace(0.0, 1.0, bins + 1)[1:-1])
+    group = np.searchsorted(edges, xr, side="right")
+    count = np.bincount(group, minlength=bins)
+    total = np.bincount(group, weights=xr, minlength=bins)
+    keep = count > 0
+    remap = np.cumsum(keep) - 1
+    return remap[group], total[keep] / count[keep]
+
+
+def _pair_gram(pair_index, n_pairs, topology, x, scale, bins):
+    """Return M = 2 H'H and the group lengths of one tree.
+
+    H[pair, group] is ``scale`` times the sum of p_q(pair) = P - 1/3 over the
+    resolved quartets of the group that hold the pair.  P is 1 when the tree
+    puts the two taxa of the pair together in the quartet.  An unresolved
+    quartet adds nothing.  The factor 2 counts both orders of each pair.
+    """
+    from scipy import sparse
+
+    resolved = topology >= 0
+    group, lengths = _length_groups(x, resolved, bins)
+    p = _TOGETHER[topology[resolved].astype(np.int64)] - 1.0 / 3.0
+    rows = pair_index[resolved].ravel()
+    cols = np.repeat(group, 6)
+    H = sparse.coo_matrix((scale * p.ravel(), (rows, cols)),
+                          shape=(n_pairs, lengths.shape[0])).tocsr()
+    return 2.0 * (H.T @ H).toarray(), lengths
+
+
+def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
+                    bins: int = QUARTET_FLOOR_BINS) -> tuple[float, float]:
+    """Return (V_pair, V_quartet) of the quality floor of a pair of trees.
+
+    V_pair = (9/8) tr(Delta' M1 Delta M2) / (m (m - 3)) is the variance of
+    the part of d_shape^2 that comes from pairs of taxa, under a uniform
+    relabeling of the taxa of the second tree.  M1 uses the scale 1/N and M2
+    the scale C(m, 2) / (6 N), the estimate of a mean over every quartet
+    that holds the pair.  Delta = J_diff - J_same at the group lengths.
+    V_quartet = (1/N^2) sum_q v_q, with v_q the variance of the divergence of
+    quartet q over the lengths of the second tree and a uniform type.
+
+    V_pair does not change when the trees change places.  V_quartet can
+    change, because each v_q is a variance over the second tree.  When a tree
+    has more than ``bins`` distinct lengths among its resolved quartets,
+    V_pair uses grouped lengths (see QUARTET_FLOOR_BINS).
+
+    Derivation: docs/theory/algebra/
+    hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py,
+    sections 3 to 5.
+
+    Parameters
+    ----------
+    quartets : np.ndarray
+        int64, shape (N, 4), the sample.  N >= 1.
+    n_taxa : int
+        m, the number of taxa of the relabeling, m >= 4.
+    top1, x1, top2, x2 : array_like
+        The topology codes and scaled lengths of the two trees on the sample.
+    bins : int
+        The largest number of length groups of each tree.
+
+    Returns
+    -------
+    tuple of float
+    """
+    q = np.ascontiguousarray(quartets, dtype=np.int64)
+    n = q.shape[0]
+    m = int(n_taxa)
+    t1 = np.asarray(top1, dtype=np.int8)
+    t2 = np.asarray(top2, dtype=np.int8)
+    x1 = np.asarray(x1, dtype=np.float64)
+    x2 = np.asarray(x2, dtype=np.float64)
+
+    taxa = np.unique(q)
+    pos = np.searchsorted(taxa, q)
+    k = taxa.shape[0]
+    pair_index = np.stack([pos[:, i] * (2 * k - pos[:, i] - 1) // 2 + (pos[:, j] - pos[:, i] - 1)
+                           for i, j in _POSITION_PAIRS], axis=1)
+    n_pairs = k * (k - 1) // 2
+    v_pair = 0.0
+    if np.any(t1 >= 0) and np.any(t2 >= 0):
+        M1, g1 = _pair_gram(pair_index, n_pairs, t1, x1, 1.0 / n, bins)
+        M2, g2 = _pair_gram(pair_index, n_pairs, t2, x2, math.comb(m, 2) / (6.0 * n), bins)
+        o1, b1 = _baseline_distribution(g1)
+        o2, b2 = _baseline_distribution(g2)
+        contrast = _type_contrast_kernel(o1, b1, o2, b2)
+        trace = float(np.sum((contrast.T @ M1 @ contrast) * M2))
+        v_pair = 9.0 / 8.0 * trace / (m * (m - 3))
+
+    u1, w1 = np.unique(x1, return_counts=True)
+    u2, w2 = np.unique(x2, return_counts=True)
+    o1, b1 = _baseline_distribution(u1)
+    o2, b2 = _baseline_distribution(u2)
+    first, second = _row_moments_kernel(o1, b1, o2, b2, w2.astype(np.float64))
+    v_quartet = float(np.sum(w1 * (second - first * first))) / (n * n)
+    return v_pair, v_quartet
+
+
+def quality_floor(quartets, n_taxa: int, top1, x1, top2, x2, baseline: float,
+                  delta: float = QUARTET_QUALITY_DELTA,
+                  bins: int = QUARTET_FLOOR_BINS) -> float:
+    """Return the quality floor q_min of a pair of trees.
+
+    q_min = sqrt((1 - delta)/delta) sqrt(V_pair + V_quartet) / E0, with the
+    variances of :func:`floor_variances` and E0 the baseline of the pair.  A
+    pair passes when its quality is above q_min.  By Cantelli's inequality,
+    an unrelated pair passes with probability at most delta, apart from the
+    parts of the variance that the derivation does not fix.  The floor can
+    be above 1, and then no pair passes.
+
+    When E0 = 0, no sampled quartet is resolved in either tree, the metric
+    reads nothing, and the function returns infinity.
+
+    Derivation: docs/theory/algebra/
+    hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py,
+    section 6.
+
+    Parameters
+    ----------
+    quartets, n_taxa, top1, x1, top2, x2, bins
+        As for :func:`floor_variances`.
+    baseline : float
+        E0 of the pair, from :func:`unrelated_baseline`.
+    delta : float
+        The false-pass level, in (0, 1).
+
+    Returns
+    -------
+    float
+    """
+    if not 0.0 < delta < 1.0:
+        raise ValueError(f"delta must be in (0, 1), not {delta}")
+    if baseline == 0.0:
+        return math.inf
+    v_pair, v_quartet = floor_variances(quartets, n_taxa, top1, x1, top2, x2, bins)
+    return math.sqrt((1.0 - delta) / delta) * math.sqrt(v_pair + v_quartet) / baseline
 
 
 # -- the sample ---------------------------------------------------------------------
@@ -510,6 +711,29 @@ class QuartetTerms(NamedTuple):
     baseline: float
 
 
+class QuartetAssessment(NamedTuple):
+    """The distance, the quality and the quality floor of one pair of trees.
+
+    Attributes
+    ----------
+    distance : float
+        d, as a call of the metric gives it.
+    quality : float
+        The quality, as a call of the metric gives it.
+    floor : float
+        q_min of :func:`quality_floor`.
+    """
+
+    distance: float
+    quality: float
+    floor: float
+
+    @property
+    def passes(self) -> bool:
+        """True when the quality is above the floor."""
+        return self.quality > self.floor
+
+
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class QuartetMetric:
     """The quartet Jensen-Shannon distance, an implementation of TreeMetric.
@@ -578,17 +802,24 @@ class QuartetMetric:
         """Return a copy of the metric that compares trees on ``sample``."""
         return dataclasses.replace(self, sample=sample)
 
-    def _sample_for(self, t1, t2) -> np.ndarray:
+    def _sample_and_taxa(self, t1, t2) -> tuple[np.ndarray, int]:
+        """Return the sample of a pair and the number of taxa it is drawn from."""
         if self.sample is not None:
-            return self.sample.quartets
+            return self.sample.quartets, len(self.sample.taxa)
         g1 = t1.global_leaf_indices[:t1.n_leaves]
         g2 = t2.global_leaf_indices[:t2.n_leaves]
-        shared = np.intersect1d(g1, g2)
-        return _sample_rows(tuple(int(t) for t in shared), int(self.n), int(self.salt))
+        shared = tuple(int(t) for t in np.intersect1d(g1, g2))
+        return _sample_rows(shared, int(self.n), int(self.salt)), len(shared)
+
+    def _sample_for(self, t1, t2) -> np.ndarray:
+        return self._sample_and_taxa(t1, t2)[0]
 
     def _shape_and_rate(self, t1, t2):
-        """Return (d_shape^2, H^2, x1, x2), or None when the sample is empty."""
-        quartets = self._sample_for(t1, t2)
+        """Return (d_shape^2, H^2, columns), or None when the sample is empty.
+
+        ``columns`` is (quartets, m, top1, x1, top2, x2).
+        """
+        quartets, n_taxa = self._sample_and_taxa(t1, t2)
         if quartets.shape[0] == 0:
             return None
         top1, c1, p1 = quartet_columns(t1, quartets)
@@ -600,7 +831,7 @@ class QuartetMetric:
         shape = float(_serial_mean(divergences))
         rate = _reference.rate_term(_mean_total_length(c1, p1),
                                     _mean_total_length(c2, p2))
-        return shape, rate, x1, x2
+        return shape, rate, (quartets, n_taxa, top1, x1, top2, x2)
 
     def terms(self, t1, t2) -> QuartetTerms | None:
         """Return the parts of the distance of two trees, or None when the
@@ -608,8 +839,45 @@ class QuartetMetric:
         parts = self._shape_and_rate(t1, t2)
         if parts is None:
             return None
-        shape, rate, x1, x2 = parts
-        return QuartetTerms(shape, rate, unrelated_baseline(x1, x2))
+        shape, rate, columns = parts
+        return QuartetTerms(shape, rate, unrelated_baseline(columns[3], columns[5]))
+
+    def assess(self, t1, t2, delta: float = QUARTET_QUALITY_DELTA) -> "QuartetAssessment":
+        """Return the distance, the quality and the quality floor of a pair.
+
+        The function reads the quartet columns of the two trees once.  It
+        computes the distance and the quality as a call does, and the floor
+        with :func:`quality_floor` from the same columns and the same E0.
+        The pair passes when its quality is above the floor.  When the
+        sample is empty, the result is (NaN, 0.0, inf).
+
+        Parameters
+        ----------
+        t1, t2 : HifukuTree
+            The two trees.
+        delta : float
+            The false-pass level of the floor.
+
+        Returns
+        -------
+        QuartetAssessment
+        """
+        parts = self._shape_and_rate(t1, t2)
+        if parts is None:
+            return QuartetAssessment(float("nan"), 0.0, math.inf)
+        shape, rate, (quartets, n_taxa, top1, x1, top2, x2) = parts
+        baseline = unrelated_baseline(x1, x2)
+        distance, quality = self._distance_and_quality(QuartetTerms(shape, rate, baseline))
+        floor = quality_floor(quartets, n_taxa, top1, x1, top2, x2, baseline, delta)
+        return QuartetAssessment(distance, quality, floor)
+
+    def _distance_and_quality(self, terms: QuartetTerms) -> tuple[float, float]:
+        squared = (1.0 - self.rho) * terms.shape + self.rho * terms.rate
+        if terms.baseline == 0.0:
+            quality = 1.0
+        else:
+            quality = min(1.0, max(0.0, 1.0 - terms.shape / terms.baseline))
+        return math.sqrt(squared), quality
 
     def distance(self, t1, t2) -> float:
         """Return the distance d of two trees without the quality.
@@ -628,9 +896,4 @@ class QuartetMetric:
         terms = self.terms(t1, t2)
         if terms is None:
             return float("nan"), 0.0
-        squared = (1.0 - self.rho) * terms.shape + self.rho * terms.rate
-        if terms.baseline == 0.0:
-            quality = 1.0
-        else:
-            quality = min(1.0, max(0.0, 1.0 - terms.shape / terms.baseline))
-        return math.sqrt(squared), quality
+        return self._distance_and_quality(terms)

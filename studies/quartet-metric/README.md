@@ -66,6 +66,9 @@ The steps that make runs, in the order of the findings:
     each pair, and the Cantelli and normal floors of the shared-taxa
     variance) on the NCLDV anchor trees at 49, 35 and 25 taxa and on GTDB
     RNA polymerase trees at 100 and 200 taxa.
+14. `floor_binning.py`: the change of the library quality floor from the
+    grouping of scaled lengths, against the exact floor or a finer grouping,
+    and against the floors of the stored run of `quality_floors.py`.
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,
