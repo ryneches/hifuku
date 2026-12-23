@@ -130,6 +130,26 @@ KEYS=(
   demmel1992jacobi
   #golub2013matrix
   vanloan1977sensitivity
+  estabrook1985comparison
+  lin1991divergence
+  endres2003metric
+  sand2014tqdist
+  zhou2020quartet
+  fuglede2004jensenshannon
+  hellinger1909begrundung
+  horvitz1952generalization
+  efraimidis2006weighted
+  rosen1997sampling
+  fontaine2023covariance
+  fontaine2020covarience
+  nordmoen2018dynamic
+  #samuelsen2018multi
+  vassiliades2018directional
+  beyer2002evolution
+  stamatakis2014raxml
+  nguyen2015iqtree
+  stamatakis2006raxml
+  stamatakis2005raxml
   higham2008functions
   little1961queuing
   hong2009analytical
@@ -242,6 +262,26 @@ declare -A DOI=(
   [demmel1992jacobi]="10.1137/0613074"
   [golub2013matrix]="10.56021/9781421407944"
   [vanloan1977sensitivity]="10.1137/0714065"
+  [estabrook1985comparison]="10.2307/2413326"
+  [lin1991divergence]="10.1109/18.61115"
+  [endres2003metric]="10.1109/tit.2003.813506"
+  [sand2014tqdist]="10.1093/bioinformatics/btu157"
+  [zhou2020quartet]="10.1093/sysbio/syz058"
+  [fuglede2004jensenshannon]="10.1109/ISIT.2004.1365067"
+  [hellinger1909begrundung]="10.1515/crll.1909.136.210"
+  [horvitz1952generalization]="10.1080/01621459.1952.10483446"
+  [efraimidis2006weighted]="10.1016/j.ipl.2005.11.003"
+  [rosen1997sampling]="10.1016/S0378-3758(96)00186-3"
+  [fontaine2023covariance]="10.1145/3583131.3590389"
+  [fontaine2020covarience]="10.1145/3377930.3390232"
+  [nordmoen2018dynamic]="10.1162/isal_a_00110"
+  #[samuelsen2018multi]="10.48550/arXiv.1803.05174"
+  [vassiliades2018directional]="10.1145/3205455.3205602"
+  [beyer2002evolution]="10.1023/A:1015059928466"
+  [stamatakis2014raxml]="10.1093/bioinformatics/btu033"
+  [nguyen2015iqtree]="10.1093/molbev/msu300"
+  [stamatakis2006raxml]="10.1093/bioinformatics/btl446"
+  [stamatakis2005raxml]="10.1093/bioinformatics/bti191"
   [higham2008functions]="10.1137/1.9780898717778"
   [little1961queuing]="10.1287/opre.9.3.383"
   [hong2009analytical]="10.1145/1555754.1555775"
@@ -277,11 +317,11 @@ for key in "${KEYS[@]}"; do
   printf "fetch  %-30s  <-  %s\n" "$key" "$doi"
 
   # Capture HTTP status separately; do NOT use -f so we can inspect error bodies.
+  curl_exit=0
   http_status=$(curl -sL -g -A "$UA" \
     -o "$TMP/e.bib" \
     -w "%{http_code}" \
-    "$url" 2>"$TMP/e.err")
-  curl_exit=$?
+    "$url" 2>"$TMP/e.err") || curl_exit=$?
 
   if [ "$curl_exit" -ne 0 ]; then
     echo "  !! curl error (exit $curl_exit): $(cat "$TMP/e.err" 2>/dev/null | head -1)"
@@ -508,6 +548,13 @@ cat >> "$OUT" <<'EOF'
   note   = {IlliGAL Report No. 99017. Published in revised form as
             \emph{Efficient and Accurate Parallel Genetic Algorithms},
             Kluwer, 2001}
+}
+
+@article{samuelsen2018multi,
+  title={Multi-objective analysis of MAP-elites performance},
+  author={Samuelsen, Eivind and Glette, Kyrre},
+  journal={arXiv preprint arXiv:1803.05174},
+  year={2018}
 }
 EOF
 
