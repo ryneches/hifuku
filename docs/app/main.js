@@ -22,6 +22,7 @@ import { createModel, mount } from "./widgets/host.js";
 import { channel } from "./widgets/link.js";
 import simplex, { FRAME_PIN } from "./widgets/simplex/simplex.js";
 import { writeNewick } from "@hifuku/phylo/newick.js";
+import { metricSupport } from "./support.js";
 import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
 
@@ -1195,7 +1196,8 @@ async function main() {
   function requestMst(iters, treeOf) {
     const elites = [...lastPlaces].map(([key, place]) => ({ key, place, newick: treeOf(key) }))
       .filter((e) => e.newick);
-    if (elites.length < 2 || !framework) return;
+    // The tree uses the branch score, so it is off for a quartet framework (support.js).
+    if (elites.length < 2 || !framework || !metricSupport(framework).mst) return;
     const id = ++mstId;
     mstAsked.set(id, { generation, iters });
     postMst({ id, elites, w: framework.metric_w, vertices: chartModel.get("geometry").vertices });
@@ -1302,8 +1304,11 @@ async function main() {
    * @param {import("./driver.js").SurveyResult} result
    */
   function keep(task, result) {
-    session.finish(result.elites, surveyJson(framework, task, result,
-      { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name }));
+    // The survey JSON names no metric, so a quartet survey has no download
+    // (support.js); the Download button stays off without an output.
+    session.finish(result.elites, metricSupport(framework).download
+      ? surveyJson(framework, task, result, { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name })
+      : null);
     traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
     treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
@@ -1339,6 +1344,12 @@ async function main() {
     // The layers' trees have their places on this framework's chart.
     showLayers();
     selectGene();
+    // The tools that the framework's metric turns off, and why.
+    const { note } = metricSupport(framework);
+    if (note) {
+      readout.textContent = note;
+      announce.urgent(note);
+    }
   }
 
   function selectGene() {

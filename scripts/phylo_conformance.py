@@ -469,7 +469,33 @@ def quartet_fixture() -> dict:
                               "salt": str(QUARTET_SALT), "n_quartets": n, "d": d,
                               "bound": bound})
     return {"taxa": list(tt.labels), "samples": samples, "columns": columns,
-            "table": tables, "distances": distances}
+            "table": tables, "distances": distances, "bounded": _bounded_cases()}
+
+
+def _bounded_cases() -> list:
+    """quartet_reference.bounded on stub word sources: for each bound m, the
+    words just below and at the rejection limit m floor(2^64 / m), the
+    largest word, and words in between.  Each case gives the words in order,
+    the value bounded returns and the number of words it reads."""
+    from hifuku.metric.quartet_reference import bounded
+    top = (1 << 64) - 1
+    cases = []
+    for m in (1, 2, 3, 5, 7, 8, 49, 64, 1000, 2**31 - 1):
+        limit = m * ((1 << 64) // m)
+        heads = [[limit - 1], [limit, limit - 1], [top, limit, 12345], [0], [limit // 2]]
+        for words in heads:
+            if any(w > top for w in words):
+                continue
+            source = iter(words)
+            read = []
+
+            def next_word():
+                read.append(next(source))
+                return read[-1]
+
+            cases.append({"m": m, "words": [str(w) for w in words],
+                          "value": bounded(next_word, m), "read": len(read)})
+    return cases
 
 
 # -- tree space ---------------------------------------------------------------

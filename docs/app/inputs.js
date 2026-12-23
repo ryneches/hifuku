@@ -404,11 +404,11 @@ export function buildTask(framework, gene, requested) {
   const peelState = (2 * L - 1) + Math.max(L - 2, 1) * P;
   /** moves._out_words @param {number} k */
   const moveWords = (k) => k * (4 * (2 * L - 1) + 8) + 4;
-  // Under the quartet metric the column buffer, three words for each row of
-  // the placement sample, replaces the scratch of the branch-score placement
-  // (walk.walker_buffers).
+  // Under the quartet metric the column buffer, column_words words for each
+  // row of the placement sample, replaces the scratch of the branch-score
+  // placement (walk.walker_buffers).
   const quartet = parsed.quartet;
-  const placeScratch = quartet ? ["walk_quartet_cols", 3 * quartet.rows.length]
+  const placeScratch = quartet ? ["walk_quartet_cols", c.column_words * quartet.rows.length]
     : ["walk_place_scratch", 3 * N];
   const walkBuffers = [
     ["walk_states", 4 * N], ["walk_rng", 4], ["walk_parent_fit", 1],
@@ -423,7 +423,7 @@ export function buildTask(framework, gene, requested) {
   // walker states and step history, in bytes, and under the quartet metric
   // the quartet columns of N_g quartets.
   const walkerBytes = [4 * N * S * S, 4 * partials, 4 * peelState, 16 * N * K, 16 * N, 16 * N];
-  if (quartet) walkerBytes.push(4 * 3 * quartet.n);
+  if (quartet) walkerBytes.push(4 * c.column_words * quartet.n);
   const stats = c.pool_stats;
   return {
     ...(quartet ? { quartet_n: quartet.n } : {}),

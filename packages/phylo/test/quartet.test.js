@@ -6,13 +6,27 @@
 // the bound of two float64 readings (precision.quartet_distance_error).
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { anchorDistances, anchorTable, distanceMatrix, quartetColumns, quartetDistance,
+import { anchorDistances, anchorTable, bounded, distanceMatrix, quartetColumns, quartetDistance,
   sampleRows, sampleSeed } from "@hifuku/phylo/quartet.js";
 import { readNewick } from "@hifuku/phylo/newick.js";
 
 /** @type {any} */
 const F = JSON.parse(readFileSync(new URL("../conformance/quartet.json", import.meta.url), "utf8"));
 const globalIndex = new Map(F.taxa.map((/** @type {string} */ name, /** @type {number} */ i) => [name, i]));
+
+describe("the bounded draw is quartet_reference.bounded", () => {
+  test("words at the rejection limit and above it are rejected, and the words below are not", () => {
+    // Each bound has a case at and above its limit, unless the limit is 2^64.
+    expect(F.bounded.filter((/** @type {any} */ c) => c.read > 1).length).toBeGreaterThan(5);
+    for (const c of F.bounded) {
+      const words = c.words.map(BigInt);
+      let read = 0;
+      const next = () => words[read++];
+      expect(bounded(next, c.m), `m ${c.m}, words ${c.words}`).toBe(c.value);
+      expect(read, `m ${c.m}, words ${c.words}`).toBe(c.read);
+    }
+  });
+});
 
 describe("the sample is quartet_reference.sample", () => {
   for (const [k, c] of F.samples.entries()) {

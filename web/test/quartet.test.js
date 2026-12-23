@@ -12,7 +12,10 @@ import { chooseArithmetic, openDevice } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { buildSetup, kernelSource } from "../../docs/app/gpu/setup.js";
 import { completeTask, makeTask, makeTasks, parseTask, prepareFramework } from "../../docs/app/inputs.js";
+import { layerFromText, placeLayer } from "../../docs/app/layers.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
+import { BUILD_NOTE, LAYER_NOTE, metricSupport } from "../../docs/app/support.js";
+import { writeNewick } from "@hifuku/phylo/newick.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -63,6 +66,34 @@ test("the chart's anchor distances are within the bound of two float64 readings 
   expect(Number.isNaN(chart.qual[0][1])).toBe(true);
 });
 
+describe("the tools that use the branch score only are off for a quartet framework, and the page says why", () => {
+  const branch = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  const anchorText = (/** @type {any} */ framework) => writeNewick(prepareFramework(framework).anchors[0]);
+
+  test("the minimum spanning tree, the survey download and the dropped trees", () => {
+    const s = metricSupport(fw);
+    expect([s.mst, s.download, s.layers]).toEqual([false, false, false]);
+    expect(s.note).toMatch(/quartet metric/);
+    expect(s.note).toContain(BUILD_NOTE);
+  });
+
+  test("the branch score keeps every tool, with no note", () => {
+    expect(metricSupport(branch)).toEqual({ mst: true, download: true, layers: true, note: null });
+    expect(metricSupport(null).note).toBe(null);
+  });
+
+  test("a dropped tree has no place on a quartet chart, and a place on a branch-score chart", () => {
+    const quartetLayer = layerFromText("anchor.nwk", anchorText(fw), new Set());
+    const q = placeLayer(quartetLayer, prepareFramework(fw));
+    expect(q.missing.get(0)).toBe(LAYER_NOTE);
+    expect(Number.isNaN(q.points[0])).toBe(true);
+    const branchLayer = layerFromText("anchor.nwk", anchorText(branch), new Set());
+    const b = placeLayer(branchLayer, prepareFramework(branch));
+    expect(b.missing.size).toBe(0);
+    expect(Number.isFinite(b.points[0])).toBe(true);
+  });
+});
+
 test("a task for every gene, in the order of the alignments", async () => {
   const tasks = await makeTasks(fw);
   expect(tasks.map((t) => t.gene)).toEqual(Object.keys(RECORDED));
@@ -101,10 +132,13 @@ for (const [gene, made] of Object.entries(RECORDED)) {
     });
 
     test("every kernel, from the one template and the page's constants, is Python's", async () => {
-      // The page reads the triangle of the gene with exp and log of its own,
-      // within the float64 bound of Python's reading (the test above), so the
-      // constants of the quartet placement are compared as they follow from
-      // Python's triangle.  Every other kernel follows from the page's own.
+      // The page reads the triangle of the gene with exp and log of its own.
+      // Where its vertices are Python's bit for bit, the page's own constants
+      // of the quartet placement must be Python's.  Elsewhere the distances
+      // between the page's vertices are within the bound of two float64
+      // readings of Python's distances, and the constants are compared as
+      // they follow from Python's triangle.  Every other kernel follows from
+      // the page's own constants.
       const task = await makeTask(fw, gene);
       const built = buildSetup(fw, task, { M: M.M, limits });
       const constants = kernelConstants(fw, built);
@@ -112,10 +146,19 @@ for (const [gene, made] of Object.entries(RECORDED)) {
       const fromPython = kernelConstants(fw, { ...built, task: { ...built.task,
         inputs: { ...inputs, quartet: { ...inputs.quartet, vertices: M.triangle.vertices } } } });
       expect(fromPython(TRIANGLE_ROLE)).toEqual(M.constants);
+      const V = inputs.quartet.vertices;
+      const equal = JSON.stringify(V) === JSON.stringify(M.triangle.vertices);
+      if (equal) {
+        expect(constants(TRIANGLE_ROLE)).toEqual(M.constants);
+      } else {
+        const sides = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => Math.hypot(V[j][0] - V[i][0], V[j][1] - V[i][1]));
+        sides.forEach((d, k) => expect(Math.abs(d - M.triangle.dist[k]), `side ${k}`).toBeLessThanOrEqual(M.triangle.bound[k]));
+        console.log(`${gene}: the page's triangle is not Python's bit for bit; its sides are within the bound`);
+      }
       for (const variant of VARIANTS) {
         const k = read(`../../docs/app/data/kernels-${variant}.json`);
         for (const [role, digest] of Object.entries(M.kernels[variant])) {
-          const values = role === TRIANGLE_ROLE ? fromPython(role) : constants(role);
+          const values = role === TRIANGLE_ROLE && !equal ? fromPython(role) : constants(role);
           const source = kernelSource(k.sources[k.templates[role]], values);
           expect(sha(source), `${variant} ${role}`).toBe(digest);
         }
@@ -159,11 +202,25 @@ test("one pass on the device places each candidate within the float32 bound of P
       worst = Math.max(worst, diff / P.bound[k]);
     }
   });
+  // A niche can differ only where two readings of the place, each within
+  // the bound, can fall in two bins: Python's place lies within the bound of
+  // a bin edge origin + i cell.  Every other niche is equal.
+  const { cell, origin } = b.task.params;
+  const nearEdge = (/** @type {number} */ x, /** @type {number} */ bound) => {
+    const edge = origin + Math.round((x - origin) / cell) * cell;
+    return Math.abs(x - edge) <= bound;
+  };
+  let near = 0;
   let same = 0;
-  got.niche.forEach((n, k) => { if (n === P.niche[k]) same++; });
-  console.log(`quartet pass: ${same} of ${got.niche.length} niches equal to Python's; ` +
+  got.niche.forEach((n, k) => {
+    const edge = nearEdge(P.lam[k][0], P.bound[k]) || nearEdge(P.lam[k][1], P.bound[k]);
+    if (edge) near++;
+    if (n === P.niche[k]) same++;
+    else expect(edge, `candidate ${k}: niche ${n}, Python's ${P.niche[k]}`).toBe(true);
+  });
+  console.log(`quartet pass: ${same} of ${got.niche.length} niches equal to Python's, ` +
+              `${near} places within the bound of a bin edge; ` +
               `the largest difference of a place is ${worst.toFixed(4)} of its bound`);
-  expect(same / got.niche.length).toBeGreaterThanOrEqual(0.9);
   r.release();
   device.destroy();
 });

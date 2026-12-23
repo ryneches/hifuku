@@ -12,7 +12,7 @@ chart and steer the walkers of a survey. It also measures how the steps of
 each walk move fall into refinement within a cell, mixing between nearby
 cells and exploration across the region of a gene's elites. The study is
 exploratory. Its measurements and their interpretation are in
-[`FINDINGS.md`](FINDINGS.md).
+[`FINDINGS.md`](https://github.com/ryneches/hifuku/blob/main/studies/quartet-metric/FINDINGS.md).
 
 ## Steps
 

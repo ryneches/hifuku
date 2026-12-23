@@ -88,6 +88,23 @@ function quartetCount(m) {
 }
 
 /**
+ * A uniform integer in [0, m) from a source of 64-bit words, as
+ * quartet_reference.bounded: the function draws a word u, rejects u while
+ * u >= m floor(2^64 / m), and then returns u mod m.  When m is a power of
+ * two, the limit is 2^64 and no word is rejected.
+ * @param {() => bigint} nextWord  gives the next 64-bit word
+ * @param {number} m  the bound, m >= 1
+ * @returns {number}
+ */
+export function bounded(nextWord, m) {
+  const bm = BigInt(m);
+  const limit = bm * (TWO_64 / bm);
+  let u = nextWord();
+  while (u >= limit) u = nextWord();
+  return Number(u % bm);
+}
+
+/**
  * The fixed quartet sample of a taxon set, as quartet_reference.sample:
  *
  * 1. The taxa are the distinct global indices in ascending order; m is
@@ -121,18 +138,13 @@ export function sampleRows(taxa, n, salt) {
     }
     return rows;
   }
-  const bm = BigInt(m);
-  // When m is a power of two, the limit is 2^64 and no word is rejected.
-  const limit = bm * (TWO_64 / bm);
   let state = sampleSeed(sorted, salt);
-  const draw = () => {
-    let u;
-    do {
-      u = splitmix64(state);
-      state = (state + GOLDEN_GAMMA) & M64;
-    } while (u >= limit);
-    return Number(u % bm);
+  const nextWord = () => {
+    const u = splitmix64(state);
+    state = (state + GOLDEN_GAMMA) & M64;
+    return u;
   };
+  const draw = () => bounded(nextWord, m);
   const seen = new Set();
   while (rows.length < n) {
     /** @type {number[]} */

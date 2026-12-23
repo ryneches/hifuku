@@ -1875,6 +1875,13 @@ function quartetCount(m) {
   const b = BigInt(m);
   return b * (b - 1n) * (b - 2n) * (b - 3n) / 24n;
 }
+function bounded(nextWord, m) {
+  const bm = BigInt(m);
+  const limit = bm * (TWO_64 / bm);
+  let u = nextWord();
+  while (u >= limit) u = nextWord();
+  return Number(u % bm);
+}
 function sampleRows(taxa, n, salt) {
   const sorted = sortedTaxa(taxa);
   const m = sorted.length;
@@ -1890,17 +1897,13 @@ function sampleRows(taxa, n, salt) {
     }
     return rows;
   }
-  const bm = BigInt(m);
-  const limit = bm * (TWO_64 / bm);
   let state = sampleSeed(sorted, salt);
-  const draw = () => {
-    let u;
-    do {
-      u = splitmix64(state);
-      state = state + GOLDEN_GAMMA & M644;
-    } while (u >= limit);
-    return Number(u % bm);
+  const nextWord = () => {
+    const u = splitmix64(state);
+    state = state + GOLDEN_GAMMA & M644;
+    return u;
   };
+  const draw = () => bounded(nextWord, m);
   const seen = /* @__PURE__ */ new Set();
   while (rows.length < n) {
     const held = [];

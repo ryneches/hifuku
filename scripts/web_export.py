@@ -666,7 +666,7 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
     from hifuku.params import DIGESTED_FIELDS, ArchiveParams
     from hifuku.wgsl import archive as warchive
     from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
-    from hifuku.wgsl.placement import _OUT_STRIDE as _PLACE_OUT_STRIDE
+    from hifuku.wgsl.placement import _COLUMN_WORDS, _OUT_STRIDE as _PLACE_OUT_STRIDE
     from hifuku.wgsl.walk import _PEEL_STRIDE
     from hifuku.wgsl.walker import SITE_BYTES
     from hifuku.wgsl.arithmetic import ARITHMETICS
@@ -805,6 +805,9 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
                                 for f in fields(ArchiveParams) if f.name in DIGESTED_FIELDS},
             "peel_record_words": int(_PEEL_STRIDE),
             "place_out_words": int(_PLACE_OUT_STRIDE),
+            # The words of the quartet column buffer for each quartet of the
+            # placement sample (placement.column_words).
+            "column_words": int(_COLUMN_WORDS),
             "site_bytes": int(SITE_BYTES),
             "pool_stats": {"S_SLOTS": warchive._S_SLOTS, "S_DROPPED": warchive._S_DROPPED,
                            "S_BEST": warchive._S_BEST, "S_MIN": warchive._S_MIN,
