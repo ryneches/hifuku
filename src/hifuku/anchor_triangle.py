@@ -1224,7 +1224,7 @@ def quartet_sample_for_cell(cell: float, n_quartets: int, spread: float) -> int:
     return n
 
 
-def quartet_sample_floor(n_quartets: int, spread, curvature,
+def quartet_sample_floor(n_quartets: int, spread, curvature, cell: float,
                          tolerance: float = QUARTET_SECOND_ORDER_TOLERANCE) -> int:
     """Return the least sample size N at which the first-order error holds.
 
@@ -1234,9 +1234,20 @@ def quartet_sample_floor(n_quartets: int, spread, curvature,
     falls (docs/theory/algebra/
     estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
     section 3j).  The function returns the least N at which the share is at
-    most ``tolerance`` for both coordinates.  That is the N of
-    :func:`quartet_sample_for_cell` with sigma = R_i and a cell of
-    2 tolerance sigma_i, the larger of the two.
+    most ``tolerance`` for both coordinates.  For a coordinate, that is the
+    N of :func:`quartet_sample_for_cell` with sigma = R_i and a cell of
+    2 tolerance sigma_i.  The result is the larger N of the two coordinates.
+
+    When sigma_i = 0 and R_i > 0, the share has no meaning, and a bound on
+    the share would ask for every quartet.  For that coordinate the function
+    bounds the second-order term against the cell instead:
+    (1/2) f^2 R_i <= tolerance h.  That is the N of
+    :func:`quartet_sample_for_cell` with sigma = 1 and a cell of
+    sqrt(2 tolerance h / R_i).  When R_i = 0, the coordinate gives N = 1.
+
+    The root mean square takes the deviations of the sample means as normal.
+    That is the limit for a large sample.  At a sample of tens of quartets it
+    is an approximation.
 
     Parameters
     ----------
@@ -1246,6 +1257,8 @@ def quartet_sample_floor(n_quartets: int, spread, curvature,
         sigma_1 and sigma_2, from :func:`quartet_position_spread`.
     curvature : array_like
         R_1 and R_2, from :func:`quartet_second_order_spread`.
+    cell : float
+        h, the niche side.  Only a coordinate with sigma_i = 0 reads it.
     tolerance : float
         The largest share of the second-order term.
 
@@ -1253,9 +1266,16 @@ def quartet_sample_floor(n_quartets: int, spread, curvature,
     -------
     int
     """
-    return max(quartet_sample_for_cell(2.0 * float(tolerance) * float(s),
-                                       n_quartets, float(r))
-               for s, r in zip(spread, curvature))
+    sizes = []
+    for s, r in zip(spread, curvature):
+        s, r = float(s), float(r)
+        if s > 0.0 or r == 0.0:
+            sizes.append(quartet_sample_for_cell(2.0 * float(tolerance) * s,
+                                                 n_quartets, r))
+        else:
+            bound = math.sqrt(2.0 * float(tolerance) * float(cell) / r)
+            sizes.append(quartet_sample_for_cell(bound, n_quartets, 1.0))
+    return max(sizes)
 
 
 class QuartetSampleBounds(NamedTuple):
@@ -1344,7 +1364,7 @@ def quartet_sample_bounds(cell: float, triangle: AnchorTriangle,
     return QuartetSampleBounds(
         n_quartets=n_quartets,
         cell_n=quartet_sample_for_cell(cell, n_quartets, float(np.max(spread))),
-        floor_n=quartet_sample_floor(n_quartets, spread, curvature),
+        floor_n=quartet_sample_floor(n_quartets, spread, curvature, cell),
         spread=spread, curvature=curvature)
 
 

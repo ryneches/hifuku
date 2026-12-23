@@ -141,6 +141,9 @@ class RunContext:
         sets it once for each survey, after it settles the cell.  None for
         the branch score, and for a context that a caller gives to a
         backend directly.
+    chart_label : str or None
+        The name of the chart, for a warning or an error message.  None when
+        the caller does not name it.
     """
 
     anchors: tuple
@@ -150,6 +153,7 @@ class RunContext:
     triangle: Any
     taxon_table: Any
     quartet_n: int | None = None
+    chart_label: str | None = None
 
 
 @runtime_checkable

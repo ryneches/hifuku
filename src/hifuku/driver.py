@@ -449,7 +449,7 @@ def _resolve_cell(ctx, params):
     return params.with_cell(resonant_cell(triangle, seeds[0], ctx.taxon_table))
 
 
-def _resolve_quartet_sample(ctx, params, task=None):
+def _resolve_quartet_sample(ctx, params, task=None, warn=True):
     """Return the context with N_g, the placement sample of its gene, set.
 
     For a chart with the quartet metric, N_g is
@@ -458,9 +458,15 @@ def _resolve_quartet_sample(ctx, params, task=None):
     the gene in a survey.  The cap is the sample size of the chart metric.
     N_g is a function of the data and not of the machine, so the driver
     computes it once, as it does the cell, and every engine places the gene
-    on the same sample.  The warning for a gene that needs more than the cap
-    comes from here, once for each gene and chart.  ``task`` names the gene
-    and the chart in that warning.
+    on the same sample.
+
+    With ``warn`` True, the function gives the warning for a gene that needs
+    more than the cap.  :func:`run_survey` asks for it only when a survey
+    starts, not when it continues, and :func:`fit_survey` does not ask for
+    it.  Thus a survey gives the warning once for each gene and chart, also
+    when it runs in segments.  The warning names the gene from ``task`` and
+    the chart from ``ctx.chart_label``.  When the context does not name the
+    chart, the warning gives the position of the chart from ``task``.
 
     For the branch score, or a context without a chart or a start tree, the
     function returns the context unchanged.
@@ -476,9 +482,11 @@ def _resolve_quartet_sample(ctx, params, task=None):
                                    QuartetMetric):
         return ctx
     gene = None if task is None else str(task.gene)
-    chart = None if task is None else str(task.chart)
+    chart = getattr(ctx, "chart_label", None)
+    if chart is None and task is not None:
+        chart = str(task.chart)
     n = quartet_sample_size(params.cell, triangle, seeds[0], ctx.taxon_table,
-                            gene_label=gene, chart_label=chart)
+                            gene_label=gene, chart_label=chart, warn=warn)
     return dataclasses.replace(ctx, quartet_n=n)
 
 
@@ -506,9 +514,14 @@ def fit_survey(backend, ctx, params):
     survey, and gives each segment the result with the segment's own
     ``n_iters``.  Under a halt rule the cadence depends on the budget, so a
     segment fitted alone gets the cadence of its own short budget.
+
+    This function does not give the warning for a gene that needs more
+    quartets than the cap.  :func:`run_survey` gives it when the survey
+    starts.
     """
     params = _resolve_cell(ctx, params)
-    return backend.fit(_resolve_quartet_sample(ctx, params), params)
+    return backend.fit(_resolve_quartet_sample(ctx, params, warn=False),
+                       params)
 
 
 def _shape_of(resume, params, backend):
@@ -599,7 +612,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # against the context with its quartet sample set.  Every line below
     # reads the answer.
     params = _resolve_cell(ctx, params)
-    ctx = _resolve_quartet_sample(ctx, params, task)
+    # A continued survey gave the warning for its gene when it started.
+    ctx = _resolve_quartet_sample(ctx, params, task, warn=resume is None)
     params = backend.fit(ctx, params)
 
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass

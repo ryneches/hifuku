@@ -46,6 +46,10 @@ three sample-size rules and the dependence of their inputs on m.
      sigma_i f, its share is f R_i/(2 sigma_i), which grows as N falls.  A
      share of at most eps needs N >= Q B/(B + Q - 1) with
      B = (R_i/(2 eps sigma_i))^2.  eps is a declared tolerance, not derived.
+     For normal zeta the two terms are uncorrelated, so at a share s the
+     error is larger than the first-order error by sqrt(1 + s^2).  A size
+     set by the whole error would be larger by a factor of about 1 + s^2.
+     When sigma_i = 0, the bound is (1/2) f^2 R_i <= eps h instead.
   4. An interchange across an edge with subtrees of a, b, c and e leaves, which
      exchanges the subtrees of b and c leaves, changes the type of a b c e
      quartets.  It also changes the central length of every quartet whose
@@ -417,18 +421,26 @@ for i_ in range(dim):
         Hq[i_, j_] = Hq[j_, i_] = next(it_)
 zs = sp.symbols(f"z0:{dim}", real=True)
 zeta3 = Az * sp.Matrix(zs)
-form = sp.expand(((zeta3.T * Hq * zeta3)[0, 0] / 2) ** 2)
 moments = {0: 1, 1: 0, 2: 1, 3: 0, 4: 3}
-expect = 0
-for term in sp.Add.make_args(form):
-    powers = sp.Poly(term, *zs).monoms()[0]
-    coeff = term / sp.prod([z_ ** p_ for z_, p_ in zip(zs, powers)])
-    expect += coeff * sp.prod([moments[p_] for p_ in powers])
+
+
+def normal_expect(poly):
+    """E of a polynomial in independent standard normal z, up to degree 4."""
+    total = 0
+    for term in sp.Add.make_args(sp.expand(poly)):
+        powers = sp.Poly(term, *zs).monoms()[0]
+        coeff = term / sp.prod([z_ ** p_ for z_, p_ in zip(zs, powers)])
+        total += coeff * sp.prod([moments[p_] for p_ in powers])
+    return total
+
+
+quad = (zeta3.T * Hq * zeta3)[0, 0] / 2
+expect = normal_expect(quad ** 2)
 Sig = Az * Az.T
 claim = ((Hq * Sig).trace() ** 2 + 2 * (Hq * Sig * Hq * Sig).trace()) / 4
 assert sp.expand(expect - claim) == 0
 print("3i. E[((1/2) zeta^T H zeta)^2] = ((tr H Sigma)^2 + 2 tr(H Sigma H Sigma))/4 "
-      "for normal zeta  [OK]")
+      "for normal zeta, checked for dim 3  [OK]")
 
 # (j) The floor on N.  For coordinate i, lambda_i = lambda_0 - L Delta, so
 #     its second-order term is (1/2) zeta^T H_i zeta with
@@ -436,18 +448,61 @@ print("3i. E[((1/2) zeta^T H zeta)^2] = ((tr H Sigma)^2 + 2 tr(H Sigma H Sigma))
 #     the zeta of all four trees.  With Sigma = f^2 C, by (i) its root mean
 #     square is (1/2) f^2 R_i, R_i^2 = (tr H_i C)^2 + 2 tr(H_i C H_i C).  Its
 #     share of the first-order error sigma_i f is f R_i/(2 sigma_i), which
-#     rises as f rises, so as N falls.  A share of at most eps holds when
-#     N >= Q B/(B + Q - 1) with B = (R_i/(2 eps sigma_i))^2, the form of (e).
+#     rises as f rises.  f falls as N rises (for Q > 1), so the share rises
+#     as N falls.  A share of at most eps holds when N >= Q B/(B + Q - 1)
+#     with B = (R_i/(2 eps sigma_i))^2, the form of (e).
+#     When sigma_i = 0 the share has no meaning.  The bound is then on the
+#     second-order term against the cell: (1/2) f^2 R_i <= eps h, so
+#     f <= sqrt(2 eps h/R_i), which is (e) with sigma = 1 and a cell of
+#     sqrt(2 eps h/R_i).
 Rs, epsn, fs = sp.symbols("R_i epsilon_2 f", positive=True)
 share = (fs ** 2 * Rs / 2) / (sigma * fs)
 assert sp.simplify(share - fs * Rs / (2 * sigma)) == 0
 assert sp.diff(share, fs).is_positive
+p_ = sp.symbols("p", positive=True)
+f2N = ((Q - N) / (N * (Q - 1))).subs(Q, 1 + p_)
+assert sp.simplify(sp.diff(f2N, N) + (1 + p_) / (N ** 2 * p_)) == 0
+assert (-(1 + p_) / (N ** 2 * p_)).is_negative
 fN = sp.sqrt((Q - N) / (N * (Q - 1)))
 N_floor = sp.solve(sp.Eq(fN * Rs / (2 * sigma), epsn), N)[0]
 B_floor = (Rs / (2 * epsn * sigma)) ** 2
 assert sp.simplify(N_floor - Q * B_floor / (B_floor + Q - 1)) == 0
-print("3j. the second-order share f R_i/(2 sigma_i) rises as N falls; a share "
-      "of at most eps needs N = Q B/(B + Q - 1), B = (R_i/(2 eps sigma_i))^2  [OK]")
+f_zero = sp.solve(sp.Eq(fs ** 2 * Rs / 2, epsn * h), fs)[0]
+assert sp.simplify(f_zero - sp.sqrt(2 * epsn * h / Rs)) == 0
+print("3j. f falls as N rises; the second-order share f R_i/(2 sigma_i) rises "
+      "as N falls; a share of at most eps needs N = Q B/(B + Q - 1), "
+      "B = (R_i/(2 eps sigma_i))^2; for sigma_i = 0, f <= sqrt(2 eps h/R_i)  [OK]")
+
+# (k) What the share changes.  For normal zeta the first-order term a^T zeta
+#     and the second-order term (1/2) zeta^T H zeta are uncorrelated, because
+#     every third moment of z is zero.  So the mean square of the position
+#     error is sigma_i^2 f^2 + (1/4) f^4 R_i^2 = sigma_i^2 f^2 (1 + s^2),
+#     with s the share of (j).  At a share s the error exceeds the
+#     first-order error by a factor sqrt(1 + s^2).  If N_g were set by the
+#     whole error, f^2 would solve sigma^2 F + R^2 F^2/4 = h^2.  Against the
+#     first-order F_1 = h^2/sigma^2,
+#         F/F_1 = (sqrt(1 + 4 s_1^2) - 1)/(2 s_1^2) = 1 - s_1^2 + O(s_1^4),
+#     with s_1 = h R/(2 sigma^2) the share at the first-order size.  So
+#     N_g, which goes as 1/f^2 when N is small against Q, would be larger
+#     by a factor of about 1 + s_1^2.
+avec = sp.Matrix(sp.symbols(f"a0:{dim}", real=True))
+assert sp.expand(normal_expect((avec.T * zeta3)[0, 0] * quad)) == 0
+s_ = sp.symbols("s", positive=True)
+total_ms = sigma ** 2 * fs ** 2 + fs ** 4 * Rs ** 2 / 4
+assert sp.simplify(total_ms.subs(Rs, 2 * s_ * sigma / fs)
+                   - sigma ** 2 * fs ** 2 * (1 + s_ ** 2)) == 0
+Fv = sp.symbols("F", positive=True)
+F_root = [r for r in sp.solve(sp.Eq(sigma ** 2 * Fv + Rs ** 2 * Fv ** 2 / 4,
+                                    h ** 2), Fv)
+          if sp.simplify(r.subs({sigma: 1, Rs: 1, h: 1})).is_positive][0]
+s1 = sp.symbols("s_1", positive=True)
+ratio = sp.simplify((F_root / (h ** 2 / sigma ** 2)).subs(
+    Rs, 2 * s1 * sigma ** 2 / h))
+assert sp.simplify(ratio - (sp.sqrt(1 + 4 * s1 ** 2) - 1) / (2 * s1 ** 2)) == 0
+assert sp.simplify(sp.series(ratio, s1, 0, 4).removeO() - (1 - s1 ** 2)) == 0
+print("3k. the first- and second-order terms are uncorrelated for normal zeta; "
+      "the error is sigma f sqrt(1 + s^2); the f^2 that matches the cell with "
+      "the whole error is F_1 (1 - s_1^2 + ...)  [OK]")
 
 # ---------------------------------------------------------------------------
 # 4. The quartets one interchange changes.

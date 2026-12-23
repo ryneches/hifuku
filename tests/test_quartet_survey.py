@@ -293,7 +293,7 @@ def test_sample_floor_is_the_least_at_which_the_first_order_holds(sampled_chart)
     pilot = gene_triangle(chart, trees[3], n=QUARTET_N)
     spread = quartet_position_spread(pilot, trees[3])
     curvature = quartet_second_order_spread(pilot, trees[3])
-    floor = quartet_sample_floor(q, spread, curvature)
+    floor = quartet_sample_floor(q, spread, curvature, ARCHIVE_CELL)
     assert floor >= 1
 
     def share(n):
@@ -303,6 +303,21 @@ def test_sample_floor_is_the_least_at_which_the_first_order_holds(sampled_chart)
     assert share(floor) <= QUARTET_SECOND_ORDER_TOLERANCE
     if floor > 1:
         assert share(floor - 1) > QUARTET_SECOND_ORDER_TOLERANCE
+
+
+def test_a_coordinate_without_first_order_spread_bounds_against_the_cell():
+    """sigma_i = 0 gives no share; the second-order term is held to
+    tolerance times the cell, not to every quartet."""
+    q, cell, r = 91390, 0.02, 0.5
+    floor = quartet_sample_floor(q, [0.0, 0.0], [r, 0.0], cell)
+    assert 1 < floor < q
+
+    def second_order(n):
+        return 0.5 * (q - n) / (n * (q - 1)) * r
+
+    assert second_order(floor) <= QUARTET_SECOND_ORDER_TOLERANCE * cell
+    assert second_order(floor - 1) > QUARTET_SECOND_ORDER_TOLERANCE * cell
+    assert quartet_sample_floor(q, [0.0, 0.0], [0.0, 0.0], cell) == 1
 
 
 def test_a_wide_cell_gives_the_floor(sampled_chart):
@@ -342,12 +357,30 @@ def test_a_gene_above_the_cap_gets_the_cap_and_a_warning(sampled_chart):
     assert f"cap of {QUARTET_N}" in message
 
 
-def test_fit_survey_warns_for_a_gene_above_the_cap(sampled_chart):
-    table, trees, chart = sampled_chart
-    ctx = RunContext(anchors=tuple(trees[:3]), alignment=None, model=None,
-                     start_trees=[trees[3]], triangle=chart, taxon_table=table)
-    with pytest.warns(QuartetCellWarning, match="N = "):
-        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=1e-4, n_iters=10))
+@needs_synthetic
+def test_fit_then_run_in_segments_warns_once(synthetic_quartet):
+    """fit_survey does not warn, the survey warns when it starts, and a
+    segment that continues it does not warn again.  The warning names the
+    chart by its label."""
+    from hifuku.driver import run_survey
+    tt, alns, trees, chart = synthetic_quartet
+    capped = ungated_chart(QuartetMetric(k=chart.tree_metric.k, n=30), *trees)
+    ctx = RunContext(anchors=tuple(trees), alignment=alns[0], model=jc69(),
+                     start_trees=[trees[0]], triangle=capped, taxon_table=tt,
+                     chart_label="A/B/C")
+    backend = CpuBackend()
+    asked = ArchiveParams.resolve(backend.caps.defaults,
+                                  dict(cell=1e-5, n_iters=100, seed=3,
+                                       halt=False))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        fitted = fit_survey(backend, ctx, asked)
+        first = run_survey(backend, ctx, fitted, monitor=False)
+        run_survey(backend, ctx, fitted, monitor=False, resume=first.snapshot)
+    cap_warnings = [str(w.message) for w in caught
+                    if issubclass(w.category, QuartetCellWarning)]
+    assert len(cap_warnings) == 1
+    assert "chart 'A/B/C'" in cap_warnings[0]
 
 
 def test_a_gene_within_the_cap_does_not_warn(sampled_chart):
@@ -416,19 +449,25 @@ def test_second_order_spread_predicts_the_residual_over_samples():
     row_of = {tuple(r): i for i, r in enumerate(population.sample.quartets)}
     at_all = np.array(barycentric(
         *[population.distance(tree, a) for a in trees[:3]], chart)[0][:2])
-    n = 20
-    residuals = []
-    for salt in range(1, 201):
-        sample = QuartetSample(taxa, n=n, salt=salt)
-        on = metric.with_sample(sample)
-        lam = np.array(barycentric(*[on.distance(tree, a) for a in trees[:3]],
-                                   chart)[0][:2])
-        rows = [row_of[tuple(r)] for r in sample.quartets]
-        residuals.append(lam - at_all - (w[rows].mean(axis=0) - w.mean(axis=0)))
-    observed = np.sqrt(np.mean(np.square(residuals), axis=0))
-    predicted = 0.5 * (q - n) / (n * (q - 1)) * curvature
-    assert np.all(observed / predicted > 0.8)
-    assert np.all(observed / predicted < 1.25)
+    observed = {}
+    for n in (20, 80):
+        residuals = []
+        for salt in range(1, 201):
+            sample = QuartetSample(taxa, n=n, salt=salt)
+            on = metric.with_sample(sample)
+            lam = np.array(barycentric(
+                *[on.distance(tree, a) for a in trees[:3]], chart)[0][:2])
+            rows = [row_of[tuple(r)] for r in sample.quartets]
+            residuals.append(lam - at_all
+                             - (w[rows].mean(axis=0) - w.mean(axis=0)))
+        observed[n] = np.sqrt(np.mean(np.square(residuals), axis=0))
+        predicted = 0.5 * (q - n) / (n * (q - 1)) * curvature
+        assert np.all(observed[n] / predicted > 0.8)
+        assert np.all(observed[n] / predicted < 1.25)
+    # The residual scales as f^2, so it falls by the ratio of the two f^2.
+    f2 = {n: (q - n) / (n * (q - 1)) for n in observed}
+    scaling = (observed[20] / observed[80]) / (f2[20] / f2[80])
+    assert np.all(scaling > 0.8) and np.all(scaling < 1.25)
 
 
 def test_a_complete_sample_has_no_position_error():
@@ -673,6 +712,10 @@ def test_the_sample_check_names_the_mismatch(quartet_survey_file):
     problems = _quartet_sample_problems(rec, survey.framework, {})
     assert len(problems) == 1 and "N = 7 quartets" in problems[0]
     assert f"cap {survey.framework.quartet_n}" in problems[0]
+    rec.quartet_n = 0
+    problems = _quartet_sample_problems(rec, survey.framework, {})
+    assert len(problems) == 1
+    assert "does not state its quartet sample" in problems[0]
 
 
 def test_the_task_digest_covers_the_cap_and_the_cell():

@@ -667,6 +667,18 @@ QUARTET_N: int = 16384
 # estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
 # section 3j; anchor_triangle.quartet_sample_floor).  The value is a declared
 # tolerance, not derived and not measured.
+#
+# The reason for 0.1: the floor is where the first-order error stops being a
+# good estimate, and a share of 0.1 changes that estimate very little.  The
+# deviations of the sample means are taken as normal, which is the limit for
+# a large sample.  Under that approximation the first- and second-order terms
+# are uncorrelated (section 3k).  So at a share s the whole error is the
+# first-order error times sqrt(1 + s^2), which is 1.005 at s = 0.1.  A sample
+# sized to the cell from the whole error would be larger by a factor of about
+# 1 + s^2, so by about 1% at the floor.  Above the floor the share falls as
+# 1/sqrt(N).  On the ten Nucleocytoviricota markers the floor is 10 to 46
+# quartets, and the cell of 0.02 needs 1,666 to 4,674, so the floor seldom
+# sets N_g.  It sets N_g for a cell much wider than the position error.
 QUARTET_SECOND_ORDER_TOLERANCE: float = 0.1
 # The largest quartet sample on which the host survey computes the distances
 # from a walker to the three anchors on one thread.  A larger sample uses
