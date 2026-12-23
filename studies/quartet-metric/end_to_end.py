@@ -67,8 +67,9 @@ def measure(survey_run: str, branch_score: Path, results: Path) -> None:
     if not branch_score.is_file():
         fail(f"no survey file {branch_score}")
     run = Run(results, "measure", dict(survey=str(source), branch_score=str(branch_score)))
-    run.run(sys.executable, STUDY / "measure_survey.py", source / SURVEY_FILE, "quartet")
     run.run(sys.executable, STUDY / "measure_survey.py", branch_score, "branch_score")
+    run.run(sys.executable, STUDY / "measure_survey.py", source / SURVEY_FILE, "quartet",
+            "--match", branch_score)
     run.finish()
 
 
