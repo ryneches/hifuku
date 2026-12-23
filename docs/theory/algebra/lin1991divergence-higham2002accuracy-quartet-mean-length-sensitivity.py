@@ -54,8 +54,10 @@ This script derives:
      and 4.6, gamma_n = n u / (1 - n u)); the division by N, the division of
      c_q by cbar and the product with x* each add one rounding of relative
      size at most u; each c_q is itself a sum of the k edges on its central
-     path, with relative error at most gamma_(k-1).  So to first order
-     |delta_q| <= gamma_(N-1) + gamma_(k-1) + 3u for recursive summation.
+     path, with relative error at most gamma_(k-1).  That error enters the
+     ratio c_q / cbar twice: once in c_q, and once through the c_q that make
+     up cbar, which can err in the other direction.  So to first order
+     |delta_q| <= gamma_(N-1) + 2 gamma_(k-1) + 3u for recursive summation.
   7. The case cbar = 0.  cbar = 0 exactly when every sampled central length is
      zero.  Over all quartets, that is the star tree: every internal edge is
      the central edge of at least one quartet.  The map c -> x has no
@@ -298,22 +300,32 @@ print("6a. first order: Delta J = d1 x1 dJ/dx1 + d2 x2 dJ/dx2, so |Delta d^2| <=
 #     summation has |E_n| <= gamma_(ceil(log2 n)) sum |x_i|.  For c_q >= 0,
 #     sum |c_q| = sum c_q, so these are relative errors of the sum itself.
 #     Each c_q is a sum of the k edges on its central path, relative error at
-#     most gamma_(k-1).  The division by N, the division of c_q by cbar and
-#     the product with x* add one rounding each, at most u.  To first order,
-#     |delta_q| <= gamma_(N-1) + gamma_(k-1) + 3u with recursive summation of
-#     cbar.  The script records the first-order sum of these parts.
+#     most gamma_(k-1): the computed value is c_q (1 + a_q) with
+#     |a_q| <= gamma_(k-1).  The computed cbar is then the mean of the
+#     c_q (1 + a_q), so it carries a relative error a_bar that is a weighted
+#     mean of the a_q, also at most gamma_(k-1), but not equal to a_q.  The
+#     ratio c_q / cbar has the factor (1 + a_q) / (1 + a_bar), which is
+#     a_q - a_bar to first order, at most 2 gamma_(k-1).  The division by N,
+#     the division of c_q by cbar and the product with x* add one rounding
+#     each, at most u.  To first order,
+#     |delta_q| <= gamma_(N-1) + 2 gamma_(k-1) + 3u with recursive summation
+#     of cbar.  The script checks the first-order form of the ratio and
+#     records the first-order sum of these parts.
 
 u, n, k_ = sp.symbols("u n k", positive=True)
+a_q, a_bar = sp.symbols("a_q a_bar", real=True)
+ratio_factor = (1 + eps * a_q) / (1 + eps * a_bar)
+assert sp.simplify(sp.diff(ratio_factor, eps).subs(eps, 0) - (a_q - a_bar)) == 0
 
 
 def gamma(kk):
     return kk * u / (1 - kk * u)
 
 
-delta_q = gamma(n - 1) + gamma(k_ - 1) + 3 * u
-assert sp.simplify(sp.limit(delta_q / u, u, 0) - (n + k_ + 1)) == 0
-print("6b. cited (higham2002accuracy Eqs. 4.4, 4.6) and argued, not checked: "
-      "|delta_q| <= gamma_(N-1) + gamma_(k-1) + 3u, about (N + k + 1) u to "
+delta_q = gamma(n - 1) + 2 * gamma(k_ - 1) + 3 * u
+assert sp.simplify(sp.limit(delta_q / u, u, 0) - (n + 2 * k_)) == 0
+print("6b. cited (higham2002accuracy Eqs. 4.4, 4.6) and argued: "
+      "|delta_q| <= gamma_(N-1) + 2 gamma_(k-1) + 3u, about (N + 2k) u to "
       "first order  [OK]")
 
 # ---------------------------------------------------------------------------
