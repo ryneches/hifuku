@@ -11,6 +11,9 @@ the page's data:
 
 - the framework file of each example dataset: the FASTA text of each
   alignment, the chart's anchors, the run's parameters and the constants;
+- the framework file of each quartet example (:data:`QUARTET_EXAMPLES`),
+  which also holds the constants of the quartet metric and the size N_g of
+  the placement sample of each gene;
 - one kernel file for each arithmetic variant, which serves every dataset;
 - the probe, profile and benchmark files.
 
@@ -20,9 +23,11 @@ each gene's task and its digest, and the setup on the device.
 JavaScript tests compare with.  For each task, that includes the task
 itself and its recorded setup: every buffer allocation, write and kernel
 run of ``DeviceBackend.prepare`` and ``seed``, recorded with
-:func:`hifuku.wgsl.resident.recording`.  Everything comes from the Python
-code of this checkout, run on this machine's WebGPU device and sized to the
-WebGPU default limits.
+:func:`hifuku.wgsl.resident.recording`.  ``quartet.json`` holds the
+setups, the triangles of the genes, the triangle of the chart and one pass
+of the quartet example.
+Everything comes from the Python code of this checkout, run on this
+machine's WebGPU device and sized to the WebGPU default limits.
 """
 from __future__ import annotations
 
@@ -46,11 +51,17 @@ DATASETS = {
     "ncldv_markers": (ROOT / "studies" / "ncldv-markers" / "results_core"
                       / "20261211T084338Z", "*.faa", "auto"),
 }
+#: The examples with the quartet metric: example -> the dataset whose
+#: alignments it reads.  Each is the framework that ``hifuku run --metric
+#: quartet`` chooses for the dataset.  The page opens and runs an example
+#: of each metric.
+QUARTET_EXAMPLES = {"ncldv_markers_quartet": "ncldv_markers"}
 #: The survey seed of every exported task.
 SEED = 0
 #: The roles whose kernels use the float-float arithmetic.
 ARITHMETIC_ROLES = frozenset({"stage.moves", "stage.matrices", "stage.product",
-                              "stage.placement", "archive.write_winners"})
+                              "stage.placement", "stage.quartet_placement",
+                              "archive.write_winners"})
 
 
 def _b64(words) -> str:
@@ -198,8 +209,9 @@ def bench_kernels() -> dict:
 
 # -- frameworks and prepared surveys -------------------------------------------
 
-def framework_for(dataset: str):
-    """The framework, spec and batch that ``hifuku run`` chooses for the dataset."""
+def framework_for(dataset: str, metric: str = "branch_score"):
+    """The framework, spec and batch that ``hifuku run`` chooses for the
+    dataset, with the tree metric ``metric``."""
     from hifuku.cli import _labels_for, _select_charts, build_parser
     from hifuku.framework import Framework
 
@@ -209,7 +221,7 @@ def framework_for(dataset: str):
         raise FileNotFoundError(f"no alignments match {folder / pattern}")
     labels = _labels_for(paths, "stems")
     args = build_parser().parse_args(["run", *map(str, paths), "unused.h5",
-                                      "--model", model])
+                                      "--model", model, "--metric", metric])
     choice = _select_charts(args, paths, labels)
     return (Framework.build(choice.spec), choice.spec, choice.batch)
 
@@ -218,6 +230,10 @@ def _roles(handle) -> dict:
     from hifuku.wgsl import resident
     roles = {f"archive.{k}": v for k, v in handle.archive._sources.items()}
     roles.update({f"stage.{k}": v for k, v in handle.walk._stage.items()})
+    if handle.walk.n_quartets:
+        # The quartet placement has other bindings and constants than the
+        # branch-score placement, so the kernel files hold it as its own role.
+        roles["stage.quartet_placement"] = roles.pop("stage.placement")
     roles.update({f"walk.{k}": v for k, v in handle.walk._glue.items()})
     roles["resident.fill"] = resident._FILL
     return roles
@@ -308,6 +324,14 @@ def _indexed(*names: str, count: int) -> list:
 #: task, so one template of each kernel serves them all.
 _SIZES = ["N_LEAVES", "N_NODES"]
 _PEEL_OFFSETS = ["INPUT_CODES", "INPUT_WEIGHTS", "INPUT_FREQS"]
+#: The constants of the closed form of the placement and of its niche grid
+#: (placement._place_constants).
+_PLACE = (["ONE_MINUS_W"] + _indexed("A_INV", "MBARY", count=4)
+          + _indexed("RHS_OFF", "P3_", count=2)
+          + ["BIN_ORIGIN", "INV_CELL", "BIN_OFFSET", "N_GRID", "SINK", "PLACE"]
+          + _indexed("VERTEX_NICHE", count=3))
+#: The offsets of the packed quartet tables (placement._tables).
+_QUARTET_OFFSETS = ["DATA_LEAVES", "DATA_ANCHOR_TOP", "DATA_ANCHOR_X"]
 TASK_CONSTANTS = {
     "archive.": ["SDIM"],
     "walk.": _SIZES + ["N4", "PEEL_BLOCK", "MOVE_STRIDE", "MOVE_TAIL", "SINK"],
@@ -321,11 +345,15 @@ TASK_CONSTANTS = {
     "stage.product": ["N_PATTERNS"] + _PEEL_OFFSETS,
     "stage.placement": (_SIZES + _indexed("N_REF", count=3)
                         + _indexed("DATA_KEYS", "DATA_LENGTHS", "DATA_LEAVES", count=3)
-                        + _indexed("C", "T", "S_COUNT", count=3)
-                        + ["ONE_MINUS_W"] + _indexed("A_INV", "MBARY", count=4)
-                        + _indexed("RHS_OFF", "P3_", count=2)
-                        + ["BIN_ORIGIN", "INV_CELL", "BIN_OFFSET", "N_GRID", "SINK", "PLACE"]
-                        + _indexed("VERTEX_NICHE", count=3)),
+                        + _indexed("C", "T", "S_COUNT", count=3) + _PLACE),
+    # The quartet column dispatch and the quartet placement
+    # (placement.columns_source and placement_source).  The column dispatch
+    # runs a fixed number of workgroups for each walker, so its header holds
+    # the walker count.
+    "stage.columns": (_SIZES + ["N_INNER", "N_QUARTETS", "WALKERS"] + _QUARTET_OFFSETS),
+    "stage.quartet_placement": (_SIZES + _QUARTET_OFFSETS
+                                + ["N_QUARTETS", "RHO", "K_SCALE"]
+                                + _indexed("ANCHOR_S", count=3) + _PLACE),
 }
 
 
@@ -419,6 +447,27 @@ def shared_kernels(by_dataset: dict) -> dict:
     return by_dataset[first]
 
 
+def add_kernels(kernels: dict, other: dict, name: str) -> None:
+    """Add the kernels of the export ``name`` to the kernel files ``kernels``.
+
+    A role that both hold must have the same template, so that one kernel
+    file serves the frameworks of both metrics.  A role that only ``other``
+    holds, such as a kernel of the quartet metric, is added.
+
+    Raises
+    ------
+    RuntimeError
+        If a role that both hold has two templates.
+    """
+    for variant, k in other.items():
+        into = kernels[variant]
+        for role, digest in k["templates"].items():
+            if into["templates"].setdefault(role, digest) != digest:
+                raise RuntimeError(f"{variant}: the template of {role} of {name} differs "
+                                   f"from that of the other examples")
+            into["sources"][digest] = k["sources"][digest]
+
+
 def fill_template(template: str, values: dict) -> str:
     """The source of a kernel template, for the literals ``values``."""
     return re.sub(r"\{([A-Z0-9_]+)\}", lambda m: values[m[1]], template)
@@ -438,10 +487,17 @@ def device_inputs(ctx, params, handle, backend, start_states) -> dict:
     walk_tree = handle.canon_seeds[0]
     alignment, model = ctx.alignment, ctx.model
     codes = alignment.patterns[_leaf_rows(walk_tree, alignment, model)]
-    buffers = walker_buffers(int(handle.n_leaves), int(handle.n_nodes),
-                             int(model.n_states), int(codes.shape[1]))
+    # For a quartet chart, the placement of the gene gives the tables and the
+    # triangle that places the walkers, and the rows of its sample (N_g, or
+    # every quartet when the taxa give fewer) size the column buffer.
+    quartet = handle.placement
+    triangle = None if quartet is None else quartet.triangle
     chart = placement.chart_data(walk_tree, ctx.anchors, ctx.triangle, params.cell,
-                                 params.origin, backend._extent(ctx, params.origin))
+                                 params.origin, backend._extent(ctx, params.origin, triangle),
+                                 placement=quartet)
+    buffers = walker_buffers(int(handle.n_leaves), int(handle.n_nodes),
+                             int(model.n_states), int(codes.shape[1]),
+                             0 if chart.quartet is None else chart.quartet.n)
     return {
         "sizes": {"n_leaves": int(handle.n_leaves), "n_nodes": int(handle.n_nodes),
                   "n_patterns": int(codes.shape[1]), "n_states": int(model.n_states),
@@ -481,6 +537,9 @@ def prepare_task(run, task, variant) -> tuple:
             backend = WgslBackend()
             ctx = run.context(task)
             requested = driver._resolve_cell(ctx, run.params)
+            # For a quartet chart, N_g of the gene, as run_survey sets it
+            # before the engine sizes the run.
+            ctx = driver._resolve_quartet_sample(ctx, requested, task, warn=False)
             params = _fitted(ctx, requested)
             with recording() as log:
                 handle = backend.prepare(ctx, params)
@@ -542,6 +601,13 @@ def prepare_task(run, task, variant) -> tuple:
                                     _walker_bytes(ctx, requested.walk_steps).values()]},
         "seed": placed,
     }
+    if handle.placement is not None:
+        # N_g, the size of the placement sample of the gene, which the page
+        # reads from the framework file and does not compute, and the
+        # workgroups of one walker's column dispatch.
+        from hifuku.constants import WGSL_QUARTET_COLUMN_GROUPS
+        record["quartet_n"] = int(handle.placement.n)
+        record["walk"]["column_groups"] = WGSL_QUARTET_COLUMN_GROUPS
     return record, roles, handle, backend
 
 
@@ -568,11 +634,17 @@ def _unsized(record: dict) -> dict:
     return out
 
 
-def export_dataset(dataset: str, out: Path) -> tuple:
+def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
+                   example: str | None = None) -> tuple:
     """Write the framework file, and return the kernels of each variant and,
     by gene, what Python made at the export's walker count: the task as the
     page makes it (inputs.js, makeTask), the walker count, the recorded
-    setup, and the digest of each kernel in each variant."""
+    setup, and the digest of each kernel in each variant.
+
+    ``metric`` is the tree metric of the framework, and ``example`` names the
+    folder of the framework file, by default the dataset.  The framework
+    file of a quartet framework also holds the constants of the metric and
+    N_g of each gene (:func:`quartet_fields`)."""
     from hifuku.constants import (
         ARCHIVE_N_ITERS_QUICK, ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
@@ -602,7 +674,8 @@ def export_dataset(dataset: str, out: Path) -> tuple:
 
     from hifuku.batch import WorkSpec
 
-    framework, _spec, batch = framework_for(dataset)
+    example = example or dataset
+    framework, _spec, batch = framework_for(dataset, metric)
     # The genes that the chart choice assigns to chart 0.  Any gene of the
     # dataset can be surveyed on any chart, so every gene gets a task on
     # chart 0, and the assignment is kept for the page to show.
@@ -640,6 +713,16 @@ def export_dataset(dataset: str, out: Path) -> tuple:
             made = recorded.setdefault(task.gene, {"M": record["M"], "params": record["params"],
                                                    "kernels": {}})
             made["kernels"][name] = {role: _sha(code) for role, code in roles.items()}
+            if handle.placement is not None and variant == chosen:
+                # The triangle of the gene and the literals of the quartet
+                # placement kernel, which follow from it.  The page computes
+                # the triangle with exp and log of its own, so its digest of
+                # that kernel can differ in the last bits of a vertex, and
+                # web/test/quartet.test.js compares these values instead.
+                made["triangle"] = {"n": int(handle.placement.n),
+                                    **triangle_record(handle.placement.triangle)}
+                made["constants"] = template_values(
+                    "stage.quartet_placement", roles["stage.quartet_placement"])
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
             setup = record.pop("setup")
@@ -752,8 +835,63 @@ def export_dataset(dataset: str, out: Path) -> tuple:
     }
     if any(r["inputs"]["requested"] != framework_file["requested"] for r in records):
         raise RuntimeError(f"{dataset}: the tasks ask for different run parameters")
-    _dump(out / "examples" / dataset / "framework.json", framework_file)
+    if framework.metric == "quartet":
+        framework_file["dataset"] = example
+        framework_file.update(quartet_fields(framework, records))
+    _dump(out / "examples" / example / "framework.json", framework_file)
     return kernels, recorded
+
+
+def triangle_record(tri) -> dict:
+    """The triangle of three anchors under the quartet metric, as the page
+    computes it.
+
+    ``n_quartets`` holds the rows of the sample of each pair, in the order
+    of ``dist``.  ``dist`` holds the anchor distances d12, d13 and d23, and
+    ``bound`` the bound on the difference between two float64 readings of
+    each, from precision.quartet_distance_error.  ``vertices`` are the
+    vertices of the triangle.
+    """
+    from hifuku.precision import quartet_distance_error
+    metric = tri.tree_metric
+    anchors = (tri.r1, tri.r2, tri.r3)
+    edges = max(t.n_nodes for t in anchors) - 1
+    pairs = ((0, 1), (0, 2), (1, 2))
+    dist = [float(tri.dist[i, j]) for i, j in pairs]
+    rows = [len(metric._sample_for(anchors[i], anchors[j])) for i, j in pairs]
+    bound = []
+    for d, n in zip(dist, rows):
+        first = quartet_distance_error(n, "float64", d, edges, metric.rho)
+        bound.append(first + quartet_distance_error(n, "float64", d + first, edges, metric.rho))
+    return {"n_quartets": rows, "dist": dist, "bound": bound,
+            "vertices": [[float(v) for v in np.asarray(p).ravel()[:2]]
+                         for p in (tri.P1, tri.P2, tri.P3)]}
+
+
+def quartet_fields(framework, records) -> dict:
+    """The fields of the framework file of a quartet framework.
+
+    ``metric`` names the metric.  ``quartet`` holds the constants of the
+    metric that the framework stores: the scale constant k_F, the cap of the
+    sample size, the salt of the sample seed as decimal text (it does not
+    fit the integers that JSON readers hold exactly), the weight rho of the
+    rate term and the scaled length x*.  It also holds the floor of
+    placement taxa, the cell that ``"auto"`` gives, and the workgroups of
+    the column dispatch for each walker.  ``quartet_n`` holds N_g of each
+    gene on the chart, which a survey stores, so that the page uses the
+    sample that Python uses and does not compute N_g again.
+    """
+    from hifuku.constants import ARCHIVE_CELL, QUARTET_MIN_TAXA, WGSL_QUARTET_COLUMN_GROUPS
+    return {
+        "metric": "quartet",
+        "quartet": {"k": float(framework.quartet_k), "n": int(framework.quartet_n),
+                    "salt": str(int(framework.quartet_salt)),
+                    "rho": float(framework.quartet_rho),
+                    "x_star": float(framework.quartet_x_star),
+                    "min_taxa": QUARTET_MIN_TAXA, "auto_cell": float(ARCHIVE_CELL),
+                    "column_groups": WGSL_QUARTET_COLUMN_GROUPS},
+        "quartet_n": {r["gene"]: int(r["quartet_n"]) for r in records},
+    }
 
 
 # -- fixtures for the JavaScript tests -------------------------------------------
@@ -1336,6 +1474,64 @@ def pass_at(run, task, walkers: int) -> dict:
             "flag": cand["flag"].reshape(-1).tolist(), "best": float(best)}
 
 
+#: The gene of the quartet example whose pass the page compares with
+#: Python's.  It is not an anchor of chart 0, so its trees are not at a
+#: vertex.
+QUARTET_GENE = "primase"
+
+
+def quartet_pass(dataset: str) -> dict:
+    """One pass of the quartet example's task of QUARTET_GENE from its seeded
+    pool, with every walker's parent the seed: the niche, the flag and the
+    place (lambda1, lambda2) of each candidate, and the bound on the
+    difference of each place between two device readings.  Each device
+    reading of a coordinate is within ``quartet_lambda_error`` at float32,
+    with the reduction of a workgroup and the float-float closed form, of
+    the exact coordinate, which the float64 host reading of the candidate's
+    tree locates."""
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.batch import WorkSpec
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS, WGSL_WORKGROUP_SIZE
+    from hifuku.precision import quartet_lambda_error
+    from hifuku.survey_io import SurveyRun
+    from hifuku.walk_state import tree_from_state
+    from hifuku.wgsl import device
+    from hifuku.wgsl.likelihood import choose_arithmetic
+
+    framework, _spec, batch = framework_for(dataset, "quartet")
+    batch.work = [WorkSpec(chart=0, genes=[QUARTET_GENE])]
+    batch.params = {**batch.params, "seed": SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = next(t for t in run.tasks if t.chart == 0)
+    record, _roles, handle, _backend = prepare_task(run, task, choose_arithmetic())
+    with device.limited(**WEBGPU_DEFAULT_LIMITS):
+        M = record["M"]
+        slots = [0] * M
+        parents = [record["seed"]["niches"][0]] * M
+        handle.walk.run_pass(slots, parents)
+        cand = handle.walk.candidates()
+        handle.archive.resident.release()
+    placement = handle.placement
+    tri, metric = placement.triangle, placement.triangle.tree_metric
+    n = len(metric.sample)
+    states = cand["state"].reshape(-1, cand["state"].shape[-1])
+    bounds = []
+    for state in states:
+        tree = tree_from_state(state, record["canon"], record["n_nodes"], record["n_leaves"],
+                               framework.taxon_table)
+        _set_global_leaf_indices(tree, framework.taxon_table)
+        squared = placement.triangle.tree_metric.anchor_distances(tree, placement.table) ** 2
+        edges = max(t.n_nodes for t in (tree, tri.r1, tri.r2, tri.r3)) - 1
+        bounds.append(2.0 * quartet_lambda_error(squared, tri, n, "float32", edges, metric.rho,
+                                                 placement="float-float",
+                                                 threads=WGSL_WORKGROUP_SIZE))
+    return {"gene": task.gene, "M": M, "slots": slots, "parent_niches": parents,
+            "seed": record["seed"], "niche": cand["niche"].reshape(-1).tolist(),
+            "flag": cand["flag"].reshape(-1).tolist(),
+            "lam": [[float(x) for x in row] for row in cand["lam"].reshape(-1, 2)],
+            "bound": bounds}
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--app", type=Path, default=ROOT / "docs" / "app" / "data")
@@ -1347,9 +1543,21 @@ def main(argv=None) -> None:
         _dump(args.app / "profile.json", profile_probes())
         _dump(args.app / "bench.json", bench_kernels())
         exported = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
-        for name, k in shared_kernels({d: e[0] for d, e in exported.items()}).items():
+        quartet = {example: export_dataset(dataset, args.app, "quartet", example)
+                   for example, dataset in QUARTET_EXAMPLES.items()}
+        kernels = shared_kernels({d: e[0] for d, e in exported.items()})
+        for example, (by_variant, _recorded) in quartet.items():
+            add_kernels(kernels, by_variant, example)
+        for name, k in kernels.items():
             _dump(args.app / f"kernels-{name}.json", k)
         _dump(args.fixtures / "setup.json", {d: e[1] for d, e in exported.items()})
+        # The setups and gene triangles of the quartet examples, the triangle
+        # of the first example's chart, and one pass of that example.
+        dataset = next(iter(QUARTET_EXAMPLES.values()))
+        chart = framework_for(dataset, "quartet")[0].charts[0].triangle
+        _dump(args.fixtures / "quartet.json",
+              {"setup": {example: e[1] for example, e in quartet.items()},
+               "chart": triangle_record(chart), "pass": quartet_pass(dataset)})
         _dump(args.app / "defaults.json", defaults_file(args.app))
         synthetic = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())
