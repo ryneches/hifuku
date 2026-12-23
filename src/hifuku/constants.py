@@ -69,6 +69,16 @@ WEBGPU_DEFAULT_LIMITS: dict = {"storage": 134217728, "buffer": 268435456,
 # GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The
 # product kernel's tree reduction needs a power of two.
 WGSL_WORKGROUP_SIZE: int = 64
+# The workgroups of each walker in the WGSL quartet column dispatch
+# (quartet.wgsl).  Each invocation reads one quartet column at a time, so a
+# walker has this many times WGSL_WORKGROUP_SIZE columns in progress.  Each
+# workgroup first writes the post-order row of every internal node to its
+# workgroup memory.  Measured on an NVIDIA GB10 (Vulkan), for the column and
+# placement dispatches of one step: on the NCLDV markers (61 taxa,
+# N_g = 3650, 192 walkers) 1.48 ms at 4 groups, 1.35 ms at 8 and 1.21 ms at
+# 16; on 512 GTDB taxa (N_g = 2549, 128 walkers) 1.44, 1.29 and 1.25 ms.
+# The walk step changed by less than its noise of about 1%.
+WGSL_QUARTET_COLUMN_GROUPS: int = 16
 # The compiled WGSL pipelines kept for reuse, least recently used first out.
 # A kernel whose source holds per-call sizes or offsets compiles once for each
 # distinct source, so the cache needs a bound.  A survey runs a few dozen

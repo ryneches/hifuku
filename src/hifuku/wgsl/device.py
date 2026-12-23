@@ -189,6 +189,11 @@ def workgroup_limit() -> int:
                    int(default_device().limits["max-compute-workgroups-per-dimension"]))
 
 
+def workgroup_storage_limit() -> int:
+    """Return the largest workgroup memory, in bytes, that one kernel can declare."""
+    return int(default_device().limits["max-compute-workgroup-storage-size"])
+
+
 def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
                workgroups: int, arithmetic: Arithmetic | None = None,
                scratch: Sequence[int] = (), name: str | None = None) -> bytes:

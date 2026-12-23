@@ -207,9 +207,9 @@ def test_split_coordinates_refuse_a_quartet_metric():
         split_coordinates([], QuartetMetric(k=2.5))
 
 
-def test_the_wgsl_chart_data_refuses_a_quartet_chart():
+def test_the_wgsl_chart_data_of_a_quartet_chart_needs_the_placement():
     from hifuku.wgsl.placement import chart_data
-    with pytest.raises(NotImplementedError, match="WGSL"):
+    with pytest.raises(ValueError, match="placement of the gene"):
         chart_data(None, (), triangle=_Stub())
 
 
