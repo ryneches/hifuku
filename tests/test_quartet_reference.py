@@ -44,6 +44,84 @@ def gamma(k: int) -> float:
     return k * U64 / (1.0 - k * U64)
 
 
+# -- rounding bounds ---------------------------------------------------------
+#
+# The bounds below are first order in u.  They come from section 3 of
+# docs/theory/algebra/endres2003metric-hellinger1909begrundung-quartet-
+# reference-forms.py and section 6 of docs/theory/algebra/
+# lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py.
+
+#: The relative error of the C library functions exp, log, log1p and cosh.
+#: Underived: the C library documents these as accurate to below one unit in
+#: the last place, which is a relative error below 2u.
+U_F = 2.0 * U64
+
+# G_max, the maximum of G(x) = (x/3) e^-x (a + b x), a = 2 log2 3,
+# b = 1 / ln 2 (mean-length script, section 4).  G'(x) is (e^-x / 3) times
+# a + (2b - a) x - b x^2, which has one positive root.
+_A, _B = 2.0 * math.log2(3.0), 1.0 / math.log(2.0)
+_X_MAX = (-(_A - 2 * _B) + math.sqrt((_A - 2 * _B) ** 2 + 4 * _A * _B)) / (2 * _B)
+G_MAX = _X_MAX / 3.0 * math.exp(-_X_MAX) * (_A + _B * _X_MAX)
+
+
+def scale_error(n: int, k: int) -> float:
+    """delta: the relative error of a computed scaled length, for a sample of
+    n quartets and central paths of at most k edges (mean-length script,
+    section 6b): gamma_(n-1) + 2 gamma_(k-1) + 3u."""
+    return gamma(n - 1) + 2.0 * gamma(k - 1) + 3.0 * U64
+
+
+def rate_error(n: int, k: int) -> float:
+    """sigma: the relative error of a computed mean quartet length (forms
+    script, section 3f): gamma_(n-1) + gamma_(k-1) + 2u."""
+    return gamma(n - 1) + gamma(k - 1) + 2.0 * U64
+
+
+def jsd_error(j: float) -> float:
+    """The error of jsd_bits for given distributions (forms script, section
+    3c): (3 / ln 2 + 8) u + 2 u_f + (u_f + u) JSD."""
+    return (3.0 / math.log(2.0) + 8.0) * U64 + 2.0 * U_F + (U_F + U64) * j
+
+
+def entropy_form_error() -> float:
+    """The error of H((p+q)/2) - (H(p) + H(q))/2 as the tests compute it.
+
+    Each H sums three terms v log2 v, each with error (u_f + u) |v log2 v|,
+    and the sum adds gamma_2 times their total, which is H <= log2 3.  So
+    each H has error (u_f + 3u) log2 3.  The rounding of m = (p + q)/2 changes
+    H(m) by at most u sum_k m_k |log2 m_k + 1/ln 2| <= u (log2 3 + 1/ln 2).
+    The sum H(p) + H(q) and the final subtraction add u log2 3 each.  In all,
+    (2 u_f + 9u) log2 3 + u / ln 2.
+    """
+    return (2.0 * U_F + 9.0 * U64) * math.log2(3.0) + U64 / math.log(2.0)
+
+
+def squared_distance_error(d2: float, n: int, k: int, rho: float) -> float:
+    """The error of a computed d^2 for a sample of n quartets and trees of at
+    most k + 1 nodes (forms script, section 3g):
+    (gamma_(n-1) + 10u + u_f) d^2 + (1 - rho) A + rho B, with
+    A = (3/ln 2 + 14) u + 6 u_f + G_max (delta_1 + delta_2) and
+    B = (sigma_1 + sigma_2)/4 + 2u."""
+    a = ((3.0 / math.log(2.0) + 14.0) * U64 + 6.0 * U_F
+         + G_MAX * 2.0 * scale_error(n, k))
+    b = 2.0 * rate_error(n, k) / 4.0 + 2.0 * U64
+    return (gamma(n - 1) + 10.0 * U64 + U_F) * d2 + (1.0 - rho) * a + rho * b
+
+
+def distance_error(d: float, n: int, k: int, rho: float) -> float:
+    """The error of a computed d: |Delta d^2| / (2d) + u d (forms script,
+    section 3h).  At d = 0 the computed d is at most sqrt(|Delta d^2|)."""
+    dd2 = squared_distance_error(d * d, n, k, rho)
+    if d == 0.0:
+        return math.sqrt(dd2)
+    return dd2 / (2.0 * d) + U64 * d
+
+
+#: The error of KAPPA as computed above: log2 3 (u_f) times 1/2, the division
+#: 1/3 (u, on a value of 1/3), and the subtraction (u, on a value below 1/2).
+KAPPA_ERROR = 0.5 * math.log2(3.0) * U_F + U64 / 3.0 + U64 / 2.0
+
+
 # -- trees ------------------------------------------------------------------
 
 def _rooted_topologies(leaves):
@@ -262,11 +340,17 @@ def test_column_refuses_a_bad_quartet():
 # -- scale, mapping and divergence ------------------------------------------
 
 def test_scaled_lengths_have_mean_x_star():
-    central = np.array([0.1, 0.0, 0.3, 0.25, 0.05])
+    """Against exact fractions.  The central lengths are exact inputs, so the
+    error is the sum of N terms (gamma_(N-1)) and three roundings: the
+    division by N, the division by cbar and the product with x*."""
+    central = [0.1, 0.0, 0.3, 0.25, 0.05]
     x = qr.scaled_lengths(central)
-    cbar = central.sum() / len(central)
+    cbar = sum(Fraction(c) for c in central) / len(central)
+    bound = gamma(len(central) - 1) + 3.0 * U64
     assert x.dtype == np.float64
-    assert np.allclose(x, QUARTET_X_STAR * central / cbar, rtol=4 * U64, atol=0)
+    for xq, c in zip(x, central):
+        exact = Fraction(QUARTET_X_STAR) * Fraction(c) / cbar
+        assert abs(Fraction(float(xq)) - exact) <= bound * exact
     assert x[1] == 0.0
 
 
@@ -276,17 +360,25 @@ def test_scaled_lengths_are_zero_when_every_central_length_is_zero():
 
 
 def test_distribution_of_a_resolved_quartet():
+    """The reference entries have relative errors eta = 3u + 2 u_f (type of
+    the tree) and u_f + u (other types), by section 3d of the forms script.
+    The test's f = 1 - (2/3) e^-x has the rounding of 2/3, exp, the product
+    and the subtraction, and f >= 1/3, so its relative error is at most
+    5u + 2 u_f.  Its e^-x / 3 has u_f + u.  The sum of the three reference
+    entries adds gamma_2."""
+    eta = 3.0 * U64 + 2.0 * U_F
     for topology in range(3):
         for x in (0.0, 0.3, QUARTET_X_STAR, 40.0, 1000.0):
             p = qr.distribution(topology, x)
             f = 1.0 - (2.0 / 3.0) * math.exp(-x)
-            assert p[topology] == pytest.approx(f, rel=4 * U64)
+            assert abs(p[topology] - f) <= (eta + 5.0 * U64 + 2.0 * U_F) * f
             others = [p[k] for k in range(3) if k != topology]
             assert others[0] == others[1]
             # (1 - f) / 2 = e^-x / 3, which keeps its relative precision where
             # f rounds to one.
-            assert others[0] == pytest.approx(math.exp(-x) / 3.0, rel=4 * U64, abs=0)
-            assert sum(p) == pytest.approx(1.0, rel=4 * U64)
+            off = math.exp(-x) / 3.0
+            assert abs(others[0] - off) <= 2.0 * (U_F + U64) * off
+            assert abs(sum(p) - 1.0) <= eta + 2.0 * (U_F + U64) / 3.0 + gamma(2)
 
 
 def test_distribution_of_an_unresolved_quartet_is_uniform():
@@ -299,20 +391,62 @@ def test_jsd_limits():
     other = np.array([0.0, 1.0, 0.0])
     uniform = np.full(3, 1.0 / 3.0)
     assert qr.jsd_bits(one, one) == 0.0
-    assert qr.jsd_bits(one, other) == pytest.approx(1.0, rel=4 * U64)
-    assert qr.jsd_bits(one, uniform) == pytest.approx(KAPPA, rel=8 * U64)
+    assert abs(qr.jsd_bits(one, other) - 1.0) <= jsd_error(1.0)
+    # The uniform entries 1.0 / 3.0 carry a relative rounding u, which
+    # changes the divergence by at most u (forms script, section 3d).
+    j = qr.jsd_bits(one, uniform)
+    assert abs(j - KAPPA) <= jsd_error(j) + U64 + KAPPA_ERROR
 
 
 def test_jsd_agrees_with_the_entropy_form_and_is_symmetric():
+    """Lengths up to 60 reach the range where e^-x / 3 is below u times an
+    entry of order one."""
     rng = np.random.default_rng(3)
-    for _ in range(200):
-        p = qr.distribution(int(rng.integers(3)), float(rng.exponential(2.0)))
-        q = qr.distribution(int(rng.integers(-1, 3)), float(rng.exponential(2.0)))
+    h = lambda v: -sum(vk * math.log2(vk) for vk in v if vk > 0)  # noqa: E731
+    for _ in range(400):
+        p = qr.distribution(int(rng.integers(3)), float(rng.uniform(0.0, 60.0)))
+        q = qr.distribution(int(rng.integers(-1, 3)), float(rng.uniform(0.0, 60.0)))
         m = (p + q) / 2.0
-        h = lambda v: -sum(vk * math.log2(vk) for vk in v if vk > 0)  # noqa: E731
         entropy_form = h(m) - (h(p) + h(q)) / 2.0
-        assert qr.jsd_bits(p, q) == pytest.approx(entropy_form, abs=1e-14)
-        assert qr.jsd_bits(p, q) == qr.jsd_bits(q, p)
+        j = qr.jsd_bits(p, q)
+        assert abs(j - entropy_form) <= jsd_error(j) + entropy_form_error()
+        assert j == qr.jsd_bits(q, p)
+
+
+def test_jsd_where_the_ratio_rounds_to_one():
+    """For x above about 37, e^-x / 3 is below u times an entry of order one,
+    so e = (p - q) / (p + q) rounds to exactly -1 or 1."""
+    p = qr.distribution(0, 40.0)
+    q = qr.distribution(1, 1.0)
+    assert (p[1] - q[1]) / (p[1] + q[1]) == -1.0
+    j = qr.jsd_bits(p, q)
+    m = (p + q) / 2.0
+    h = lambda v: -sum(vk * math.log2(vk) for vk in v if vk > 0)  # noqa: E731
+    entropy_form = h(m) - (h(p) + h(q)) / 2.0
+    assert math.isfinite(j)
+    assert abs(j - entropy_form) <= jsd_error(j) + entropy_form_error()
+    assert qr.jsd_bits(p, q) == qr.jsd_bits(q, p)
+    assert qr.jsd_bits(p, p.copy()) == 0.0
+
+
+def test_distance_with_a_long_internal_edge():
+    """A caterpillar with one long internal edge above a cherry gives scaled
+    lengths near 50, where the ratio in the divergence rounds to one."""
+    table = TaxonTable()
+    labels = [f"t{i}" for i in range(30)]
+    text = labels[0] + ":0.1"
+    for i, label in enumerate(labels[1:-2], start=1):
+        text = f"({text},{label}:0.1):0.01"
+    a = read_tree(f"({text},({labels[-2]}:0.1,{labels[-1]}:0.1):3.0);",
+                  table, from_string=True)
+    rng = np.random.default_rng(28)
+    b = make_tree(random_topology(30, rng), rng, table)
+    q = qr.sample(global_taxa(a), 2000, QUARTET_SALT)
+    central = [qr.column(a, row)[1] for row in q]
+    assert max(qr.scaled_lengths(central)) > 37.0
+    d = qr.distance(a, b, q)
+    assert math.isfinite(d)
+    assert d == qr.distance(b, a, q)
 
 
 def test_jsd_of_identical_distributions_is_zero():
@@ -324,18 +458,33 @@ def test_jsd_of_identical_distributions_is_zero():
 # -- rate term ---------------------------------------------------------------
 
 def test_rate_term():
+    """rate_term has error 2u + 5u H^2 (forms script, section 3f).
+
+    The definition form 1 - 2 sqrt(s1 s2)/(s1 + s2): the product (u), the
+    sqrt (u, plus u/2 from the product), the sum (u) and the division (u)
+    give the ratio a relative error of 3.5u on a value at most 1, and the
+    subtraction adds u H^2.
+
+    The sech form 1 - 1/cosh(ln(r)/2): r = s1/s2 (u) and log (u_f) give
+    ln r an error u + u_f |ln r|, and dH^2/d(ln r) <= 1/4.  cosh (u_f) and
+    the division (u) give sech an error (u_f + u) sech <= u_f + u.  The
+    subtraction adds u H^2 <= u.
+    """
     assert qr.rate_term(0.7, 0.7) == 0.0
     assert qr.rate_term(0.0, 0.0) == 0.0
     assert qr.rate_term(0.0, 2.0) == 1.0
     rng = np.random.default_rng(4)
     for _ in range(100):
         s1, s2 = (float(v) for v in rng.exponential(1.0, size=2))
+        got = qr.rate_term(s1, s2)
+        own = 2.0 * U64 + 5.0 * U64 * got
         h2 = 1.0 - 2.0 * math.sqrt(s1 * s2) / (s1 + s2)
-        assert qr.rate_term(s1, s2) == pytest.approx(h2, abs=8 * U64)
-        assert qr.rate_term(s1, s2) == qr.rate_term(s2, s1)
+        assert abs(got - h2) <= own + 3.5 * U64 + U64 * got
+        assert got == qr.rate_term(s2, s1)
         r = s1 / s2
-        assert qr.rate_term(s1, s2) == pytest.approx(
-            1.0 - 1.0 / math.cosh(math.log(r) / 2.0), abs=1e-14)
+        h2_sech = 1.0 - 1.0 / math.cosh(math.log(r) / 2.0)
+        sech_error = (U64 + U_F * abs(math.log(r))) / 4.0 + U_F + 2.0 * U64
+        assert abs(got - h2_sech) <= own + sech_error
 
 
 # -- the quartet sample ------------------------------------------------------
@@ -464,42 +613,52 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     delta_2 = delta_1 + 2u: each edge of 2.5 T is rounded once, which changes
     c_q and cbar by a relative u each.
 
-    The errors of evaluating the distribution and the divergence enter J at
-    second order, because J and its gradient are zero where the two
-    distributions are equal (endres2003metric-lin1991divergence-quartet-jsd.py,
-    section 4).  The bound is of first order and so holds above them.
+    J and its gradient are zero where the two distributions are equal
+    (endres2003metric-lin1991divergence-quartet-jsd.py, section 4), so the
+    true change of d^2 is of second order and far below this first-order
+    bound.  A distance check alone therefore cannot detect a relative scale
+    error up to about 1e-6.  The test checks the scaled lengths directly: the
+    computed x of T is x (1 + d1) and that of 2.5 T is x (1 + d2), with
+    |d_i| <= delta_i, so |x1 - x2| <= (delta_1 + delta_2) x, and
+    x <= min(x1, x2) / (1 - max(delta_1, delta_2)).
     """
     (tree,), _ = _forest(1, 40, 23)
+    big = scaled(tree, 2.5)
     q = qr.sample(global_taxa(tree), 2000, QUARTET_SALT)
     n = len(q)
     k = tree.n_nodes - 1
-    a, b = 2.0 * math.log2(3.0), 1.0 / math.log(2.0)
-    # G'(x) = (e^-x / 3) (a + (2b - a) x - b x^2): one positive root.
-    x_max = (-(a - 2 * b) + math.sqrt((a - 2 * b) ** 2 + 4 * a * b)) / (2 * b)
-    g_max = x_max / 3.0 * math.exp(-x_max) * (a + b * x_max)
-    delta_1 = gamma(n - 1) + 2.0 * gamma(k - 1) + 3.0 * U64
+    delta_1 = scale_error(n, k)
     delta_2 = delta_1 + 2.0 * U64
-    bound = (delta_1 + delta_2) * g_max
-    d = qr.distance(tree, scaled(tree, 2.5), q)
+    x1 = qr.scaled_lengths([qr.column(tree, row)[1] for row in q])
+    x2 = qr.scaled_lengths([qr.column(big, row)[1] for row in q])
+    for a, b in zip(x1, x2):
+        assert abs(a - b) <= (delta_1 + delta_2) * min(a, b) / (1.0 - delta_2)
+    # A of the forms script, section 3, at d = 0: the evaluation of the
+    # distributions and the divergences, and the scaled-length errors.
+    bound = ((3.0 / math.log(2.0) + 14.0) * U64 + 6.0 * U_F
+             + (delta_1 + delta_2) * G_MAX)
+    d = qr.distance(tree, big, q)
     assert d * d <= bound
-    assert d <= math.sqrt(bound)
 
 
 def test_metric_axioms_on_random_triples():
     """Non-negative, at most one, zero on the diagonal, symmetric bit for bit,
-    and the triangle inequality.  The tolerance of the triangle inequality is
-    the one of tests/test_metric_properties.py.  It is above the rounding of a
-    root mean of N divergences, about N u relative, which is 2e-13 at
-    N = 2000."""
+    and the triangle inequality.  Each computed distance can differ from the
+    exact one by distance_error (forms script, section 3), so the inequality
+    holds within the sum of the three errors."""
     trees, _ = _forest(6, 20, 24)
     q = qr.sample(global_taxa(trees[0]), 2000, QUARTET_SALT)
+    n = len(q)
+    edges = max(t.n_nodes for t in trees) - 1
     for rho in (QUARTET_RHO, 0.3, 1.0):
         D = np.array([[qr.distance(a, b, q, rho=rho) for b in trees] for a in trees])
         assert np.array_equal(D, D.T)
         assert np.array_equal(np.diag(D), np.zeros(len(trees)))
         assert D.min() >= 0.0 and D.max() <= 1.0
+        err = np.array([[distance_error(float(d), n, edges, rho) for d in row]
+                        for row in D])
         for i, j, k in itertools.permutations(range(len(trees)), 3):
-            assert D[i, j] <= D[i, k] + D[k, j] + 1e-12
+            assert D[i, j] <= D[i, k] + D[k, j] + err[i, j] + err[i, k] + err[k, j]
 
 
 def test_distance_goes_to_zero_through_an_interchange():
@@ -526,12 +685,18 @@ def test_distance_goes_to_zero_through_an_interchange():
     values = [dist(e) for e in lengths]
     assert all(a > b for a, b in zip(values, values[1:]))
     # Near the star, JSD_q is quadratic in the scaled lengths (JSD derivation,
-    # section 4), so d is proportional to e as e goes to zero.
+    # section 4), so d / e has a limit as e goes to zero.  The next term of
+    # the expansion is of relative order e, so the change of d / e from one
+    # length to the next falls with e.
     ratios = [d / e for d, e in zip(values, lengths)]
-    assert ratios[-1] == pytest.approx(ratios[-2], rel=1e-3)
-    # The two trees at e = 0 are one tree, but their columns sum the same
-    # edges in another order, so the distance is zero up to rounding.
-    assert dist(0.0) < 1e-7
+    steps = [abs(b - a) for a, b in zip(ratios, ratios[1:])]
+    assert all(b < a for a, b in zip(steps, steps[1:]))
+    # The two trees at e = 0 are one tree, but their columns can sum the same
+    # edges in another order.  So the distance is zero within the rounding
+    # bound at d = 0 (forms script, section 3), for 70 quartets.
+    table = TaxonTable()
+    k = tree("((P,Q):0.0,(R,S):0.0);", table).n_nodes - 1
+    assert dist(0.0) <= distance_error(0.0, 70, k, QUARTET_RHO)
 
 
 def test_star_tree_cases():
@@ -549,19 +714,28 @@ def test_star_tree_cases():
     resolved = make_tree(random_topology(8, rng), rng, table)
     d = qr.distance(star, resolved, q)
     assert math.isfinite(d)
-    assert 0.0 < d * d <= KAPPA * (1.0 + 8 * U64)
+    k = resolved.n_nodes - 1
+    assert 0.0 < d * d <= (KAPPA + KAPPA_ERROR
+                           + squared_distance_error(KAPPA, len(q), k, QUARTET_RHO))
     assert math.isfinite(qr.distance(star, resolved, q, rho=0.5))
 
 
 def test_rate_mixture():
+    """T against 2 T: the shape term is exactly zero, and s2 = 2 s1 exactly,
+    so both sides evaluate H^2 of the same ratio.  Each evaluation of
+    rate_term has error 2u + 5u H^2 (forms script, section 3f).  The products
+    with rho add u rho H^2 on each side.  So d^2 differs by at most
+    rho (2 (2u + 5u H^2) + 2u H^2), d by that over 2d, and the two square
+    roots add u d each."""
     (tree,), _ = _forest(1, 20, 26)
     q = qr.sample(global_taxa(tree), 1000, QUARTET_SALT)
     double = scaled(tree, 2.0)
     h2 = qr.rate_term(1.0, 2.0)
-    assert qr.distance(tree, double, q, rho=1.0) == pytest.approx(
-        math.sqrt(h2), rel=1e-15)
-    assert qr.distance(tree, double, q, rho=0.25) == pytest.approx(
-        math.sqrt(0.25 * h2), rel=1e-15)
+    for rho in (1.0, 0.25):
+        expected = math.sqrt(rho * h2)
+        dd2 = rho * (2.0 * (2.0 * U64 + 5.0 * U64 * h2) + 2.0 * U64 * h2)
+        bound = dd2 / (2.0 * expected) + 2.0 * U64 * expected
+        assert abs(qr.distance(tree, double, q, rho=rho) - expected) <= bound
 
 
 def test_distance_refuses_an_empty_sample():

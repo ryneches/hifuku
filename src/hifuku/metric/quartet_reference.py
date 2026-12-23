@@ -33,7 +33,7 @@ with these steps for each tree:
 The sample is a function of the taxon set (:func:`sample`).
 
 Ref: estabrook1985comparison (quartets and their inherited subtrees, p. 196).
-Ref: tavare1986 (the probability of the true type of a quartet).
+Ref: tavare1986gtr (the probability of the true type of a quartet).
 Ref: lin1991divergence (Eq. 4.1, the Jensen-Shannon divergence in bits).
 Ref: endres2003metric (Definition 1, the function L; the metric property).
 Ref: hellinger1909begrundung (the squared Hellinger distance).
@@ -218,6 +218,21 @@ def distribution(topology: int, x: float) -> np.ndarray:
     return out
 
 
+def _divergence_term(a: float, e: float, s: float) -> float:
+    """Return a ln(2a / s), one term of L, from e = (2a - s) / s.
+
+    The function uses a log1p(e).  When a is below about u times the other
+    entry, e rounds to exactly -1 and log1p(e) is not finite.  The function
+    then uses a ln(2a / s), which is the same quantity.  A term with a = 0
+    is zero.
+    """
+    if a == 0.0:
+        return 0.0
+    if e == -1.0:
+        return a * math.log(2.0 * a / s)
+    return a * math.log1p(e)
+
+
 def jsd_bits(p, q) -> float:
     """Return the Jensen-Shannon divergence of two distributions, in bits.
 
@@ -226,7 +241,8 @@ def jsd_bits(p, q) -> float:
     equal to H((p + q) / 2) - (H(p) + H(q)) / 2, but it does not subtract
     numbers of size one to get a result of size e^2.  For two equal
     distributions every e is zero, so the result is exactly zero.  A term
-    with weight zero adds zero.  The result does not change when p and q
+    with weight zero adds zero.  When e rounds to -1 or 1, the term of the
+    smaller entry is a ln(2a / (p + q)).  The result does not change when p and q
     change places.  The function clips the result at zero.
     Derivation: docs/theory/algebra/
     endres2003metric-hellinger1909begrundung-quartet-reference-forms.py.
@@ -249,8 +265,8 @@ def jsd_bits(p, q) -> float:
         if s == 0.0:
             continue
         e = (pk - qk) / s
-        p_term = pk * math.log1p(e) if pk > 0.0 else 0.0
-        q_term = qk * math.log1p(-e) if qk > 0.0 else 0.0
+        p_term = _divergence_term(pk, e, s)
+        q_term = _divergence_term(qk, -e, s)
         # One sum per type, so that jsd_bits(p, q) and jsd_bits(q, p) add
         # the same numbers in the same order.
         total += p_term + q_term
