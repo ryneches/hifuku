@@ -70,7 +70,10 @@ This script derives:
      B(x) = (2/3) log2 3 x + x^2 / (6 ln 2).  So the squared distance from
      T_t to any tree whose sampled quartets are all unresolved, the star tree
      included, is at most (1/N) sum_q B(k t c_q / s_leaf), which goes to 0
-     with t.  The star tree has s = s_leaf > 0 and needs no special case.
+     with t.  The same holds for any sequence of trees whose internal edges
+     go to 0 and whose s_leaf stays at or above some sigma > 0: then
+     s >= s_leaf >= sigma and c_q goes to 0, so x_q <= k c_q / sigma goes to
+     0.  The star tree has s = s_leaf > 0 and needs no special case.
      s = 0 only when every edge of every sampled quartet tree is zero.  Along
      a ray of such lengths x does not change (section 1), so no value at
      s = 0 is continuous.  The uniform distribution is the only one that
@@ -82,7 +85,7 @@ reads as resolved as T, and the star tree is a jump.  The check is in section
 7.
 
 Underived, carried as free symbols: k, R and its parts, delta_1 and delta_2,
-the unit roundoff u, N, k_e, s_leaf, and the per-quartet error of J in
+the unit roundoff u, N, k_e, s_leaf, sigma, and the per-quartet error of J in
 floating point, which depends on how J is evaluated and is outside this
 script.
 
@@ -346,6 +349,19 @@ assert sp.simplify(kk * t * cq_ / sleaf - x_t
                    - kk * t * cq_ * t * (Cm + Pint) / (sleaf * s_t)) == 0
 print("7a. x_q(t) = k t c_q / (t (C + P_int) + s_leaf) <= k t c_q / s_leaf, "
       "and goes to 0 with t  [OK]")
+
+# (a') Any sequence.  Let the internal edges go to 0 along any sequence, and
+#     let the leaf edges change along it with s_leaf >= sigma > 0.  c_q is a
+#     sum of internal edges, so c_q -> 0.  s = C + P_int + s_leaf >= sigma.
+#     So 0 <= x_q = k c_q / s <= k c_q / sigma -> 0.  The bound below takes
+#     s = sigma + D with D = C + P_int + (s_leaf - sigma) >= 0 free.
+sigma_, Dfree = sp.symbols("sigma D", positive=True)
+x_gen = kk * cq_ / (sigma_ + Dfree)
+assert sp.simplify(kk * cq_ / sigma_ - x_gen
+                   - kk * cq_ * Dfree / (sigma_ * (sigma_ + Dfree))) == 0
+assert sp.limit(kk * cq_ / sigma_, cq_, 0) == 0
+print("7a'. any sequence with internal edges -> 0 and s_leaf >= sigma > 0: "
+      "x_q <= k c_q / sigma -> 0  [OK]")
 
 # (b) The divergence from the uniform distribution.  kappa(x) = J(pi(x),
 #     uniform) has kappa(0) = 0 and |kappa'(x)| <= (1/3) e^-x (2 log2 3 +

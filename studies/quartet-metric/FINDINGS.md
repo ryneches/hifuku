@@ -11,6 +11,17 @@ All measurements so far use the *Nucleocytoviricota* run
 trees have m = 49 taxa, so there are C(49, 4) = 211,876 quartets. Any count
 of quartets below holds for m = 49 only, unless the text says otherwise.
 
+The adopted scaled length is x = k_F·c/s̄, with s̄ the mean total quartet
+length (see "Tree-scaled length" below). Every measurement in this note,
+except the comparison in that section, was made under the earlier form
+x = x*·c/c̄, with c̄ the mean central length. The measurements stay as they
+were made. Where a claim depends on the denominator, the section says so.
+The largest change is to pendant edges: under the adopted form a pendant
+length enters s̄, so a slide on a pendant edge changes the x of every quartet.
+The move-step results ("Surprise: slides on pendant branches do not move the
+chart position" and every section after it) need remeasuring under the
+adopted form before the steering work uses them.
+
 ## The metric
 
 Each quartet of taxa gets a distribution over its three resolved types,
@@ -56,11 +67,11 @@ share of the squared distance from quartets of the same type in both trees.
 
 | Variant | k | Length share | Trustworthiness | Continuity | Spearman vs branch score |
 |---|---|---|---|---|---|
-| (a) c̄, k = x* | 1.774 | 35% | 0.921 | 0.970 | 0.81 |
-| (b) s̄, k = x* | 1.774 | 66% | 0.930 | 0.978 | 0.88 |
-| (c) s̄, k = x*·median(s̄/c̄) | 11.92 | 35% | 0.920 | 0.970 | 0.83 |
-| (d) s̄, k = 4·x*·median(s̄/c̄) | 47.67 | 9% | 0.894 | 0.957 | 0.80 |
-| (e) s̄, k = x*·median(s̄/c̄)/4 | 2.98 | 61% | 0.926 | 0.975 | 0.87 |
+| (a) c̄, k = x* | 1.774 | 35% | 0.9207 | 0.9697 | 0.81 |
+| (b) s̄, k = x* | 1.774 | 66% | 0.9303 | 0.9782 | 0.88 |
+| (c) s̄, k = x*·median(s̄/c̄) | 11.92 | 35% | 0.9195 | 0.9696 | 0.83 |
+| (d) s̄, k = 4·x*·median(s̄/c̄) | 47.67 | 9% | 0.8938 | 0.9565 | 0.80 |
+| (e) s̄, k = x*·median(s̄/c̄)/4 | 2.98 | 61% | 0.9263 | 0.9754 | 0.87 |
 
 Branch score gives a trustworthiness of 0.867 and a continuity of 0.949 on
 these elites. Variant (c) keeps the balance of topology and length of
@@ -169,13 +180,20 @@ to 77% of all quartets, and many NNIs change only quartets of this kind.
 
 ## Surprise: slides on pendant branches do not move the chart position
 
-Pendant edges never lie on the central path of a quartet, so the quartet
-metric does not see the lengths of terminal branches. More than half of the
+This section holds only for the earlier form x = x*·c/c̄. Pendant edges
+never lie on the central path of a quartet, so under that form the quartet
+metric did not see the lengths of terminal branches. More than half of the
 branch-length slides (σ = 0.01) moved the chart position by exactly zero.
 Slides on internal edges moved it by 0.01 to 0.1 of a median NNI step. Under
-this metric, slides refine a tree inside its niche and do not move it to
+that form, slides refined a tree inside its niche and did not move it to
 another niche. The rate term sees pendant lengths, because its statistic is
 the mean of the central and pendant lengths.
+
+Under the adopted form x = k_F·c/s̄, this is no longer true. A pendant
+length is part of s̄, so a slide on a pendant edge changes the x of every
+quartet by the same relative amount
+(`lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py`,
+item 2). The step of a pendant slide has not been measured under this form.
 
 ## NNI steps span a wide range
 
@@ -224,9 +242,10 @@ drawn inside each class of changed quartets.
   that an NNI changes was 120/m² to 210/m². The median share that changes
   type fell as m⁻³. An internal slide changed a median share of about
   70/m².
-- **The scale c̄ adds 5% to 12% of the step.** Every central length that a
-  move changes also moves the mean central length, and so the x of every
-  quartet.
+- **The scale c̄ adds 5% to 12% of the step (earlier form).** Every central
+  length that a move changes also moves the mean central length, and so the
+  x of every quartet. Under the adopted form, the denominator s̄ also moves
+  with every pendant length, and its share of the step is not measured.
 - **Step fidelity needs N to grow as m².** The median relative error of a
   sampled step was about constant along N ∝ m²: 0.53 at m = 49 and
   N = 1024, 0.45 at m = 100 and N = 4096, 0.31 at m = 200 and N = 16,384,
@@ -255,14 +274,18 @@ The moves of the walk were applied to NCLDV elites on their four charts
 NJ anchors. NNIs and slides used a version of each move that records the
 edge. SPR and the global scale used the library kernels. Slides had
 σ = 0.01 and the scale had width 0.2, the defaults. Steps were computed on
-a fixed sample of 2^17 quartets, in barycentric units.
+a fixed sample of 2^17 quartets, in barycentric units. All steps in this
+section were measured under the earlier form x = x*·c/c̄.
 
 - **A global scale move does not move the chart position.** All steps
-  were below 2 × 10⁻¹⁵. The tree-scaled length divides by the mean central
-  length, so a common factor on all branch lengths cancels. Only the rate
-  term would see this move.
-- **A slide on a pendant edge does not move the chart position.** All
-  pendant slides gave a step of zero, about half of all slides.
+  were below 2 × 10⁻¹⁵. The earlier form divides by the mean central
+  length, so a common factor on all branch lengths cancels. The adopted
+  form divides by the mean total length, and the factor cancels there too.
+  Only the rate term would see this move.
+- **A slide on a pendant edge did not move the chart position.** All
+  pendant slides gave a step of zero, about half of all slides. Under the
+  adopted form a pendant slide changes s̄ and so every x, and this result
+  does not hold.
 - **NNI and slide steps follow edge length and changed share.** A
   regression of log step on the log of the edge length over c̄ and the log
   of the changed share gave exponents near 1 for both moves, with R² of
@@ -390,6 +413,8 @@ controls give this:
 - **NNI with the edge chosen by its predicted step.** The predicted step
   is the share of quartets that the NNI changes, S(a, b, c, e)/Q, times the
   edge length over c̄. It needs only the subtree sizes and the edge length.
+  Under the adopted form, the scaled edge length is k_F times the edge
+  length over s̄, and the predictor needs that change.
 
 The experiment applied SPR at d = 1, 2, 3, 4, 6, 8, 12 and with no limit
 (20 per radius per tree), and up to 120 NNIs per tree, to three elites of
@@ -433,7 +458,7 @@ primase, and 0.37 to 0.40 for GTDB at m = 200 and 800. Single moves scatter
 about this line by a factor of about 3. The free slope was 0.95 to 1.27.
 
 The rule aims each variation at a class. With the predicted displacement
-k × share × x_edge / c̄ (k = 0.38):
+k × share × x_edge / c̄ (k = 0.38, measured under the earlier form):
 
 - Refine: a slide (0.20), a scale move (0.05), or an NNI whose predicted
   displacement is below h (0.35).
@@ -476,7 +501,9 @@ this rule is 0.65, so the NNI ceiling was raised to 0.70 for the test.
   long edges. The predictor draws 256 quartets from the changed set by
   their count vectors, reads the tree, the moved tree and the anchors on
   them, and maps (S/Q) times the mean change of each squared distance
-  through the chart. It holds c̄ fixed. The standard deviation of
+  through the chart. It holds c̄ fixed. Under the adopted form it would
+  hold s̄ fixed, but every move that changes the length of a quartet path,
+  pendant slides included, changes s̄. The standard deviation of
   log(measured/predicted) fell from 0.85–1.12 to 0.30–0.56 on NCLDV, and
   from about 1.2 to 0.53 and 0.88 on GTDB at m = 200 and 800. The share of
   mix NNIs that mixed rose to 0.80–1.00 on NCLDV.
