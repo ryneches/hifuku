@@ -50,7 +50,8 @@ import numpy as np
 from numba import njit, prange
 
 from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N,
-                              QUARTET_QUALITY_DELTA, QUARTET_RHO, QUARTET_SALT)
+                              QUARTET_QUALITY_DELTA, QUARTET_RHO, QUARTET_SALT,
+                              QUARTET_X_STAR)
 from hifuku.metric import quartet_reference as _reference
 
 #: The topology code of each 4-bit value with two bits set, as in the
@@ -769,6 +770,73 @@ def placement_sample(gene_taxa, anchor_trees, *, n: int = QUARTET_N,
     return QuartetSample(taxa, n=n, salt=salt)
 
 
+def scale_constant(anchor_trees, n: int = QUARTET_N, salt: int = QUARTET_SALT,
+                   labels=None) -> float:
+    """Return the scale constant k_F = x* r_F of a framework.
+
+    The function computes the value of :func:`quartet_reference.scale_constant`
+    with the compiled columns of :func:`quartet_columns`.  For each anchor
+    tree A, it reads the columns on the sample of the taxa of A, and computes
+    s_A, the mean total quartet length, and cbar_A, the mean central length,
+    with the sums in sample order.  r_F is exp(fsum(ln(s_A / cbar_A)) /
+    n_anchors).  The result is deterministic.  It can differ from the
+    reference in the last bits, because the columns add the edge lengths in a
+    different order.
+
+    The sample of an anchor is a function of the global indices of its taxa.
+    So k_F depends on the global taxon numbering of the framework, and two
+    frameworks give the same k_F only when they number the taxa the same way.
+
+    Parameters
+    ----------
+    anchor_trees : sequence of HifukuTree
+        The anchor tree of each gene of the framework.
+    n, salt : int
+        The sample size and the salt of the sample seed.
+    labels : sequence of str, optional
+        The gene label of each anchor tree, for the error messages.
+
+    Returns
+    -------
+    float
+        k_F.
+
+    Raises
+    ------
+    ValueError
+        If there is no anchor tree, if an anchor has fewer than four taxa, or
+        if an anchor has cbar_A = 0 (every sampled quartet unresolved) or
+        s_A = 0 (every sampled edge zero).  The message names the anchor.
+    """
+    trees = list(anchor_trees)
+    if not trees:
+        raise ValueError("the scale constant needs at least one anchor tree")
+    if labels is not None and len(labels) != len(trees):
+        raise ValueError(f"{len(trees)} anchor trees and {len(labels)} labels; "
+                         f"they must match")
+    logs = []
+    for index, tree in enumerate(trees):
+        name = f"{labels[index]!r}" if labels is not None else f"{index}"
+        taxa = tuple(sorted({int(g) for g in
+                             tree.global_leaf_indices[:tree.n_leaves]}))
+        quartets = _sample_rows(taxa, int(n), int(salt))
+        if quartets.shape[0] == 0:
+            raise ValueError(
+                f"anchor {name} has {len(taxa)} taxa, and a quartet needs four")
+        _topology, central, pendant = quartet_columns(tree, quartets)
+        s = float(_mean_total_length(central, pendant))
+        cbar = float(_serial_mean(central))
+        if s == 0.0:
+            raise ValueError(
+                f"anchor {name} has every sampled edge of length zero")
+        if cbar == 0.0:
+            raise ValueError(
+                f"anchor {name} has no resolved quartet in its sample: every "
+                f"sampled central length is zero")
+        logs.append(math.log(s / cbar))
+    return QUARTET_X_STAR * math.exp(math.fsum(logs) / len(logs))
+
+
 @functools.lru_cache(maxsize=256)
 def _sample_rows(taxa: tuple, n: int, salt: int) -> np.ndarray:
     """The reference sample of a taxon set, kept for repeated pairs."""
@@ -874,18 +942,19 @@ class QuartetMetric:
                      labels=None) -> "QuartetMetric":
         """Return the metric of a framework, with k from its anchor trees.
 
-        k is :func:`quartet_reference.scale_constant` of the anchor trees
-        with the same n and salt.  For a framework, give the anchor tree of
-        every gene, so that k is known before the chart search.  ``labels``
-        names each anchor tree in an error message.
+        k is :func:`scale_constant` of the anchor trees with the same n and
+        salt.  For a framework, give the anchor tree of every gene, so that k
+        is known before the chart search.  The chart search and
+        ``Framework.build`` then use this one value.  ``labels`` names each
+        anchor tree in an error message.  k depends on the global taxon
+        numbering of the trees, because each sample does.
 
         Raises
         ------
         ValueError
-            For the reasons of :func:`quartet_reference.scale_constant`.
+            For the reasons of :func:`scale_constant`.
         """
-        k = _reference.scale_constant(anchor_trees, n=n, salt=salt,
-                                      labels=labels)
+        k = scale_constant(anchor_trees, n=n, salt=salt, labels=labels)
         return cls(k=k, rho=rho, n=n, salt=salt)
 
     def with_sample(self, sample: QuartetSample | None) -> "QuartetMetric":
@@ -912,16 +981,83 @@ class QuartetMetric:
         quartets, n_taxa = self._sample_and_taxa(t1, t2)
         if quartets.shape[0] == 0:
             return None
-        top1, c1, p1 = quartet_columns(t1, quartets)
-        top2, c2, p2 = quartet_columns(t2, quartets)
-        x1 = _scaled_lengths(c1, p1, float(self.k))
-        x2 = _scaled_lengths(c2, p2, float(self.k))
-        divergences = np.empty(quartets.shape[0], dtype=np.float64)
-        _divergences_kernel(top1, x1, top2, x2, divergences)
-        shape = float(_serial_mean(divergences))
-        rate = _reference.rate_term(_mean_total_length(c1, p1),
-                                    _mean_total_length(c2, p2))
+        top1, x1, s1 = self._tree_terms(t1, quartets)
+        top2, x2, s2 = self._tree_terms(t2, quartets)
+        shape, rate = self._pair_terms(top1, x1, s1, top2, x2, s2)
         return shape, rate, (quartets, n_taxa, top1, x1, top2, x2)
+
+    def _tree_terms(self, tree, quartets):
+        """Return (topology, x, s) of one tree on the sample."""
+        topology, central, pendant = quartet_columns(tree, quartets)
+        return (topology, _scaled_lengths(central, pendant, float(self.k)),
+                float(_mean_total_length(central, pendant)))
+
+    @staticmethod
+    def _pair_terms(top1, x1, s1, top2, x2, s2):
+        """Return (d_shape^2, H^2) of two trees from their terms."""
+        divergences = np.empty(top1.shape[0], dtype=np.float64)
+        _divergences_kernel(top1, x1, top2, x2, divergences)
+        return float(_serial_mean(divergences)), _reference.rate_term(s1, s2)
+
+    def distance_matrix(self, trees, columns: dict | None = None) -> np.ndarray:
+        """Return the distances among trees on the fixed sample of the metric.
+
+        The function reads the columns of each tree once and uses them for
+        every pair.  Entry (i, j) is the value of ``distance(trees[i],
+        trees[j])``, bit for bit.  The function does not compute the quality.
+
+        Parameters
+        ----------
+        trees : sequence of HifukuTree
+            The trees, with ``global_leaf_indices`` set.
+        columns : dict, optional
+            A store of the terms of each tree on a sample, kept by the caller
+            across calls.  The key is the identity of the tree with the
+            sample and the constants of the metric.  The store is valid only
+            while the trees stay alive and do not change.
+
+        Returns
+        -------
+        numpy.ndarray
+            The (n, n) symmetric matrix of distances, with a zero diagonal.
+            Every entry off the diagonal is NaN when the sample is empty.
+
+        Raises
+        ------
+        ValueError
+            If the metric has no fixed sample.
+        """
+        if self.sample is None:
+            raise ValueError("distance_matrix needs a metric with a fixed "
+                             "sample; use with_sample first")
+        trees = list(trees)
+        n = len(trees)
+        out = np.zeros((n, n), dtype=np.float64)
+        quartets = self.sample.quartets
+        if quartets.shape[0] == 0:
+            out[~np.eye(n, dtype=bool)] = np.nan
+            return out
+        sample_key = (self.sample.taxa, self.sample.n, self.sample.salt,
+                      float(self.k))
+        terms = []
+        for tree in trees:
+            key = (id(tree), sample_key)
+            found = None if columns is None else columns.get(key)
+            if found is None:
+                found = self._tree_terms(tree, quartets)
+                if columns is not None:
+                    # The tree is kept with its terms, so that its identity
+                    # cannot pass to another tree while the entry lives.
+                    columns[key] = (found, tree)
+            else:
+                found = found[0]
+            terms.append(found)
+        for i in range(n):
+            for j in range(i + 1, n):
+                shape, rate = self._pair_terms(*terms[i], *terms[j])
+                out[i, j] = out[j, i] = math.sqrt(
+                    (1.0 - self.rho) * shape + self.rho * rate)
+        return out
 
     def terms(self, t1, t2) -> QuartetTerms | None:
         """Return the parts of the distance of two trees, or None when the

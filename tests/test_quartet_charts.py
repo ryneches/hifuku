@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -139,8 +140,77 @@ def test_misfit_and_placement_do_not_compute_the_quality(synthetic, monkeypatch)
 
     monkeypatch.setattr(QuartetMetric, "__call__", refuse)
     monkeypatch.setattr(QuartetMetric, "assess", refuse)
-    locate_tree(trees[2], table, triangle)
+    locate_tree(trees[2], table, gene_triangle(triangle, trees[2]))
     assert np.isfinite(_chart_misfit(trees[2], triangle, metric))
+
+
+def test_locate_tree_refuses_a_triangle_not_of_the_gene(synthetic):
+    table, trees = synthetic
+    metric = QuartetMetric.from_anchors(trees, n=2000)
+    chart = chart_of(metric, trees[0], trees[1], trees[3])
+    with pytest.raises(ValueError, match="gene_triangle"):
+        locate_tree(trees[2], table, chart)
+    order = sorted(taxa_of(trees[0]))
+    other = restricted(trees[4], set(order[3:]), table)
+    with pytest.raises(ValueError, match="gene_triangle"):
+        locate_tree(trees[2], table, gene_triangle(chart, other))
+    locate_tree(trees[2], table, gene_triangle(chart, trees[2]))
+
+
+# -- reading each tree once -------------------------------------------------------
+
+def test_distance_matrix_is_the_pairwise_distance_bit_for_bit(synthetic):
+    table, trees = synthetic
+    metric = QuartetMetric.from_anchors(trees, n=3000, rho=0.3)
+    order = sorted(taxa_of(trees[0]))
+    on_sample = metric.with_sample(QuartetSample(order[2:], n=3000))
+    D = on_sample.distance_matrix(trees)
+    for i in range(len(trees)):
+        assert D[i, i] == 0.0
+        for j in range(len(trees)):
+            if i != j:
+                assert D[i, j] == on_sample.distance(trees[i], trees[j])
+
+
+def test_each_tree_is_read_once_on_a_sample(synthetic, monkeypatch):
+    import hifuku.metric.quartet as qm
+    _table, trees = synthetic
+    metric = QuartetMetric.from_anchors(trees, n=2000)
+    on_sample = metric.with_sample(QuartetSample(sorted(taxa_of(trees[0])),
+                                                 n=2000))
+    original, calls = qm.quartet_columns, []
+
+    def counted(tree, quartets):
+        calls.append(id(tree))
+        return original(tree, quartets)
+
+    monkeypatch.setattr(qm, "quartet_columns", counted)
+    store = {}
+    first = on_sample.distance_matrix(trees[:4], store)
+    assert sorted(calls) == sorted(id(t) for t in trees[:4])
+    calls.clear()
+    second = on_sample.distance_matrix(trees[1:], store)
+    assert calls == [id(trees[4])]
+    assert second[0, 1] == first[1, 2]
+
+
+@needs_markers
+def test_a_search_measures_each_gene_on_each_chart_once(markers, monkeypatch):
+    """The pools of a search share one store of misfits."""
+    import hifuku.charts as charts
+    _tt, trees, labels = markers
+    metric = QuartetMetric.from_anchors(trees, n=2000)
+    original, seen = charts._chart_misfit, []
+
+    def counted(tree, triangle, metric, **kwargs):
+        seen.append((id(triangle.r1), id(triangle.r2), id(triangle.r3),
+                     id(tree)))
+        return original(tree, triangle, metric, **kwargs)
+
+    monkeypatch.setattr(charts, "_chart_misfit", counted)
+    search_frameworks(trees, labels, metric, k=4, draws=8, seed=0)
+    assert seen
+    assert len(seen) == len(set(seen))
 
 
 # -- the placement sample -------------------------------------------------------
@@ -394,16 +464,30 @@ def test_the_scale_constant_names_a_star_anchor(synthetic):
 
 @needs_markers
 def test_quartet_framework_computes_k_before_the_search_and_stores_it(markers,
-                                                                      tmp_path):
+                                                                      tmp_path,
+                                                                      monkeypatch):
+    import hifuku.metric.quartet as qm
     tt, trees, labels = markers
     metric = QuartetMetric.from_anchors(trees, labels=labels)
     result = search_frameworks(trees, labels, metric, k=4, draws=3, seed=0)
     spec = FrameworkSpec(
         alignments={l: str(NCLDV_MARKERS / f"{l}.faa") for l in labels},
-        charts=result.anchors, model="LG", metric="quartet")
+        charts=result.anchors, model="LG", metric="quartet",
+        quartet_k=metric.k)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the build computed k_F again")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(qm, "scale_constant", refuse)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            framework = Framework.build(spec)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        framework = Framework.build(spec)
+        computed = Framework.build(replace(spec, quartet_k=None))
+    assert computed.quartet_k == metric.k
+    assert computed.digest() == framework.digest()
     assert framework.metric == "quartet"
     assert framework.quartet_k == metric.k
     for chart, anchors in zip(framework.charts, result.anchors):
@@ -430,6 +514,25 @@ def test_quartet_framework_computes_k_before_the_search_and_stores_it(markers,
 
 
 @needs_markers
+def test_the_order_of_the_alignments_does_not_change_the_framework():
+    """Framework.build reads the alignments in sorted label order, which
+    fixes the global taxon indices, the quartet samples and so k_F."""
+    labels = ["capsid", "dnapol", "pATPase", "rnapol1", "rnapol2", "vltf3"]
+    charts = [("capsid", "dnapol", "rnapol1")]
+    built = []
+    for order in (labels, labels[::-1]):
+        spec = FrameworkSpec(
+            alignments={l: str(NCLDV_MARKERS / f"{l}.faa") for l in order},
+            charts=charts, metric="quartet")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built.append(Framework.build(spec))
+    assert built[0].quartet_k == built[1].quartet_k
+    assert built[0].digest() == built[1].digest()
+    assert list(built[0].taxon_table.labels) == list(built[1].taxon_table.labels)
+
+
+@needs_markers
 def test_quartet_search_runs_end_to_end(markers):
     _tt, trees, labels = markers
     metric = QuartetMetric.from_anchors(trees, labels=labels)
@@ -446,11 +549,16 @@ def test_quartet_search_runs_end_to_end(markers):
 def test_a_quartet_spec_round_trips_through_toml(tmp_path):
     spec = FrameworkSpec(alignments={"a": "a.fa", "b": "b.fa", "c": "c.fa"},
                          charts=[("a", "b", "c")], metric="quartet",
-                         quartet_rho=0.25, quartet_n=4096, quartet_salt=7)
+                         quartet_rho=0.25, quartet_n=4096, quartet_salt=7,
+                         quartet_k=13.592045595655819)
     path = tmp_path / "f.toml"
     spec.to_toml(path)
     back = FrameworkSpec.from_toml(path)
     assert back == spec
+    assert back.quartet_k == 13.592045595655819
+    spec = replace(spec, quartet_k=None)
+    spec.to_toml(path)
+    assert FrameworkSpec.from_toml(path).quartet_k is None
 
 
 def test_a_branch_score_spec_writes_no_metric_line():

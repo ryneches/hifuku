@@ -204,9 +204,9 @@ def test_a_pool_measures_each_gene_against_each_chart_once(small_pool,
     D, B = anchor_distances(trees, metric)
     original, calls = charts._chart_misfit, []
 
-    def counted(tree, triangle, metric):
+    def counted(tree, triangle, metric, **kwargs):
         calls.append(1)
-        return original(tree, triangle, metric)
+        return original(tree, triangle, metric, **kwargs)
 
     monkeypatch.setattr(charts, "_chart_misfit", counted)
     _score, chosen, _anchors, _placed, _loose, table = _score_pool(

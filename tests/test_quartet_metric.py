@@ -384,13 +384,39 @@ def test_k_is_required_and_keyword_only():
         QuartetMetric(K)
 
 
-def test_from_anchors_gives_the_reference_scale_constant():
+def test_from_anchors_agrees_with_the_reference_scale_constant():
+    """The compiled k_F and the reference k_F are each within the bound of
+    the reference tests of the exact value: the error of each ratio
+    s_A / cbar_A (ratio_error), the error of the geometric mean, and u for
+    the product with x*.  The geometric mean of ratios with relative errors
+    up to e has a relative error up to e to first order.  So the two values
+    differ by at most twice that bound."""
+    from tests.test_quartet_reference import geometric_mean_error, ratio_error
+
     rng = np.random.default_rng(13)
     table = TaxonTable()
     anchors = [make_tree(n, rng, table, 0.1) for n in (12, 30, 45)]
     metric = QuartetMetric.from_anchors(anchors, n=800, salt=5, rho=0.2)
-    assert metric.k == qr.scale_constant(anchors, n=800, salt=5)
+    reference = qr.scale_constant(anchors, n=800, salt=5)
+    ratios = []
+    for tree in anchors:
+        rows = qr.sample(global_taxa(tree), 800, 5)
+        columns = [qr.column(tree, row) for row in rows]
+        ratios.append(sum(c + p for _, c, p in columns)
+                      / sum(c for _, c, _ in columns))
+    edges = max(t.n_nodes for t in anchors) - 1
+    one = ratio_error(800, edges) + geometric_mean_error(ratios) + U64
+    assert abs(metric.k - reference) <= 2.0 * one * max(metric.k, reference)
     assert metric.rho == 0.2
+
+
+def test_from_anchors_is_deterministic():
+    rng = np.random.default_rng(14)
+    table = TaxonTable()
+    anchors = [make_tree(n, rng, table, 0.1) for n in (12, 30, 45)]
+    first = QuartetMetric.from_anchors(anchors, n=800, salt=5)
+    assert QuartetMetric.from_anchors(anchors, n=800, salt=5).k == first.k
+    assert QuartetMetric.from_anchors(anchors[::-1], n=800, salt=5).k == first.k
 
 
 def test_with_sample_keeps_k_and_rho():

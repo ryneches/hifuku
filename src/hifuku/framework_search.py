@@ -127,7 +127,7 @@ class SearchResult:
 
 
 def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
-                tol, q_min, b_frac_min, floor=None):
+                tol, q_min, b_frac_min, floor=None, cache=None):
     """Score one candidate pool, or report why it is not a candidate.
 
     Returns ``(score, chosen, anchors, genes, loose)``, or raises ValueError
@@ -136,7 +136,8 @@ def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
     issues them for the chosen pool only.
     """
     table = pool_table(indices, trees, labels, D, B, metric,
-                       genes=genes, gene_trees=gene_trees, floor=floor)
+                       genes=genes, gene_trees=gene_trees, floor=floor,
+                       cache=cache)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LooseAnchorFrameWarning)
         chosen = table.select(tol=tol, q_min=q_min, b_frac_min=b_frac_min)
@@ -235,9 +236,15 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
 
     heuristic = tuple(sorted(int(i) for i in farthest_point_pool(D, k)))
 
+    # A chart is the same chart in every pool that holds its three anchors,
+    # so the pools share one store of misfits and quartet terms, and each
+    # gene is measured on each chart once in the whole search.
+    cache = {}
+
     def score(pool):
         return _score_pool(pool, trees, labels, D, B, metric, genes,
-                           gene_trees, tol, q_min, b_frac_min, floor=F)
+                           gene_trees, tol, q_min, b_frac_min, floor=F,
+                           cache=cache)
 
     # A pool the rest of the pipeline cannot use is not a pool the search
     # looked at, so it is replaced rather than counted.  Drawing and scoring

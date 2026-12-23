@@ -583,7 +583,8 @@ class PlacementFloorError(ValueError):
 
 def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
                   gene_label: str | None = None,
-                  chart_label: str | None = None) -> AnchorTriangle:
+                  chart_label: str | None = None,
+                  columns: dict | None = None) -> AnchorTriangle:
     """Return the triangle that places one gene on a chart.
 
     For the quartet metric, the function draws the placement sample of the
@@ -592,7 +593,7 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
     anchor-pair distances on this sample and embeds them.  The metric of the
     result compares trees on the same sample, so the trees of the gene and
     the triangle embed together in the plane.  The framework stores the
-    triangle of each chart from the chart search; the triangle of each gene
+    triangle of each chart from the chart search.  The triangle of each gene
     depends only on the taxa, so it is computed when it is necessary and is
     not stored.
 
@@ -613,6 +614,11 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
         are read.
     gene_label, chart_label : str, optional
         The names of the gene and the chart in an error message.
+    columns : dict, optional
+        A store of the quartet terms of each tree on each sample, as
+        ``QuartetMetric.distance_matrix`` takes it.  A caller that places
+        many genes on the same anchors keeps one store, so that each anchor
+        is read once on each sample.
 
     Returns
     -------
@@ -635,9 +641,8 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
                                   QUARTET_MIN_TAXA)
     on_sample = metric.with_sample(
         QuartetSample(taxa, n=metric.n, salt=metric.salt))
-    d12 = on_sample.distance(chart.r1, chart.r2)
-    d13 = on_sample.distance(chart.r1, chart.r3)
-    d23 = on_sample.distance(chart.r2, chart.r3)
+    D = on_sample.distance_matrix((chart.r1, chart.r2, chart.r3), columns)
+    d12, d13, d23 = float(D[0, 1]), float(D[0, 2]), float(D[1, 2])
     P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)
     dist = np.array([[0.0, d12, d13], [d12, 0.0, d23], [d13, d23, 0.0]])
     qual = np.full((3, 3), np.nan)

@@ -592,6 +592,13 @@ class ChartTable:
     metric: object = None
     fit: np.ndarray = None
     floor: np.ndarray = None
+    #: Measured values kept between calls: the misfit of each gene on each
+    #: chart, and the quartet terms of each tree on each sample.  A search
+    #: gives every pool table one store, because a chart is the same chart in
+    #: every pool that holds its three anchors.  The keys hold the identity of
+    #: the trees and the metric, and the values keep those objects alive.
+    #: Left out of equality and of the repr: it is a saving, not data.
+    cache: dict = field(default_factory=dict, compare=False, repr=False)
 
     def misfit(self, rows) -> np.ndarray:
         """How poorly each of these charts serves each gene.
@@ -627,9 +634,22 @@ class ChartTable:
             a, b, c = self.triples[row]
             triangle = _triangle_for(self.anchor_trees, self.D, self.B,
                                      a, b, c, self.metric)
+            # The misfit depends on the three anchors, their distances, the
+            # gene tree and the metric, and not on the pool.
+            chart_key = ("misfit", id(self.metric),
+                         id(triangle.r1), id(triangle.r2), id(triangle.r3),
+                         float(self.D[a, b]), float(self.D[a, c]),
+                         float(self.D[b, c]))
             for gene_row, tree in enumerate(self.gene_trees):
-                out[gene_row, column] = _chart_misfit(tree, triangle,
-                                                      self.metric)
+                key = chart_key + (id(tree),)
+                found = self.cache.get(key)
+                if found is None:
+                    value = _chart_misfit(tree, triangle, self.metric,
+                                          columns=self.cache)
+                    self.cache[key] = (value, (self.metric, triangle, tree))
+                else:
+                    value = found[0]
+                out[gene_row, column] = value
         return out
 
     def as_tensor(self) -> np.ndarray:
@@ -1090,7 +1110,8 @@ def _genes_and_trees(default_labels, default_trees, genes, gene_trees,
 
 
 def pool_table(indices, trees, labels, D, B, metric, genes=None,
-               gene_trees=None, measure_fit=False, floor=None) -> ChartTable:
+               gene_trees=None, measure_fit=False, floor=None,
+               cache=None) -> ChartTable:
     """Measure the charts one candidate pool admits, out of a measured graph.
 
     The distance between two gene trees does not depend on which pool they fall
@@ -1121,6 +1142,11 @@ def pool_table(indices, trees, labels, D, B, metric, genes=None,
         The whole-set quality floor graph from
         :func:`~hifuku.anchor_triangle.anchor_assessments`, for a metric
         that has one.  None for a metric without a floor.
+    cache : dict, optional
+        The store of measured values that the table keeps (see
+        :attr:`ChartTable.cache`).  A search gives one store to every pool
+        table, so that a misfit measured in one pool is not measured again
+        in another.  None gives the table a store of its own.
 
     Returns
     -------
@@ -1148,7 +1174,8 @@ def pool_table(indices, trees, labels, D, B, metric, genes=None,
 
     table = ChartTable(labels=pool_labels, D=sub_D, B=sub_B, triples=triples,
                        Q=Q, genes=genes, anchor_trees=pool_trees,
-                       gene_trees=gene_trees, metric=metric, floor=sub_F)
+                       gene_trees=gene_trees, metric=metric, floor=sub_F,
+                       cache={} if cache is None else cache)
     if measure_fit:
         table = replace(table,
                         fit=table.misfit(np.arange(triples.shape[0])))
@@ -1168,7 +1195,7 @@ def _triangle_for(trees, D, B, a, b, c, metric) -> AnchorTriangle:
     )
 
 
-def _chart_misfit(tree, triangle, metric) -> float:
+def _chart_misfit(tree, triangle, metric, *, columns=None) -> float:
     """How poorly one chart serves one gene, or NaN if it cannot serve it.
 
     Two things make a chart a poor frame for a gene, and the measure holds both
@@ -1212,8 +1239,10 @@ def _chart_misfit(tree, triangle, metric) -> float:
     measured on the sample of the taxa that the gene shares with the three
     anchors (:func:`~hifuku.anchor_triangle.gene_triangle`).  A gene with
     fewer than ``QUARTET_MIN_TAXA`` such taxa is not placed on the chart, and
-    the misfit is NaN.  The distances come from ``metric.distance``, which
-    does not compute the quality.
+    the misfit is NaN.  The distances come from ``metric.distance`` or
+    ``QuartetMetric.distance_matrix``, which do not compute the quality.
+    ``columns`` is the store of quartet terms that ``distance_matrix`` takes.
+    With no store, the function reads each of the four trees once.
 
     Ref: spilker1996gdop.  Verified in
     docs/theory/algebra/spilker1996gdop-chart-anisotropy.py.
@@ -1221,13 +1250,19 @@ def _chart_misfit(tree, triangle, metric) -> float:
     from hifuku.anchor_triangle import barycentric, triangle_quality
 
     if isinstance(metric, QuartetMetric):
+        # Each of the four trees is read once on the placement sample, and
+        # a store kept by the caller keeps the anchors' terms between genes.
+        columns = {} if columns is None else columns
         try:
-            triangle = gene_triangle(triangle, tree)
+            triangle = gene_triangle(triangle, tree, columns=columns)
         except ValueError:
             return float("nan")
-        metric = triangle.tree_metric
-    s = [float(metric.distance(tree, r))
-         for r in (triangle.r1, triangle.r2, triangle.r3)]
+        D = triangle.tree_metric.distance_matrix(
+            (tree, triangle.r1, triangle.r2, triangle.r3), columns)
+        s = [float(D[0, 1]), float(D[0, 2]), float(D[0, 3])]
+    else:
+        s = [float(metric.distance(tree, r))
+             for r in (triangle.r1, triangle.r2, triangle.r3)]
     try:
         _lam, z = barycentric(s[0], s[1], s[2], triangle)
     except np.linalg.LinAlgError:

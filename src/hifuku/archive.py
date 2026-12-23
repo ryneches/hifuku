@@ -17,6 +17,8 @@ import numpy as np
 
 from hifuku.anchor_triangle import AnchorTriangle, barycentric
 from hifuku.constants import ARCHIVE_CELL
+from hifuku.metric import QuartetMetric
+from hifuku.metric.quartet import placement_taxa
 from hifuku.backend import RunContext
 from hifuku.driver import ArchiveResult
 from hifuku.moves import (
@@ -481,7 +483,9 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     ``metric.distance``, which does not compute the quality.  For the quartet
     metric, give the triangle of the gene
     (:func:`~hifuku.anchor_triangle.gene_triangle`), so that the tree, the
-    anchors and the triangle are compared on one sample.
+    anchors and the triangle are compared on one sample.  The function
+    compares the sample of the triangle with the taxa that the tree shares
+    with the three anchors, and raises ValueError when they differ.
     """
     from hifuku.utils import barycentric_to_cartesian
     metric = triangle.tree_metric
@@ -489,6 +493,16 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     _set_global_leaf_indices(tree, taxon_table)
     for a in anchors:
         _set_global_leaf_indices(a, taxon_table)
+    if isinstance(metric, QuartetMetric):
+        # The triangle of a gene records its sample, so a triangle measured
+        # on another taxon set is found by one comparison of taxa.
+        taxa = placement_taxa(tree.global_leaf_indices[:tree.n_leaves],
+                              anchors)
+        if metric.sample is None or metric.sample.taxa != taxa:
+            raise ValueError(
+                "under the quartet metric, locate_tree needs the triangle of "
+                "the gene, measured on the taxa that the tree shares with the "
+                "three anchors; build it with gene_triangle")
     s = [float(metric.distance(tree, a)) for a in anchors]
     lam, z = barycentric(s[0], s[1], s[2], triangle)
     lam1, lam2 = float(lam[0]), float(lam[1])

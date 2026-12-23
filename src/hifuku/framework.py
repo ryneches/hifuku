@@ -388,8 +388,13 @@ class FrameworkSpec:
     quartet_rho, quartet_n, quartet_salt
         The rate weight, the sample size and the salt of the sample seed of
         the quartet metric.  They are read only when ``metric`` is
-        ``"quartet"``.  The scale constant is not part of the spec: the
-        framework computes it from its anchor trees when it is built.
+        ``"quartet"``.
+    quartet_k : float or None
+        The scale constant k_F of the quartet metric.  The chart search
+        computes it from the anchor tree of every gene with
+        ``QuartetMetric.from_anchors`` and puts it here, so that
+        ``Framework.build`` uses the same value and does not compute it
+        again.  None makes ``Framework.build`` compute it.
     """
 
     alignments: dict
@@ -402,11 +407,16 @@ class FrameworkSpec:
     quartet_rho: float = QUARTET_RHO
     quartet_n: int = QUARTET_N
     quartet_salt: int = QUARTET_SALT
+    quartet_k: float | None = None
 
     def __post_init__(self):
         if self.metric not in ("branch_score", "quartet"):
             raise ValueError(f"unknown tree metric {self.metric!r}; use "
                              f"'branch_score' or 'quartet'")
+        k = self.quartet_k
+        if k is not None and not (math.isfinite(k) and k > 0.0):
+            raise ValueError(f"the quartet scale constant must be finite and "
+                             f"greater than zero, and this one is {k!r}")
         object.__setattr__(self, "alignments", dict(self.alignments))
         object.__setattr__(self, "charts",
                            [tuple(c) for c in self.charts])
@@ -475,6 +485,8 @@ class FrameworkSpec:
             quartet_rho=float(settings.get("quartet_rho", QUARTET_RHO)),
             quartet_n=int(settings.get("quartet_n", QUARTET_N)),
             quartet_salt=int(settings.get("quartet_salt", str(QUARTET_SALT))),
+            quartet_k=(float(settings["quartet_k"]) if "quartet_k" in settings
+                       else None),
         )
 
     def to_toml(self, path, *, extra_lines=None) -> None:
@@ -507,6 +519,10 @@ class FrameworkSpec:
                       # The salt has 64 bits, so it is written as text.
                       f"quartet_salt = "
                       f"{toml_value(str(int(self.quartet_salt)))}"]
+            # repr gives the shortest text that reads back to the same
+            # float, so the value round-trips bit for bit.
+            if self.quartet_k is not None:
+                lines.append(f"quartet_k = {toml_value(float(self.quartet_k))}")
         lines += ["", "[alignments]"]
         lines += [f"{label} = {toml_value(str(path))}"
                   for label, path in self.alignments.items()]
@@ -633,6 +649,16 @@ class Framework:
 
         Every triangle is embedded before the framework returns, so a chart that
         will not embed reports in seconds rather than after a survey has run.
+
+        The function reads the alignments in the sorted order of their labels,
+        whatever the order of ``spec.alignments``.  That order gives each taxon
+        its global index.  Under the quartet metric, each quartet sample is a
+        function of the sorted global indices of its taxa, so the scale
+        constant k_F and every quartet distance depend on this numbering.  A
+        caller that computes k_F before the build (the chart search) must read
+        the alignments in the same sorted order.  When ``spec.quartet_k`` is
+        set, the function uses it.  Otherwise it computes k_F from the anchor
+        tree of every gene.
         """
         from hifuku.alignment import load_alignment, peek_seq_type
         from hifuku.anchor_triangle import AnchorTriangle
@@ -676,14 +702,20 @@ class Framework:
         tree_metric = None
         if spec.metric == "quartet":
             # The scale constant comes from the anchor tree of every gene,
-            # each on its own sample, as the chart search computed it before
-            # it measured a pair.
+            # each on its own sample.  The chart search computes it before it
+            # measures a pair and puts it in the spec, so it is computed here
+            # only for a spec that does not carry it.
             from hifuku.metric import QuartetMetric
-            with clock.span("prepare/scale"):
-                tree_metric = QuartetMetric.from_anchors(
-                    [trees[label] for label in labels], labels=labels,
-                    rho=float(spec.quartet_rho), n=int(spec.quartet_n),
-                    salt=int(spec.quartet_salt))
+            if spec.quartet_k is not None:
+                tree_metric = QuartetMetric(
+                    k=float(spec.quartet_k), rho=float(spec.quartet_rho),
+                    n=int(spec.quartet_n), salt=int(spec.quartet_salt))
+            else:
+                with clock.span("prepare/scale"):
+                    tree_metric = QuartetMetric.from_anchors(
+                        [trees[label] for label in labels], labels=labels,
+                        rho=float(spec.quartet_rho), n=int(spec.quartet_n),
+                        salt=int(spec.quartet_salt))
             quartet = dict(metric="quartet", quartet_k=tree_metric.k,
                            quartet_rho=tree_metric.rho,
                            quartet_n=tree_metric.n,
@@ -1024,6 +1056,9 @@ class Framework:
                        ("quartet sample size", self.quartet_n, spec.quartet_n),
                        ("quartet sample salt", self.quartet_salt,
                         spec.quartet_salt)]
+            if spec.quartet_k is not None:
+                checks.append(("quartet scale constant", self.quartet_k,
+                               spec.quartet_k))
         for name, mine, theirs in checks:
             if mine != theirs:
                 raise ValueError(
