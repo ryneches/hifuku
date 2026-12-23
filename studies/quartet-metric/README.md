@@ -62,6 +62,10 @@ The steps that make runs, in the order of the findings:
 12. `quality_null.py`: the quality of the 45 pairs of anchor trees, and its
     spread under a label-permuted null at sample sizes up to every quartet
     of the taxa, against the spread of two models.
+13. `quality_floors.py`: three floors of the quality (a shuffle test for
+    each pair, and the Cantelli and normal floors of the shared-taxa
+    variance) on the NCLDV anchor trees at 49, 35 and 25 taxa and on GTDB
+    RNA polymerase trees at 100 and 200 taxa.
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,

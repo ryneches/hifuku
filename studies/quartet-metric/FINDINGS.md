@@ -586,6 +586,79 @@ asks for smaller steps. `Archive.place_batch(..., outcomes=True)` already return
 outcome code for each candidate (1: a new niche, 2: an improved elite), so the rate costs
 nothing to report.
 
+## Three floors of the quality
+
+The quality of a pair is 1 - d_shape^2 / E0. For two unrelated trees, made
+by a random permutation of the taxon labels of one tree, the quality is
+near 0. Its spread does not fall with the number N of sampled quartets. In
+`results_quality_null/20261223T140636Z` (45 NCLDV anchor pairs, 49 taxa),
+the standard deviation of the shuffled quality was about 0.025 from
+N = 4,096 to every quartet, while a model of N independent quartets gave
+0.0016 to 0.011. The spread comes from quartets that share taxa.
+`hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py`
+derives the variance of the part of d^2 that comes from pairs of taxa, as a
+sum of quadratic assignment statistics (hubert1976quadratic, Eq. (3)).
+
+`results_quality_floors/20261223T151143Z` compares three floors at a
+declared level delta = 0.01:
+
+- **shuffle**: the 99th percentile of the quality of 199 shuffles of the
+  pair, with E0 recomputed for each shuffle;
+- **Cantelli**: sqrt((1 - delta)/delta) sqrt(V) / E0;
+- **normal**: z_0.99 sqrt(V) / E0,
+
+with V the derived pair variance plus the variance of N independent
+quartets, and the parts that the derivation does not fix set to zero. The
+false-pass rate is the share of 300 further shuffles of each pair, not used
+to set any floor, whose quality exceeds the floor. The NCLDV subsets of 35
+and 25 taxa are three random subsets for each pair. The GTDB trees are
+neighbor-joining trees of six archaeal RNA polymerase markers on one random
+subset of their 967 common taxa. The cost is the median wall time for each
+pair on 8 threads.
+
+| Data | Taxa | Floor | Median floor | False-pass rate | Real pairs passing | Cost (s) |
+|---|---|---|---|---|---|---|
+| NCLDV | 49 | shuffle | 0.070 | 0.014 | 45/45 | 1.91 |
+| NCLDV | 49 | Cantelli | 0.270 | 0 | 45/45 | 0.068 |
+| NCLDV | 49 | normal | 0.063 | 0.020 | 45/45 | 0.068 |
+| NCLDV | 35 | shuffle | 0.102 | 0.014 | 135/135 | 1.23 |
+| NCLDV | 35 | Cantelli | 0.377 | 0 | 135/135 | 0.058 |
+| NCLDV | 35 | normal | 0.088 | 0.021 | 135/135 | 0.058 |
+| NCLDV | 25 | shuffle | 0.147 | 0.014 | 135/135 | 0.76 |
+| NCLDV | 25 | Cantelli | 0.544 | 0 | 135/135 | 0.020 |
+| NCLDV | 25 | normal | 0.127 | 0.021 | 135/135 | 0.020 |
+| GTDB | 100 | shuffle | 0.037 | 0.012 | 15/15 | 2.50 |
+| GTDB | 100 | Cantelli | 0.151 | 0 | 15/15 | 0.22 |
+| GTDB | 100 | normal | 0.035 | 0.013 | 15/15 | 0.22 |
+| GTDB | 200 | shuffle | 0.021 | 0.012 | 15/15 | 4.25 |
+| GTDB | 200 | Cantelli | 0.113 | 0 | 15/15 | 0.46 |
+| GTDB | 200 | normal | 0.027 | 0.003 | 15/15 | 0.46 |
+
+- **The derived variance predicts the null spread.** The ratio of the model
+  standard deviation to the shuffled one had a median of 1.07, 1.09 and 1.10
+  on NCLDV at 49, 35 and 25 taxa (range 0.91 to 1.27), and 1.17 and 1.47 on
+  GTDB at 100 and 200 taxa. At 200 taxa a quarter of the model variance is
+  the independent-quartet term, which has no correction for a finite
+  population.
+- **The normal floor passes about twice the declared share on NCLDV.** Its
+  rate was 0.020 to 0.021 although its variance is slightly too large, so
+  the lower tail of d^2 is longer than a normal tail. On GTDB its rate was
+  0.003 and 0.013.
+- **Cantelli passed no shuffled pair**, at floors about four times the
+  normal floors.
+- **The shuffle test gave 0.012 to 0.014.** The percentile interpolates
+  between order statistics, which puts the expected rate near 0.015. The
+  198th of 199 ordered values would give 0.01.
+- **E0 need not be recomputed for each shuffle.** With the E0 of the pair
+  reused, a shuffled quality changed by at most 0.018, and the median floor
+  by less than 0.001. At 25 taxa the sample is every quartet, so E0 does not
+  change.
+- **Every real pair passed every floor.** The least real quality was 0.61 at
+  25 taxa, against a largest Cantelli floor of 0.56. The smallest margin of
+  a real pair above its Cantelli floor was 0.079.
+- The floors grow as the taxa get fewer: the median normal floor was 0.063,
+  0.088 and 0.127 at 49, 35 and 25 taxa.
+
 ## Open questions
 
 - How to know W before a survey, when the mix and the cell size are
