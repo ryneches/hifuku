@@ -167,6 +167,8 @@ KEYS=(
   floyd1962shortest
   warshall1962theorem
   steele2014fast
+  hoeffding1951combinatorial
+  hubert1976quadratic
 )
 
 declare -A DOI=(
@@ -305,6 +307,8 @@ declare -A DOI=(
   [floyd1962shortest]="10.1145/367766.368168"
   [warshall1962theorem]="10.1145/321105.321107"
   [steele2014fast]="10.1145/2660193.2660195"
+  [hoeffding1951combinatorial]="10.1214/aoms/1177729545"
+  [hubert1976quadratic]="10.1111/j.2044-8317.1976.tb00714.x"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
