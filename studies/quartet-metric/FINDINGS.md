@@ -658,6 +658,15 @@ pair on 8 threads.
   a real pair above its Cantelli floor was 0.079.
 - The floors grow as the taxa get fewer: the median normal floor was 0.063,
   0.088 and 0.127 at 49, 35 and 25 taxa.
+- **The grouping of lengths hardly moves the floor.** The run used 512
+  groups of scaled lengths for each tree. In
+  `results_floor_binning/20261223T153234Z` the exact floor, with one group
+  for each distinct length, differed from it by at most 3.9 × 10⁻⁵ of its
+  value on NCLDV and 3.4 × 10⁻⁵ on GTDB. The trees had at most 1,905
+  distinct lengths. The exact floor took 0.06 s for each pair at 49 NCLDV
+  taxa and 0.18 s at 200 GTDB taxa, against 0.04 s and 0.07 s with groups.
+  The library floor of `hifuku.metric.quartet` agreed with the floors of
+  the run within 4.4 × 10⁻¹⁵ of their value.
 
 ## Open questions
 

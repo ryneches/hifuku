@@ -686,12 +686,14 @@ QUARTET_MIN_TAXA: int = 25
 # floor with a shuffle test.
 QUARTET_QUALITY_DELTA: float = 0.01
 # The largest number of groups of scaled lengths in each tree when the quality
-# floor computes V_pair.  A tree with more distinct lengths in the sample is
-# put into this number of groups of equal count, and each group takes its mean
-# length.  The value is a declared limit of cost and memory: the floor keeps
-# two matrices of this size squared.  The change of the floor from the groups
-# is measured in studies/quartet-metric (floor_binning.py).
-QUARTET_FLOOR_BINS: int = 512
+# floor computes V_pair.  Up to this number of distinct lengths among the
+# resolved quartets of the sample, each distinct length is one group and the
+# floor is exact.  A tree with more distinct lengths is put into this number
+# of groups of equal count, and each group takes its mean length.  The value
+# is a declared limit of cost and memory, not a derived value: the floor keeps
+# matrices of this size squared.  The change of the floor from the groups is
+# measured in studies/quartet-metric/results_floor_binning/20261223T153234Z.
+QUARTET_FLOOR_BINS: int = 2048
 
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle
