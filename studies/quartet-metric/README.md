@@ -59,6 +59,9 @@ The steps that make runs, in the order of the findings:
     and with the mean total quartet length as the denominator, for several
     scale constants, and the distance to the star tree as the internal edges
     shrink.
+12. `quality_null.py`: the quality of the 45 pairs of anchor trees, and its
+    spread under a label-permuted null at sample sizes up to every quartet
+    of the taxa, against the spread of two models.
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,
