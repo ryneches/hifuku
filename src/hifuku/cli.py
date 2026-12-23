@@ -34,6 +34,11 @@ _OCCUPANCY_HELP = (
     "alignment, and this drops them, at the cost of the taxa it drops."
 )
 
+_METRIC_HELP = (
+    "the tree metric of the charts (default %(default)s). 'quartet' is the "
+    "quartet Jensen-Shannon distance, whose scale constant comes from the tree "
+    "of every gene; --w applies to 'branch_score' only")
+
 _FIDELITY_HELP = (
     "do not measure how faithfully each chart shows its elites. By default the "
     "measure is printed and stored in the survey file: trustworthiness and "
@@ -50,7 +55,15 @@ def _report_fidelity(survey, runs) -> None:
     value estimated from a sample of elites carries its standard error.
     "in cell" is the median tree distance between elites within one cell side
     of each other, over the median over all pairs.
+
+    The measure reads explicit tree coordinates, which only the branch score
+    has.  For a framework with the quartet metric, this prints one line that
+    says so and measures nothing.
     """
+    if getattr(survey.framework, "metric", "branch_score") == "quartet":
+        print("chart fidelity is not measured: it reads explicit tree "
+              "coordinates, and the quartet metric has none", file=sys.stderr)
+        return
     made = survey.measure_fidelity(runs)
     if not made:
         return
@@ -291,11 +304,15 @@ def _select_charts(args, paths, labels):
     fixes which corner is which, so alignments taken in the order they were
     given would make the charts depend on that order: two orders of one set of
     files could choose different charts, or one chart mirrored.
+
+    ``--metric quartet`` computes the scale constant k_F of the quartet metric
+    from the tree of every gene before the chart search.  The spec records the
+    metric and k_F, so ``Framework.build`` uses the same value.
     """
     from hifuku.batch import Batch, WorkSpec
     from hifuku.charts import assign_genes, chart_table
     from hifuku.framework import FrameworkSpec
-    from hifuku.metric import BranchScoreMetric
+    from hifuku.metric import BranchScoreMetric, QuartetMetric
 
     pairs = sorted(zip(labels, paths), key=lambda pair: pair[0])
     labels = [label for label, _path in pairs]
@@ -303,7 +320,13 @@ def _select_charts(args, paths, labels):
     occupancy = getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY)
     _tt, trees, _model_label = _load_pool(paths, labels, args.model,
                                           min_occupancy=occupancy)
-    metric = BranchScoreMetric(w=args.w)
+    metric_name = getattr(args, "metric", "branch_score")
+    if metric_name == "quartet":
+        metric = QuartetMetric.from_anchors(trees, labels=labels)
+        quartet = dict(metric="quartet", quartet_k=metric.k)
+    else:
+        metric = BranchScoreMetric(w=args.w)
+        quartet = {}
     selection = _selection_params_cls().resolve(
         _param_overrides(args, _selection_params_cls()))
 
@@ -327,7 +350,7 @@ def _select_charts(args, paths, labels):
     spec = FrameworkSpec(
         alignments=dict(zip(labels, (str(p) for p in paths))),
         charts=anchor_sets, model=args.model, w=args.w,
-        min_occupancy=occupancy)
+        min_occupancy=occupancy, **quartet)
     batch = Batch(
         framework=spec, label=getattr(args, "label", None) or "",
         work=[WorkSpec(chart=i, genes=names)
@@ -909,6 +932,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
     pc.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
+    pc.add_argument("--metric", default="branch_score",
+                    choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pc.add_argument("--min-occupancy", type=float,
                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
                     help=_OCCUPANCY_HELP)
@@ -928,6 +953,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "cpu", "cuda", "wgsl"], help=_DEVICE_HELP)
     pr.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
+    pr.add_argument("--metric", default="branch_score",
+                    choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pr.add_argument("--min-occupancy", type=float,
                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
                     help=_OCCUPANCY_HELP)

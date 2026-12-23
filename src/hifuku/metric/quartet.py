@@ -51,7 +51,7 @@ from numba import njit, prange
 
 from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N,
                               QUARTET_QUALITY_DELTA, QUARTET_RHO, QUARTET_SALT,
-                              QUARTET_X_STAR)
+                              QUARTET_SERIAL_MAX_QUARTETS, QUARTET_X_STAR)
 from hifuku.metric import quartet_reference as _reference
 
 #: The topology code of each 4-bit value with two bits set, as in the
@@ -342,6 +342,110 @@ def _serial_mean(values):
     for v in values:
         total += v
     return total / values.shape[0]
+
+
+@njit(cache=True, parallel=True)
+def _anchor_divergences_kernel(top, x, anchor_top, anchor_x, out):
+    """The divergence in bits of each quartet between a tree and each anchor.
+
+    Row a of ``out`` gets the values that :func:`_divergences_kernel` gives
+    for the tree first and anchor a second, with the same operations in the
+    same order.  The kernel reads the terms of the tree once for all anchors.
+    """
+    n_anchors = anchor_x.shape[0]
+    for q in prange(x.shape[0]):
+        o1 = math.exp(-x[q]) / 3.0
+        for a in range(n_anchors):
+            o2 = math.exp(-anchor_x[a, q]) / 3.0
+            total = 0.0
+            for t in range(3):
+                total += _pair_term(_entry(top[q], o1, t),
+                                    _entry(anchor_top[a, q], o2, t))
+            out[a, q] = max(0.0, total / _TWO_LN2)
+
+
+@njit(cache=True, parallel=True)
+def _other_probabilities(x, out):
+    """Set out[q] to e^-x_q / 3 with the operations of the divergence kernels."""
+    for q in prange(x.shape[0]):
+        out[q] = math.exp(-x[q]) / 3.0
+
+
+@njit(cache=True, parallel=True)
+def _pair_distances_kernel(top, other, s, pairs, rho, out):
+    """The distance of each listed pair of trees, from their terms.
+
+    ``other`` holds e^-x / 3 of each quartet of each tree, the probability
+    of each type that is not the type of the tree.  The pairs run in
+    parallel.  The sum over the sample of one pair is serial and in sample
+    order, so each value has the operations of :meth:`QuartetMetric.distance`
+    in the same order.
+    """
+    n_quartets = top.shape[1]
+    for p in prange(pairs.shape[0]):
+        i = pairs[p, 0]
+        j = pairs[p, 1]
+        acc = 0.0
+        for q in range(n_quartets):
+            o1 = other[i, q]
+            o2 = other[j, q]
+            total = 0.0
+            for t in range(3):
+                total += _pair_term(_entry(top[i, q], o1, t),
+                                    _entry(top[j, q], o2, t))
+            acc += max(0.0, total / _TWO_LN2)
+        shape = acc / n_quartets
+        s1 = s[i]
+        s2 = s[j]
+        rate = 0.0
+        if s1 + s2 != 0.0:
+            diff = math.sqrt(s1) - math.sqrt(s2)
+            rate = min(1.0, diff * diff / (s1 + s2))
+        out[p] = math.sqrt((1.0 - rho) * shape + rho * rate)
+
+
+@njit(cache=True)
+def _anchor_distances(top, x, s, anchor_top, anchor_x, anchor_s, rho, out):
+    """The distance from a tree to each anchor, from their terms.
+
+    Each sum over the sample is serial and in sample order.  The rate term
+    has the operations of :func:`quartet_reference.rate_term`.
+    """
+    n_anchors = anchor_x.shape[0]
+    divergences = np.empty((n_anchors, x.shape[0]), dtype=np.float64)
+    _anchor_divergences_kernel(top, x, anchor_top, anchor_x, divergences)
+    for a in range(n_anchors):
+        shape = _serial_mean(divergences[a])
+        s2 = anchor_s[a]
+        total = s + s2
+        rate = 0.0
+        if total != 0.0:
+            diff = math.sqrt(s) - math.sqrt(s2)
+            rate = min(1.0, diff * diff / total)
+        out[a] = math.sqrt((1.0 - rho) * shape + rho * rate)
+
+
+@njit(cache=True)
+def _tree_anchor_distances(parent, edge_len, root, leaves, n_chunks, popcount4,
+                           topology_of_pair, k, anchor_top, anchor_x, anchor_s,
+                           rho, out):
+    """The distance from a tree to each anchor, from the tree's arrays.
+
+    The function reads the columns of the tree with :func:`_columns_kernel`,
+    scales them with :func:`_scaled_lengths`, and computes the distances
+    with :func:`_anchor_distances`.  The parallel parts run one after the
+    other in one compiled call, so the threads do not wait for the
+    interpreter between them.
+    """
+    n = leaves.shape[0]
+    topology = np.empty(n, dtype=np.int8)
+    central = np.empty(n, dtype=np.float64)
+    pendant = np.empty(n, dtype=np.float64)
+    _columns_kernel(parent, edge_len, root, leaves, n_chunks, popcount4,
+                    topology_of_pair, topology, central, pendant)
+    x = _scaled_lengths(central, pendant, k)
+    s = _mean_total_length(central, pendant)
+    _anchor_distances(topology, x, s, anchor_top, anchor_x, anchor_s, rho, out)
 
 
 # -- the quality baseline ---------------------------------------------------------
@@ -1005,6 +1109,30 @@ class QuartetTerms(NamedTuple):
     baseline: float
 
 
+class AnchorTable(NamedTuple):
+    """The terms of the anchors of one gene and chart on its sample.
+
+    Attributes
+    ----------
+    quartets : np.ndarray
+        int64, shape (N, 4).  The rows of the sample.
+    topology : np.ndarray
+        int8, shape (n_anchors, N).  The topology code of each quartet of
+        each anchor.
+    x : np.ndarray
+        float64, shape (n_anchors, N).  The scaled length x_q of each quartet
+        of each anchor.
+    s : np.ndarray
+        float64, shape (n_anchors,).  The mean total quartet length of each
+        anchor on the sample.
+    """
+
+    quartets: np.ndarray
+    topology: np.ndarray
+    x: np.ndarray
+    s: np.ndarray
+
+
 class QuartetAssessment(NamedTuple):
     """The distance, the quality and the quality floor of one pair of trees.
 
@@ -1197,6 +1325,138 @@ class QuartetMetric:
                 shape, rate = self._pair_terms(*terms[i], *terms[j])
                 out[i, j] = out[j, i] = math.sqrt(
                     (1.0 - self.rho) * shape + self.rho * rate)
+        return out
+
+    def anchor_table(self, anchors) -> "AnchorTable":
+        """Return the terms of each anchor on the fixed sample of the metric.
+
+        For each anchor and each quartet of the sample, the table holds the
+        topology and the scaled length x_q, with the mean total quartet
+        length s of the anchor on that sample and the scale constant of the
+        metric.  The anchors do not change during a survey, so a caller
+        computes the table once and gives it to :meth:`anchor_distances` at
+        each step.
+
+        Parameters
+        ----------
+        anchors : sequence of HifukuTree
+            The anchor trees, with ``global_leaf_indices`` set.
+
+        Returns
+        -------
+        AnchorTable
+
+        Raises
+        ------
+        ValueError
+            If the metric has no fixed sample, or if the sample is empty.
+        """
+        if self.sample is None:
+            raise ValueError("anchor_table needs a metric with a fixed sample; "
+                             "use with_sample first")
+        quartets = self.sample.quartets
+        if quartets.shape[0] == 0:
+            raise ValueError("anchor_table needs a sample with at least one "
+                             "quartet")
+        terms = [self._tree_terms(tree, quartets) for tree in anchors]
+        topology = np.ascontiguousarray(np.stack([t[0] for t in terms]))
+        x = np.ascontiguousarray(np.stack([t[1] for t in terms]))
+        s = np.array([t[2] for t in terms], dtype=np.float64)
+        for array in (topology, x, s):
+            array.setflags(write=False)
+        return AnchorTable(quartets=quartets, topology=topology, x=x, s=s)
+
+    def anchor_distances(self, tree, table: "AnchorTable") -> np.ndarray:
+        """Return the distance from a tree to each anchor of a table.
+
+        The function reads the quartet columns of the tree once, on the
+        sample of the table, and computes the mean total quartet length of
+        the tree again from them.  Entry a is the value of
+        ``distance(tree, anchors[a])`` on that sample, bit for bit.  A sample
+        of at most ``QUARTET_SERIAL_MAX_QUARTETS`` quartets runs on one
+        thread.  The result does not depend on the number of threads.
+
+        Parameters
+        ----------
+        tree : HifukuTree
+            The tree, with ``global_leaf_indices`` set.  It must hold every
+            taxon of the sample.
+        table : AnchorTable
+            The table from :meth:`anchor_table`, with the same k and rho.
+
+        Returns
+        -------
+        np.ndarray
+            float64, shape (n_anchors,).
+        """
+        quartets = table.quartets
+        leaves = _leaf_nodes(tree, quartets)
+        out = np.empty(table.s.shape[0], dtype=np.float64)
+        threads = numba.get_num_threads()
+        serial = quartets.shape[0] <= QUARTET_SERIAL_MAX_QUARTETS
+        if serial:
+            numba.set_num_threads(1)
+        try:
+            n_chunks = max(1, min(numba.get_num_threads(), quartets.shape[0]))
+            _tree_anchor_distances(
+                np.ascontiguousarray(tree.parent, dtype=np.int32),
+                np.ascontiguousarray(tree.edge_len, dtype=np.float64),
+                int(tree.root), leaves, n_chunks, _POPCOUNT4,
+                _TOPOLOGY_OF_PAIR, float(self.k), table.topology, table.x,
+                table.s, float(self.rho), out)
+        finally:
+            if serial:
+                numba.set_num_threads(threads)
+        return out
+
+    def pair_distances(self, trees, pairs) -> np.ndarray:
+        """Return the distances of the listed pairs of trees on the fixed sample.
+
+        The function reads the columns of each tree once.  The pairs then run
+        in parallel, and each pair costs N divergences.  Entry p is the value
+        of ``distance(trees[i], trees[j])`` for ``(i, j) = pairs[p]``, bit for
+        bit.  The function does not compute the quality.
+
+        Parameters
+        ----------
+        trees : sequence of HifukuTree
+            The trees, with ``global_leaf_indices`` set.  Each tree must hold
+            every taxon of the sample.
+        pairs : array_like of int
+            Shape (P, 2).  Each row holds two positions in ``trees``.
+
+        Returns
+        -------
+        np.ndarray
+            float64, shape (P,).
+
+        Raises
+        ------
+        ValueError
+            If the metric has no fixed sample, if the sample is empty, or if
+            a position is out of range.
+        """
+        if self.sample is None:
+            raise ValueError("pair_distances needs a metric with a fixed "
+                             "sample; use with_sample first")
+        quartets = self.sample.quartets
+        if quartets.shape[0] == 0:
+            raise ValueError("pair_distances needs a sample with at least one "
+                             "quartet")
+        trees = list(trees)
+        index = np.ascontiguousarray(pairs, dtype=np.int64).reshape(-1, 2)
+        if index.size and (index.min() < 0 or index.max() >= len(trees)):
+            raise ValueError(f"a pair names a tree outside the {len(trees)} "
+                             f"trees given")
+        n = len(trees)
+        top = np.empty((n, quartets.shape[0]), dtype=np.int8)
+        other = np.empty((n, quartets.shape[0]), dtype=np.float64)
+        s = np.empty(n, dtype=np.float64)
+        for row, tree in enumerate(trees):
+            top[row], x, s[row] = self._tree_terms(tree, quartets)
+            _other_probabilities(x, other[row])
+        out = np.empty(index.shape[0], dtype=np.float64)
+        _pair_distances_kernel(top, other, s, index, float(self.rho), out)
         return out
 
     def terms(self, t1, t2) -> QuartetTerms | None:

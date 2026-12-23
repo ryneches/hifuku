@@ -233,20 +233,6 @@ def test_the_precision_checks_refuse_a_quartet_chart():
             function(None, _Stub(), None, "float32", "float64")
 
 
-def test_the_cell_resonance_refuses_a_quartet_chart():
-    from hifuku.anchor_triangle import resonant_cell
-    with pytest.raises(NotImplementedError, match="resonance"):
-        resonant_cell(_Stub(), None, None)
-
-
-def test_the_cpu_backend_refuses_a_quartet_chart():
-    from types import SimpleNamespace
-    from hifuku.cpu_backend import CpuBackend
-    ctx = SimpleNamespace(start_trees=[object()], triangle=_Stub())
-    with pytest.raises(NotImplementedError, match="CPU"):
-        CpuBackend().prepare(ctx, None)
-
-
 def test_quartet_and_branch_score_digests_differ(framework):
     plain = framework.digest()
     assert _quartet(framework).digest() != plain

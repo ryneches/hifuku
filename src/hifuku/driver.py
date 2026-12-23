@@ -424,14 +424,23 @@ def _resolve_cell(ctx, params):
     A context without a chart or a seed tree cannot answer, and is refused. That
     is the scripted backend of the tests, which measures no tree and so has to
     state its cell rather than ask for one.
-    """
-    if not params.needs_a_cell:
-        return params
 
-    from hifuku.anchor_triangle import resonant_cell
+    For a chart with the quartet metric, ``"auto"`` is ``ARCHIVE_CELL``.  An
+    explicit cell is kept, and :func:`~hifuku.anchor_triangle.check_quartet_cell`
+    gives a warning when it is smaller than the position error of the gene's
+    quartet sample.
+    """
+    from hifuku.anchor_triangle import check_quartet_cell, resonant_cell
+    from hifuku.metric import QuartetMetric
 
     triangle = getattr(ctx, "triangle", None)
     seeds = getattr(ctx, "start_trees", None)
+    if not params.needs_a_cell:
+        if seeds and isinstance(getattr(triangle, "tree_metric", None),
+                                QuartetMetric):
+            check_quartet_cell(params.cell, triangle, seeds[0], ctx.taxon_table)
+        return params
+
     if triangle is None or not seeds:
         raise ValueError(
             "the niche side is set from the chart and the gene, and this run "

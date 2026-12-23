@@ -26,6 +26,14 @@ Part 2 - barycentric solve + TreeMetric protocol:
   gene_triangle       the triangle of one gene on its placement sample
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
 
+Part 3 - the cell:
+  resonant_cell             the cell of the branch score; ARCHIVE_CELL for
+                            the quartet metric
+  check_quartet_cell        warns when a cell is smaller than the position
+                            error of a gene's quartet sample
+  quartet_position_error    the RMS position error of a quartet sample
+  quartet_sample_for_cell   the sample size whose position error is a cell
+
 Ref: kuhner1994branch (branch score distance; B_frac quality score).
 Ref: spilker1996gdop (GDOP; geometric dilution of precision).
 """
@@ -635,7 +643,8 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
         return chart
     anchors = (chart.r1, chart.r2, chart.r3)
     gene_taxa = gene.global_leaf_indices[:gene.n_leaves]
-    sample = placement_sample(gene_taxa, anchors, n=metric.n, salt=metric.salt)
+    sample = placement_sample(gene_taxa, anchors, n=metric.n, salt=metric.salt,
+                              min_taxa=QUARTET_MIN_TAXA)
     if sample is None:
         count = len(placement_taxa(gene_taxa, anchors))
         raise PlacementFloorError(gene_label, chart_label, count,
@@ -992,12 +1001,22 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
 
     Derived in docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py,
     steps 6 through 9.
+
+    The derivation above is for the branch score.  For a chart with the
+    quartet metric, no single move sets a resonant cell, so the function
+    returns ``ARCHIVE_CELL`` and does not read ``resonance`` or
+    ``taxa_override``.  It first calls :func:`check_quartet_cell`, which gives
+    a warning when the sample of the gene is too small for that cell.
     """
     from hifuku.archive import _set_global_leaf_indices
-    from hifuku.metric.branch_score import require_branch_score_metric
+    from hifuku.constants import ARCHIVE_CELL
 
     metric = triangle.tree_metric
-    require_branch_score_metric(metric, "the cell size from the cell resonance")
+    if isinstance(metric, QuartetMetric):
+        # No single move sets a resonant cell for the quartet metric, and the
+        # default sample size is tied to the fixed cell.
+        check_quartet_cell(ARCHIVE_CELL, triangle, tree, taxon_table)
+        return ARCHIVE_CELL
     anchors = (triangle.r1, triangle.r2, triangle.r3)
     for t in (tree, *anchors):
         _set_global_leaf_indices(t, taxon_table)
@@ -1018,3 +1037,110 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
             "no anchor of this chart can measure this tree, so the cell the "
             "metric asks for is undefined; the chart cannot survey the gene")
     return float(resonance) * float(metric.w) / binding
+
+
+class QuartetCellWarning(UserWarning):
+    """The cell of a quartet survey is smaller than its position error."""
+
+
+def quartet_position_error(n_sample: int, n_quartets: int,
+                           scale: float | None = None) -> float:
+    """Return the RMS chart-position error of a sample of quartets.
+
+    A sample of N of the Q quartets of the placement taxa, drawn without
+    replacement, gives a position error with standard deviation
+
+        k sqrt((Q - N) / (N (Q - 1))),
+
+    which is k / sqrt(N) when Q is large and zero when the sample holds
+    every quartet.  Derived in docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3, where k is the product g sigma.
+
+    Parameters
+    ----------
+    n_sample : int
+        N, the number of quartets in the sample.
+    n_quartets : int
+        Q, the number of quartets of the placement taxa.
+    scale : float, optional
+        k.  The default is ``QUARTET_POSITION_ERROR_SCALE``.
+
+    Returns
+    -------
+    float
+    """
+    from hifuku.constants import QUARTET_POSITION_ERROR_SCALE
+
+    k = QUARTET_POSITION_ERROR_SCALE if scale is None else float(scale)
+    n, q = int(n_sample), int(n_quartets)
+    if n >= q or q <= 1:
+        return 0.0
+    return k * math.sqrt((q - n) / (n * (q - 1)))
+
+
+def quartet_sample_for_cell(cell: float, n_quartets: int,
+                            scale: float | None = None) -> int:
+    """Return the least sample size N whose position error is at most ``cell``.
+
+    The size is N = Q B / (B + Q - 1) with B = (k / cell)^2, rounded up, from
+    the same section 3 as :func:`quartet_position_error`.  It is at most Q.
+    """
+    from hifuku.constants import QUARTET_POSITION_ERROR_SCALE
+
+    k = QUARTET_POSITION_ERROR_SCALE if scale is None else float(scale)
+    q = int(n_quartets)
+    b = (k / float(cell)) ** 2
+    return min(q, math.ceil(q * b / (b + q - 1)))
+
+
+def check_quartet_cell(cell: float, triangle: AnchorTriangle,
+                       tree: HifukuTree, taxon_table) -> float:
+    """Compare a cell with the position error of a gene's quartet sample.
+
+    The function draws the placement sample of the gene of ``tree`` on the
+    chart, and computes its RMS position error with
+    :func:`quartet_position_error`.  When the cell is smaller than that
+    error, it gives a :class:`QuartetCellWarning` that names the sample size
+    N that would match the cell.  A gene below the placement floor gives no
+    warning here, because the survey refuses it when it prepares.
+
+    Parameters
+    ----------
+    cell : float
+        The niche side.
+    triangle : AnchorTriangle
+        The chart, with a quartet metric.
+    tree : HifukuTree
+        A tree of the gene.  Only its taxa are read.
+    taxon_table : TaxonTable
+        The namespace of the tree and the anchors.
+
+    Returns
+    -------
+    float
+        The position error, or NaN for a gene below the placement floor.
+    """
+    import warnings
+
+    from hifuku.archive import _set_global_leaf_indices
+
+    metric = triangle.tree_metric
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
+    for t in (tree, *anchors):
+        _set_global_leaf_indices(t, taxon_table)
+    sample = placement_sample(tree.global_leaf_indices[:tree.n_leaves],
+                              anchors, n=metric.n, salt=metric.salt,
+                              min_taxa=QUARTET_MIN_TAXA)
+    if sample is None:
+        return float("nan")
+    n_quartets = math.comb(len(sample.taxa), 4)
+    error = quartet_position_error(len(sample), n_quartets)
+    if float(cell) < error:
+        needed = quartet_sample_for_cell(cell, n_quartets)
+        warnings.warn(
+            f"the cell {float(cell):.4g} is smaller than the RMS position "
+            f"error {error:.4g} of the quartet sample of {len(sample)} "
+            f"quartets; a sample of N = {needed} quartets would match the "
+            f"cell", QuartetCellWarning, stacklevel=2)
+    return error

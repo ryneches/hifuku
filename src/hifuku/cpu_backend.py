@@ -29,8 +29,8 @@ from hifuku.archive import (
 )
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.constants import ARCHIVE_BATCH, GAIN_FIXED_BITS, MOVE_COUNTERS, PARENT_TIER_TOP
-from hifuku.metric.branch_score import (require_branch_score_metric,
-                                        require_measurable_anchors)
+from hifuku.metric.branch_score import require_measurable_anchors
+from hifuku.metric.quartet import QuartetMetric
 from hifuku.pruning import log_likelihood
 
 #: Elite gain in fixed point, in units of ``2**-GAIN_FIXED_BITS`` log-likelihood.
@@ -74,6 +74,9 @@ class CpuHandle:
     on_candidates : callable, optional
         Called with the candidate list of each pass.  Used by the tests to
         observe the pass structure.
+    placement : QuartetPlacement or None
+        The triangle and the anchor table of the gene, for a chart with the
+        quartet metric.  None for the branch score.
     """
 
     ctx: RunContext
@@ -85,6 +88,68 @@ class CpuHandle:
     moves: np.ndarray = field(
         default_factory=lambda: np.zeros((4, len(MOVE_COUNTERS)), dtype=np.int64))
     on_candidates: Any = field(default=None, repr=False)
+    placement: Any = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class QuartetPlacement:
+    """The fixed parts of the placement of one gene on a quartet chart.
+
+    The anchors do not change during a survey, so the backend computes these
+    parts once, when it prepares the survey.  A walk step then reads the
+    quartet columns of the walker only, on the sample of the gene, and
+    computes its mean total quartet length again from them.
+
+    Attributes
+    ----------
+    triangle : AnchorTriangle
+        The triangle of the gene
+        (:func:`~hifuku.anchor_triangle.gene_triangle`).  Its metric compares
+        trees on the placement sample of the gene.
+    table : AnchorTable
+        The topology and the scaled length of each quartet of each anchor on
+        that sample (:meth:`~hifuku.metric.quartet.QuartetMetric.anchor_table`).
+    """
+
+    triangle: Any
+    table: Any
+
+    @classmethod
+    def build(cls, ctx: RunContext) -> "QuartetPlacement":
+        """Compute the triangle and the anchor table of the gene of ``ctx``.
+
+        The gene is the first start tree.  Every walker holds its taxa.
+
+        Raises
+        ------
+        PlacementFloorError
+            If the gene shares fewer than ``QUARTET_MIN_TAXA`` taxa with the
+            three anchors.
+        """
+        from hifuku.anchor_triangle import gene_triangle
+        from hifuku.archive import _set_global_leaf_indices
+
+        chart = ctx.triangle
+        gene = ctx.start_trees[0]
+        anchors = (chart.r1, chart.r2, chart.r3)
+        for tree in (gene, *anchors):
+            _set_global_leaf_indices(tree, ctx.taxon_table)
+        triangle = gene_triangle(chart, gene)
+        return cls(triangle=triangle,
+                   table=triangle.tree_metric.anchor_table(anchors))
+
+    def locate(self, tree) -> tuple[float, float, float]:
+        """Return ``(lambda1, lambda2, z)`` of a tree that holds the gene's taxa.
+
+        The result is that of :func:`~hifuku.archive.locate_tree` with the
+        triangle of the gene, bit for bit.
+        """
+        from hifuku.anchor_triangle import barycentric
+
+        d = self.triangle.tree_metric.anchor_distances(tree, self.table)
+        lam, z = barycentric(float(d[0]), float(d[1]), float(d[2]),
+                             self.triangle)
+        return float(lam[0]), float(lam[1]), float(z)
 
 
 class CpuBackend:
@@ -126,11 +191,21 @@ class CpuBackend:
         them yields an undefined distance for every candidate rather than for
         some of them.  The device backend refuses the same combination in its
         own ``prepare``, so neither engine reaches the undefined path.
+
+        For a chart with the quartet metric, this computes the triangle of
+        the gene and the terms of the three anchors on the placement sample
+        of the gene (:class:`QuartetPlacement`).  A gene below the placement
+        floor raises ``PlacementFloorError`` here.  The archive keeps the
+        triangle of the chart, as an archive read back from a survey file
+        does.
         """
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
-        require_branch_score_metric(ctx.triangle.tree_metric, "the CPU backend")
-        require_measurable_anchors(ctx.start_trees[0], ctx.anchors)
+        placement = None
+        if isinstance(ctx.triangle.tree_metric, QuartetMetric):
+            placement = QuartetPlacement.build(ctx)
+        else:
+            require_measurable_anchors(ctx.start_trees[0], ctx.anchors)
         from hifuku.tree_io import reference_leaf_order
 
         archive = EliteArchive(cell=params.cell, origin=params.origin,
@@ -141,7 +216,8 @@ class CpuBackend:
                                    ctx.start_trees[0]))
         return CpuHandle(ctx=ctx, params=params, archive=archive,
                          rng=np.random.default_rng(params.seed),
-                         moves=np.zeros((4, len(MOVE_COUNTERS)), dtype=np.int64))
+                         moves=np.zeros((4, len(MOVE_COUNTERS)), dtype=np.int64),
+                         placement=placement)
 
     def seed(self, handle: CpuHandle) -> None:
         """Place the start trees without the gate.
@@ -309,9 +385,19 @@ class CpuBackend:
                 row[8] += 1   # parent_top
 
     def _evaluate(self, handle, tree):
-        """Return the ``(key, Elite)`` of one tree on this chart."""
+        """Return the ``(key, Elite)`` of one tree on this chart.
+
+        Under the quartet metric, the position comes from the anchor table
+        of the gene, and the tree's mean total quartet length is computed
+        again at each call.
+        """
         ctx = handle.ctx
-        lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
+        if handle.placement is not None:
+            from hifuku.archive import _set_global_leaf_indices
+            _set_global_leaf_indices(tree, ctx.taxon_table)
+            lam1, lam2, z = handle.placement.locate(tree)
+        else:
+            lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
         logL = float(log_likelihood(tree, ctx.alignment, ctx.model))
         return handle.archive.niche_of(lam1, lam2), Elite(logL=logL, tree=tree,
                                                           z=z, lam=(lam1, lam2))

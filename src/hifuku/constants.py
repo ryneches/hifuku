@@ -643,6 +643,25 @@ ANCHOR_SNAP_MARGIN: float = 2.0
 # N = (k / 0.02)^2, which is 14,400 to 21,025.  The value is the power of two
 # in that range.
 QUARTET_N: int = 16384
+# The factor k of the RMS chart-position error k / sqrt(N) of a sample of N
+# quartets, in units of the barycentric coordinates.  A survey with an
+# explicit cell smaller than this error gives a warning that names the N that
+# would match the cell.  The value is measured, not derived: it is the lower
+# end of the range 2.4 to 2.9 of the study data above, so the warning comes
+# only when the error is larger than the cell for every measured k.  With the
+# upper end, the default cell ARCHIVE_CELL and the default QUARTET_N would
+# give the warning.
+QUARTET_POSITION_ERROR_SCALE: float = 2.4
+# The largest quartet sample on which the host survey computes the distances
+# from a walker to the three anchors on one thread.  A larger sample uses
+# every numba thread.  The value is a declared limit of cost, not a property
+# of a dataset.  A parallel region that starts after the serial likelihood
+# waits for the threads to start again.  On the NVIDIA GB10 (20 threads),
+# after about 1 ms of serial work, one call took 1.19 ms on one thread and
+# 1.27 ms at best on 2 to 20 threads at 4,000 quartets, and 2.42 ms against
+# 2.12 ms at 8,000 quartets.  The result does not depend on the number of
+# threads.
+QUARTET_SERIAL_MAX_QUARTETS: int = 4096
 # The salt that the seed of the quartet sample mixes with the taxa.  The value
 # is arbitrary.  It is a fixed odd 64-bit integer, below 2^63 so that it is
 # also a non-negative int64.  A change to it changes every sample, and so every
@@ -801,6 +820,18 @@ CLOUD_LABEL_MAX_CHARS: int = 48
 # cluster or between clusters.  On the ten NCLDV marker genes this misplaced 4
 # of 10 anchor trees; 10 nearest points placed every anchor among its own gene.
 LANDMARK_NEIGHBORS: int = 10
+# The most pairs of trees for which an ordination under the quartet metric
+# computes the distance directly (hifuku.ordination.quartet_distances).  Up to
+# this number, every pair is computed.  Above it, the pairs of a subset of the
+# trees, and the pairs between that subset and the other trees, are computed,
+# to this number in total, and the other trees are placed by the rule of
+# project_landmarks.  The value is a declared limit of cost, not a property of
+# a dataset: a pair costs N divergences, and on the NVIDIA GB10 with 20 numba
+# threads the pair kernel computed 12,800 pairs per second at N = 16,384 (200
+# trees of 60 taxa).  So the limit is about 5 minutes there, and the full
+# computation reaches 2,828 trees.  The 9,351 elites of the Nucleocytoviricota
+# survey, 4.4e7 pairs, would take about an hour.
+QUARTET_ORDINATION_MAX_PAIRS: int = 4_000_000
 
 # ---- Chart fidelity ----
 # The neighborhood size of the trustworthiness and continuity of a chart.  On
