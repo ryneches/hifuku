@@ -684,7 +684,7 @@ QUARTET_MIN_TAXA: int = 25
 # formula is derived in docs/theory/algebra/
 # hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py.
 # delta is declared, not derived and not measured.  The study run
-# studies/quartet-metric/results_quality_floors/20261223T151143Z compares the
+# studies/quartet-metric/results_quality_floors/20261223T160737Z compares the
 # floor with a shuffle test.
 QUARTET_QUALITY_DELTA: float = 0.01
 # The largest number of groups of scaled lengths in each tree when the quality

@@ -599,18 +599,23 @@ N = 4,096 to every quartet, while a model of N independent quartets gave
 derives the variance of the part of d^2 that comes from pairs of taxa, as a
 sum of quadratic assignment statistics (hubert1976quadratic, Eq. (3)).
 
-`results_quality_floors/20261223T151143Z` compares three floors at a
+`results_quality_floors/20261223T160737Z` compares three floors at a
 declared level delta = 0.01:
 
 - **shuffle**: the 99th percentile of the quality of 199 shuffles of the
   pair, with E0 recomputed for each shuffle;
-- **Cantelli**: sqrt((1 - delta)/delta) sqrt(V) / E0;
-- **normal**: z_0.99 sqrt(V) / E0,
+- **Cantelli**: sqrt((1 - delta)/delta) sqrt(V) / E0, from
+  `quality_floor` of `hifuku.metric.quartet`;
+- **normal**: z_0.99 sqrt(V) / E0, an assumption of normality that the
+  derivation does not prove,
 
 with V the derived pair variance plus the variance of N independent
-quartets, and the parts that the derivation does not fix set to zero. The
-false-pass rate is the share of 300 further shuffles of each pair, not used
-to set any floor, whose quality exceeds the floor. The NCLDV subsets of 35
+quartets. That second term is the larger of its two values for the two
+orders of the trees, so the floor does not depend on the order. The parts
+that the derivation does not fix are set to zero: a remainder of V, and
+the offset b = E0 - E[d^2] of the mean. The false-pass rate is the share of
+300 further shuffles of each pair, not used to set any floor, whose quality
+exceeds the floor. The NCLDV subsets of 35
 and 25 taxa are three random subsets for each pair. The GTDB trees are
 neighbor-joining trees of six archaeal RNA polymerase markers on one random
 subset of their 967 common taxa. The cost is the median wall time for each
@@ -618,32 +623,39 @@ pair on 8 threads.
 
 | Data | Taxa | Floor | Median floor | False-pass rate | Real pairs passing | Cost (s) |
 |---|---|---|---|---|---|---|
-| NCLDV | 49 | shuffle | 0.070 | 0.014 | 45/45 | 1.91 |
-| NCLDV | 49 | Cantelli | 0.270 | 0 | 45/45 | 0.068 |
-| NCLDV | 49 | normal | 0.063 | 0.020 | 45/45 | 0.068 |
-| NCLDV | 35 | shuffle | 0.102 | 0.014 | 135/135 | 1.23 |
-| NCLDV | 35 | Cantelli | 0.377 | 0 | 135/135 | 0.058 |
-| NCLDV | 35 | normal | 0.088 | 0.021 | 135/135 | 0.058 |
-| NCLDV | 25 | shuffle | 0.147 | 0.014 | 135/135 | 0.76 |
-| NCLDV | 25 | Cantelli | 0.544 | 0 | 135/135 | 0.020 |
-| NCLDV | 25 | normal | 0.127 | 0.021 | 135/135 | 0.020 |
-| GTDB | 100 | shuffle | 0.037 | 0.012 | 15/15 | 2.50 |
-| GTDB | 100 | Cantelli | 0.151 | 0 | 15/15 | 0.22 |
-| GTDB | 100 | normal | 0.035 | 0.013 | 15/15 | 0.22 |
-| GTDB | 200 | shuffle | 0.021 | 0.012 | 15/15 | 4.25 |
-| GTDB | 200 | Cantelli | 0.113 | 0 | 15/15 | 0.46 |
-| GTDB | 200 | normal | 0.027 | 0.003 | 15/15 | 0.46 |
+| NCLDV | 49 | shuffle | 0.070 | 0.014 | 45/45 | 1.16 |
+| NCLDV | 49 | Cantelli | 0.270 | 0 | 45/45 | 0.092 |
+| NCLDV | 49 | normal | 0.063 | 0.020 | 45/45 | 0.092 |
+| NCLDV | 35 | shuffle | 0.102 | 0.014 | 135/135 | 1.26 |
+| NCLDV | 35 | Cantelli | 0.377 | 0 | 135/135 | 0.080 |
+| NCLDV | 35 | normal | 0.088 | 0.021 | 135/135 | 0.080 |
+| NCLDV | 25 | shuffle | 0.147 | 0.014 | 135/135 | 0.72 |
+| NCLDV | 25 | Cantelli | 0.544 | 0 | 135/135 | 0.044 |
+| NCLDV | 25 | normal | 0.127 | 0.021 | 135/135 | 0.044 |
+| GTDB | 100 | shuffle | 0.037 | 0.012 | 15/15 | 2.41 |
+| GTDB | 100 | Cantelli | 0.151 | 0 | 15/15 | 0.23 |
+| GTDB | 100 | normal | 0.035 | 0.013 | 15/15 | 0.23 |
+| GTDB | 200 | shuffle | 0.021 | 0.012 | 15/15 | 4.19 |
+| GTDB | 200 | Cantelli | 0.114 | 0 | 15/15 | 0.37 |
+| GTDB | 200 | normal | 0.027 | 0.003 | 15/15 | 0.37 |
 
-- **The derived variance predicts the null spread.** The ratio of the model
-  standard deviation to the shuffled one had a median of 1.07, 1.09 and 1.10
-  on NCLDV at 49, 35 and 25 taxa (range 0.91 to 1.27), and 1.17 and 1.47 on
-  GTDB at 100 and 200 taxa. At 200 taxa a quarter of the model variance is
-  the independent-quartet term, which has no correction for a finite
+- **The derived variance predicts the null spread on most pairs.** The
+  ratio of the model standard deviation to the shuffled one had a median of
+  1.08, 1.09 and 1.10 on NCLDV at 49, 35 and 25 taxa (range 0.91 to 1.27),
+  and 1.17 and 1.48 on GTDB at 100 and 200 taxa. On 19 of the 315 NCLDV
+  pairs the ratio was below 1, with a least value of 0.912; there the model
+  is too small. At 200 GTDB taxa a quarter of the model variance is the
+  independent-quartet term, which has no correction for a finite
   population.
+- **The mean offset was small.** The mean shuffled quality, an estimate of
+  b / E0, was within ±0.0075 of 0 for every pair and taxon count, and
+  within ±0.0011 on GTDB. At 25 taxa the sample is every quartet, so b = 0
+  there, and the spread of ±0.0075 is the noise of a mean of 300 shuffles.
 - **The normal floor passes about twice the declared share on NCLDV.** Its
-  rate was 0.020 to 0.021 although its variance is slightly too large, so
-  the lower tail of d^2 is longer than a normal tail. On GTDB its rate was
-  0.003 and 0.013.
+  rate was 0.020 to 0.021. Two causes can add to this, and the run does not
+  separate them: a lower tail of d^2 that is longer than a normal tail, and
+  the pairs on which the model variance is too small. Normality is an
+  assumption here, not a result. On GTDB the rate was 0.003 and 0.013.
 - **Cantelli passed no shuffled pair**, at floors about four times the
   normal floors.
 - **The shuffle test gave 0.012 to 0.014.** The percentile interpolates
@@ -655,18 +667,19 @@ pair on 8 threads.
   change.
 - **Every real pair passed every floor.** The least real quality was 0.61 at
   25 taxa, against a largest Cantelli floor of 0.56. The smallest margin of
-  a real pair above its Cantelli floor was 0.079.
+  a real pair above its Cantelli floor was 0.078.
 - The floors grow as the taxa get fewer: the median normal floor was 0.063,
   0.088 and 0.127 at 49, 35 and 25 taxa.
-- **The grouping of lengths hardly moves the floor.** The run used 512
-  groups of scaled lengths for each tree. In
-  `results_floor_binning/20261223T153234Z` the exact floor, with one group
-  for each distinct length, differed from it by at most 3.9 × 10⁻⁵ of its
-  value on NCLDV and 3.4 × 10⁻⁵ on GTDB. The trees had at most 1,905
-  distinct lengths. The exact floor took 0.06 s for each pair at 49 NCLDV
-  taxa and 0.18 s at 200 GTDB taxa, against 0.04 s and 0.07 s with groups.
-  The library floor of `hifuku.metric.quartet` agreed with the floors of
-  the run within 4.4 × 10⁻¹⁵ of their value.
+- **The grouping of lengths hardly moves the floor.** In
+  `results_floor_binning/20261223T153234Z`, the floor with 512 groups of
+  scaled lengths for each tree differed from the exact floor, with one group
+  for each distinct length, by at most 3.9 × 10⁻⁵ of its value on NCLDV and
+  3.4 × 10⁻⁵ on GTDB. The trees had at most 1,905 distinct lengths. The
+  exact floor took 0.06 s for each pair at 49 NCLDV taxa and 0.18 s at 200
+  GTDB taxa, against 0.04 s and 0.07 s with groups. The library keeps up to
+  2,048 groups, so every pair of the table above has the exact floor. The
+  binning run compared the floor before V_quartet took the larger of its two
+  orders.
 
 ## Open questions
 
