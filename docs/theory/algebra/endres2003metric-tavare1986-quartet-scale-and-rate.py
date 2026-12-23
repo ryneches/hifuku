@@ -4,9 +4,12 @@ The quartet distance gives each quartet the distribution
 
     pi(x) = (f, (1 - f)/2, (1 - f)/2),   f = 1 - (2/3) exp(-x),
 
-over its three types, with the asserted type first.  The quantity x is a count
-of expected substitutions on the central path.  This script derives three
-things that decide how x is set and how branch length enters the distance.
+over its three types, with the asserted type first.  The mapping f was first
+read with x a count of expected substitutions on the central path
+(tavare1986-quartet-resolution.py).  The metric uses instead the tree-scaled
+length x = x* c / cbar, a ratio of lengths of one tree.  This script derives
+three things that decide how x is set and how branch length enters the
+distance.
 
   1. The scale constant.  When x = s * c / cbar, with c the central length and
      cbar a length statistic of the tree, the constant s that puts a quartet
@@ -28,7 +31,11 @@ things that decide how x is set and how branch length enters the distance.
 
 Not derived here, and declared as choices: which tree statistic is cbar, and
 which tree statistic carries the rate.  The weight of the rate term is a free
-parameter.
+parameter.  Result 1 places a quartet whose central length equals cbar at the
+point of greatest sensitivity.  The central lengths of a tree spread about
+cbar, so it does not follow that x* maximizes the sensitivity of the whole
+sample.  How d^2 depends on cbar, and the case cbar = 0, are derived in
+lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py.
 
 Ref: endres2003metric (Eq. 7: the second-order term of the JSD).
 Ref: tavare1986 (Jukes-Cantor exit rate 1; Poisson substitution count).
@@ -244,7 +251,7 @@ print("3. H^2(Exp(s1), Exp(s2)) = 1 - 2 sqrt(s1 s2)/(s1 + s2) = 1 - sech(ln r / 
 # y -> sqrt(p(y)/2) is an isometric embedding of sqrt(H^2) in L2.
 #
 # The mixed distance.  With the quartet embedding phi_Q of
-# endres2003metric-lin1991divergence-quartet-jsd.py section 7 and the
+# endres2003metric-lin1991divergence-quartet-jsd.py section 6 and the
 # embedding phi_R above, the map
 #     tree -> (sqrt(1 - rho) phi_Q, sqrt(rho) phi_R)
 # into the direct sum has squared distances (1 - rho) d_Q^2 + rho H^2.  The

@@ -147,8 +147,9 @@ def quartet_columns(tree, quartets_global: np.ndarray, n_chunks: int | None = No
 # The relationships below are derived in docs/theory/algebra:
 #   tavare1986-quartet-resolution.py               the mapping f
 #   endres2003metric-lin1991divergence-quartet-jsd.py  the distance, its
-#                                                  limits, the metric property
-#                                                  and the unrelated baseline
+#                                                  limits and the metric property
+#   endres2003metric-lin1991divergence-quartet-quality-baseline.py
+#                                                  the unrelated baseline
 
 def resolution(x: np.ndarray) -> np.ndarray:
     """Return f(x) = 1 - (2/3) exp(-x), the probability of the asserted type.
