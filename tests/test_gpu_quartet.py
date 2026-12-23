@@ -76,21 +76,35 @@ def elite_digest(archive) -> str:
 
 # -- the bounds -------------------------------------------------------------------
 
-def path_edges(tree) -> int:
-    return tree.n_nodes - 1
+def path_edges(*trees) -> int:
+    """An upper bound on the edges that one central or pendant length sums."""
+    return max(t.n_nodes for t in trees) - 1
+
+
+def placement_edges(placement, tree) -> int:
+    """``path_edges`` over a tree and the three anchors of a placement."""
+    tri = placement.triangle
+    return path_edges(tree, tri.r1, tri.r2, tri.r3)
 
 
 def distance_bound(placement, tree, d) -> float:
-    """The sum of the float32 device bound and the float64 host bound on d."""
-    n, rho, e = placement.n, placement.triangle.tree_metric.rho, path_edges(tree)
-    return (quartet_distance_error(n, "float32", d, e, rho, threads=_N_THREADS)
-            + quartet_distance_error(n, "float64", d, e, rho))
+    """The sum of the float32 device bound and the float64 host bound on d.
+
+    ``d`` is the host reading.  The float32 bound takes the host reading plus
+    its own bound, which is an upper bound on the exact d.
+    """
+    n, rho = placement.n, placement.triangle.tree_metric.rho
+    e = placement_edges(placement, tree)
+    host = quartet_distance_error(n, "float64", d, e, rho)
+    return (quartet_distance_error(n, "float32", d + host, e, rho, threads=_N_THREADS)
+            + host)
 
 
 def lambda_bound(placement, tree, squared) -> float:
     """The sum of the float32 device bound and the float64 host bound on a
     coordinate."""
-    n, rho, e = placement.n, placement.triangle.tree_metric.rho, path_edges(tree)
+    n, rho = placement.n, placement.triangle.tree_metric.rho
+    e = placement_edges(placement, tree)
     tri = placement.triangle
     return (quartet_lambda_error(squared, tri, n, "float32", e, rho, threads=_N_THREADS)
             + quartet_lambda_error(squared, tri, n, "float64", e, rho))
@@ -326,7 +340,12 @@ def test_device_distances_and_positions_are_within_the_bound(markers, rho):
 @needs_markers
 def test_each_walk_step_is_placed_within_the_bound(markers):
     """The walk kernel places the tree of each step after its move, so a
-    stale traversal order after a move would show here."""
+    stale traversal order after a move would show here.
+
+    The walk kernel does not return its squared distances, so this test
+    checks only the coordinates.  The host distances go in as the squared
+    distances, and they set the bound on the coordinates.
+    """
     result, candidates = walk_candidates(markers, n_walkers=24, K=8, seed=5)
     assert set(np.unique(result.move)) == {0, 1, 2, 3}
     placement = markers["placement"]
@@ -362,17 +381,17 @@ def test_two_runs_give_the_same_bits(markers):
     assert np.array_equal(runs[0].squared, runs[1].squared)
 
 
-# -- a global rescaling (Review Focus 5) ------------------------------------------
+# -- a global rescaling -----------------------------------------------------------
 
 @cuda.jit
 def _scaled_lengths_kernel(leaves, parent, pos, edge_len, k, q_top, q_cen, x_out,
                            s_out):
     m = cuda.blockIdx.x
     ti = cuda.threadIdx.x
-    sh = cuda.shared.array((3, 128), np.float32)
+    sh = cuda.shared.array((3, _N_THREADS), np.float32)
     s = quartet_column_pass_device(ti, m, leaves.shape[1], leaves, parent, pos,
                                    edge_len, q_top, q_cen, sh)
-    for q in range(ti, leaves.shape[1], 128):
+    for q in range(ti, leaves.shape[1], _N_THREADS):
         x_out[m, q] = k * (q_cen[m, q] / s) if s != 0 else np.float32(0.0)
     if ti == 0:
         s_out[m] = s
@@ -413,21 +432,21 @@ def test_a_tree_and_its_rescaled_copy_are_at_distance_zero(markers):
     got = evaluate_gpu(trees, *s["trees"], s["alns"][2], s["model"], s["chart"],
                        s["tt"], placement=device_table, detail=True)
     assert np.all(got.squared[:3] == 0.0)
-    e = path_edges(gene)
-    assert np.all(got.squared[3] <= 2.0 * quartet_squared_distance_error(
-        n, "float32", 0.0, e, threads=_N_THREADS))
+    # The float32 bound covers a second tree read on the device.
+    e = placement_edges(placement, gene)
+    bound = quartet_squared_distance_error(n, "float32", 0.0, e, threads=_N_THREADS)
+    assert np.all(got.squared[3] <= bound)
     # Against the host table, the readings of T, 2T and 0.25T are the same
-    # bits, and the distance to anchor 3, which is T, is within the bounds.
+    # bits.  The exact distance to anchor 3, which is T, is 0, so the device
+    # reading is within the float32 bound of 0.
     host = evaluate_gpu(trees, *s["trees"], s["alns"][2], s["model"], s["chart"],
                         s["tt"], placement=placement, detail=True)
     assert np.array_equal(host.squared[0], host.squared[1])
     assert np.array_equal(host.squared[0], host.squared[2])
-    assert host.squared[0, 2] <= (
-        quartet_squared_distance_error(n, "float32", 0.0, e, threads=_N_THREADS)
-        + quartet_squared_distance_error(n, "float64", 0.0, e))
+    assert host.squared[0, 2] <= bound
 
 
-# -- fewer quartets than N_g (Review Focus 3) -------------------------------------
+# -- a gene with fewer quartets than N --------------------------------------------
 
 @pytest.fixture
 def synthetic(monkeypatch):
@@ -506,7 +525,12 @@ def test_the_quartet_kernels_do_not_use_fastmath():
     """The float32 bound holds for the CUDA functions without fastmath."""
     from hifuku.constants import _N_AA, _N_DNA
     from hifuku.gpu_walk import _eval_kernel_for, _walk_kernel_for
+    from hifuku.metric import quartet_device as qd
     for n_states in (_N_DNA, _N_AA):
         for kernel in (_walk_kernel_for(n_states, True),
                        _eval_kernel_for(n_states, True)):
             assert not kernel.targetoptions.get("fastmath", False)
+    for function in (qd.quartet_squared_distances_device,
+                     qd.quartet_column_pass_device, qd.quartet_column_device,
+                     qd.jsd_device, qd._term, qd._climb_step):
+        assert not function.targetoptions.get("fastmath", False)
