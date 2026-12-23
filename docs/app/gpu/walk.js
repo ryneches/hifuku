@@ -49,9 +49,13 @@ function glueStep(grid, workgroup, name, invocations, params, host) {
  * WgslWalk._score_steps.  The stages score and place every walker.  Walker m
  * below count then writes its candidate to row m * stride + row.  first is
  * true for the first step after the states changed other than by a move, and
- * then every matrix is rebuilt and every node peeled.
+ * then every matrix is rebuilt and every node peeled.  On a quartet chart
+ * (columnGroups above zero), a column dispatch of columnGroups workgroups a
+ * walker reads the quartet columns of the whole sample from the post-order
+ * of the tree after the move, and the quartet placement places each walker
+ * from its columns.
  * @param {{M: number, N: number, L: number, peelBlocks: number, workgroup: number,
- *          grid: (groups: number) => number|number[]}} walk
+ *          grid: (groups: number) => number|number[], columnGroups?: number}} walk
  * @param {boolean} first
  * @param {number} count
  * @param {number} stride
@@ -65,6 +69,14 @@ export function scoreSteps(walk, first, count, stride, row, floorOn, floorBits) 
   const glue = glueStep.bind(null, grid, workgroup);
   const perWalker = Math.ceil(M / workgroup);
   const flag = first ? 1 : 0;
+  const placement = walk.columnGroups
+    ? [{ role: "stage.columns", workgroups: grid(M * walk.columnGroups), arithmetic: false,
+         bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_quartet_cols"] },
+       { role: "stage.quartet_placement", workgroups: M, arithmetic: true,
+         bindings: ["walk_place_data", "walk_quartet_cols", "walk_place_out"] }]
+    : [{ role: "stage.placement", workgroups: M, arithmetic: true,
+         bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_place_out",
+                    "walk_place_scratch"] }];
   return [
     { role: "stage.orders", workgroups: perWalker, arithmetic: false,
       bindings: ["walk_states", "walk_orders", "walk_stacks"] },
@@ -78,9 +90,7 @@ export function scoreSteps(walk, first, count, stride, row, floorOn, floorBits) 
                  "walk_partials", "walk_peel_state"] },
     { role: "stage.product", workgroups: M, arithmetic: true,
       bindings: ["walk_peel_inputs", "walk_sites", "walk_peel_out"] },
-    { role: "stage.placement", workgroups: M, arithmetic: true,
-      bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_place_out",
-                 "walk_place_scratch"] },
+    ...placement,
     glue("canon", M * N, [count]),
     glue("write_state", M * N, [count, stride, row]),
     glue("write_scalars", M, [count, stride, row, floorOn, floorBits]),
@@ -104,6 +114,8 @@ export class Walk {
     this.nSide = task.walk.n_side;
     /** Peel workgroups per walker: one per block of patterns. */
     this.peelBlocks = task.walk.peel_blocks;
+    /** Workgroups of one walker's column dispatch; zero off a quartet chart. */
+    this.columnGroups = task.walk.column_groups ?? 0;
     this.workgroup = archive.workgroup;
   }
 
@@ -133,7 +145,8 @@ export class Walk {
   walkSteps(k, floorOn, floorBits) {
     const { M, N } = this;
     const walk = { M, N, L: this.L, peelBlocks: this.peelBlocks, workgroup: this.workgroup,
-                   grid: (/** @type {number} */ g) => this.resident.grid(g) };
+                   grid: (/** @type {number} */ g) => this.resident.grid(g),
+                   columnGroups: this.columnGroups };
     return [
       { role: "stage.moves", workgroups: Math.ceil(M / this.workgroup), arithmetic: true,
         bindings: ["walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"] },
@@ -165,15 +178,26 @@ export class Walk {
     return steps;
   }
 
-  /** The last pass's candidates: niche, fitness and flag of each. */
+  /**
+   * The last pass's candidates: niche, fitness, flag and place of each.  The
+   * place is (lambda1, lambda2) for each candidate, each the sum of the
+   * float-float pair that the device stores (WgslWalk.candidates).
+   */
   async candidates() {
     const c = this.archive.cand;
     const n = this.M * this.K;
     const r = this.resident;
+    const words = f32Words(await r.read("cand", c.C_PLACE, c.C_PLACE + 6 * n));
+    const lam = new Float64Array(2 * n);
+    for (let k = 0; k < n; k++) {
+      lam[2 * k] = words[6 * k] + words[6 * k + 1];
+      lam[2 * k + 1] = words[6 * k + 2] + words[6 * k + 3];
+    }
     return {
       niche: i32Words(await r.read("cand", c.C_NICHE, c.C_NICHE + n)),
       fitness: f32Words(await r.read("cand", c.C_FIT, c.C_FIT + n)),
       flag: i32Words(await r.read("cand", c.C_FLAG, c.C_FLAG + n)),
+      lam,
     };
   }
 }

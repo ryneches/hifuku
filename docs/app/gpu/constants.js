@@ -118,9 +118,12 @@ export function kernelConstants(framework, built) {
   const sizes = { N_LEAVES: u32(L), N_NODES: u32(N) };
   const peelOffsets = offsets(inputs.layouts.peel, "INPUT");
 
-  // The chart's constants (placement._chart_constants).
-  const w = framework.metric_w;
-  const [P1, P2, P3] = prepareFramework(framework).chart.vertices;
+  // The chart's constants (placement._chart_constants).  A quartet chart
+  // places the walkers on the triangle of the gene, with no topology weight
+  // (placement.quartet_chart_data).
+  const quartet = inputs.quartet;
+  const w = quartet ? 0 : framework.metric_w;
+  const [P1, P2, P3] = quartet ? quartet.vertices : prepareFramework(framework).chart.vertices;
   const tri = trilaterationArrays(P1, P2, P3);
   const cell = params.cell, origin = params.origin;
   /** @type {Record<string, string>} */
@@ -170,6 +173,21 @@ export function kernelConstants(framework, built) {
     "stage.product": { N_PATTERNS: u32(P), ...peelOffsets },
     "stage.placement": { ...sizes, ...offsets(inputs.layouts.place, "DATA"), ...chart },
   };
+  if (quartet) {
+    // The column and quartet placement kernels (placement.columns_source and
+    // placement_source with quartet tables).  The float32 constants of the
+    // metric are the float32 values nearest the float64 ones.
+    const data = offsets(inputs.layouts.place, "DATA");
+    const nQuartets = u32(quartet.n_quartets);
+    byRole["stage.columns"] = { ...sizes, N_INNER: u32(L - 1), N_QUARTETS: nQuartets,
+                                WALKERS: u32(params.n_walkers), ...data };
+    /** @type {Record<string, string>} */
+    const anchorS = {};
+    quartet.anchor_s.forEach((/** @type {number} */ s, /** @type {number} */ a) => { anchorS[`ANCHOR_S${a}`] = f32(s); });
+    const q = framework.quartet;
+    byRole["stage.quartet_placement"] = { ...sizes, ...data, N_QUARTETS: nQuartets, RHO: f32(q.rho),
+                                          K_SCALE: f32(q.k), ...anchorS, ...chart };
+  }
   const archive = { ...layout, SDIM: u32(4 * N) };
   // The walk's moves write one step a walker (WgslWalk: moves._out_words(L, 1)).
   const glue = { ...layout, ...sizes, N4: u32(4 * N), PEEL_BLOCK: u32(peelBlock),
