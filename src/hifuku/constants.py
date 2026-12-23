@@ -590,6 +590,46 @@ _BRANCH_SCORE_SNAP: float = 1e-14
 ANCHOR_SNAP_MAX_SPLITS: int = 2 ** 23
 ANCHOR_SNAP_MARGIN: float = 2.0
 
+# ---- Tree metric (quartet Jensen-Shannon distance) ----
+# The number of quartets in the sample that the quartet distance compares two
+# trees on.  When the taxa give at most this many quartets, the metric uses all
+# of them.
+#
+# The error of a chart position falls as k / sqrt(N), and k does not depend on
+# the number of taxa (derived in docs/theory/algebra/
+# estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py).
+# On the quartet metric study data (studies/quartet-metric), k was 2.4 to 2.9.
+# An RMS position error of one cell of side ARCHIVE_CELL = 0.02 then needs
+# N = (k / 0.02)^2, which is 14,400 to 21,025.  The value is the power of two
+# in that range.
+QUARTET_N: int = 16384
+# The salt that the seed of the quartet sample mixes with the taxa.  The value
+# is arbitrary.  It is a fixed odd 64-bit integer, below 2^63 so that it is
+# also a non-negative int64.  A change to it changes every sample, and so every
+# quartet distance.
+QUARTET_SALT: int = 0x2F6A9C35D1E84B07
+# The scale constant x* of the tree-scaled length x = x* c / cbar.  A quartet
+# whose central length c equals the mean central length cbar of its tree gets
+# x = x*, where the Fisher information of the quartet distribution with
+# respect to ln x has its maximum.  Derived in docs/theory/algebra/
+# endres2003metric-tavare1986-quartet-scale-and-rate.py, section 1.
+QUARTET_X_STAR: float = 1.7737363239205020
+# The default weight of the rate term in the squared quartet distance,
+# d^2 = (1 - rho) d_shape^2 + rho H^2.  At 0 the distance compares the shapes
+# of the trees only.  The two terms have different scales, so rho is not the
+# importance of the rate.  Derived as a metric in docs/theory/algebra/
+# endres2003metric-tavare1986-quartet-scale-and-rate.py, section 3.
+QUARTET_RHO: float = 0.0
+# The least number of taxa that a gene must share with the three anchors of a
+# chart before the quartet distance places the gene on that chart.
+#
+# The value is measured, not derived.  In studies/quartet-metric (FINDINGS.md,
+# "Missing taxa must not count as distance"), quartets from the shared taxa
+# gave a Spearman correlation of 0.95 to 0.99 with the complete trees while
+# about 25 or more taxa were shared.  Below about 20 shared taxa the agreement
+# fell.
+QUARTET_MIN_TAXA: int = 25
+
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle
 # quality Q (near-collinear-anchor guard).
