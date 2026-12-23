@@ -115,6 +115,48 @@ results_survey/<time>                generated: python studies/chart-fidelity/bu
 results_measure/<time>               generated: python studies/chart-fidelity/build.py measure --survey <time>
 ```
 
+### `quartet-metric`
+
+A tree distance from the Jensen-Shannon divergence of quartets, and the chart
+steps of each walk move under it. [README](quartet-metric/README.md).
+
+```inventory title="quartet-metric"
+FINDINGS.md                                  shipped
+runs.py                                      shipped
+quartet.py                                   shipped
+evaluate.py                                  shipped
+test_quartet.py                              shipped
+compare_count_form.py                        shipped
+compare_count_form_small.py                  shipped
+count_form_regime.py                         shipped
+check_poisson_jsd.py                         shipped
+compare_forms.py                             shipped
+missing_taxa.py                              shipped
+convergence_continuity_cost.py               shipped
+placement_order.py                           shipped
+taxa_scaling.py                              shipped
+move_steps.py                                shipped
+move_steps_split.py                          shipped
+move_mix_target.py                           shipped
+move_mix_bounded.py                          shipped
+elite_extent.py                              shipped
+elite_extent_split.py                        shipped
+radius_spr_nni.py                            shipped
+radius_spr_nni_split.py                      shipped
+class_targeted.py                            shipped
+class_targeted_split.py                      shipped
+results_compare_count_form/<time>            generated: python studies/quartet-metric/compare_count_form.py
+results_compare_forms/<time>                 generated: python studies/quartet-metric/compare_forms.py
+results_missing_taxa/<time>                  generated: python studies/quartet-metric/missing_taxa.py
+results_convergence_continuity_cost/<time>   generated: python studies/quartet-metric/convergence_continuity_cost.py <part>
+results_placement_order/<time>               generated: python studies/quartet-metric/placement_order.py
+results_taxa_scaling/<time>                  generated: python studies/quartet-metric/taxa_scaling.py
+results_move_steps/<time>                    generated: python studies/quartet-metric/move_steps.py
+results_elite_extent/<time>                  generated: python studies/quartet-metric/elite_extent.py
+results_radius_spr_nni/<time>                generated: python studies/quartet-metric/radius_spr_nni.py
+results_class_targeted/<time>                generated: NUMBA_THREADING_LAYER=workqueue python studies/quartet-metric/class_targeted.py
+```
+
 ### `gtdb-archaea`
 
 The 122 archaeal marker alignments of GTDB release 202, downloaded.
