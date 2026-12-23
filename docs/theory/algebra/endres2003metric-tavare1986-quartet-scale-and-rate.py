@@ -7,15 +7,30 @@ The quartet distance gives each quartet the distribution
 over its three types, with the asserted type first.  The mapping f was first
 read with x a count of expected substitutions on the central path
 (tavare1986-quartet-resolution.py).  The metric uses instead the tree-scaled
-length x = x* c / cbar, a ratio of lengths of one tree.  This script derives
-three things that decide how x is set and how branch length enters the
-distance.
+length
 
-  1. The scale constant.  When x = s * c / cbar, with c the central length and
-     cbar a length statistic of the tree, the constant s that puts a quartet
-     of length cbar where a relative change of length moves pi the most.  The
-     sensitivity is the Fisher information of pi with respect to ln x, which
-     sets the second-order term of the JSD (endres2003metric, Eq. 7).
+    x = k_F c / s_T,   s_T = (1/N) sum_{q in Q} (c_q + p_q),
+
+with c the central length of the quartet, p its pendant length, s_T the mean
+total quartet length of tree T over the sample Q, and k_F a constant of the
+framework F.  x is a ratio of lengths of one tree times a constant.  This
+script derives three things that decide how x is set and how branch length
+enters the distance.
+
+  1. The scale constant.  x* is the value of x where a relative change of
+     length moves pi the most.  The sensitivity is the Fisher information of
+     pi with respect to ln x, which sets the second-order term of the JSD
+     (endres2003metric, Eq. 7).  With
+         k_F = x* r_F,   r_F = the geometric mean over the anchor trees A of
+                               F of s_A / cbar_A,
+     where cbar_A is the mean central length of anchor A over its sample, a
+     quartet of an anchor whose central length is cbar_A has x = x* r_F /
+     (s_A / cbar_A), which is x* when the ratio s_A / cbar_A of that anchor
+     equals r_F.  So k_F puts an anchor quartet of typical central length
+     near x*.  r_F is computed from the anchor trees of each framework.  It is
+     not derived, and the script carries it as a free symbol.  With k_F
+     fixed, x does not change when every branch length of T is multiplied by
+     one factor.
   2. The Poisson-count form.  Each tree predicts the joint distribution of the
      type and the substitution count K ~ Poisson(x) on the central path
      (tavare1986).  The JSD between two such joints has a closed form when the
@@ -29,16 +44,17 @@ distance.
      Hilbert space.  A positive mix of it with the quartet distance on a fixed
      sample is again a Hilbert distance.
 
-Not derived here, and declared as choices: which tree statistic is cbar, and
-which tree statistic carries the rate.  The weight of the rate term is a free
-parameter.  Result 1 places a quartet whose central length equals cbar at the
-point of greatest sensitivity.  The central lengths of a tree spread about
-cbar, so it does not follow that x* maximizes the sensitivity of the whole
-sample.  How d^2 depends on cbar, and the case cbar = 0, are derived in
+Not derived here, and declared as choices: the denominator s_T, the use of
+the geometric mean for r_F, and the tree statistic that carries the rate
+(also s_T).  r_F and the weight of the rate term are free parameters.  Result
+1 places a quartet of typical anchor central length near the point of
+greatest sensitivity.  The central lengths of a tree spread about their mean,
+so it does not follow that x* maximizes the sensitivity of the whole sample.
+How d^2 depends on s_T, and the case s_T = 0, are derived in
 lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py.
 
 Ref: endres2003metric (Eq. 7: the second-order term of the JSD).
-Ref: tavare1986 (Jukes-Cantor exit rate 1; Poisson substitution count).
+Ref: tavare1986gtr (Jukes-Cantor exit rate 1; Poisson substitution count).
 Ref: fuglede2004jensenshannon (the kernel K; the Hilbert embedding of sqrt(JSD)).
 Ref: hellinger1909begrundung (section 4, Eqs. 5a, 5b: the integrals
      int (df)^2 / dg and int df df1 / dg as limits of sums over finer
@@ -102,12 +118,39 @@ print(f"1. I_u = x^2 [(4/9) e^-2x / f + (2/3) e^-x]; JSD = I_u eps^2 / 8 nats "
       f"to second order; I_u has one maximum, at x* = {float(x_star):.6f}, "
       f"where f = {float(f.subs(x, x_star)):.6f}  [OK]")
 
-# Tree scaling: x = x* c / cbar.  Multiplying every branch length by t
-# multiplies c and cbar by t, so x does not change.
-c, cbar, t = sp.symbols("c cbar t", positive=True)
-assert sp.simplify(x_star * (t * c) / (t * cbar) - x_star * c / cbar) == 0
-print("   x = x* c / cbar does not change when every branch length is "
-      "multiplied by one factor  [OK]")
+# The framework constant.  r_F is the geometric mean of the ratios
+# rho_A = s_A / cbar_A of the anchors, a free symbol per anchor.  An anchor
+# quartet with c = cbar_A has x = k_F cbar_A / s_A = x* r_F / rho_A, which is
+# x* when rho_A = r_F.  Each rho_A is a ratio of lengths of one anchor, so
+# multiplying every branch length of one anchor by a factor leaves r_F, and
+# so k_F, unchanged.
+n_anchor = 3
+rho_a = sp.symbols(f"rho_A0:{n_anchor}", positive=True)
+r_F = sp.prod(rho_a) ** sp.Rational(1, n_anchor)
+k_F = x_star * r_F
+cbar_A, s_A, t = sp.symbols("cbar_A s_A t", positive=True)
+assert sp.simplify((k_F * cbar_A / s_A).subs(s_A, rho_a[0] * cbar_A)
+                   - x_star * r_F / rho_a[0]) == 0
+R_sym, rho_sym = sp.symbols("R rho", positive=True)
+assert sp.simplify((x_star * R_sym / rho_sym).subs(rho_sym, R_sym) - x_star) == 0
+# When every anchor has the same ratio R, r_F = R and every anchor quartet
+# with c = cbar_A has x = x*.
+assert sp.simplify(r_F.subs({rho_a[k]: R_sym for k in range(n_anchor)}) - R_sym) == 0
+assert sp.simplify((t * s_A) / (t * cbar_A) - s_A / cbar_A) == 0
+print("   k_F = x* r_F puts an anchor quartet with c = cbar_A at x* r_F / "
+      "(s_A / cbar_A), which is x* when s_A / cbar_A = r_F; r_F does not change "
+      "when one anchor is rescaled  [OK]")
+
+# Tree scaling: x = k_F c / s_T.  Multiplying every branch length of T by t
+# multiplies every c_q and p_q by t, so c and s_T, and x does not change
+# while k_F is fixed.
+cq = sp.symbols("c0:3", positive=True)
+pq = sp.symbols("p0:3", positive=True)
+sT = sum(a + b for a, b in zip(cq, pq)) / 3
+sT_scaled = sum(t * a + t * b for a, b in zip(cq, pq)) / 3
+assert sp.simplify(k_F * (t * cq[0]) / sT_scaled - k_F * cq[0] / sT) == 0
+print("   x = k_F c / s_T does not change when every branch length of T is "
+      "multiplied by one factor, with k_F fixed  [OK]")
 
 # ---------------------------------------------------------------------------
 # 2. The Poisson-count form.

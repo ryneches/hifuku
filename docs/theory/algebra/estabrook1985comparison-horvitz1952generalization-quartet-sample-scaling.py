@@ -46,18 +46,19 @@ m^4 at most, which is a fixed share of Q.  The rule for a fixed cell does not
 grow with m.  sigma, c, g and z are not fixed by the theory; they are free
 symbols here.
 
-The scale cbar of the tree-scaled length is a mean over the quartets of the
-sample, for each of the two trees compared, so a sampled J_q is not a fixed
-value per quartet: it depends on the sample through both trees' cbar.  To
-first order, the sampled d^2 is the sample mean of a fixed value per quartet,
-Y_q = J_q - beta_1 (c1_q / C1 - 1) - beta_2 (c2_q / C2 - 1), with C_i tree
-i's mean central length over all quartets and beta_i the mean over all
-quartets of x_iq dJ_q/dx_i
+The denominator s of the tree-scaled length, the mean total quartet length,
+is a mean over the quartets of the sample, for each of the two trees
+compared, so a sampled J_q is not a fixed value per quartet: it depends on
+the sample through both trees' s.  To first order, the sampled d^2 is the
+sample mean of a fixed value per quartet,
+Y_q = J_q - beta_1 (t1_q / S1 - 1) - beta_2 (t2_q / S2 - 1), with t_q the
+total length of the quartet tree, S_i tree i's mean of t_q over all quartets
+and beta_i the mean over all quartets of x_iq dJ_q/dx_i
 (lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py
 section 5).  So rules 1 to 3 hold to first order with sigma the spread of Y in
-place of J.  A move that changes a central length also changes cbar, and so
-the x of every quartet.  The share of that common change in a step is the R
-of section 3 of the same script.  The counts of rules 4 and 5 do not include
+place of J.  A move that changes any edge length also changes s, and so the
+x of every quartet.  The share of that common change in a step is the R of
+section 3 of the same script.  The counts of rules 4 and 5 do not include
 it.
 
 Ref: horvitz1952generalization (p. 671: estimator and sampling variance under

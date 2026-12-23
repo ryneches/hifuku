@@ -7,7 +7,7 @@ reading of x, a substitution count, under one idealization, which it states
 and does not derive.
 
 The metric does not use that reading.  It uses the tree-scaled length
-x = x* c / cbar (endres2003metric-tavare1986-quartet-scale-and-rate.py), a
+x = k c / s (endres2003metric-tavare1986-quartet-scale-and-rate.py), a
 ratio of lengths of one tree, which counts no substitutions.  For that x the
 derivation below motivates the form of f and does not derive it: f is a
 declared mapping.  What the metric needs from f holds for every x >= 0 and is

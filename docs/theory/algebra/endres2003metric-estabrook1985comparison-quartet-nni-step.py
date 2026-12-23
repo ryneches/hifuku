@@ -44,8 +44,9 @@ This script derives:
      to the three steps (fact 1 of estabrook1985comparison-quartet-chart-
      placement.py), so the estimator gives the direction as well as the size.
 
-The estimator holds the mean central length cbar of the tree-scaled length
-fixed.  An NNI changes cbar, and this changes every quartet; the estimator
+The estimator holds the denominator s of the tree-scaled length, the mean
+total quartet length, fixed.  An NNI changes s, and this changes every
+quartet; the estimator
 leaves that part out.  The left-out term is -R times the direct term, with R
 given in lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py
 section 3, and R depends on the trees.  x, x_A, x_u, phi, c^2, v, mu, n and N

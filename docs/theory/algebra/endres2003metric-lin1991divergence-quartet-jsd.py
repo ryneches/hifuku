@@ -7,7 +7,7 @@ types (tavare1986-quartet-resolution.py):
     f(x) = 1 - (2/3) exp(-x),
 
 with tau the type the tree asserts and x >= 0 a scaled length of the central
-path.  The metric uses x = x* c / cbar
+path.  The metric uses x = k c / s
 (endres2003metric-tavare1986-quartet-scale-and-rate.py), but nothing here
 depends on how x is set: every result holds for any non-negative x.  For two
 trees and a fixed sample of N quartets,

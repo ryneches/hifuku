@@ -9,8 +9,10 @@ Notation as in endres2003metric-lin1991divergence-quartet-jsd.py.  Tree i gives
 quartet q the distribution pi(x, tau): f(x) on its type tau and (1 - f(x))/2
 on each other type, f(x) = 1 - (2/3) exp(-x), with the tree-scaled length
 
-    x_q = x* c_q / cbar,   cbar = (1/N) sum_{q in Q} c_q,
+    x_q = k c_q / s,   s = (1/N) sum_{q in Q} (c_q + p_q),
 
+with c_q the central length, p_q the pendant length and k the scale constant
+of the framework (endres2003metric-tavare1986-quartet-scale-and-rate.py),
 on a fixed sample Q of N quartets.  J(P, P') is the Jensen-Shannon divergence
 in bits (lin1991divergence Eq. 4.1 with weights 1/2; logarithm base 2
 throughout that paper).  d^2 = (1/N) sum_q J_q.
@@ -35,9 +37,10 @@ This script derives:
      0 <= B <= 2/3 for all lengths.
   4. The expected d^2 under the null is the mean of B over the pairs of scaled
      lengths that the relabeling produces, and lies in [0, 2/3].  Each tree's
-     scaled lengths have mean exactly x* over the sample.  That constraint
+     scaled lengths have mean k cbar / s over the sample, with cbar the mean
+     central length, a value that depends on the tree.  Even a fixed mean mu
      does not fix the baseline: it goes to 0 for a length law that puts
-     almost every quartet at zero length, and it is B(x*, x*) when every
+     almost every quartet at zero length, and it is B(mu, mu) when every
      central length is equal.  It depends on the shape of the two length
      distributions, and the theory does not fix it.
 
@@ -46,9 +49,9 @@ What is not closed form, and is therefore declared:
   - The expected d^2 depends on the distributions of central lengths of the
     two trees.  No closed form exists for a general pair of distributions.
   - The exact null couples the quartets of the sample, because the relabeled
-    tree's cbar is a mean over the relabeled sample.  The plug-in form below
-    replaces that cbar by the mean central length over all quartets of the
-    second tree, and replaces the distribution over all quartets by the
+    tree's s is a mean over the relabeled sample.  The plug-in form below
+    replaces that s by the mean total quartet length over all quartets of
+    the second tree, and replaces the distribution over all quartets by the
     distribution over the sample.  Both replacements are exact when the
     sample is every quartet, and approximations otherwise.  The first enters
     at first order in the deviation of the sample mean
@@ -292,21 +295,25 @@ print("3c. B(x1, x2') <= alpha B(x1, x2) + (1 - alpha) B(x1, x2) = B(x1, x2): "
 # share of quartets of different type (jsd script section 2), and its expected
 # value under the null is 2/3, which is B(oo, oo).
 #
-# The mean of the scaled lengths over the sample is x*, for every tree with
-# cbar > 0.
+# The mean of the scaled lengths over the sample is k cbar / s, for every tree
+# with s > 0, which depends on the tree through cbar / s.
 cq = sp.symbols("c0:5", positive=True)
-xstar = sp.Symbol("x_star", positive=True)
+pq = sp.symbols("p0:5", positive=True)
+k_sym = sp.Symbol("k", positive=True)
 cb = sum(cq) / len(cq)
-assert sp.simplify(sum(xstar * c / cb for c in cq) / len(cq) - xstar) == 0
+s_mean = sum(c + p for c, p in zip(cq, pq)) / len(cq)
+assert sp.simplify(sum(k_sym * c / s_mean for c in cq) / len(cq)
+                   - k_sym * cb / s_mean) == 0
 print("4. 0 <= E[d^2] <= 2/3 exactly; the scaled lengths of each tree have "
-      "sample mean x*  [OK]")
+      "sample mean k cbar / s  [OK]")
 
-# The mean alone does not fix the baseline.  A tree whose sample has a share
-# 1 - e of quartets at x = 0 and a share e at x*/e has mean x*.  Two such trees
+# A fixed mean mu does not fix the baseline.  A tree whose sample has a share
+# 1 - e of quartets at x = 0 and a share e at mu/e has mean mu.  Two such trees
 # have, in the plug-in form,
-#     E0 = 2 e (1 - e) B(0, x*/e) + e^2 B(x*/e, x*/e) <= 2 e kappa + e^2 (2/3),
+#     E0 = 2 e (1 - e) B(0, mu/e) + e^2 B(mu/e, mu/e) <= 2 e kappa + e^2 (2/3),
 # which goes to 0 with e.  Trees with every central length equal have E0 =
-# B(x*, x*).  So the mean constraint does not fix the baseline.
+# B(mu, mu).  So a mean constraint does not fix the baseline.  The check
+# below takes mu = x* as an example value.
 e_ = sp.Symbol("e", positive=True)
 bound = 2 * e_ * kappa + e_ ** 2 * sp.Rational(2, 3)
 assert sp.limit(bound, e_, 0) == 0
@@ -314,21 +321,22 @@ kappa_mp = mp.log(3, 2) / 2 - mp.mpf(1) / 3
 for ev in (mp.mpf(1) / 10, mp.mpf(1) / 100):
     xe = mp.mpf(str(X_STAR)) / ev
     e0 = 2 * ev * (1 - ev) * B_num(0, xe) + ev ** 2 * B_num(xe, xe)
-    # At e = 1/100, B(0, x*/e) equals kappa to working precision.
+    # At e = 1/100, B(0, mu/e) equals kappa to working precision.
     assert e0 <= 2 * ev * kappa_mp + ev ** 2 * 2 / 3 + mp.mpf(10) ** -35
 B_star = B_num(mp.mpf(str(X_STAR)), mp.mpf(str(X_STAR)))
 assert 0 < B_star < mp.mpf(2) / 3
 print(f"   the two-point length law with share e gives E0 <= 2 e kappa + "
-      f"(2/3) e^2 -> 0; equal lengths give B(x*, x*) = {float(B_star):.6f}; "
+      f"(2/3) e^2 -> 0; equal lengths give B(mu, mu) = {float(B_star):.6f} "
+      f"at mu = x*; "
       "the baseline is not fixed by the mean  [OK]")
 
-# The plug-in form.  With the relabeled tree's cbar replaced by its mean over
+# The plug-in form.  With the relabeled tree's s replaced by its mean over
 # all quartets, and the distribution of the second tree's lengths over all
 # quartets replaced by their distribution over the sample, E[B(x1_q, x2_sigma(q))]
 # becomes the mean of B(x1_q, x2_q') over q' in Q.
 #
 # When the sample is every quartet, both replacements are exact: a relabeling
-# maps the set of all quartets onto itself, so the relabeled tree's cbar is
+# maps the set of all quartets onto itself, so the relabeled tree's s is
 # unchanged, and by 1 each sigma(q) is uniform over that set.  A check on
 # m = 6 taxa, with arbitrary scaled lengths for the second tree, against the
 # mean over all 720 relabelings:
