@@ -581,6 +581,27 @@ cat >> "$OUT" <<'EOF'
   journal={arXiv preprint arXiv:1803.05174},
   year={2018}
 }
+
+@manual{glibc_manual,
+  author       = {{Free Software Foundation}},
+  title        = {The GNU C Library Reference Manual},
+  organization = {GNU Project},
+  edition      = {2.44},
+  year         = {2026},
+  url          = {https://sourceware.org/glibc/manual/},
+  note         = {GNU C Library documentation}
+}
+
+@manual{cuda_math_accuracy,
+  author       = {{NVIDIA Corporation}},
+  title        = {CUDA C++ Programming Guide},
+  organization = {NVIDIA Corporation},
+  edition      = {13.5},
+  year         = {2026},
+  chapter      = {5.6: Floating-Point Computation},
+  url          = {https://docs.nvidia.com/cuda/archive/13.5.0/cuda-programming-guide/05-appendices/mathematical-functions.html},
+  note         = {See the mathematical functions accuracy tables, particularly Table 65, Single-Precision Only Floating-Point Intrinsic Functions}
+}
 EOF
 
 echo ""
