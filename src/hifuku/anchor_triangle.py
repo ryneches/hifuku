@@ -644,6 +644,9 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
         return chart
     anchors = (chart.r1, chart.r2, chart.r3)
     gene_taxa = gene.global_leaf_indices[:gene.n_leaves]
+    # The floor is read from this module at each call, not from the default
+    # of placement_sample, which is fixed when that function is defined.  A
+    # test can then lower the module constant for genes with few taxa.
     sample = placement_sample(gene_taxa, anchors, n=metric.n, salt=metric.salt,
                               min_taxa=QUARTET_MIN_TAXA)
     if sample is None:
@@ -1018,6 +1021,8 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
         # default sample size is tied to the fixed cell.
         check_quartet_cell(ARCHIVE_CELL, triangle, tree, taxon_table)
         return ARCHIVE_CELL
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(metric, "the cell size from the cell resonance")
     anchors = (triangle.r1, triangle.r2, triangle.r3)
     for t in (tree, *anchors):
         _set_global_leaf_indices(t, taxon_table)
@@ -1067,6 +1072,11 @@ def quartet_position_spread(triangle: AnchorTriangle,
     on the sample from its mean over all quartets.  The derivation takes
     sigma_i over all quartets.  This function takes it over the sample, so
     sigma_i is a plug-in estimate.
+
+    The estimate is conditional on the triangle.  lambda_0 and L are treated
+    as constants, but the triangle of a gene is built on the same sample as
+    the distances.  The sampling variation of the triangle itself is not in
+    sigma_i.
 
     Parameters
     ----------
@@ -1143,8 +1153,13 @@ def check_quartet_cell(cell: float, triangle: AnchorTriangle,
     The function computes the triangle of the gene of ``tree`` on its
     placement sample (:func:`gene_triangle`).  It estimates the spread of
     each coordinate at ``tree`` from that sample
-    (:func:`quartet_position_spread`), and takes the larger of the two.  The
-    position error is :func:`quartet_position_error` of that spread.  When
+    (:func:`quartet_position_spread`), and takes the larger of the two.  A
+    niche is a square of side h on each of the two lambda axes, so the
+    coordinate with the larger error sets the bound.  The 2-D RMS error is
+    larger by a factor of at most sqrt(2).  The estimate is conditional on
+    the triangle of the gene: it does not include the sampling variation of
+    the triangle itself.  The position error is
+    :func:`quartet_position_error` of that spread.  When
     the cell is smaller than the error, the function gives a
     :class:`QuartetCellWarning` that names the sample size N that would
     match the cell.  A gene below the placement floor gives no warning here,

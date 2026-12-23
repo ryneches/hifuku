@@ -294,9 +294,14 @@ def test_ordination_below_the_limit_computes_every_pair(cloud):
 def test_ordination_above_the_limit_places_the_other_trees(cloud):
     from hifuku.ordination import quartet_distances
     _table, trees, metric = cloud
-    result = quartet_distances(trees, metric, max_pairs=40)
+    with pytest.warns(UserWarning, match="tend to be smaller") as record:
+        result = quartet_distances(trees, metric, max_pairs=40)
     direct = result.direct.tolist()
     m = len(direct)
+    exact = m * (m - 1) // 2 + (12 - m) * m
+    message = str(record[0].message)
+    assert f"subset of {m} trees" in message and "The 12 trees" in message.capitalize()
+    assert f"({100.0 * exact / 66:.1f}% of the pairs)" in message
     assert 2 <= m < 12
     assert m * (m - 1) // 2 + (12 - m) * m <= 40
     D = result.D
@@ -314,6 +319,14 @@ def test_ordination_refuses_a_limit_below_two_trees(cloud):
     _table, trees, metric = cloud
     with pytest.raises(ValueError, match="too small"):
         quartet_distances(trees, metric, max_pairs=5)
+
+
+def test_ordination_within_the_limit_does_not_warn(cloud):
+    from hifuku.ordination import quartet_distances
+    _table, trees, metric = cloud
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        quartet_distances(trees, metric, max_pairs=66)
 
 
 def test_ordination_of_trees_needs_a_metric(cloud):

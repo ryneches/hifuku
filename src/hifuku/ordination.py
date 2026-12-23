@@ -219,7 +219,10 @@ def distances(source, metric=None, *, max_pairs: int | None = None) -> np.ndarra
 
     For the quartet metric, there are no finite explicit coordinates, so the
     distances come from a sum over pairs (:func:`quartet_distances`).  Every
-    tree is compared on one quartet sample.
+    tree is compared on one quartet sample.  Above ``max_pairs`` pairs, the
+    pairs between two trees outside a direct subset are approximate.  They
+    tend to be smaller than the true distances, and a UserWarning says how
+    many pairs are exact.
 
     Parameters
     ----------
@@ -321,11 +324,17 @@ def quartet_distances(trees, metric, *,
     positions, the largest m for which the pairs among them and the pairs
     between them and every other tree are at most ``max_pairs``.  It
     computes those pairs, and embeds the subset in m dimensions by
-    :func:`mds`.  Because the square root of the quartet divergence embeds in
-    Euclidean space, this embedding keeps the distances of the subset.  Each
-    other tree is placed in that embedding from its distances to the subset,
-    by the rule of :func:`project_landmarks`.  A pair of two trees outside the
-    subset gets the distance between their placed points.
+    :func:`mds`.  For rho = 0, the square root of the quartet divergence
+    embeds in Euclidean space, so this embedding keeps the distances of the
+    subset.  For rho > 0, the rate term is not shown to embed, and a
+    negative root of the scaling is clipped.  Each other tree is placed in
+    that embedding from its distances to the subset, by the rule of
+    :func:`project_landmarks`.  A pair of two trees outside the subset gets
+    the distance between their placed points.  That distance is approximate.
+    A placed point is a weighted mean of embedded points, so it lies inside
+    their hull, and these distances tend to be smaller than the true ones.
+    The function gives a UserWarning that names m, n and the share of exact
+    pairs.
 
     Parameters
     ----------
@@ -353,7 +362,9 @@ def quartet_distances(trees, metric, *,
     -----
     UserWarning
         The trees hold different taxa, and the warning states how many taxa
-        the sample leaves out.
+        the sample leaves out.  Or the cloud has more than ``max_pairs``
+        pairs, and the warning states the size of the direct subset and the
+        share of exact pairs.
     """
     import warnings
 
@@ -404,6 +415,14 @@ def quartet_distances(trees, metric, *,
     direct = np.unique(np.round(np.linspace(0, n - 1, m)).astype(np.int64))
     rest = np.setdiff1d(np.arange(n, dtype=np.int64), direct)
     m = direct.size
+    total = n * (n - 1) // 2
+    exact = m * (m - 1) // 2 + (n - m) * m
+    warnings.warn(
+        f"the {n} trees have {total} pairs, more than the limit of {limit}; "
+        f"the distances are exact for the pairs that hold one of a subset of "
+        f"{m} trees ({100.0 * exact / total:.1f}% of the pairs), and the other "
+        f"pairs are distances between projected points, which tend to be "
+        f"smaller than the true distances", UserWarning, stacklevel=2)
     i, j = np.triu_indices(m, k=1)
     pairs = [np.column_stack([direct[i], direct[j]]),
              np.column_stack([np.repeat(rest, m), np.tile(direct, rest.size)])]

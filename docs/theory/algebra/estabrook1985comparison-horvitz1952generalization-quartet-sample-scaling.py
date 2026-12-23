@@ -14,7 +14,11 @@ three sample-size rules and the dependence of their inputs on m.
      change over the changed quartets.  A relative precision eps needs
      N -> (1/phi_eff - 1)/eps^2 when Q is large.  To see the move at all with
      probability 1 - delta needs N >= ln(delta)/ln(1 - phi).
-  3. The position error against the position on all quartets.  The
+  3. The position error against the position on all quartets, for a fixed
+     anchor triangle.  The triangle P_1, P_2, P_3 is held fixed, so lambda_0
+     and L are constants.  In the program, the triangle of a gene is built
+     on the same sample as the distances, and this rule leaves out the
+     sampling variation of the triangle itself.  The
      barycentric coordinates are lambda = lambda_0 - L Delta, with
      Delta = (e_2 - e_1, e_3 - e_1), e_j the squared distance to anchor j,
      and L = M A^-1 a matrix of the anchor triangle.  To first order, e_j on
@@ -156,7 +160,12 @@ print("   N to see the move with probability 1 - delta: ln(delta)/ln(1-phi) "
       "~ ln(1/delta)/phi  [OK]")
 
 # ---------------------------------------------------------------------------
-# 3. Position error against the position on all quartets.
+# 3. Position error against the position on all quartets, for a fixed
+#    triangle.
+#
+# The vertices P_1, P_2, P_3 are fixed symbols here, so lambda_0 and L do not
+# depend on the sample.  A triangle built on the same sample has its own
+# sampling variation, which this section does not include.
 #
 # (a) The barycentric coordinates are affine in the differences of squared
 #     distances.  anchor_triangle.barycentric_from_squared solves
@@ -185,7 +194,9 @@ print("3a. lambda = lambda_0 - M A^-1 Delta, affine in Delta  [OK]")
 #     length.  With pi_1 = pi(x1, tau1), m = (pi_1 + pi_2)/2 and J in bits,
 #         dJ/dx1 = sum_t (d pi_1t / dx1) (1/2) log2(pi_1t / m_t),
 #     d pi_1t/dx1 = (2/3) e^-x1 for t = tau1 and -(1/3) e^-x1 otherwise.  The
-#     check differentiates J for each pair of types.
+#     check differentiates J and compares it with the formula at two points,
+#     for two pairs of types: equal types and different types.  The other
+#     pairs are the same as these two under a relabeling of the types.
 xa, xb = sp.symbols("x_a x_b", positive=True)
 LN2 = sp.log(2)
 
@@ -215,7 +226,8 @@ for tau_a, tau_b in ((0, 0), (0, 1)):
     for xv, yv in ((sp.Rational(1, 2), sp.Rational(3, 2)), (2, sp.Rational(1, 5))):
         got = sp.diff(jsd(pa, pb), xa).subs({xa: xv, xb: yv})
         assert abs(sp.N(got - claim.subs({xa: xv, xb: yv}), 30)) < 1e-25
-print("3b. dJ/dx1 = sum_t (d pi_1t/dx1) (1/2) log2(pi_1t/m_t)  [OK]")
+print("3b. dJ/dx1 = sum_t (d pi_1t/dx1) (1/2) log2(pi_1t/m_t), at two points "
+      "for equal and for different types  [OK]")
 
 # (c) The rate term to first order.  H^2(a, b) = (sqrt(a) - sqrt(b))^2/(a + b)
 #     with a = s_T and b = s_A, each a sample mean of t_q.  Its first-order
@@ -238,8 +250,9 @@ print("3c. dH^2/da = -b (b - a)/(sqrt(a b) (a + b)^2), and the same with a, b "
 #     sensitivity.py section 5 (constants left out: they do not change a
 #     variance).  Delta is then the sample mean of
 #     D_q = (y_2q - y_1q, y_3q - y_1q), and by (a) lambda is the sample mean of
-#     w_q = lambda_0 - L D_q.  The check is a mean of an affine map on a
-#     symbolic population.
+#     w_q = lambda_0 - L D_q, with lambda_0 and L fixed by the triangle.  The
+#     check: on a symbolic population, the mean of an affine map of D_q is
+#     that map of the mean of D_q.
 Pn = 4
 ys = [[sp.Symbol(f"y{j}_{q_}") for q_ in range(Pn)] for j in range(3)]
 Lm = sp.Matrix(2, 2, sp.symbols("L0:4"))
@@ -249,7 +262,8 @@ w = [l0 - Lm * Dq[q_] for q_ in range(Pn)]
 mean_w = sum(w, sp.zeros(2, 1)) / Pn
 mean_D = sum(Dq, sp.zeros(2, 1)) / Pn
 assert sp.simplify(mean_w - (l0 - Lm * mean_D)) == sp.zeros(2, 1)
-print("3d. lambda on a sample = sample mean of w_q = lambda_0 - L D_q  [OK]")
+print("3d. the mean of an affine map of D_q is that map of the mean of D_q, so "
+      "lambda on a sample is the sample mean of w_q = lambda_0 - L D_q  [OK]")
 
 # (e) The position error and the sample size for a cell.  By section 1 each
 #     coordinate lambda_i has standard deviation

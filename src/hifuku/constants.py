@@ -638,10 +638,20 @@ ANCHOR_SNAP_MARGIN: float = 2.0
 # The error of a chart position falls as k / sqrt(N), and k does not depend on
 # the number of taxa (derived in docs/theory/algebra/
 # estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py).
-# On the quartet metric study data (studies/quartet-metric), k was 2.4 to 2.9.
-# An RMS position error of one cell of side ARCHIVE_CELL = 0.02 then needs
-# N = (k / 0.02)^2, which is 14,400 to 21,025.  The value is the power of two
-# in that range.
+# The default comes from a measurement of the quartet metric study
+# (studies/quartet-metric, taxa_scaling.py), where k was 2.4 to 2.9.  For an
+# RMS error of one cell of side ARCHIVE_CELL = 0.02, N = (k / 0.02)^2 is
+# 14,400 to 21,025, and the value is the power of two in that range.
+#
+# The study measured a different quantity from the one the code now
+# estimates.  It took the 2-D norm of the position error, built the triangle
+# again on each sample, used the earlier scale with the mean central length
+# in the denominator, and used pruned trees from other genes.  The code
+# estimates the error of each coordinate for each gene from the gene's own
+# sample, with the triangle fixed (anchor_triangle.check_quartet_cell).  On
+# the ten Nucleocytoviricota marker genes, that estimate is smaller: sigma_i
+# is 0.55 to 1.38, and N = 1,666 to 4,674 matches a cell of 0.02.  The value
+# here has not changed.  The project owner decides the default.
 QUARTET_N: int = 16384
 # The largest quartet sample on which the host survey computes the distances
 # from a walker to the three anchors on one thread.  A larger sample uses
