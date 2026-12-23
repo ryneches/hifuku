@@ -47,10 +47,12 @@ grow with m.  sigma, c, g and z are not fixed by the theory; they are free
 symbols here.
 
 The scale cbar of the tree-scaled length is a mean over the quartets of the
-sample, so a sampled J_q is not a fixed value per quartet: it depends on the
-sample through cbar.  To first order, the sampled d^2 is the sample mean of a
-fixed value per quartet, Y_q = J_q - beta (c_q / C - 1), with C the mean
-central length over all quartets
+sample, for each of the two trees compared, so a sampled J_q is not a fixed
+value per quartet: it depends on the sample through both trees' cbar.  To
+first order, the sampled d^2 is the sample mean of a fixed value per quartet,
+Y_q = J_q - beta_1 (c1_q / C1 - 1) - beta_2 (c2_q / C2 - 1), with C_i tree
+i's mean central length over all quartets and beta_i the mean over all
+quartets of x_iq dJ_q/dx_i
 (lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py
 section 5).  So rules 1 to 3 hold to first order with sigma the spread of Y in
 place of J.  A move that changes a central length also changes cbar, and so

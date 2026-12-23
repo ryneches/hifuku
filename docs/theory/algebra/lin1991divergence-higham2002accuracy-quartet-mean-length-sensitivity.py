@@ -32,21 +32,30 @@ This script derives:
      distribution of the other tree.  G has one maximum, G_max.  A common
      relative error delta in cbar changes every x_q by the factor 1 - delta to
      first order, and so changes d^2 by at most |delta| G_max.
-  5. The sample's cbar.  On a sample, d^2 depends on the sample through cbar
-     as well as through the quartets it holds.  To first order about the mean
-     C over all quartets, d^2 on Q is the sample mean of
-         Y_q = J_q(C) - beta (c_q / C - 1),   beta = mean over all quartets
-                                                     of x_q J'_q,
-     a fixed value per quartet.  So the variance of a sample mean drawn
-     without replacement applies to Y in place of J
+  5. The sample's cbar.  On a sample, d^2 depends on the sample through the
+     cbar of both trees, as well as through the quartets it holds.  To first
+     order about the means C1 and C2 over all quartets, d^2 on Q is the sample
+     mean of
+         Y_q = J_q(C1, C2) - beta_1 (c1_q / C1 - 1) - beta_2 (c2_q / C2 - 1),
+     with beta_i the mean over all quartets of x_iq dJ_q/dx_i, a fixed value
+     per quartet.  So the variance of a sample mean drawn without replacement
+     applies to Y in place of J
      (estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py
      section 1).
-  6. Floating point.  All c_q are non-negative, so a float32 sum of them has
+  6. Floating point.  Let x_q be computed with a relative error delta_q, so
+     the computed value is x_q (1 + delta_q).  To first order J_q changes by
+     delta_q x_q dJ_q/dx_q, and by section 4 that is at most |delta_q| G_max.
+     A mean of such changes is bounded by the largest of them, and both trees
+     enter, so d^2 changes by at most (delta_1 + delta_2) G_max, delta_i the
+     largest |delta_q| of tree i.  The parts of delta_q, cited and not
+     checked here: all c_q are non-negative, so a float32 sum of them has
      relative error at most gamma_(N-1) by recursive summation and at most
-     gamma_(ceil(log2 N)) by pairwise summation (higham2002accuracy
-     Eqs. 4.4 and 4.6, with gamma_n = n u / (1 - n u)).  With section 4, the
-     error that cbar adds to d^2 is at most (delta_1 + delta_2) G_max to first
-     order, delta_i the relative error of tree i's cbar.
+     gamma_(ceil(log2 N)) by pairwise summation (higham2002accuracy Eqs. 4.4
+     and 4.6, gamma_n = n u / (1 - n u)); the division by N, the division of
+     c_q by cbar and the product with x* each add one rounding of relative
+     size at most u; each c_q is itself a sum of the k edges on its central
+     path, with relative error at most gamma_(k-1).  So to first order
+     |delta_q| <= gamma_(N-1) + gamma_(k-1) + 3u for recursive summation.
   7. The case cbar = 0.  cbar = 0 exactly when every sampled central length is
      zero.  Over all quartets, that is the star tree: every internal edge is
      the central edge of at least one quartet.  The map c -> x has no
@@ -55,13 +64,14 @@ This script derives:
      distribution that treats the three types alike is the uniform one, so
      the definition at cbar = 0 is x_q = 0 for every q.  That definition is a
      discontinuity in every direction: a tree whose sampled central lengths
-     shrink together keeps a fixed distance from the star tree, which lies in
-     (0, kappa], until they reach zero, and then the distance is 0.
+     shrink together keeps a fixed squared distance d^2 from the star tree,
+     which lies in (0, kappa] (so d lies in (0, sqrt(kappa)]), until they
+     reach zero, and then the distance is 0.
 
-The plan's condition, that uniform at cbar = 0 is the limit when all central
-lengths shrink together, does not hold.  No definition at cbar = 0 is
-continuous.  The discontinuity is the price of scale invariance (section 1),
-not of the choice of the uniform distribution.
+The uniform distribution at cbar = 0 is not the limit when all central lengths
+shrink together, and no definition at cbar = 0 is continuous.  The
+discontinuity is the price of scale invariance (section 1), not of the choice
+of the uniform distribution.
 
 Underived, carried as free symbols: R and its parts, delta_1 and delta_2, the
 unit roundoff u, N, and the per-quartet error of J in floating point, which
@@ -216,57 +226,95 @@ print("   the bound holds against the exact derivative for anchors of each type 
 # ---------------------------------------------------------------------------
 # 5. The sample's cbar.
 #
-# d^2 on Q is (1/N) sum_{q in Q} J_q(x* c_q / cbar_Q).  Let C be the mean
-# central length over all quartets and cbar_Q = C + eps Dlt, with
-# Dlt = (1/N) sum_{q in Q} (c_q - C).  The first-order term in eps is the sample
-# mean of -beta_Q (c_q / C - 1), beta_Q = (1/N) sum_Q x_q J'_q.  Replacing
-# beta_Q by its mean over all quartets changes a product of two first-order
-# deviations, which is second order.
+# d^2 on Q is (1/N) sum_{q in Q} J_q(x* c1_q / cbar1_Q, x* c2_q / cbar2_Q):
+# both trees take their cbar over the same sample.  Let C_i be tree i's mean
+# central length over all quartets and cbar_i,Q = C_i + eps Dlt_i, with
+# Dlt_i = (1/N) sum_{q in Q} (ci_q - C_i).  The first-order term in eps is the
+# sample mean of -beta_1 (c1_q / C1 - 1) - beta_2 (c2_q / C2 - 1), with
+# beta_i = (1/N) sum_Q x_iq dJ_q/dx_i.  Replacing each beta_i by its mean over
+# all quartets changes a product of two first-order deviations, which is
+# second order.
 
 eps = sp.Symbol("epsilon")
-C = sp.Symbol("C", positive=True)
-cQ = sp.symbols(f"k0:{Nq}", positive=True)
-Dlt = sum(ck - C for ck in cQ) / Nq
-d2Q = sum(Jf[q](xs * cQ[q] / (C + eps * Dlt)) for q in range(Nq)) / Nq
+C1, C2 = sp.symbols("C1 C2", positive=True)
+c1Q = sp.symbols(f"k0:{Nq}", positive=True)
+c2Q = sp.symbols(f"l0:{Nq}", positive=True)
+Dlt1 = sum(ck - C1 for ck in c1Q) / Nq
+Dlt2 = sum(ck - C2 for ck in c2Q) / Nq
+J2 = [sp.Function(f"K{q}") for q in range(Nq)]
+d2Q = sum(J2[q](xs * c1Q[q] / (C1 + eps * Dlt1), xs * c2Q[q] / (C2 + eps * Dlt2))
+          for q in range(Nq)) / Nq
 first = sp.diff(d2Q, eps).subs(eps, 0)
-xC = [xs * cQ[q] / C for q in range(Nq)]
-JpC = [sp.Subs(sp.Derivative(Jf[q](sp.Symbol("y")), sp.Symbol("y")),
-               sp.Symbol("y"), xC[q]) for q in range(Nq)]
-beta_Q = sum(xC[q] * JpC[q] for q in range(Nq)) / Nq
-claim_first = -beta_Q * sum(cQ[q] / C - 1 for q in range(Nq)) / Nq
+y1, y2 = sp.symbols("y1 y2")
+x1C = [xs * c1Q[q] / C1 for q in range(Nq)]
+x2C = [xs * c2Q[q] / C2 for q in range(Nq)]
+
+
+def partial(q, var):
+    """dJ_q/dx_i at the population scale, for var = y1 or y2."""
+    return sp.Subs(sp.Derivative(J2[q](y1, y2), var), (y1, y2), (x1C[q], x2C[q]))
+
+
+beta1 = sum(x1C[q] * partial(q, y1) for q in range(Nq)) / Nq
+beta2 = sum(x2C[q] * partial(q, y2) for q in range(Nq)) / Nq
+claim_first = (-beta1 * sum(c1Q[q] / C1 - 1 for q in range(Nq)) / Nq
+               - beta2 * sum(c2Q[q] / C2 - 1 for q in range(Nq)) / Nq)
 assert sp.simplify((first - claim_first).doit()) == 0
-print("5. to first order, d^2 on a sample is the sample mean of "
-      "Y_q = J_q(C) - beta (c_q/C - 1), a fixed value per quartet  [OK]")
+print("5. to first order, d^2 on a sample is the sample mean of Y_q = "
+      "J_q(C1, C2) - beta_1 (c1_q/C1 - 1) - beta_2 (c2_q/C2 - 1), a fixed "
+      "value per quartet  [OK]")
 
 # ---------------------------------------------------------------------------
 # 6. Floating point.
 #
-# higham2002accuracy Eq. 4.4: recursive summation has |E_n| <= (n - 1) u
-# sum |x_i| + O(u^2), and the exact form uses gamma_(n-1).  Eq. 4.6: pairwise
-# summation has |E_n| <= gamma_(ceil(log2 n)) sum |x_i|.  For c_q >= 0,
-# sum |c_q| = sum c_q, so these are relative errors of the sum itself.
+# (a) Checked: the effect of a relative error of the scaled lengths.  If the
+#     computed scaled lengths are x1 (1 + d1) and x2 (1 + d2), the first-order
+#     change of J is d1 x1 dJ/dx1 + d2 x2 dJ/dx2.  By section 4 and the symmetry
+#     of J in its two trees, each term is at most |d_i| G_max.  A mean of terms
+#     each bounded by B is bounded by B, so |Delta d^2| <= (delta_1 + delta_2)
+#     G_max to first order, delta_i the largest |d_i| over the sample.  A
+#     relative error e of cbar alone gives 1 + d = 1/(1 + e), d = -e to first
+#     order.
 
-u, n = sp.symbols("u n", positive=True)
+d1, d2s = sp.symbols("d1 d2", real=True)
+xa_, xb_ = sp.symbols("x_a x_b", positive=True)
+Jg = sp.Function("J")
+perturbed = Jg(xa_ * (1 + eps * d1), xb_ * (1 + eps * d2s))
+lin = sp.diff(perturbed, eps).subs(eps, 0).doit()
+claim_lin = (d1 * xa_ * sp.Derivative(Jg(xa_, xb_), xa_)
+             + d2s * xb_ * sp.Derivative(Jg(xa_, xb_), xb_))
+assert sp.simplify(lin - claim_lin.doit()) == 0
+ee = sp.Symbol("e", positive=True)
+assert sp.series(1 / (1 + ee), ee, 0, 2).removeO() == 1 - ee
+# The bound then follows by the triangle inequality:
+# |d1 x1 J_1 + d2 x2 J_2| <= |d1| |x1 J_1| + |d2| |x2 J_2| <= (|d1| + |d2|) G_max.
+print("6a. first order: Delta J = d1 x1 dJ/dx1 + d2 x2 dJ/dx2, so |Delta d^2| <= "
+      "(delta_1 + delta_2) G_max for relative errors delta_i of the scaled "
+      "lengths  [OK]")
+
+# (b) Cited from higham2002accuracy and argued, not checked: the parts of
+#     delta_i.  Eq. 4.4: recursive summation has |E_n| <= (n - 1) u sum |x_i|
+#     + O(u^2), and the exact form uses gamma_(n-1).  Eq. 4.6: pairwise
+#     summation has |E_n| <= gamma_(ceil(log2 n)) sum |x_i|.  For c_q >= 0,
+#     sum |c_q| = sum c_q, so these are relative errors of the sum itself.
+#     Each c_q is a sum of the k edges on its central path, relative error at
+#     most gamma_(k-1).  The division by N, the division of c_q by cbar and
+#     the product with x* add one rounding each, at most u.  To first order,
+#     |delta_q| <= gamma_(N-1) + gamma_(k-1) + 3u with recursive summation of
+#     cbar.  The script records the first-order sum of these parts.
+
+u, n, k_ = sp.symbols("u n k", positive=True)
 
 
-def gamma(k):
-    return k * u / (1 - k * u)
+def gamma(kk):
+    return kk * u / (1 - kk * u)
 
 
-rel_recursive = gamma(n - 1)
-rel_pairwise = gamma(sp.ceiling(sp.log(n, 2)))
-assert sp.limit(rel_recursive / u, u, 0) == n - 1
-# A relative error delta of cbar multiplies every x_q by 1/(1 + delta), which
-# is 1 - delta to first order: a common relative change of every scaled
-# length.  By section 4, each |Delta J_q| <= |delta| G_max to first order, and
-# so is |Delta d^2|, a mean of them.  Both trees' cbar enter.
-dlt1, dlt2 = sp.symbols("delta_1 delta_2", positive=True)
-assert sp.series(1 / (1 + dlt1), dlt1, 0, 2).removeO() == 1 - dlt1
-err_bound = (dlt1 + dlt2) * G_max
-assert sp.simplify(err_bound.subs({dlt1: 0, dlt2: 0})) == 0
-print("6. float32 cbar: relative error <= gamma_(N-1) (recursive) or "
-      "gamma_(ceil log2 N) (pairwise); its effect on d^2 <= (delta_1 + "
-      "delta_2) G_max to first order  [OK]")
+delta_q = gamma(n - 1) + gamma(k_ - 1) + 3 * u
+assert sp.simplify(sp.limit(delta_q / u, u, 0) - (n + k_ + 1)) == 0
+print("6b. cited (higham2002accuracy Eqs. 4.4, 4.6) and argued, not checked: "
+      "|delta_q| <= gamma_(N-1) + gamma_(k-1) + 3u, about (N + k + 1) u to "
+      "first order  [OK]")
 
 # ---------------------------------------------------------------------------
 # 7. The case cbar = 0.
@@ -329,8 +377,9 @@ print("7d. the only type-symmetric distribution is uniform, which is x = 0: "
 #     B(x, 0) of the quality-baseline script, which is non-decreasing with
 #     limit kappa = (1/2) log2 3 - 1/3.  The mean of x_q is x* > 0, so some
 #     x_q > 0, and kappa(x) > 0 for x > 0 (J = 0 only for equal
-#     distributions, and pi(x) is uniform only at x = 0).  So the distance is
-#     in (0, kappa] for every t > 0 and 0 at t = 0.
+#     distributions, and pi(x) is uniform only at x = 0).  So the squared
+#     distance d^2 is in (0, kappa], and d in (0, sqrt(kappa)], for every
+#     t > 0, and both are 0 at t = 0.
 kap = jsd(dist(x, 0), UNIFORM)
 assert sp.simplify(kap.subs(x, 0)) == 0
 kappa_lim = sp.limit(kap, x, sp.oo)
@@ -341,5 +390,6 @@ X_STAR = sp.Float("1.7737363239205020", 30)
 for lim in (lim1, lim2):
     on_ray = [kap.subs(x, v.subs(xs, X_STAR)) for v in lim]
     assert 0 < float(sum(on_ray) / 3) <= float(kappa_lim)
-print(f"7e. distance to the star along a ray stays in (0, kappa], kappa = "
-      f"{float(kappa_lim):.6f}, and jumps to 0 at c = 0  [OK]")
+print(f"7e. squared distance d^2 to the star along a ray stays in (0, kappa], "
+      f"kappa = {float(kappa_lim):.6f} (d in (0, sqrt(kappa)]), and jumps to 0 "
+      "at c = 0  [OK]")
