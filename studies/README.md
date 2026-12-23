@@ -150,6 +150,8 @@ quality_null.py                              shipped
 quality_floors.py                            shipped
 floor_binning.py                             shipped
 device_columns.py                            shipped
+end_to_end.py                                shipped
+results_survey/<time>                        generated: python studies/quartet-metric/end_to_end.py survey --device cuda
 results_compare_count_form/<time>            generated: python studies/quartet-metric/compare_count_form.py
 results_compare_forms/<time>                 generated: python studies/quartet-metric/compare_forms.py
 results_missing_taxa/<time>                  generated: python studies/quartet-metric/missing_taxa.py
