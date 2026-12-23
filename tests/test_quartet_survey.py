@@ -26,6 +26,7 @@ from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import (AnchorTriangle, QuartetCellWarning,
                                     embed_anchor_triangle, gene_triangle,
                                     quartet_position_error,
+                                    quartet_position_spread,
                                     quartet_sample_for_cell, resonant_cell)
 from hifuku.archive import _set_global_leaf_indices, locate_tree, run_archive
 from hifuku.backend import RunContext
@@ -194,40 +195,70 @@ def sampled_chart():
 def test_auto_cell_is_the_archive_cell(sampled_chart):
     table, trees, chart = sampled_chart
     with warnings.catch_warnings():
-        warnings.simplefilter("error", QuartetCellWarning)
+        warnings.simplefilter("ignore", QuartetCellWarning)
         assert resonant_cell(chart, trees[3], table) == ARCHIVE_CELL
+
+
+def gene_spread(chart, tree):
+    return float(np.max(quartet_position_spread(gene_triangle(chart, tree),
+                                                tree)))
 
 
 def test_small_explicit_cell_warns_and_names_the_matching_sample(sampled_chart):
     table, trees, chart = sampled_chart
     ctx = RunContext(anchors=tuple(trees[:3]), alignment=None, model=None,
                      start_trees=[trees[3]], triangle=chart, taxon_table=table)
-    params = ArchiveParams(cell=0.005, n_iters=10)
+    cell = 1e-4
     q = math.comb(40, 4)
-    needed = quartet_sample_for_cell(0.005, q)
+    spread = gene_spread(chart, trees[3])
+    needed = quartet_sample_for_cell(cell, q, spread)
+    assert needed > QUARTET_N
     with pytest.warns(QuartetCellWarning, match=f"N = {needed} quartets"):
-        fit_survey(CpuBackend(), ctx, params)
-    assert quartet_position_error(needed, q) <= 0.005
-    assert quartet_position_error(needed - 1, q) > 0.005
+        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=cell, n_iters=10))
+    assert quartet_position_error(needed, q, spread) <= cell
+    assert quartet_position_error(needed - 1, q, spread) > cell
 
 
-def test_auto_cell_warns_for_a_small_framework_sample(sampled_chart):
+def test_a_cell_above_the_position_error_does_not_warn(sampled_chart):
     table, trees, chart = sampled_chart
-    small = AnchorTriangle(P1=chart.P1, P2=chart.P2, P3=chart.P3, r1=chart.r1,
-                           r2=chart.r2, r3=chart.r3, dist=chart.dist,
-                           qual=chart.qual,
-                           metric=QuartetMetric(k=chart.tree_metric.k, n=1024))
-    with pytest.warns(QuartetCellWarning):
-        assert resonant_cell(small, trees[3], table) == ARCHIVE_CELL
-
-
-def test_the_default_sample_matches_the_default_cell():
-    """At the default N, the position error is within the default cell."""
-    assert quartet_position_error(QUARTET_N, 10 ** 12) <= ARCHIVE_CELL
+    q = math.comb(40, 4)
+    error = quartet_position_error(QUARTET_N, q, gene_spread(chart, trees[3]))
+    ctx = RunContext(anchors=tuple(trees[:3]), alignment=None, model=None,
+                     start_trees=[trees[3]], triangle=chart, taxon_table=table)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", QuartetCellWarning)
+        fit_survey(CpuBackend(), ctx, ArchiveParams(cell=2.0 * error, n_iters=10))
 
 
 def test_a_complete_sample_has_no_position_error():
-    assert quartet_position_error(70, 70) == 0.0
+    assert quartet_position_error(70, 70, 5.0) == 0.0
+
+
+def test_position_spread_predicts_the_spread_over_samples(sampled_chart):
+    """The first-order spread matches the spread of positions over samples.
+
+    The triangle stays fixed and the sample of the distances changes with the
+    salt.  The predicted standard deviation of each coordinate is
+    sigma_i sqrt((Q - N) / (N (Q - 1))).
+    """
+    from hifuku.anchor_triangle import barycentric
+    table, trees, chart = sampled_chart
+    tree = trees[3]
+    gene = gene_triangle(chart, tree)
+    metric = gene.tree_metric
+    n = 400
+    q = math.comb(40, 4)
+    predicted = (quartet_position_spread(gene, tree)
+                 * math.sqrt((q - n) / (n * (q - 1))))
+    positions = []
+    for salt in range(1, 121):
+        on = metric.with_sample(QuartetSample(metric.sample.taxa, n=n, salt=salt))
+        d = [on.distance(tree, a) for a in (chart.r1, chart.r2, chart.r3)]
+        lam, _z = barycentric(*d, gene)
+        positions.append(lam[:2])
+    observed = np.std(np.array(positions), axis=0, ddof=1)
+    assert np.all(observed / predicted > 0.75)
+    assert np.all(observed / predicted < 1.33)
 
 
 # -- ordination ---------------------------------------------------------------

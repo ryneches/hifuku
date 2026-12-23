@@ -643,15 +643,6 @@ ANCHOR_SNAP_MARGIN: float = 2.0
 # N = (k / 0.02)^2, which is 14,400 to 21,025.  The value is the power of two
 # in that range.
 QUARTET_N: int = 16384
-# The factor k of the RMS chart-position error k / sqrt(N) of a sample of N
-# quartets, in units of the barycentric coordinates.  A survey with an
-# explicit cell smaller than this error gives a warning that names the N that
-# would match the cell.  The value is measured, not derived: it is the lower
-# end of the range 2.4 to 2.9 of the study data above, so the warning comes
-# only when the error is larger than the cell for every measured k.  With the
-# upper end, the default cell ARCHIVE_CELL and the default QUARTET_N would
-# give the warning.
-QUARTET_POSITION_ERROR_SCALE: float = 2.4
 # The largest quartet sample on which the host survey computes the distances
 # from a walker to the three anchors on one thread.  A larger sample uses
 # every numba thread.  The value is a declared limit of cost, not a property

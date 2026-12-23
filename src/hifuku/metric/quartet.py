@@ -448,6 +448,57 @@ def _tree_anchor_distances(parent, edge_len, root, leaves, n_chunks, popcount4,
     _anchor_distances(topology, x, s, anchor_top, anchor_x, anchor_s, rho, out)
 
 
+def _type_probabilities(topology, x):
+    """The distribution of each quartet and its derivative in x, shape (N, 3).
+
+    The type of the tree gets 1 - 2 e^-x / 3 with derivative 2 e^-x / 3.
+    Each other type gets e^-x / 3 with derivative -e^-x / 3.  An unresolved
+    quartet gets 1/3 for each type and derivative 0.
+    """
+    n = x.shape[0]
+    other = np.exp(-x) / 3.0
+    p = np.repeat(other[:, None], 3, axis=1)
+    dp = np.repeat(-other[:, None], 3, axis=1)
+    resolved = topology >= 0
+    rows = np.nonzero(resolved)[0]
+    p[rows, topology[rows]] = 1.0 - 2.0 * other[rows]
+    dp[rows, topology[rows]] = 2.0 * other[rows]
+    p[~resolved] = 1.0 / 3.0
+    dp[~resolved] = 0.0
+    return p.reshape(n, 3), dp.reshape(n, 3)
+
+
+def _divergence_slope(top1, x1, top2, x2) -> np.ndarray:
+    """dJ_q/dx1 of each quartet, in bits.
+
+    dJ/dx1 = sum_t (d pi_1t/dx1) (1/2) log2(pi_1t / m_t), with m the mean of
+    the two distributions (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3b).  A type with probability zero adds zero.
+    """
+    p, dp = _type_probabilities(top1, x1)
+    q, _dq = _type_probabilities(top2, x2)
+    m = 0.5 * (p + q)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        terms = np.where(p > 0.0, dp * np.log2(p / m) / 2.0, 0.0)
+    return terms.sum(axis=1)
+
+
+def _rate_slopes(a: float, b: float) -> tuple[float, float]:
+    """The derivatives of H^2(a, b) = (sqrt(a) - sqrt(b))^2 / (a + b).
+
+    dH^2/da = -b (b - a) / (sqrt(a b) (a + b)^2), and dH^2/db is the same
+    with a and b exchanged (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3c).  When a or b is zero, the derivatives are not finite, and
+    the function returns zeros.
+    """
+    if a <= 0.0 or b <= 0.0:
+        return 0.0, 0.0
+    root = math.sqrt(a * b) * (a + b) ** 2
+    return -b * (b - a) / root, -a * (a - b) / root
+
+
 # -- the quality baseline ---------------------------------------------------------
 
 @njit(cache=True, parallel=True)
@@ -1407,6 +1458,77 @@ class QuartetMetric:
         finally:
             if serial:
                 numba.set_num_threads(threads)
+        return out
+
+    def squared_distance_terms(self, tree, anchors) -> np.ndarray:
+        """Return the first-order value per quartet of each squared distance.
+
+        Entry (j, q) is y_jq.  To first order about the population, the
+        squared distance from ``tree`` to anchor j on a sample is the sample
+        mean of y_jq, up to a constant (docs/theory/algebra/
+        estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+        section 3d).  With T the tree, A anchor j, t_q = c_q + p_q, and S the
+        mean of t_q,
+
+            Y_jq = J_jq - beta_T (tT_q / S_T - 1) - beta_A (tA_q / S_A - 1),
+            y_jq = (1 - rho) Y_jq + rho (h_a (tT_q - S_T) + h_b (tA_q - S_A)).
+
+        beta is the mean of x_q dJ_q/dx_q for the tree or the anchor
+        (lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py,
+        section 5), and h_a and h_b are the derivatives of the rate term in
+        s_T and s_A (section 3c).  The derivation takes S and beta over all
+        quartets.  This function uses their values on the sample, so the
+        result is a plug-in estimate.  A tree with S = 0 has x = 0, so its
+        terms in t/S are zero.
+
+        Parameters
+        ----------
+        tree : HifukuTree
+            The tree, with ``global_leaf_indices`` set.
+        anchors : sequence of HifukuTree
+            The anchor trees, with ``global_leaf_indices`` set.
+
+        Returns
+        -------
+        np.ndarray
+            float64, shape (n_anchors, N).
+
+        Raises
+        ------
+        ValueError
+            If the metric has no fixed sample, or if the sample is empty.
+        """
+        if self.sample is None:
+            raise ValueError("squared_distance_terms needs a metric with a fixed "
+                             "sample; use with_sample first")
+        quartets = self.sample.quartets
+        if quartets.shape[0] == 0:
+            raise ValueError("squared_distance_terms needs a sample with at least "
+                             "one quartet")
+
+        def parts(t):
+            topology, central, pendant = quartet_columns(t, quartets)
+            total = central + pendant
+            s = float(_mean_total_length(central, pendant))
+            relative = total / s - 1.0 if s > 0.0 else np.zeros_like(total)
+            return (topology, _scaled_lengths(central, pendant, float(self.k)),
+                    total, s, relative)
+
+        top_t, x_t, total_t, s_t, rel_t = parts(tree)
+        rho = float(self.rho)
+        out = np.empty((len(anchors), quartets.shape[0]), dtype=np.float64)
+        for j, anchor in enumerate(anchors):
+            top_a, x_a, total_a, s_a, rel_a = parts(anchor)
+            divergence = np.empty(quartets.shape[0], dtype=np.float64)
+            _divergences_kernel(top_t, x_t, top_a, x_a, divergence)
+            beta_t = float(np.mean(x_t * _divergence_slope(top_t, x_t, top_a, x_a)))
+            beta_a = float(np.mean(x_a * _divergence_slope(top_a, x_a, top_t, x_t)))
+            y = divergence - beta_t * rel_t - beta_a * rel_a
+            if rho > 0.0:
+                h_a, h_b = _rate_slopes(s_t, s_a)
+                y = ((1.0 - rho) * y
+                     + rho * (h_a * (total_t - s_t) + h_b * (total_a - s_a)))
+            out[j] = y
         return out
 
     def pair_distances(self, trees, pairs) -> np.ndarray:

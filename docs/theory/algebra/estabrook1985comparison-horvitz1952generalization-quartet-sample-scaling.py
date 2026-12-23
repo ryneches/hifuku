@@ -14,10 +14,18 @@ three sample-size rules and the dependence of their inputs on m.
      change over the changed quartets.  A relative precision eps needs
      N -> (1/phi_eff - 1)/eps^2 when Q is large.  To see the move at all with
      probability 1 - delta needs N >= ln(delta)/ln(1 - phi).
-  3. The position error against the position on all quartets has standard
-     deviation g sigma sqrt((Q - N)/(N (Q - 1))), with g a factor of the anchor
-     triangle.  A cell of side h, resolved to h/z, needs
-     N = Q B/(B + Q - 1) with B = (z g sigma/h)^2.  If h is fixed, N does not
+  3. The position error against the position on all quartets.  The
+     barycentric coordinates are lambda = lambda_0 - L Delta, with
+     Delta = (e_2 - e_1, e_3 - e_1), e_j the squared distance to anchor j,
+     and L = M A^-1 a matrix of the anchor triangle.  To first order, e_j on
+     the sample is the sample mean of a fixed value y_jq per quartet: the
+     Y_jq of the mean-length script, with (1 - rho) times it and rho times
+     the linear change of the rate term H^2.  So lambda is the sample mean of
+     w_q = lambda_0 - L (y_2q - y_1q, y_3q - y_1q), and coordinate i has
+     standard deviation sigma_i sqrt((Q - N)/(N (Q - 1))), sigma_i^2 the
+     variance of w_iq over all quartets.  The script also checks dJ/dx1 and
+     dH^2/ds, which y_jq needs.  A cell of side h, resolved to h/z, needs
+     N = Q B/(B + Q - 1) with B = (z sigma_i/h)^2.  If h is fixed, N does not
      grow with m.  If h is a fixed multiple of a move's step, B grows as
      1/phi^2.
   4. An interchange across an edge with subtrees of a, b, c and e leaves, which
@@ -43,8 +51,10 @@ share S/Q, depending on how large a change of length is against a change of
 type.  With phi_eff between about 1/m^2 and a constant, rule 2 needs N of
 order m^2 at most, and rule 3 with a cell tied to the step needs N of order
 m^4 at most, which is a fixed share of Q.  The rule for a fixed cell does not
-grow with m.  sigma, c, g and z are not fixed by the theory; they are free
-symbols here.
+grow with m.  sigma, sigma_i, c and z are not fixed by the theory; they are
+free symbols here.  sigma_i depends on the tree, the anchors and their
+quartets.  A program can estimate it from a sample, which this script does
+not do.
 
 The denominator s of the tree-scaled length, the mean total quartet length,
 is a mean over the quartets of the sample, for each of the two trees
@@ -148,23 +158,116 @@ print("   N to see the move with probability 1 - delta: ln(delta)/ln(1-phi) "
 # ---------------------------------------------------------------------------
 # 3. Position error against the position on all quartets.
 #
-# The position is linear in s_2^2 - s_1^2 and s_3^2 - s_1^2 (fact 1 of the
-# placement derivation), and each difference is a sample mean over the same
-# quartets.  Its standard deviation is sigma sqrt((Q-N)/(N (Q-1))) by section
-# 1, with sigma the spread of the per-quartet differences.  The linear map of
-# the anchor triangle turns it into a position error g sigma sqrt(...); g is a
-# property of the triangle and is not derived here.
-g, sigma, h, z, kappa = sp.symbols("g sigma h z kappa", positive=True)
-B = (z * g * sigma / h) ** 2
-N_pos = sp.solve(sp.Eq(g * sigma * sp.sqrt((Q - N) / (N * (Q - 1))), h / z), N)[0]
+# (a) The barycentric coordinates are affine in the differences of squared
+#     distances.  anchor_triangle.barycentric_from_squared solves
+#         2 (P_j - P_1) . X = |P_j|^2 - |P_1|^2 - Delta_j,   j = 2, 3,
+#     with Delta = (e_2 - e_1, e_3 - e_1) and e_j the squared distance to
+#     anchor j, and then lambda = M (X - P_3), M the inverse of
+#     [P_1 - P_3, P_2 - P_3].  So lambda = lambda_0 - L Delta with
+#     L = M A^-1 and A the matrix of the system.  The check computes the
+#     Jacobian of the solved coordinates.
+px = sp.symbols("q1x q1y q2x q2y q3x q3y", real=True)
+V1, V2, V3 = (sp.Matrix([px[0], px[1]]), sp.Matrix([px[2], px[3]]),
+              sp.Matrix([px[4], px[5]]))
+D2, D3 = sp.symbols("Delta2 Delta3", real=True)
+Asys = sp.Matrix([[2 * (V2 - V1).T], [2 * (V3 - V1).T]])
+rhs = sp.Matrix([V2.dot(V2) - V1.dot(V1) - D2, V3.dot(V3) - V1.dot(V1) - D3])
+Xpos = Asys.inv() * rhs
+Mbary = sp.Matrix.hstack(V1 - V3, V2 - V3).inv()
+lam = Mbary * (Xpos - V3)
+L = Mbary * Asys.inv()
+jac = lam.jacobian([D2, D3])
+assert sp.simplify(jac + L) == sp.zeros(2, 2)
+assert sp.simplify(lam.jacobian([D2, D3]).diff(D2)) == sp.zeros(2, 2)
+print("3a. lambda = lambda_0 - M A^-1 Delta, affine in Delta  [OK]")
+
+# (b) The derivative of a quartet's divergence in the first tree's scaled
+#     length.  With pi_1 = pi(x1, tau1), m = (pi_1 + pi_2)/2 and J in bits,
+#         dJ/dx1 = sum_t (d pi_1t / dx1) (1/2) log2(pi_1t / m_t),
+#     d pi_1t/dx1 = (2/3) e^-x1 for t = tau1 and -(1/3) e^-x1 otherwise.  The
+#     check differentiates J for each pair of types.
+xa, xb = sp.symbols("x_a x_b", positive=True)
+LN2 = sp.log(2)
+
+
+def fq(v):
+    return 1 - sp.Rational(2, 3) * sp.exp(-v)
+
+
+def dist(v, tau):
+    return [fq(v) if t_ == tau else (1 - fq(v)) / 2 for t_ in range(3)]
+
+
+def h_bits(p_):
+    return -sum(pk * sp.log(pk) for pk in p_) / LN2
+
+
+def jsd(p_, q_):
+    m_ = [(u_ + w_) / 2 for u_, w_ in zip(p_, q_)]
+    return h_bits(m_) - (h_bits(p_) + h_bits(q_)) / 2
+
+
+for tau_a, tau_b in ((0, 0), (0, 1)):
+    pa, pb = dist(xa, tau_a), dist(xb, tau_b)
+    mm = [(u_ + w_) / 2 for u_, w_ in zip(pa, pb)]
+    claim = sum(sp.diff(pa[t_], xa) * sp.log(pa[t_] / mm[t_]) / (2 * LN2)
+                for t_ in range(3))
+    for xv, yv in ((sp.Rational(1, 2), sp.Rational(3, 2)), (2, sp.Rational(1, 5))):
+        got = sp.diff(jsd(pa, pb), xa).subs({xa: xv, xb: yv})
+        assert abs(sp.N(got - claim.subs({xa: xv, xb: yv}), 30)) < 1e-25
+print("3b. dJ/dx1 = sum_t (d pi_1t/dx1) (1/2) log2(pi_1t/m_t)  [OK]")
+
+# (c) The rate term to first order.  H^2(a, b) = (sqrt(a) - sqrt(b))^2/(a + b)
+#     with a = s_T and b = s_A, each a sample mean of t_q.  Its first-order
+#     change is h_a (s_T - S_T) + h_b (s_A - S_A), which is the sample mean of
+#     h_a (tT_q - S_T) + h_b (tA_q - S_A), with
+#         h_a = dH^2/da = -b (b - a) / (sqrt(a b) (a + b)^2)
+#     and h_b the same with a and b exchanged.
+sa, sb = sp.symbols("a b", positive=True)
+H2 = (sp.sqrt(sa) - sp.sqrt(sb)) ** 2 / (sa + sb)
+assert sp.simplify(sp.diff(H2, sa) + sb * (sb - sa) / (sp.sqrt(sa * sb) * (sa + sb) ** 2)) == 0
+assert sp.simplify(sp.diff(H2, sb) + sa * (sa - sb) / (sp.sqrt(sa * sb) * (sa + sb) ** 2)) == 0
+print("3c. dH^2/da = -b (b - a)/(sqrt(a b) (a + b)^2), and the same with a, b "
+      "exchanged  [OK]")
+
+# (d) The position is a sample mean of a fixed vector per quartet.  To first
+#     order, the squared distance e_j to anchor j on the sample is the sample
+#     mean of
+#         y_jq = (1 - rho) Y_jq + rho (h_a,j (tT_q - S_T) + h_b,j (tA_jq - S_Aj)),
+#     with Y_jq of lin1991divergence-higham2002accuracy-quartet-mean-length-
+#     sensitivity.py section 5 (constants left out: they do not change a
+#     variance).  Delta is then the sample mean of
+#     D_q = (y_2q - y_1q, y_3q - y_1q), and by (a) lambda is the sample mean of
+#     w_q = lambda_0 - L D_q.  The check is a mean of an affine map on a
+#     symbolic population.
+Pn = 4
+ys = [[sp.Symbol(f"y{j}_{q_}") for q_ in range(Pn)] for j in range(3)]
+Lm = sp.Matrix(2, 2, sp.symbols("L0:4"))
+l0 = sp.Matrix(sp.symbols("l0_1 l0_2"))
+Dq = [sp.Matrix([ys[1][q_] - ys[0][q_], ys[2][q_] - ys[0][q_]]) for q_ in range(Pn)]
+w = [l0 - Lm * Dq[q_] for q_ in range(Pn)]
+mean_w = sum(w, sp.zeros(2, 1)) / Pn
+mean_D = sum(Dq, sp.zeros(2, 1)) / Pn
+assert sp.simplify(mean_w - (l0 - Lm * mean_D)) == sp.zeros(2, 1)
+print("3d. lambda on a sample = sample mean of w_q = lambda_0 - L D_q  [OK]")
+
+# (e) The position error and the sample size for a cell.  By section 1 each
+#     coordinate lambda_i has standard deviation
+#         sigma_i sqrt((Q - N)/(N (Q - 1))),
+#     sigma_i^2 the variance of w_iq over all Q quartets.  A cell of side h,
+#     resolved to h/z, needs N = Q B/(B + Q - 1) with B = (z sigma_i/h)^2.
+#     If h is fixed, N does not grow with m.
+sigma, h, z, kappa = sp.symbols("sigma_i h z kappa", positive=True)
+B = (z * sigma / h) ** 2
+N_pos = sp.solve(sp.Eq(sigma * sp.sqrt((Q - N) / (N * (Q - 1))), h / z), N)[0]
 assert sp.simplify(N_pos - Q * B / (B + Q - 1)) == 0
 assert sp.simplify(sp.limit(N_pos, Q, sp.oo) - B) == 0
-print("3. N for position error h/z: Q B/(B + Q - 1), B = (z g sigma/h)^2; "
+print("3e. N for position error h/z: Q B/(B + Q - 1), B = (z sigma_i/h)^2; "
       "-> B, free of m, for fixed h  [OK]")
 
 # A cell that is a multiple kappa of a step: h = kappa phi mu.
 B_step = B.subs(h, kappa * phi * mu)
-assert sp.simplify(B_step * phi ** 2 - (z * g * sigma / (kappa * mu)) ** 2) == 0
+assert sp.simplify(B_step * phi ** 2 - (z * sigma / (kappa * mu)) ** 2) == 0
 print("   with h = kappa phi mu, B is proportional to 1/phi^2  [OK]")
 
 # ---------------------------------------------------------------------------
