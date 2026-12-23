@@ -29,21 +29,55 @@ alignment length. Most quartets are then fully resolved, and quartets of the
 same type contribute 0.6% of the squared distance. That form is a topology
 metric in practice.
 
-## Tree-scaled length: one constant, derived
+## Tree-scaled length: mean total length, scale from the anchors
 
-The adopted form is x = x*·c/c̄, where c is the central length of the quartet
-and c̄ is the mean central length over the quartets held. The constant x* =
-1.7737363239205020 maximizes the Fisher information of the quartet
+The adopted form is x = k_F·c/s̄, where c is the central length of the
+quartet and s̄ is the mean total quartet length (central plus pendant) over
+the quartets held. The scale constant is k_F = x*·r_F, where r_F is the
+geometric mean of s̄_A/c̄_A over the anchor trees of the framework, each on
+its own sample. c̄_A is the mean central length of an anchor. The constant
+x* = 1.7737363239205020 maximizes the Fisher information of the quartet
 distribution with respect to ln x
-(`endres2003metric-tavare1986-quartet-scale-and-rate.py`). The choice of the
-mean for c̄ is declared, not derived.
+(`endres2003metric-tavare1986-quartet-scale-and-rate.py`). With k_F, an anchor
+quartet at its tree's mean central length sits near x*. r_F is computed from
+each framework's anchors, not derived and not fixed in the code.
 
-On 600 elites (60 per gene, N = 4096 quartets), length carries 35% of the
-squared distance. Ordination trustworthiness and continuity are 0.921 and
-0.970, against 0.867 and 0.949 for branch score. Spearman correlation with
-branch score is 0.81. Scaling x* by 1/4 or by 4 moves the length share to
-58% or 10%, and the ordination quality moves with it but stays above branch
-score.
+The study first used x = x*·c/c̄, with c̄ the mean central length. That form
+does not change when every internal edge shrinks by one factor, so a
+near-star tree reads as resolved as the original tree, and the star tree is
+a jump (`lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py`,
+item 7). With s̄, the pendant lengths hold the denominator up as the internal
+edges shrink, and every quartet goes to the uniform distribution.
+
+The rerun (`scale_denominator.py`, run `20261223T123156Z`) used 600 elites (60
+per gene, N = 4096 quartets). Over these trees, c̄/s̄ has median 0.149 and
+range 0.1155 to 0.2109, so s̄/c̄ runs from 4.7 to 8.7. The length share is the
+share of the squared distance from quartets of the same type in both trees.
+
+| Variant | k | Length share | Trustworthiness | Continuity | Spearman vs branch score |
+|---|---|---|---|---|---|
+| (a) c̄, k = x* | 1.774 | 35% | 0.921 | 0.970 | 0.81 |
+| (b) s̄, k = x* | 1.774 | 66% | 0.930 | 0.978 | 0.88 |
+| (c) s̄, k = x*·median(s̄/c̄) | 11.92 | 35% | 0.920 | 0.970 | 0.83 |
+| (d) s̄, k = 4·x*·median(s̄/c̄) | 47.67 | 9% | 0.894 | 0.957 | 0.80 |
+| (e) s̄, k = x*·median(s̄/c̄)/4 | 2.98 | 61% | 0.926 | 0.975 | 0.87 |
+
+Branch score gives a trustworthiness of 0.867 and a continuity of 0.949 on
+these elites. Variant (c) keeps the balance of topology and length of
+variant (a), and its ordination quality is the same within 0.002. In variant
+(b) the median x is 0.22, far below x*, and 85% of quartets have x below 0.5.
+The adopted k_F is the form of variant (c), with the median over elites
+replaced by the geometric mean over the anchors. A single constant measured
+on one dataset was rejected, because s̄/c̄ varies by a factor of almost two
+across these trees alone.
+
+The continuity check shrank the internal edges of three elites (capsid,
+pATPase, rnapol1) by t = 0.1, 0.01, 0.001 and 0. Under variant (a), the
+distance to the original tree stays 0 and the distance to the star tree stays
+at 0.447 to 0.464 for every t > 0, and both jump at t = 0. Under variant (c),
+the distance to the star tree falls smoothly, for capsid from 0.477 to
+0.357, 0.103, 0.013 and 0, and the distance to the original tree rises to
+the distance from the original tree to the star tree.
 
 ## The Poisson-count form separates genes by alignment length
 

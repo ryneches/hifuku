@@ -55,6 +55,10 @@ The steps that make runs, in the order of the findings:
 10. `class_targeted.py`: the profiles of moves aimed at one class each. It
     runs in parallel over trees. Its settings are environment variables,
     listed in its header, and it records them in `settings.txt`.
+11. `scale_denominator.py`: the tree-scaled form with the mean central length
+    and with the mean total quartet length as the denominator, for several
+    scale constants, and the distance to the star tree as the internal edges
+    shrink.
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,
