@@ -176,8 +176,14 @@ def quartet_column_device(m, q, leaves, parent, pos, edge_len):
 
 @cuda.jit(device=True, inline=True)
 def _term(a, b):
-    """Return a log(2a / (a + b)), the device form of one divergence term."""
-    if a == _F0:
+    """Return a log(2a / (a + b)), the device form of one divergence term.
+
+    The term is exactly zero when a is zero or equal to b.  The function
+    returns zero for a == b without the quotient, as the WGSL kernel does
+    (quartet.wgsl), so that the two device forms are the same there.  The
+    host form a log1p(e) needs no such rule, because log1p(0) is exactly 0.
+    """
+    if a == _F0 or a == b:
         return _F0
     return a * math.log((a + a) / (a + b))
 

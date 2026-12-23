@@ -300,6 +300,9 @@ def _divergence_term(a, e, s):
         return 0.0
     if e == -1.0:
         return a * math.log(2.0 * a / s)
+    # When a equals the other probability, e is exactly 0 and log1p(0) is
+    # exactly 0, so this form needs no rule for that case.  The device forms
+    # use log, and return 0 for equal probabilities (quartet_device._term).
     return a * math.log1p(e)
 
 
