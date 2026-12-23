@@ -116,8 +116,9 @@ def _cmd_inspect(args):
         m = tri.tree_metric
         Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
         b01, b02, b12 = tri.qual[0, 1], tri.qual[0, 2], tri.qual[1, 2]
+        weight = f"w={m.w:g}" if hasattr(m, "w") else f"metric={type(m).__name__}"
         print(f"chart {ci} {chart.label}: anchors={'/'.join(chart.anchors)}  "
-              f"w={m.w:g}  Q={Q:.4g}")
+              f"{weight}  Q={Q:.4g}")
         print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
     # One block per run rather than per chart.  Two runs may hold the same gene
     # on the same chart, and printing them under the chart would stack two

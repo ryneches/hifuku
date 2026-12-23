@@ -130,6 +130,8 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     from hifuku.anchor_triangle import barycentric_from_squared
     from hifuku.archive import _set_global_leaf_indices
 
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(triangle.tree_metric, "the precision check")
     coarser(first, second)
     _set_global_leaf_indices(tree, taxon_table)
     anchors = (triangle.r1, triangle.r2, triangle.r3)
@@ -900,6 +902,8 @@ def lambda_tolerance(tree, triangle, taxon_table, first: str,
     from hifuku.anchor_triangle import barycentric_from_squared
     from hifuku.archive import _set_global_leaf_indices
 
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(triangle.tree_metric, "the precision check")
     coarser(first, second)
     _set_global_leaf_indices(tree, taxon_table)
     anchors = (triangle.r1, triangle.r2, triangle.r3)

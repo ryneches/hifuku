@@ -929,6 +929,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     ``(logL, ij)`` where ``ij`` is an ``(M, 2)`` array of archive niche indices;
     a tree outside the device allocation gets the sentinel ``INT_MIN`` niche.
     """
+    require_branch_score_metric(triangle.tree_metric, "the CUDA walk")
     trees = list(trees)
     for t in (r1, r2, r3, *trees):
         _set_global_leaf_indices(t, taxon_table)
@@ -953,7 +954,6 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     tm = triangle.tree_metric
-    require_branch_score_metric(tm, "the CUDA walk")
     metric_w = np.float64(tm.w)
 
     eval_kernel = _eval_kernel_for(model.n_states)
@@ -1048,6 +1048,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
 
     from hifuku.walk_state import EMPTY_FITNESS
 
+    require_branch_score_metric(triangle.tree_metric, "the CUDA walk")
     trees = list(trees)
     for t in (r1, r2, r3, *trees):
         _set_global_leaf_indices(t, taxon_table)

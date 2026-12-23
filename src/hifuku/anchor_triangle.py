@@ -827,8 +827,10 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
     steps 6 through 9.
     """
     from hifuku.archive import _set_global_leaf_indices
+    from hifuku.metric.branch_score import require_branch_score_metric
 
     metric = triangle.tree_metric
+    require_branch_score_metric(metric, "the cell size from the cell resonance")
     anchors = (triangle.r1, triangle.r2, triangle.r3)
     for t in (tree, *anchors):
         _set_global_leaf_indices(t, taxon_table)

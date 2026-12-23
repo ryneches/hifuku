@@ -905,9 +905,10 @@ class Survey:
         """The cloud-wide tree metric of this survey.
 
         Built from the NJ tree of every alignment in the pool, so analysis over
-        the whole cloud uses one normalization.  A chart carries its own
-        ``BranchScoreMetric``, whose weight ``w`` comes from
-        that chart alone, so this is not the metric of any one chart.
+        the whole cloud uses one normalization.  This is the metric that the
+        framework stores: a ``BranchScoreMetric`` with the framework's weight
+        ``w``, or a ``QuartetMetric``.  A chart holds the same metric, so a
+        reading under this one is a reading under the chart's.
         """
         return self.framework.tree_metric()
 
