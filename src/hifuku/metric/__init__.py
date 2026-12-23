@@ -27,6 +27,7 @@ from hifuku.metric.branch_score import (
     pair_is_measurable,
     require_measurable_anchors,
 )
+from hifuku.metric.quartet import QuartetMetric, QuartetSample
 from hifuku.metric.device import (
     branch_score_parts_device,
     masked_parts_device,
@@ -52,6 +53,8 @@ __all__ = [
     "cv_from_scalars",
     "pair_is_measurable",
     "require_measurable_anchors",
+    "QuartetMetric",
+    "QuartetSample",
     "branch_score_parts_device",
     "masked_parts_device",
     "masked_parts_strided_device",
