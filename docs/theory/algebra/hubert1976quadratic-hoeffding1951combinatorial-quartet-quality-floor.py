@@ -25,17 +25,25 @@ two floors from it.
      statistics, T(sigma) = -(3/4) sum_r lambda_r Gamma(A_r, C_r), with
      Gamma(A, C) = sum_{u != v} A(u, v) C(sigma u, sigma v).  Each A_r and
      C_r is symmetric, with zero diagonal and zero row sums.
-  4. For such matrices, E[Gamma] = 0 and
-         E[Gamma(A1, C1) Gamma(A2, C2)] = 2 <A1, A2> <C1, C2> / (m (m - 3)).
-     This is hubert1976quadratic Eq. (1) and Eq. (3) under zero row sums.
+  4. For such matrices, E[Gamma] = 0 (hubert1976quadratic Eq. (1)) and
+     var Gamma = 2 S_A S_C / (m (m - 3)) (Eq. (3) under zero row sums).  The
+     cross moment
+         E[Gamma(A1, C1) Gamma(A2, C2)] = 2 <A1, A2> <C1, C2> / (m (m - 3))
+     is not in the paper.  It is checked over every relabeling at n = 5 and
+     n = 6.
   5. So Var T = (9/8) tr(Delta' M1 Delta M2) / (m (m - 3)), with M_i the Gram
      matrix of the pair histograms of tree i.
-  6. Cantelli's inequality gives q_min = sqrt((1 - delta)/delta) sqrt(V) / E0.
-     A normal approximation gives q_min = z_(1-delta) sqrt(V) / E0.
+  6. With b = E0 - E[d^2] and V = Var d^2, Cantelli's inequality gives
+     q_min = b / E0 + sqrt((1 - delta)/delta) sqrt(V) / E0.  A normal
+     approximation gives the same with z_(1-delta) in place of the square
+     root.
 
 V = V_pair + V_quartet + R.  V_pair is Var T of section 5.  V_quartet is the
 variance of the mean of N independent divergences, one for each quartet,
-with the moments of the plug-in baseline.  R is not derived.  It holds:
+with the moments of the plug-in baseline.  This variance over the second
+tree for each quartet of the first tree differs from the variance with the
+trees exchanged; the floor uses the larger of the two, so that it does not
+depend on the order of the trees.  R is not derived.  It holds:
 
   - R_length: the parts of the single-taxon and pair terms that come from
     lengths only, through B;
@@ -44,6 +52,13 @@ with the moments of the plug-in baseline.  R is not derived.  It holds:
   - R_scale: the change of the second tree's mean quartet length s under the
     relabeling of a sample that is not every quartet;
   - R_plugin: C_r estimated from the sample in place of every quartet.
+
+b, the offset of the mean, is not derived.  E0 is the plug-in mean: it
+pairs each sampled quartet with the sampled quartets of the other tree.
+Under the relabeling, the image of a quartet is uniform over all C(m, 4)
+quartets, not over the sample, and the mean quartet length s of the second
+tree changes with the relabeling.  So E[d^2] = E0 holds only when the sample
+is every quartet.  The floor uses the declared value b = 0.
 
 delta, the level of the floor, is a declared choice, not a derived value.
 
@@ -162,8 +177,9 @@ print("   sum_b p_q(a, b) = 0 in each resolved quartet: zero row sums for any "
 m = sp.Symbol("m", positive=True, integer=True)
 ratio = sp.expand_func(sp.binomial(m - 2, 2) / sp.binomial(m, 4))
 assert sp.simplify(ratio - 12 / (m * (m - 1))) == 0
-print("3. T = -(3/4) sum_r lambda_r Gamma(At_r, C_r); C(m-2,2)/C(m,4) = "
-      "12/(m(m-1))  [OK]")
+print("3. C(m-2,2)/C(m,4) = 12/(m(m-1))  [OK]")
+print("   T = -(3/4) sum_r lambda_r Gamma(At_r, C_r) is argued in the comment "
+      "from 2; it is not checked here")
 
 # ---------------------------------------------------------------------------
 # 4. hubert1976quadratic Eq. (3), for symmetric Q and C with zero diagonal:
@@ -260,8 +276,10 @@ print("   long lengths: Var T = 162 S_b1 S_b2 / (m^3 (m-1)^2 (m-3))  [OK]")
 
 # ---------------------------------------------------------------------------
 # 6. The floors.  An unrelated pair passes a floor q_min when
-# 1 - d^2/E0 >= q_min, that is when E0 - d^2 >= q_min E0.  With
-# E[d^2] = E0 (the plug-in form) and Var d^2 = V:
+# 1 - d^2/E0 >= q_min, that is when E0 - d^2 >= q_min E0.  Write
+# E0 - d^2 = b + (E[d^2] - d^2), with b = E0 - E[d^2] the offset of the
+# mean (not derived), and Var d^2 = V.  If P(E[d^2] - d^2 >= t) <= delta,
+# then q_min = (b + t)/E0 has P(pass) <= delta.
 #
 # Cantelli (hubert1976quadratic p. 201).  From Markov's inequality, for
 # t > 0 and any c >= 0, P(X - mu >= t) <= E[(X - mu + c)^2]/(t + c)^2
@@ -275,19 +293,23 @@ assert sp.simplify(bound.subs(c, V / t) - V / (V + t ** 2)) == 0
 t_c = sp.solve(sp.Eq(V / (V + t ** 2), dl), t)
 assert len(t_c) == 1 and sp.simplify(t_c[0] - sp.sqrt(V * (1 - dl) / dl)) == 0
 E0 = sp.Symbol("E0", positive=True)
-q_cantelli = sp.sqrt((1 - dl) / dl) * sp.sqrt(V) / E0
-print("6. Cantelli: q_min = sqrt((1 - delta)/delta) sqrt(V) / E0  [OK]")
+b = sp.Symbol("b", real=True)          # not derived; the floor uses b = 0
+d2 = sp.Symbol("d2", real=True)
+q_cantelli = (b + t_c[0]) / E0
+assert sp.simplify(((1 - d2 / E0) - q_cantelli) * E0 - ((E0 - b - d2) - t_c[0])) == 0
+print("6. Cantelli: q_min = b/E0 + sqrt((1 - delta)/delta) sqrt(V)/E0; "
+      "b = E0 - E[d^2] is not derived  [OK]")
 
-# Normal approximation: q_min = z sqrt(V)/E0 with z = sqrt(2) erfinv(1 - 2 delta),
-# the (1 - delta) quantile of the standard normal.
+# Normal approximation: the same with z = sqrt(2) erfinv(1 - 2 delta), the
+# (1 - delta) quantile of the standard normal, in place of sqrt((1-delta)/delta).
 z = sp.sqrt(2) * sp.erfinv(1 - 2 * dl)
 Phi = (1 + sp.erf(z / sp.sqrt(2))) / 2
 assert sp.simplify(Phi - (1 - dl)) == 0
-q_normal = z * sp.sqrt(V) / E0
-ratio_cn = sp.simplify(q_cantelli / q_normal)
+q_normal = (b + z * sp.sqrt(V)) / E0
+ratio_cn = sp.simplify((q_cantelli.subs(b, 0)) / q_normal.subs(b, 0))
 assert ratio_cn.free_symbols == {dl}
-print("   normal: q_min = z_(1-delta) sqrt(V)/E0, z = sqrt(2) erfinv(1 - 2 delta); "
-      "the ratio of the two floors depends on delta only  [OK]")
+print("   normal: q_min = b/E0 + z_(1-delta) sqrt(V)/E0; at b = 0 the ratio of "
+      "the two floors depends on delta only  [OK]")
 
 # V = V_pair + V_quartet + R, with R the free symbol of the parts not derived.
 R_length, R_high, R_scale, R_plugin = sp.symbols("R_length R_high R_scale R_plugin")

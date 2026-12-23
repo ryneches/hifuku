@@ -539,12 +539,17 @@ def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
     the scale C(m, 2) / (6 N), the estimate of a mean over every quartet
     that holds the pair.  Delta = J_diff - J_same at the group lengths.
     V_quartet = (1/N^2) sum_q v_q, with v_q the variance of the divergence of
-    quartet q over the lengths of the second tree and a uniform type.
+    quartet q over the lengths of the other tree and a uniform type.  Each
+    v_q is clamped at 0 against rounding.
 
-    V_pair does not change when the trees change places.  V_quartet can
-    change, because each v_q is a variance over the second tree.  When a tree
-    has more than ``bins`` distinct lengths among its resolved quartets,
-    V_pair uses grouped lengths (see QUARTET_FLOOR_BINS).
+    The result does not change when the trees change places.  V_pair is
+    symmetric, and the function puts the two trees in one fixed order before
+    it computes V_pair, so its rounding is also the same.  V_quartet over
+    the second tree differs from V_quartet over the first tree, so the
+    function returns the larger of the two values.  This is the
+    conservative choice under Cantelli's inequality.  When a tree has more
+    than ``bins`` distinct lengths among its resolved quartets, V_pair uses
+    grouped lengths (see QUARTET_FLOOR_BINS).
 
     Derivation: docs/theory/algebra/
     hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py,
@@ -573,6 +578,11 @@ def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
     x1 = np.asarray(x1, dtype=np.float64)
     x2 = np.asarray(x2, dtype=np.float64)
 
+    # The two trees go to the computation in one fixed order, so the rounding
+    # and the result do not change when the trees change places.
+    if (x1.tobytes(), t1.tobytes()) > (x2.tobytes(), t2.tobytes()):
+        t1, x1, t2, x2 = t2, x2, t1, x1
+
     taxa = np.unique(q)
     pos = np.searchsorted(taxa, q)
     k = taxa.shape[0]
@@ -589,13 +599,25 @@ def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
         trace = float(np.sum((contrast.T @ M1 @ contrast) * M2))
         v_pair = 9.0 / 8.0 * trace / (m * (m - 3))
 
-    u1, w1 = np.unique(x1, return_counts=True)
-    u2, w2 = np.unique(x2, return_counts=True)
+    v_quartet = max(_quartet_variance(x1, x2), _quartet_variance(x2, x1))
+    return v_pair, v_quartet
+
+
+def _quartet_variance(x_rows, x_cols) -> float:
+    """Return (1/N^2) sum_q v_q, with v_q the variance of the divergence of
+    quartet q of the first tree over the lengths of the second tree.
+
+    Each v_q is clamped at 0, because the computed difference of the two
+    moments can round below 0 when the true variance is 0.
+    """
+    n = x_rows.shape[0]
+    u1, w1 = np.unique(x_rows, return_counts=True)
+    u2, w2 = np.unique(x_cols, return_counts=True)
     o1, b1 = _baseline_distribution(u1)
     o2, b2 = _baseline_distribution(u2)
     first, second = _row_moments_kernel(o1, b1, o2, b2, w2.astype(np.float64))
-    v_quartet = float(np.sum(w1 * (second - first * first))) / (n * n)
-    return v_pair, v_quartet
+    v = np.maximum(second - first * first, 0.0)
+    return float(np.sum(w1 * v)) / (n * n)
 
 
 def quality_floor(quartets, n_taxa: int, top1, x1, top2, x2, baseline: float,
@@ -607,8 +629,14 @@ def quality_floor(quartets, n_taxa: int, top1, x1, top2, x2, baseline: float,
     variances of :func:`floor_variances` and E0 the baseline of the pair.  A
     pair passes when its quality is above q_min.  By Cantelli's inequality,
     an unrelated pair passes with probability at most delta, apart from the
-    parts of the variance that the derivation does not fix.  The floor can
-    be above 1, and then no pair passes.
+    parts that the derivation does not fix.  These parts are a remainder of
+    the variance, and the offset b = E0 - E[d_shape^2] of the mean under the
+    relabeling.  The derivation gives q_min = b / E0 + (the term above); the
+    function uses the declared value b = 0.  b is not 0 when the sample is
+    not every quartet, because the relabeled quartets are not the sampled
+    ones and the mean quartet length of the second tree changes with the
+    relabeling.  The floor does not change when the trees change places.
+    The floor can be above 1, and then no pair passes.
 
     When E0 = 0, no sampled quartet is resolved in either tree, the metric
     reads nothing, and the function returns infinity.

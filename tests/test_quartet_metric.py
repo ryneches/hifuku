@@ -571,18 +571,21 @@ def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
     def dist(t, v):
         return qr.distribution(t if v > 0.0 else qr.UNRESOLVED, v)
 
-    v_quartet = 0.0
-    for a, wa in zip(u1, w1):
-        first = second = 0.0
-        for b, wb in zip(u2, w2):
-            js = qr.jsd_bits(dist(0, a), dist(0, b))
-            jd = qr.jsd_bits(dist(0, a), dist(1, b))
-            first += wb * (js + 2.0 * jd) / 3.0
-            second += wb * (js * js + 2.0 * jd * jd) / 3.0
-        first /= n
-        second /= n
-        v_quartet += wa * (second - first * first)
-    v_quartet /= n * n
+    def quartet_variance(ua, wa_, ub, wb_):
+        total = 0.0
+        for a, wa in zip(ua, wa_):
+            first = second = 0.0
+            for b, wb in zip(ub, wb_):
+                js = qr.jsd_bits(dist(0, a), dist(0, b))
+                jd = qr.jsd_bits(dist(0, a), dist(1, b))
+                first += wb * (js + 2.0 * jd) / 3.0
+                second += wb * (js * js + 2.0 * jd * jd) / 3.0
+            first /= n
+            second /= n
+            total += wa * max(second - first * first, 0.0)
+        return total / (n * n)
+
+    v_quartet = max(quartet_variance(u1, w1, u2, w2), quartet_variance(u2, w2, u1, w1))
     g_n = gamma(n + 4)
     d_quartet = 2.0 * (5.0 * e + 3.0 * g_n) / n + 2.0 * g_n * v_quartet
 
@@ -662,23 +665,40 @@ def test_assess_reuses_the_terms_of_the_pair():
     assert result.passes == (result.quality > result.floor)
 
 
-def test_floor_pair_variance_is_symmetric_and_quartet_variance_is_not():
-    """V_pair does not change when the two trees change places: each order
-    agrees with the reference within its bound.  V_quartet is a variance
-    over the second tree for each quartet of the first tree, so it changes
-    when the trees change places, and so does the floor."""
+def test_floor_is_symmetric_in_the_two_trees():
+    """The floor does not depend on the order of the trees.  The function
+    puts the two trees in one fixed order before it computes V_pair, and
+    V_quartet is the larger of its values for the two orders.  So the
+    floor and both variances are equal, not only close."""
     rng = np.random.default_rng(35)
     table = TaxonTable()
     t1 = make_tree(30, rng, table, 0.1, 3.0)
     t2 = make_tree(30, rng, table, 0.1, 0.3)
     sample = QuartetSample(global_taxa(t1), n=300)
     top1, x1, top2, x2 = floor_inputs(t1, t2, sample)
-    p12, q12 = qm.floor_variances(sample.quartets, 30, top1, x1, top2, x2)
-    p21, q21 = qm.floor_variances(sample.quartets, 30, top2, x2, top1, x1)
-    ref = floor_reference(sample.quartets, 30, top1, x1, top2, x2, 0.01)
-    assert abs(p12 - ref["v_pair"]) <= ref["v_pair_bound"]
-    assert abs(p21 - ref["v_pair"]) <= ref["v_pair_bound"]
-    assert q12 != q21
+    assert qm.floor_variances(sample.quartets, 30, top1, x1, top2, x2) \
+        == qm.floor_variances(sample.quartets, 30, top2, x2, top1, x1)
+    metric = QuartetMetric(k=K, n=300)
+    assert metric.assess(t1, t2).floor == metric.assess(t2, t1).floor
+
+
+@pytest.mark.parametrize("seed", [100, 101, 102])
+def test_floor_of_a_resolved_tree_and_a_star_tree(seed):
+    """A star tree gives the uniform distribution to every quartet.  Against
+    a resolved tree, the divergence of each quartet then does not depend on
+    the type, so each variance over the star tree is 0, and a computed
+    difference second - first^2 can round below 0.  The floor is finite, is
+    the same in both orders, and is larger than 0 because the variance over
+    the resolved tree is not 0."""
+    rng = np.random.default_rng(seed)
+    table = TaxonTable()
+    star = make_tree(30, rng, table, 0.0, 0.0)
+    resolved = make_tree(30, rng, table, 0.1)
+    metric = QuartetMetric(k=K)
+    a = metric.assess(resolved, star)
+    b = metric.assess(star, resolved)
+    assert a.floor == b.floor
+    assert 0.0 < a.floor < math.inf
 
 
 def test_floor_bins_group_lengths_when_values_are_many():

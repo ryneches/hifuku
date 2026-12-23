@@ -678,7 +678,9 @@ QUARTET_MIN_TAXA: int = 25
 #     q_min = sqrt((1 - delta)/delta) sqrt(V) / E0,
 # with V the variance of d_shape^2 under a random relabeling of the taxa.
 # Cantelli's inequality limits the probability that an unrelated pair passes
-# to delta, apart from the parts of V that the derivation does not fix.  The
+# to delta, apart from the parts that the derivation does not fix: a remainder
+# of V, and the offset b = E0 - E[d_shape^2] of the mean, which the floor sets
+# to 0 by declaration.  The
 # formula is derived in docs/theory/algebra/
 # hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py.
 # delta is declared, not derived and not measured.  The study run
