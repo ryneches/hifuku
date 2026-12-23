@@ -145,6 +145,7 @@ radius_spr_nni.py                            shipped
 radius_spr_nni_split.py                      shipped
 class_targeted.py                            shipped
 class_targeted_split.py                      shipped
+scale_denominator.py                         shipped
 results_compare_count_form/<time>            generated: python studies/quartet-metric/compare_count_form.py
 results_compare_forms/<time>                 generated: python studies/quartet-metric/compare_forms.py
 results_missing_taxa/<time>                  generated: python studies/quartet-metric/missing_taxa.py
@@ -155,6 +156,7 @@ results_move_steps/<time>                    generated: python studies/quartet-m
 results_elite_extent/<time>                  generated: python studies/quartet-metric/elite_extent.py
 results_radius_spr_nni/<time>                generated: python studies/quartet-metric/radius_spr_nni.py
 results_class_targeted/<time>                generated: NUMBA_THREADING_LAYER=workqueue python studies/quartet-metric/class_targeted.py
+results_scale_denominator/<time>             generated: python studies/quartet-metric/scale_denominator.py
 ```
 
 ### `gtdb-archaea`
