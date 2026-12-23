@@ -1143,7 +1143,9 @@ class Framework:
 
         found = self.chart(chart)
         return gene_triangle(found.triangle, self.alignment(gene).nj_tree,
-                             gene_label=gene, chart_label=found.label)
+                             gene_label=gene,
+                             chart_label=found.label
+                             or chart_label(found.anchors))
 
     def chart_index(self, key) -> int:
         """Return the position of a chart, given its label or its position.

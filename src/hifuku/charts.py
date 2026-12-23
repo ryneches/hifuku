@@ -42,7 +42,22 @@ __all__ = ["ChartTable", "chart_table", "pool_table", "assign_genes",
            "placement_refusals", "warn_placement_refusals", "framework_score",
            "farthest_point_pool", "smacof", "smacof_many", "rigid_in_plane",
            "independent_edge_count", "LooseAnchorFrameWarning",
-           "PlacementFloorWarning"]
+           "PlacementFloorWarning", "UnplacedGeneError"]
+
+
+class UnplacedGeneError(ValueError):
+    """A gene fits none of the chosen charts.
+
+    Attributes
+    ----------
+    gene : str
+        The label of the gene.
+    """
+
+    def __init__(self, gene, message: str | None = None):
+        self.gene = gene
+        super().__init__(message if message is not None else
+                         f"gene {gene!r} does not fit any of the chosen charts")
 
 
 class PlacementFloorWarning(UserWarning):
@@ -592,11 +607,12 @@ class ChartTable:
     metric: object = None
     fit: np.ndarray = None
     floor: np.ndarray = None
-    #: Measured values kept between calls: the misfit of each gene on each
-    #: chart, and the quartet terms of each tree on each sample.  A search
+    #: The misfit of each gene on each chart, kept between calls.  A search
     #: gives every pool table one store, because a chart is the same chart in
     #: every pool that holds its three anchors.  The keys hold the identity of
     #: the trees and the metric, and the values keep those objects alive.
+    #: The store holds one float for each gene and chart, and no quartet
+    #: terms, so its size does not grow with the sample size.
     #: Left out of equality and of the repr: it is a saving, not data.
     cache: dict = field(default_factory=dict, compare=False, repr=False)
 
@@ -640,12 +656,16 @@ class ChartTable:
                          id(triangle.r1), id(triangle.r2), id(triangle.r3),
                          float(self.D[a, b]), float(self.D[a, c]),
                          float(self.D[b, c]))
+            # The quartet terms are kept for this chart only, so the anchors
+            # are read once for the genes of the chart and the store does not
+            # grow with the number of charts.
+            columns = {}
             for gene_row, tree in enumerate(self.gene_trees):
                 key = chart_key + (id(tree),)
                 found = self.cache.get(key)
                 if found is None:
                     value = _chart_misfit(tree, triangle, self.metric,
-                                          columns=self.cache)
+                                          columns=columns)
                     self.cache[key] = (value, (self.metric, triangle, tree))
                 else:
                     value = found[0]
@@ -1083,7 +1103,8 @@ def framework_score(table: ChartTable, chosen, *, measured=None) -> float:
     unplaced = np.all(np.isnan(measured), axis=1)
     if unplaced.any():
         first = table.genes[int(np.argmax(unplaced))]
-        raise ValueError(
+        raise UnplacedGeneError(
+            first,
             f"gene {first!r} fits none of the {rows.size} chosen charts, so "
             f"this set of charts is not a framework for these genes")
     per_gene = np.nanmin(measured, axis=1)
@@ -1368,8 +1389,7 @@ def assign_genes(table: ChartTable, triples, *, measured=None) -> list:
     for gene_index, gene in enumerate(table.genes):
         candidates = measured[gene_index]
         if np.all(np.isnan(candidates)):
-            raise ValueError(
-                f"gene {gene!r} does not fit any of the chosen charts")
+            raise UnplacedGeneError(gene)
         placed[int(rows[int(np.nanargmin(candidates))])].append(gene)
 
     chosen = [(row, names) for row, names in placed.items() if names]

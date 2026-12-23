@@ -100,6 +100,11 @@ def placement_matrix(triangle, trees, metric):
 @pytest.fixture(scope="module")
 def markers():
     """Six NCLDV marker trees on one namespace, with their labels."""
+    return load_markers()
+
+
+def load_markers():
+    """Six NCLDV marker trees on a new namespace, with their labels."""
     tt = TaxonTable()
     labels = ["capsid", "dnapol", "pATPase", "rnapol1", "rnapol2", "vltf3"]
     with warnings.catch_warnings():
@@ -268,7 +273,8 @@ def test_gene_triangle_of_a_branch_score_chart_is_the_chart(synthetic):
 
 
 def test_gene_below_the_floor_is_refused_by_name(synthetic):
-    """Review Focus 1: the message names the gene, the chart and the count."""
+    """A gene below the placement floor is refused, and the message names the
+    gene, the chart and the number of placement taxa."""
     table, trees = synthetic
     metric = QuartetMetric.from_anchors(trees, n=2000)
     chart = chart_of(metric, trees[0], trees[1], trees[3])
@@ -530,6 +536,47 @@ def test_the_order_of_the_alignments_does_not_change_the_framework():
     assert built[0].quartet_k == built[1].quartet_k
     assert built[0].digest() == built[1].digest()
     assert list(built[0].taxon_table.labels) == list(built[1].taxon_table.labels)
+
+
+@needs_markers
+def test_a_search_names_a_gene_with_too_few_taxa(markers):
+    tt, trees, labels = markers
+    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    order = sorted(taxa_of(trees[0]))
+    short = restricted(trees[0], set(order[:20]), tt)
+    with pytest.raises(ValueError, match=r"'short' \(20 taxa\)"):
+        search_frameworks(trees, labels, metric, k=4, draws=2, seed=0,
+                          genes=labels + ["short"],
+                          gene_trees=trees + [short])
+
+
+@needs_markers
+def test_a_search_with_no_usable_pool_names_the_unplaced_genes():
+    """A gene with enough taxa, of which too few are shared with the anchors
+    of any chart, leaves every pool unusable, and the error names it."""
+    # A namespace of its own, because the test adds taxa to it.
+    tt, trees, labels = load_markers()
+    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    rng = np.random.default_rng(3)
+    # 30 taxa of the namespace that the anchors hold, and 30 that no anchor
+    # holds, so the gene shares at most 30 taxa with any anchor triple.
+    held = set().union(*(taxa_of(t) for t in trees))
+    outside = [f"outside{i}" for i in range(30)]
+    inside = [tt.labels[g] for g in sorted(held)[:20]]
+    from tests.test_quartet_metric import newick, random_topology
+    names = inside + outside
+    text = newick(random_topology(len(names), rng),
+                  lambda leaf: float(rng.exponential(0.1)))
+    for i in reversed(range(len(names))):
+        text = text.replace(f"t{i}:", f"{names[i]}:")
+    for name in outside:
+        tt.require(name)
+    from hifuku.tree_io import read_tree
+    odd = read_tree(text, tt, from_string=True)
+    _set_global_leaf_indices(odd, tt)
+    with pytest.raises(ValueError, match="'odd'"):
+        search_frameworks(trees, labels, metric, k=4, draws=2, seed=0,
+                          genes=labels + ["odd"], gene_trees=trees + [odd])
 
 
 @needs_markers

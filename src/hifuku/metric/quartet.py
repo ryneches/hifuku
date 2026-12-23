@@ -489,16 +489,18 @@ _TOGETHER = np.array([[1, 0, 0, 0, 0, 1],     # 0: ab|cd
                      dtype=np.float64)
 
 
-def _length_groups(x, resolved, bins):
+def _length_groups(x, resolved, bins, values=None):
     """Return the group of each resolved quartet and the length of each group.
 
     When the resolved quartets have at most ``bins`` distinct lengths, each
     distinct length is one group.  Otherwise the function makes ``bins``
     groups of equal count by quantiles, and each group takes the mean of its
-    lengths.
+    lengths.  ``values`` is np.unique of the resolved lengths when the caller
+    has it already.
     """
     xr = x[resolved]
-    values = np.unique(xr)
+    if values is None:
+        values = np.unique(xr)
     if values.shape[0] <= bins:
         return np.searchsorted(values, xr), values
     edges = np.quantile(xr, np.linspace(0.0, 1.0, bins + 1)[1:-1])
@@ -510,18 +512,32 @@ def _length_groups(x, resolved, bins):
     return remap[group], total[keep] / count[keep]
 
 
-def _pair_gram(pair_index, n_pairs, topology, x, scale, bins):
+def _resolved_values(x, resolved, values):
+    """Return np.unique of the resolved lengths from ``values``, np.unique(x).
+
+    An unresolved quartet has x = 0 exactly.  When every resolved quartet
+    has x > 0, the distinct resolved lengths are the positive entries of
+    ``values``, and the function returns them.  Otherwise it returns None,
+    and the caller computes them.
+    """
+    if np.all(x[resolved] > 0.0) and np.all(x[~resolved] == 0.0):
+        return values[values > 0.0]
+    return None
+
+
+def _pair_gram(pair_index, n_pairs, topology, x, scale, bins, values=None):
     """Return M = 2 H'H and the group lengths of one tree.
 
     H[pair, group] is ``scale`` times the sum of p_q(pair) = P - 1/3 over the
     resolved quartets of the group that hold the pair.  P is 1 when the tree
     puts the two taxa of the pair together in the quartet.  An unresolved
     quartet adds nothing.  The factor 2 counts both orders of each pair.
+    ``values`` is as for :func:`_length_groups`.
     """
     from scipy import sparse
 
     resolved = topology >= 0
-    group, lengths = _length_groups(x, resolved, bins)
+    group, lengths = _length_groups(x, resolved, bins, values)
     p = _TOGETHER[topology[resolved].astype(np.int64)] - 1.0 / 3.0
     rows = pair_index[resolved].ravel()
     cols = np.repeat(group, 6)
@@ -590,35 +606,46 @@ def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
     pair_index = np.stack([pos[:, i] * (2 * k - pos[:, i] - 1) // 2 + (pos[:, j] - pos[:, i] - 1)
                            for i, j in _POSITION_PAIRS], axis=1)
     n_pairs = k * (k - 1) // 2
+    # The distinct lengths of each tree, their counts and their
+    # distributions are computed once, for both orders of V_quartet and for
+    # the length groups of V_pair.
+    u1, w1 = np.unique(x1, return_counts=True)
+    u2, w2 = np.unique(x2, return_counts=True)
+    d1 = _baseline_distribution(u1)
+    d2 = _baseline_distribution(u2)
     v_pair = 0.0
     if np.any(t1 >= 0) and np.any(t2 >= 0):
-        M1, g1 = _pair_gram(pair_index, n_pairs, t1, x1, 1.0 / n, bins)
-        M2, g2 = _pair_gram(pair_index, n_pairs, t2, x2, math.comb(m, 2) / (6.0 * n), bins)
+        M1, g1 = _pair_gram(pair_index, n_pairs, t1, x1, 1.0 / n, bins,
+                            _resolved_values(x1, t1 >= 0, u1))
+        M2, g2 = _pair_gram(pair_index, n_pairs, t2, x2,
+                            math.comb(m, 2) / (6.0 * n), bins,
+                            _resolved_values(x2, t2 >= 0, u2))
         o1, b1 = _baseline_distribution(g1)
         o2, b2 = _baseline_distribution(g2)
         contrast = _type_contrast_kernel(o1, b1, o2, b2)
         trace = float(np.sum((contrast.T @ M1 @ contrast) * M2))
         v_pair = 9.0 / 8.0 * trace / (m * (m - 3))
 
-    v_quartet = max(_quartet_variance(x1, x2), _quartet_variance(x2, x1))
+    v_quartet = max(_quartet_variance(w1, d1, w2, d2, n),
+                    _quartet_variance(w2, d2, w1, d1, n))
     return v_pair, v_quartet
 
 
-def _quartet_variance(x_rows, x_cols) -> float:
+def _quartet_variance(w_rows, d_rows, w_cols, d_cols, n: int) -> float:
     """Return (1/N^2) sum_q v_q, with v_q the variance of the divergence of
     quartet q of the first tree over the lengths of the second tree.
 
-    Each v_q is clamped at 0, because the computed difference of the two
-    moments can round below 0 when the true variance is 0.
+    Each tree is given by the counts of its distinct lengths and their
+    distributions (other, big) from :func:`_baseline_distribution`.  Each
+    v_q is clamped at 0, because the computed difference of the two moments
+    can round below 0 when the true variance is 0.
     """
-    n = x_rows.shape[0]
-    u1, w1 = np.unique(x_rows, return_counts=True)
-    u2, w2 = np.unique(x_cols, return_counts=True)
-    o1, b1 = _baseline_distribution(u1)
-    o2, b2 = _baseline_distribution(u2)
-    first, second = _row_moments_kernel(o1, b1, o2, b2, w2.astype(np.float64))
+    o1, b1 = d_rows
+    o2, b2 = d_cols
+    first, second = _row_moments_kernel(o1, b1, o2, b2,
+                                        w_cols.astype(np.float64))
     v = np.maximum(second - first * first, 0.0)
-    return float(np.sum(w1 * v)) / (n * n)
+    return float(np.sum(w_rows * v)) / (n * n)
 
 
 def quality_floor(quartets, n_taxa: int, top1, x1, top2, x2, baseline: float,
@@ -837,10 +864,123 @@ def scale_constant(anchor_trees, n: int = QUARTET_N, salt: int = QUARTET_SALT,
     return QUARTET_X_STAR * math.exp(math.fsum(logs) / len(logs))
 
 
+_GOLDEN_GAMMA = np.uint64(0x9E3779B97F4A7C15)
+_MIX1 = np.uint64(0xBF58476D1CE4E5B9)
+_MIX2 = np.uint64(0x94D049BB133111EB)
+#: The bits of one local taxon index in the key of a row.  A row key packs
+#: the four sorted local indices, so the compiled draw takes up to 2^16 taxa.
+_KEY_BITS = 16
+
+
+@njit(cache=True)
+def _finalize64(z):
+    """The three mixing rounds of SplitMix64 on a uint64 word."""
+    z = (z ^ (z >> np.uint64(30))) * _MIX1
+    z = (z ^ (z >> np.uint64(27))) * _MIX2
+    return z ^ (z >> np.uint64(31))
+
+
+@njit(cache=True)
+def _draw_rows(taxa, n, seed):
+    """Draw the rows of rule 4 of :func:`quartet_reference.sample`.
+
+    The generator, the bounded draw, the rejection of a repeated index in a
+    row, the rejection of a repeated row and the order of first appearance
+    are those of the reference.  The bounded draw rejects a word u while
+    u >= m floor(2^64 / m).  When m is a power of two, that limit is 2^64,
+    and no word is rejected.  Otherwise the limit is m floor((2^64 - 1) / m),
+    which has the same value and fits in 64 bits.  A row is kept in an open
+    hash table by a key that packs its four sorted local indices.
+    """
+    m = taxa.shape[0]
+    um = np.uint64(m)
+    power_of_two = (m & (m - 1)) == 0
+    limit = um * (np.uint64(0xFFFFFFFFFFFFFFFF) // um)
+    size = 1
+    while size < 4 * n:
+        size *= 2
+    mask = np.uint64(size - 1)
+    table = np.zeros(size, dtype=np.uint64)
+    out = np.empty((n, 4), dtype=np.int64)
+    held = np.empty(4, dtype=np.int64)
+    state = seed
+    rows = 0
+    while rows < n:
+        count = 0
+        while count < 4:
+            state = state + _GOLDEN_GAMMA
+            u = _finalize64(state)
+            if not power_of_two:
+                while u >= limit:
+                    state = state + _GOLDEN_GAMMA
+                    u = _finalize64(state)
+            i = np.int64(u % um)
+            fresh = True
+            for j in range(count):
+                if held[j] == i:
+                    fresh = False
+            if fresh:
+                held[count] = i
+                count += 1
+        # An insertion sort of the four indices.  A NumPy sort in a cached
+        # function is the sorting template that tests/test_numba_cache_lock.py
+        # allows in one function only.
+        row = held.copy()
+        for a in range(1, 4):
+            v = row[a]
+            b = a - 1
+            while b >= 0 and row[b] > v:
+                row[b + 1] = row[b]
+                b -= 1
+            row[b + 1] = v
+        key = np.uint64(0)
+        for j in range(4):
+            key = (key << np.uint64(_KEY_BITS)) | np.uint64(row[j])
+        # Distinct indices make the key differ from every bit set, so key + 1
+        # is never 0, the mark of an empty slot.
+        stored = key + np.uint64(1)
+        slot = _finalize64(key) & mask
+        repeated = False
+        while table[slot] != np.uint64(0):
+            if table[slot] == stored:
+                repeated = True
+                break
+            slot = (slot + np.uint64(1)) & mask
+        if repeated:
+            continue
+        table[slot] = stored
+        for j in range(4):
+            out[rows, j] = taxa[row[j]]
+        rows += 1
+    return out
+
+
+def sample_rows(taxa_global, n: int = QUARTET_N,
+                salt: int = QUARTET_SALT) -> np.ndarray:
+    """Return the fixed quartet sample of a taxon set.
+
+    The rows are equal to those of :func:`quartet_reference.sample` for the
+    same taxa, n and salt.  The function uses the reference for rules 1 to
+    3 (fewer than four taxa, or every quartet), and for more than 2^16 taxa.
+    It draws the rows of rule 4 with a compiled kernel.
+
+    Returns
+    -------
+    np.ndarray
+        int64, shape (min(n, C(m, 4)), 4).
+    """
+    taxa = sorted({int(t) for t in taxa_global})
+    m = len(taxa)
+    if m < 4 or math.comb(m, 4) <= n or m > (1 << _KEY_BITS):
+        return _reference.sample(taxa, n, salt)
+    seed = np.uint64(_reference.sample_seed(taxa, salt))
+    return _draw_rows(np.array(taxa, dtype=np.int64), int(n), seed)
+
+
 @functools.lru_cache(maxsize=256)
 def _sample_rows(taxa: tuple, n: int, salt: int) -> np.ndarray:
-    """The reference sample of a taxon set, kept for repeated pairs."""
-    rows = _reference.sample(taxa, n, salt)
+    """The sample of a taxon set, kept for repeated pairs."""
+    rows = sample_rows(taxa, n, salt)
     rows.setflags(write=False)
     return rows
 

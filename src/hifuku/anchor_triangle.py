@@ -42,9 +42,8 @@ from hifuku.constants import (
     B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W, QUARTET_MIN_TAXA,
     _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
 )
-from hifuku.metric import (BranchScoreMetric, QuartetMetric, QuartetSample,
-                           TreeMetric)
-from hifuku.metric.quartet import placement_taxa
+from hifuku.metric import BranchScoreMetric, QuartetMetric, TreeMetric
+from hifuku.metric.quartet import placement_sample, placement_taxa
 
 
 # ---------------------------------------------------------------------------
@@ -635,12 +634,13 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
     if not isinstance(metric, QuartetMetric):
         return chart
     anchors = (chart.r1, chart.r2, chart.r3)
-    taxa = placement_taxa(gene.global_leaf_indices[:gene.n_leaves], anchors)
-    if len(taxa) < QUARTET_MIN_TAXA:
-        raise PlacementFloorError(gene_label, chart_label, len(taxa),
+    gene_taxa = gene.global_leaf_indices[:gene.n_leaves]
+    sample = placement_sample(gene_taxa, anchors, n=metric.n, salt=metric.salt)
+    if sample is None:
+        count = len(placement_taxa(gene_taxa, anchors))
+        raise PlacementFloorError(gene_label, chart_label, count,
                                   QUARTET_MIN_TAXA)
-    on_sample = metric.with_sample(
-        QuartetSample(taxa, n=metric.n, salt=metric.salt))
+    on_sample = metric.with_sample(sample)
     D = on_sample.distance_matrix((chart.r1, chart.r2, chart.r3), columns)
     d12, d13, d23 = float(D[0, 1]), float(D[0, 2]), float(D[1, 2])
     P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)

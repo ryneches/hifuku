@@ -241,6 +241,21 @@ def test_sample_is_the_reference_sample():
     assert np.array_equal(small.quartets, qr.sample(taxa, 500, 7))
 
 
+@pytest.mark.parametrize("m", [0, 3, 4, 5, 8, 26, 27, 32, 33, 64, 100, 128,
+                               1000, 4096, 5000])
+@pytest.mark.parametrize("n", [1, 37, 16384])
+def test_compiled_sample_equals_the_reference_sample(m, n):
+    """Rows equal bit for bit, for m < 4, C(m, 4) <= n, m a power of two
+    (where the bounded draw rejects no word), and large m."""
+    rng = np.random.default_rng(1000 * m + n)
+    for salt in (0, 7, QUARTET_SALT):
+        taxa = rng.choice(70000, size=m, replace=False).tolist()
+        got = qm.sample_rows(taxa, n, salt)
+        want = qr.sample(taxa, n, salt)
+        assert got.dtype == np.int64 and got.shape == want.shape
+        assert np.array_equal(got, want)
+
+
 def test_fewer_quartets_than_n_uses_each_quartet_once():
     rng = np.random.default_rng(7)
     table = TaxonTable()
@@ -706,6 +721,63 @@ def test_floor_is_symmetric_in_the_two_trees():
         == qm.floor_variances(sample.quartets, 30, top2, x2, top1, x1)
     metric = QuartetMetric(k=K, n=300)
     assert metric.assess(t1, t2).floor == metric.assess(t2, t1).floor
+
+
+def _floor_variances_unshared(quartets, n_taxa, top1, x1, top2, x2,
+                              bins=qm.QUARTET_FLOOR_BINS):
+    """floor_variances as it was before it shared np.unique, the
+    distributions and the length groups: each part computes its own."""
+    q = np.ascontiguousarray(quartets, dtype=np.int64)
+    n, m = q.shape[0], int(n_taxa)
+    t1, t2 = np.asarray(top1, dtype=np.int8), np.asarray(top2, dtype=np.int8)
+    x1, x2 = np.asarray(x1, dtype=np.float64), np.asarray(x2, dtype=np.float64)
+    if (x1.tobytes(), t1.tobytes()) > (x2.tobytes(), t2.tobytes()):
+        t1, x1, t2, x2 = t2, x2, t1, x1
+    taxa = np.unique(q)
+    pos = np.searchsorted(taxa, q)
+    k = taxa.shape[0]
+    pair_index = np.stack([pos[:, i] * (2 * k - pos[:, i] - 1) // 2
+                           + (pos[:, j] - pos[:, i] - 1)
+                           for i, j in qm._POSITION_PAIRS], axis=1)
+    n_pairs = k * (k - 1) // 2
+    v_pair = 0.0
+    if np.any(t1 >= 0) and np.any(t2 >= 0):
+        M1, g1 = qm._pair_gram(pair_index, n_pairs, t1, x1, 1.0 / n, bins)
+        M2, g2 = qm._pair_gram(pair_index, n_pairs, t2, x2,
+                               math.comb(m, 2) / (6.0 * n), bins)
+        o1, b1 = qm._baseline_distribution(g1)
+        o2, b2 = qm._baseline_distribution(g2)
+        contrast = qm._type_contrast_kernel(o1, b1, o2, b2)
+        trace = float(np.sum((contrast.T @ M1 @ contrast) * M2))
+        v_pair = 9.0 / 8.0 * trace / (m * (m - 3))
+
+    def variance(x_rows, x_cols):
+        u1, w1 = np.unique(x_rows, return_counts=True)
+        u2, w2 = np.unique(x_cols, return_counts=True)
+        o1, b1 = qm._baseline_distribution(u1)
+        o2, b2 = qm._baseline_distribution(u2)
+        first, second = qm._row_moments_kernel(o1, b1, o2, b2,
+                                               w2.astype(np.float64))
+        v = np.maximum(second - first * first, 0.0)
+        return float(np.sum(w1 * v)) / (n * n)
+
+    return v_pair, max(variance(x1, x2), variance(x2, x1))
+
+
+@pytest.mark.parametrize("seed, zero_fraction, factor, n, bins", [
+    (40, 0.1, 1.0, 500, 2048), (41, 0.3, 3.0, 2000, 2048),
+    (42, 0.0, 0.3, 4000, 64), (43, 0.5, 1.0, 300, 2048),
+    (44, 0.0, 0.0, 500, 2048)])
+def test_shared_floor_parts_change_no_bit(seed, zero_fraction, factor, n, bins):
+    rng = np.random.default_rng(seed)
+    table = TaxonTable()
+    t1 = make_tree(40, rng, table, zero_fraction, factor)
+    t2 = make_tree(40, rng, table, 0.1)
+    sample = QuartetSample(global_taxa(t1), n=n)
+    top1, x1, top2, x2 = floor_inputs(t1, t2, sample)
+    assert qm.floor_variances(sample.quartets, 40, top1, x1, top2, x2, bins) \
+        == _floor_variances_unshared(sample.quartets, 40, top1, x1, top2, x2,
+                                     bins)
 
 
 @pytest.mark.parametrize("seed", [100, 101, 102])
