@@ -26,6 +26,7 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `distance.js` | `taxonOccupancy`, `pDistances`, `correctedDistances`, `treeDistances` | `hifuku.nj` (Jukes-Cantor, Kimura) |
 | `nj.js` | `neighborJoin`, `njTree`, `pyCompare` | `hifuku.nj._neighbor_join`, `nj_core.nj_joins`, `nj.nj_tree` |
 | `metric.js` | `branchScore`, `sharedTaxa`, `splitArrays`, `maskedSplitArrays` | `hifuku.metric.branch_score.BranchScoreMetric` |
+| `quartet.js` | `sampleRows`, `sampleSeed`, `placementTaxa`, `quartetColumns`, `scaledLengths`, `meanTotalLength`, `treeTerms`, `termsDistance`, `rateTerm`, `quartetDistance`, `distanceMatrix`, `anchorTable`, `anchorDistances` | `hifuku.metric.quartet` (`quartet_columns`, `QuartetMetric`), `hifuku.metric.quartet_reference.sample` |
 | `treespace.js` | `splitCoordinates`, `minimumSpanningTree`, `mstExtension` | `hifuku.ordination.split_coordinates`, `hifuku.fidelity.minimum_spanning_tree` and `mst_extension` |
 
 `tree.js` also has `restrictTree`, as `HifukuTree.restrict`.
@@ -37,6 +38,14 @@ coordinate can differ from Python's in its last bits. With `w = 1` every
 distance is a multiple of one value, so a minimum spanning tree can have
 exact ties, and the two languages can choose different trees of the same
 length.
+
+`quartet.js` gives the quartet sample of a taxon set and the quartet
+columns of a tree bit for bit: the sample is a function of integers, and
+the columns add the edge lengths in the order of Python's parent walk. A
+salt is a `BigInt`. A distance uses `Math.exp`, `Math.log` and
+`Math.log1p`, which ECMA-262 lets approximate, so the tests accept a
+distance within the float64 bound of two readings
+(`hifuku.precision.quartet_distance_error`).
 
 A tree's interchange form is its record: `n_leaves`, `n_nodes`, `names`,
 `parent`, `left_child`, `right_child` and `edge_len`, with `null` for the
