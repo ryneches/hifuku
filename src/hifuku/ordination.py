@@ -178,6 +178,8 @@ def split_coordinates(trees, metric) -> np.ndarray:
     index = {key: col for col, key in enumerate(union)}
     n, s = len(maps), len(union)
 
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(metric, "split_coordinates")
     w = float(metric.w)
     n_taxa = trees[0].n_leaves
     rf_max = 2.0 * n_taxa - 6.0

@@ -47,6 +47,7 @@ from hifuku.gpu_archive import (
     saturated,
     tally_moves,
 )
+from hifuku.metric import require_branch_score_metric
 from hifuku.params import AUTO, GpuParams
 
 _GPU_DEFAULTS = {
@@ -296,6 +297,7 @@ class CudaBackend(DeviceBackend):
 
         A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
         tm = triangle.tree_metric
+        require_branch_score_metric(tm, "the CUDA backend")
         device_arrays = {
             "model_U": cuda.to_device(model.U.astype(np.float64)),
             "model_eigvals": cuda.to_device(model.eigvals.astype(np.float64)),

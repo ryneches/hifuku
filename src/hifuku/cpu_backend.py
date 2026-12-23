@@ -29,7 +29,8 @@ from hifuku.archive import (
 )
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.constants import ARCHIVE_BATCH, GAIN_FIXED_BITS, MOVE_COUNTERS, PARENT_TIER_TOP
-from hifuku.metric.branch_score import require_measurable_anchors
+from hifuku.metric.branch_score import (require_branch_score_metric,
+                                        require_measurable_anchors)
 from hifuku.pruning import log_likelihood
 
 #: Elite gain in fixed point, in units of ``2**-GAIN_FIXED_BITS`` log-likelihood.
@@ -128,6 +129,7 @@ class CpuBackend:
         """
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
+        require_branch_score_metric(ctx.triangle.tree_metric, "the CPU backend")
         require_measurable_anchors(ctx.start_trees[0], ctx.anchors)
         from hifuku.tree_io import reference_leaf_order
 

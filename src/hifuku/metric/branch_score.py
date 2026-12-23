@@ -98,6 +98,25 @@ def pair_is_measurable(t1: HifukuTree, t2: HifukuTree) -> bool:
     return len(set1 & set2) >= METRIC_MIN_SHARED_TAXA
 
 
+def require_branch_score_metric(metric, where: str) -> None:
+    """Raise when ``metric`` is not a branch-score metric.
+
+    An engine or an analysis that reads the branch-score weight ``w`` from a
+    metric would run the branch score on a chart built with another metric.
+    This check stops that.  ``where`` names the caller in the message.
+
+    Raises
+    ------
+    NotImplementedError
+        ``metric`` is not a :class:`BranchScoreMetric`.
+    """
+    if not isinstance(metric, BranchScoreMetric):
+        raise NotImplementedError(
+            f"{where} supports the branch-score metric only, and this chart "
+            f"uses {type(metric).__name__}; the quartet metric is not "
+            f"evaluated here yet")
+
+
 def require_measurable_anchors(walk_tree: HifukuTree, anchors) -> None:
     """Raise when the chart cannot measure ``walk_tree`` against an anchor.
 

@@ -104,12 +104,121 @@ def test_quartet_digests_follow_each_parameter(framework, change):
     assert _quartet(framework, **change).digest() != base
 
 
-def test_the_quartet_digest_follows_the_scaled_length_constant(framework,
-                                                               monkeypatch):
+def test_the_quartet_digest_follows_the_stored_scaled_length(framework):
     base = _quartet(framework).digest()
-    import hifuku.framework as module
-    monkeypatch.setattr(module, "QUARTET_X_STAR", QUARTET_X_STAR + 0.01)
+    framework.quartet_x_star = QUARTET_X_STAR + 0.01
     assert framework.digest() != base
+
+
+def test_a_file_built_with_another_scaled_length_is_refused_by_name(
+        framework, tmp_path, monkeypatch):
+    _quartet(framework)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        framework.write(f.create_group("framework"))
+    with h5py.File(path, "r") as f:
+        assert f["framework"].attrs["quartet_x_star"] == QUARTET_X_STAR
+    import hifuku.framework as module
+    other = QUARTET_X_STAR + 0.01
+    monkeypatch.setattr(module, "QUARTET_X_STAR", other)
+    with h5py.File(path, "r") as f:
+        with pytest.raises(ValueError, match="scale constant") as caught:
+            Framework.read(f["framework"])
+    assert repr(QUARTET_X_STAR) in str(caught.value)
+    assert repr(other) in str(caught.value)
+    # The digest of the stored value is the one the file records.
+    with h5py.File(path, "r") as f:
+        assert framework.digest() == f["framework"].attrs["digest"]
+
+
+def test_a_64_bit_salt_survives_a_file(framework, tmp_path):
+    _quartet(framework, quartet_salt=2**64 - 1)
+    again = _roundtrip(framework, tmp_path)
+    assert again.quartet_salt == 2**64 - 1
+    assert again.digest() == framework.digest()
+
+
+def test_a_read_quartet_framework_charts_use_the_quartet_metric(framework,
+                                                                tmp_path):
+    _quartet(framework)
+    again = _roundtrip(framework, tmp_path)
+    for chart in again.charts:
+        assert isinstance(chart.triangle.tree_metric, QuartetMetric)
+
+
+def test_a_survey_of_a_quartet_framework_measures_with_the_quartet_metric(
+        framework):
+    from hifuku.survey_io import Survey
+    _quartet(framework)
+    survey = Survey(framework=framework, runs=[])
+    assert isinstance(survey.metric, QuartetMetric)
+
+
+@pytest.mark.parametrize("change", [dict(quartet_n=0), dict(quartet_n=1.5),
+                                    dict(quartet_rho=-0.1),
+                                    dict(quartet_rho=1.5),
+                                    dict(quartet_rho=math.nan)])
+def test_quartet_sample_size_and_rate_weight_are_checked(framework, change):
+    _quartet(framework, **change)
+    with pytest.raises(ValueError):
+        framework.check_metric()
+
+
+@pytest.mark.parametrize("slot", [2, 3, 4])
+def test_the_digests_refuse_non_finite_quartet_values(slot):
+    parts = [QUARTET_N, QUARTET_SALT, QUARTET_X_STAR, 2.5, QUARTET_RHO]
+    parts[slot] = math.nan
+    with pytest.raises(ValueError, match="finite"):
+        framework_digest(taxa=["a"], alignments=[], charts=[], model="jc69",
+                         metric_w=0.5, metric="quartet", quartet=tuple(parts))
+    with pytest.raises(ValueError, match="finite"):
+        task_digest(framework_digest="f" * 64, anchors=[], gene=("g", "1"),
+                    model="jc69", metric_w=0.5, params=ArchiveParams(),
+                    digested=DIGESTED_FIELDS, metric="quartet",
+                    quartet=tuple(parts))
+
+
+def test_explain_mismatch_names_the_metric_and_quartet_parameters(framework):
+    from copy import copy
+    from hifuku.framework import explain_mismatch
+    a = _quartet(copy(framework))
+    b = _quartet(copy(framework), quartet_k=3.0)
+    assert "quartet_k: 2.5 against 3.0" in explain_mismatch(a, b)
+    c = copy(framework)
+    c.metric = "branch_score"
+    assert "branch_score" in explain_mismatch(a, c)
+
+
+class _Stub:
+    """A chart stand-in that holds a quartet metric."""
+    tree_metric = QuartetMetric(k=2.5)
+
+
+def test_the_branch_score_guard_refuses_a_quartet_metric():
+    from hifuku.metric import require_branch_score_metric
+    require_branch_score_metric(BranchScoreMetric(w=0.5), "a test")
+    with pytest.raises(NotImplementedError, match="a test"):
+        require_branch_score_metric(QuartetMetric(k=2.5), "a test")
+
+
+def test_split_coordinates_refuse_a_quartet_metric():
+    from hifuku.ordination import split_coordinates
+    with pytest.raises(NotImplementedError, match="split_coordinates"):
+        split_coordinates([], QuartetMetric(k=2.5))
+
+
+def test_the_wgsl_chart_data_refuses_a_quartet_chart():
+    from hifuku.wgsl.placement import chart_data
+    with pytest.raises(NotImplementedError, match="WGSL"):
+        chart_data(None, (), triangle=_Stub())
+
+
+def test_the_cpu_backend_refuses_a_quartet_chart():
+    from types import SimpleNamespace
+    from hifuku.cpu_backend import CpuBackend
+    ctx = SimpleNamespace(start_trees=[object()], triangle=_Stub())
+    with pytest.raises(NotImplementedError, match="CPU"):
+        CpuBackend().prepare(ctx, None)
 
 
 def test_quartet_and_branch_score_digests_differ(framework):

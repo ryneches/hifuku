@@ -145,6 +145,8 @@ def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
                                   float(split_ref.C), int(n_shared)))
     if triangle is None:
         return ChartData(tuple(tables))
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(triangle.tree_metric, "the WGSL placement")
     from hifuku.anchor_triangle import trilateration_arrays
     from hifuku.walk_state import bin_frame, device_grid, vertex_niches
     A_inv, M_bary, rhs_off, P3 = trilateration_arrays(triangle)

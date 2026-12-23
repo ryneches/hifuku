@@ -66,6 +66,7 @@ from hifuku.constants import (
     ARCHIVE_GPU_EXTENT,
 )
 from hifuku.metric import (
+    require_branch_score_metric,
     normalized_s_sq_device,
     masked_parts_device,
     masked_parts_strided_device,
@@ -952,6 +953,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     tm = triangle.tree_metric
+    require_branch_score_metric(tm, "the CUDA walk")
     metric_w = np.float64(tm.w)
 
     eval_kernel = _eval_kernel_for(model.n_states)

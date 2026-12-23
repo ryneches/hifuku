@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 
 import numpy as np
 
@@ -92,6 +93,10 @@ def _quartet_parts(metric: str, quartet) -> list:
         raise ValueError("the quartet metric needs its parameters: "
                          "(n, salt, x_star, k, rho)")
     n, salt, x_star, k, rho = quartet
+    for name, value in (("x_star", x_star), ("k", k), ("rho", rho)):
+        if not math.isfinite(value):
+            raise ValueError(f"the quartet parameter {name} must be finite, "
+                             f"not {value}")
     return [b"quartet", str(int(n)).encode("utf-8"),
             str(int(salt)).encode("utf-8"), _f8([x_star, k, rho])]
 

@@ -909,8 +909,7 @@ class Survey:
         ``BranchScoreMetric``, whose weight ``w`` comes from
         that chart alone, so this is not the metric of any one chart.
         """
-        from hifuku.anchor_triangle import BranchScoreMetric
-        return BranchScoreMetric(w=self.metric_w)
+        return self.framework.tree_metric()
 
     def archive(self, gene, chart=0, run=None):
         """EliteArchive for a surveyed gene on a chart.

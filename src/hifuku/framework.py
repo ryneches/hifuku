@@ -529,6 +529,9 @@ class Framework:
     quartet_n: int = QUARTET_N
     quartet_salt: int = QUARTET_SALT
     quartet_rho: float = QUARTET_RHO
+    #: The scaled length x* that the quartet distance was built with.  It is
+    #: stored so that a file made under another x* is refused by name on read.
+    quartet_x_star: float = QUARTET_X_STAR
 
     def __post_init__(self):
         self._by_label = {a.label: a for a in self.alignments}
@@ -554,6 +557,17 @@ class Framework:
                 f"a framework with the quartet metric needs a scale constant "
                 f"that is finite and greater than zero, and this one has "
                 f"{k!r}")
+        n = self.quartet_n
+        if isinstance(n, bool) or int(n) != n or n < 1:
+            raise ValueError(f"the quartet sample size must be an integer of "
+                             f"at least 1, and this one is {n!r}")
+        rho = self.quartet_rho
+        if not (math.isfinite(rho) and 0.0 <= rho <= 1.0):
+            raise ValueError(f"the quartet rate weight must be in [0, 1], and "
+                             f"this one is {rho!r}")
+        if not math.isfinite(self.quartet_x_star):
+            raise ValueError(f"the quartet scaled length must be finite, and "
+                             f"this one is {self.quartet_x_star!r}")
 
     def tree_metric(self):
         """The tree metric object of this framework.
@@ -578,7 +592,7 @@ class Framework:
         """The tuple that the digests take for the quartet metric, or None."""
         if self.metric != "quartet":
             return None
-        return (self.quartet_n, self.quartet_salt, QUARTET_X_STAR,
+        return (self.quartet_n, self.quartet_salt, self.quartet_x_star,
                 self.quartet_k, self.quartet_rho)
 
     @classmethod
@@ -693,6 +707,7 @@ class Framework:
             # The salt has 64 bits, so it is stored as text.
             group.attrs["quartet_salt"] = str(int(self.quartet_salt))
             group.attrs["quartet_rho"] = float(self.quartet_rho)
+            group.attrs["quartet_x_star"] = float(self.quartet_x_star)
         group.attrs["min_occupancy"] = float(self.min_occupancy)
         for key, value in self.provenance.items():
             group.attrs[key] = value
@@ -780,7 +795,7 @@ class Framework:
         """
         from hifuku.anchor_triangle import AnchorTriangle
         from hifuku.archive import _set_global_leaf_indices
-        from hifuku.metric import BranchScoreMetric
+        from hifuku.metric import BranchScoreMetric, QuartetMetric
         from hifuku.nj import DistanceCorrectionStats
         from hifuku.taxa import TaxonTable
         from hifuku.tree_io import read_tree
@@ -788,17 +803,29 @@ class Framework:
         metric_w = float(group.attrs["metric_w"])
         metric = _s(group.attrs.get("metric", "branch_score"))
         quartet = {}
+        tree_metric = BranchScoreMetric(w=metric_w)
         if metric == "quartet":
             quartet = dict(
                 quartet_k=float(group.attrs["quartet_k"]),
                 quartet_n=int(group.attrs["quartet_n"]),
                 quartet_salt=int(_s(group.attrs["quartet_salt"])),
-                quartet_rho=float(group.attrs["quartet_rho"]))
+                quartet_rho=float(group.attrs["quartet_rho"]),
+                quartet_x_star=float(group.attrs["quartet_x_star"]))
+            if quartet["quartet_x_star"] != QUARTET_X_STAR:
+                raise ValueError(
+                    f"this framework was built with the quartet scaled length "
+                    f"x* = {quartet['quartet_x_star']!r}, and this version of "
+                    f"the code uses x* = {QUARTET_X_STAR!r}; the distances "
+                    f"would differ, so the file was built with a different "
+                    f"scale constant and is not read")
+            tree_metric = QuartetMetric(
+                k=quartet["quartet_k"], rho=quartet["quartet_rho"],
+                n=quartet["quartet_n"], salt=quartet["quartet_salt"])
         provenance = {k: _s(v) for k, v in group.attrs.items()
                       if k not in ("digest", "digest_scheme", "model",
                                    "metric_w", "min_occupancy", "metric",
                                    "quartet_k", "quartet_n", "quartet_salt",
-                                   "quartet_rho")
+                                   "quartet_rho", "quartet_x_star")
                       and not k.startswith("timing/")}
         timing = {k[len("timing/"):]: (v.item() if hasattr(v, "item") else v)
                   for k, v in group.attrs.items() if k.startswith("timing/")}
@@ -847,7 +874,7 @@ class Framework:
                     r1=by_label[anchors[0]], r2=by_label[anchors[1]],
                     r3=by_label[anchors[2]],
                     dist=c["dist"][:], qual=c["qual"][:],
-                    metric=BranchScoreMetric(w=metric_w))))
+                    metric=tree_metric)))
 
         framework = cls(taxon_table=tt, alignments=alignments, charts=charts,
                         model=_s(group.attrs["model"]), metric_w=metric_w,
@@ -1059,8 +1086,19 @@ def explain_mismatch(a: "Framework", b: "Framework") -> str:
         first, second = a.provenance.get(key), b.provenance.get(key)
         if first != second:
             lines.append(f"  {key}: {first} against {second}")
+    metric_lines = []
+    if a.metric != b.metric:
+        metric_lines.append(f"  tree metric: {a.metric} against {b.metric}")
+    if a.metric == b.metric == "quartet":
+        for name in ("quartet_k", "quartet_n", "quartet_salt", "quartet_rho",
+                     "quartet_x_star"):
+            first, second = getattr(a, name), getattr(b, name)
+            if first != second:
+                metric_lines.append(f"  {name}: {first!r} against {second!r}")
     head = (f"these frameworks define different coordinates: "
             f"{a.digest()[:12]} against {b.digest()[:12]}")
+    if metric_lines:
+        head += "\nThe tree metrics differ:\n" + "\n".join(metric_lines)
     if not lines:
         return (head + "\nThe two were built in the same environment, so the "
                 "difference is in the inputs: an alignment, a chart, or a "
