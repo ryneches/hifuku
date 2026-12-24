@@ -77,6 +77,28 @@ The steps that make runs, in the order of the findings:
     reduction that the placement dispatch would add. It checks every kernel
     against the host columns. It needs a CUDA device and a WebGPU adapter.
     `--quick` runs 128 taxa and N = 4096 only.
+16. `end_to_end.py`: the driver of two steps, with the records of
+    `studies/study.py`. `survey` surveys the ten core alignments of
+    [`ncldv-markers`](../ncldv-markers/README.md) (run
+    `results_core/20261211T084338Z`) with the quartet metric and the
+    settings of the survey step of [`chart-fidelity`](../chart-fidelity/README.md).
+    `measure` runs `measure_survey.py` on that survey and on a branch-score
+    survey file of `chart-fidelity`, and writes the record fidelity, the
+    measures of a mapping for the chart and the best plane, the dimension
+    count and the clusters of each. The stored runs are
+    `results_survey/20261223T223157Z` (6.5 minutes on CUDA on an NVIDIA
+    GB10), and `results_measure/20261223T224449Z`, of the branch-score survey
+    `chart-fidelity/results_survey/20261222T094751Z` (about 50 minutes on
+    that machine, most of it the exact quartet distances of the largest
+    archives). The survey ran from a separate worktree with `--results`, so
+    its `run.log` names the alignments by a path in that worktree; they are
+    the files of this repository at the commit in `code.txt`.
+
+```
+python studies/quartet-metric/end_to_end.py survey --device cuda
+python studies/quartet-metric/end_to_end.py measure --survey <time> \
+    --branch-score studies/chart-fidelity/results_survey/<time>/chart_fidelity.h5
+```
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,

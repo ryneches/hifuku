@@ -849,6 +849,150 @@ on WGSL and at most 0.04% on CUDA, at the depth of the kernel's reduction
 observed errors are at least 500 times below it, so this check catches
 gross errors only.
 
+## A quartet survey against the branch-score survey
+
+`end_to_end.py` surveyed the ten core genes of
+`studies/ncldv-markers/results_core/20261211T084338Z` with the quartet metric
+(run `results_survey/20261223T223157Z`, commit f34be10, CUDA on the NVIDIA
+GB10, 6 min 34 s). The settings are those of the branch-score survey
+`studies/chart-fidelity/results_survey/20261222T094751Z` (commit 400a80f): the
+LG model, 600,000 variations for each gene, seed 0, and the default archive
+settings and halt rule. Neither survey halted: each gene still grew at
+600,000 variations. The measure run `results_measure/20261223T224449Z`
+(commit f15b566) measured both survey files with `measure_survey.py`. Its
+branch-score tables equal the chart-fidelity measure run
+`results_measure/20261222T132033Z` in every column the two share.
+
+Four things differ between the two surveys besides the metric, and every
+comparison below holds them:
+
+- **The charts.** `hifuku run` chose the charts with each metric, and no
+  chart is the same. So a gene sits on different anchors in each survey.
+- **The cell.** The branch-score cell is the resonant cell, 0.0122 to
+  0.0335. The quartet cell is `ARCHIVE_CELL`, 0.02.
+- **The elite count.** The quartet survey kept 27,697 elites, the
+  branch-score survey 8,029. Trustworthiness and continuity at k = 10 depend
+  on the number of points, so the third table compares them on evenly spaced
+  subsets of the quartet elites of the branch-score size.
+- **The distance scale.** The out-of-plane residual z and the median
+  distances are in the units of each metric, so they do not compare across
+  the metrics. The fraction kept, the in-cell ratio and the rank measures
+  have no unit.
+
+pATPase on its quartet chart needed N = 31,965 quartets for the cell, above
+the cap of 16,384, and was placed on 16,384 with a warning. For the exact
+distances, the quartet elites of each record were compared on one sample of
+16,384 of the 211,876 quartets of the 49 taxa.
+
+### Chart fidelity of each record
+
+The record measure of `hifuku.fidelity` (`measure_record`). T and C are
+exact up to 4,000 elites, and estimated with a standard error above it.
+
+| gene | metric | chart | cell | N_g | elites | T | C | kept | z median | in cell |
+|---|---|---|---|---|---|---|---|---|---|---|
+| capsid | branch score | capsid+primase+rnapol1 | 0.0131 | - | 997 | 0.942 | 0.983 | 0.134 | 0.354 | 0.454 |
+| capsid | quartet | capsid+capsid-polinto+pATPase-polinto | 0.0200 | 7689 | 1755 | 0.959 | 0.988 | 0.338 | 0.146 | 0.230 |
+| capsid-polinto | branch score | capsid+capsid-polinto+rnapol1 | 0.0132 | - | 1615 | 0.823 | 0.965 | 0.130 | 0.291 | 0.555 |
+| capsid-polinto | quartet | capsid-polinto+dnapol+pATPase-polinto | 0.0200 | 4399 | 1471 | 0.959 | 0.987 | 0.384 | 0.157 | 0.256 |
+| dnapol | branch score | dnapol+pATPase+rnapol2 | 0.0335 | - | 409 | 0.954 | 0.979 | 0.277 | 0.237 | 0.525 |
+| dnapol | quartet | capsid-polinto+dnapol+pATPase-polinto | 0.0200 | 1812 | 1629 | 0.971 | 0.990 | 0.377 | 0.128 | 0.182 |
+| pATPase | branch score | dnapol+pATPase+rnapol2 | 0.0296 | - | 599 | 0.949 | 0.977 | 0.243 | 0.269 | 0.474 |
+| pATPase | quartet | pATPase+rnapol1+rnapol2 | 0.0200 | 16384 | 6670 | 0.923 ± 0.004 | 0.989 ± 0.001 | 0.283 | 0.119 | 0.299 |
+| pATPase-polinto | branch score | pATPase-polinto+tf2s+vltf3 | 0.0153 | - | 753 | 0.936 | 0.979 | 0.129 | 0.322 | 0.426 |
+| pATPase-polinto | quartet | capsid-polinto+dnapol+pATPase-polinto | 0.0200 | 2397 | 2289 | 0.958 | 0.989 | 0.401 | 0.147 | 0.256 |
+| primase | branch score | capsid+primase+rnapol1 | 0.0122 | - | 1095 | 0.926 | 0.977 | 0.247 | 0.307 | 0.555 |
+| primase | quartet | primase+tf2s+vltf3 | 0.0200 | 2130 | 1251 | 0.944 | 0.983 | 0.264 | 0.142 | 0.293 |
+| rnapol1 | branch score | capsid+primase+rnapol1 | 0.0132 | - | 475 | 0.958 | 0.964 | 0.143 | 0.230 | 0.413 |
+| rnapol1 | quartet | pATPase+rnapol1+rnapol2 | 0.0200 | 7394 | 4623 | 0.942 ± 0.003 | 0.991 ± 0.001 | 0.297 | 0.097 | 0.162 |
+| rnapol2 | branch score | dnapol+pATPase+rnapol2 | 0.0301 | - | 406 | 0.947 | 0.970 | 0.236 | 0.249 | 0.503 |
+| rnapol2 | quartet | pATPase+rnapol1+rnapol2 | 0.0200 | 5974 | 4050 | 0.931 ± 0.004 | 0.990 ± 0.001 | 0.300 | 0.089 | 0.152 |
+| tf2s | branch score | pATPase-polinto+tf2s+vltf3 | 0.0157 | - | 928 | 0.954 | 0.984 | 0.145 | 0.340 | 0.409 |
+| tf2s | quartet | primase+tf2s+vltf3 | 0.0200 | 3240 | 2397 | 0.928 | 0.985 | 0.289 | 0.189 | 0.270 |
+| vltf3 | branch score | pATPase-polinto+tf2s+vltf3 | 0.0187 | - | 752 | 0.951 | 0.979 | 0.222 | 0.331 | 0.498 |
+| vltf3 | quartet | primase+tf2s+vltf3 | 0.0200 | 2072 | 1562 | 0.904 | 0.979 | 0.271 | 0.153 | 0.336 |
+
+### Ordination quality and the measures of a mapping
+
+From the full exact distance matrix of each record, with the measures of
+the study chart-fidelity. "chart" is the chart positions, "plane" is
+two-dimensional classical scaling of the exact distances. MST is the minimum
+spanning tree extension factor. "first dim ≥ 0.95" is the first dimension of
+classical scaling at which T and C both pass 0.95. AMI is the adjusted mutual
+information of the clusterings from the exact distances and from the chart.
+
+| gene | metric | chart T | chart C | chart r² | chart MST | plane T | plane C | plane r² | plane kept | plane MST | T·C at 2 dims | first dim ≥ 0.95 | intrinsic dim | silhouette exact | inflation | AMI |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| capsid | branch score | 0.942 | 0.983 | 0.629 | 2.026 | 0.935 | 0.963 | 0.862 | 0.526 | 3.682 | 0.900 | 3 | 1.102 | 0.369 | 0.056 | 0.624 |
+| capsid | quartet | 0.959 | 0.988 | 0.818 | 2.413 | 0.952 | 0.988 | 0.869 | 0.616 | 2.531 | 0.940 | 2 | 1.455 | 0.362 | 0.158 | 0.700 |
+| capsid-polinto | branch score | 0.823 | 0.965 | 0.308 | 3.826 | 0.880 | 0.961 | 0.826 | 0.404 | 4.138 | 0.846 | 4 | 3.464 | 0.328 | 0.034 | 0.133 |
+| capsid-polinto | quartet | 0.959 | 0.987 | 0.885 | 2.274 | 0.968 | 0.988 | 0.906 | 0.633 | 2.570 | 0.956 | 2 | 1.153 | 0.256 | 0.176 | 0.001 |
+| dnapol | branch score | 0.954 | 0.979 | 0.788 | 1.828 | 0.959 | 0.977 | 0.837 | 0.484 | 2.184 | 0.937 | 2 | 1.064 | 0.209 | 0.145 | 0.302 |
+| dnapol | quartet | 0.971 | 0.990 | 0.830 | 2.142 | 0.975 | 0.992 | 0.914 | 0.666 | 2.294 | 0.967 | 2 | 1.301 | 0.233 | 0.132 | 0.565 |
+| pATPase | branch score | 0.949 | 0.977 | 0.735 | 2.133 | 0.940 | 0.974 | 0.787 | 0.436 | 2.619 | 0.916 | 3 | 1.398 | 0.177 | 0.152 | 0.389 |
+| pATPase | quartet | 0.919 | 0.989 | 0.613 | 3.803 | 0.949 | 0.992 | 0.779 | 0.510 | 3.601 | 0.941 | 3 | 1.285 | 0.318 | 0.037 | 0.000 |
+| pATPase-polinto | branch score | 0.936 | 0.979 | 0.614 | 2.290 | 0.951 | 0.980 | 0.845 | 0.451 | 2.572 | 0.932 | 2 | 1.278 | 0.315 | 0.043 | 0.070 |
+| pATPase-polinto | quartet | 0.958 | 0.989 | 0.800 | 2.459 | 0.954 | 0.990 | 0.866 | 0.590 | 2.701 | 0.944 | 2 | 1.294 | 0.212 | 0.176 | 0.592 |
+| primase | branch score | 0.926 | 0.977 | 0.597 | 2.529 | 0.966 | 0.976 | 0.752 | 0.462 | 3.138 | 0.943 | 2 | 1.102 | 0.297 | 0.309 | 0.930 |
+| primase | quartet | 0.944 | 0.983 | 0.779 | 2.409 | 0.959 | 0.984 | 0.844 | 0.587 | 2.707 | 0.944 | 2 | 1.088 | 0.253 | 0.121 | 0.429 |
+| rnapol1 | branch score | 0.958 | 0.964 | 0.738 | 2.047 | 0.953 | 0.978 | 0.846 | 0.497 | 2.177 | 0.932 | 2 | 1.003 | 0.194 | 0.152 | 0.026 |
+| rnapol1 | quartet | 0.935 | 0.991 | 0.651 | 2.904 | 0.958 | 0.991 | 0.797 | 0.565 | 3.076 | 0.950 | 2 | 1.391 | 0.301 | 0.072 | 0.517 |
+| rnapol2 | branch score | 0.947 | 0.970 | 0.715 | 2.001 | 0.940 | 0.970 | 0.786 | 0.439 | 2.337 | 0.911 | 3 | 1.786 | 0.179 | 0.184 | 0.364 |
+| rnapol2 | quartet | 0.937 | 0.992 | 0.722 | 2.706 | 0.956 | 0.993 | 0.832 | 0.607 | 2.891 | 0.949 | 2 | 1.447 | 0.370 | -0.012 | 0.000 |
+| tf2s | branch score | 0.954 | 0.984 | 0.755 | 2.192 | 0.958 | 0.984 | 0.779 | 0.403 | 2.442 | 0.943 | 2 | 1.134 | 0.194 | 0.203 | 0.410 |
+| tf2s | quartet | 0.928 | 0.985 | 0.686 | 2.844 | 0.920 | 0.985 | 0.740 | 0.487 | 3.203 | 0.907 | 3 | 1.221 | 0.211 | 0.155 | 0.003 |
+| vltf3 | branch score | 0.951 | 0.979 | 0.789 | 2.289 | 0.950 | 0.976 | 0.815 | 0.413 | 2.716 | 0.927 | 3 | 3.086 | 0.229 | 0.208 | 0.001 |
+| vltf3 | quartet | 0.904 | 0.979 | 0.603 | 2.694 | 0.917 | 0.981 | 0.767 | 0.499 | 3.076 | 0.900 | 3 | 1.502 | 0.244 | 0.118 | 0.151 |
+
+### Trustworthiness and continuity at one elite count
+
+An evenly spaced subset of the quartet elites of each gene, of the size of
+its branch-score archive. capsid-polinto is left out: its quartet archive
+holds fewer elites than its branch-score archive.
+
+| gene | subset | branch score chart T | quartet chart T | branch score chart C | quartet chart C | branch score plane T | quartet plane T | branch score plane C | quartet plane C |
+|---|---|---|---|---|---|---|---|---|---|
+| capsid | 997 of 1755 | 0.942 | 0.957 | 0.983 | 0.985 | 0.935 | 0.948 | 0.963 | 0.984 |
+| dnapol | 409 of 1629 | 0.954 | 0.968 | 0.979 | 0.982 | 0.959 | 0.974 | 0.977 | 0.987 |
+| pATPase | 599 of 6670 | 0.949 | 0.896 | 0.977 | 0.962 | 0.940 | 0.932 | 0.974 | 0.973 |
+| pATPase-polinto | 753 of 2289 | 0.936 | 0.953 | 0.979 | 0.981 | 0.951 | 0.952 | 0.980 | 0.984 |
+| primase | 1095 of 1251 | 0.926 | 0.942 | 0.977 | 0.982 | 0.966 | 0.959 | 0.976 | 0.983 |
+| rnapol1 | 475 of 4623 | 0.958 | 0.916 | 0.964 | 0.968 | 0.953 | 0.937 | 0.978 | 0.971 |
+| rnapol2 | 406 of 4050 | 0.947 | 0.925 | 0.970 | 0.974 | 0.940 | 0.953 | 0.970 | 0.979 |
+| tf2s | 928 of 2397 | 0.954 | 0.919 | 0.984 | 0.975 | 0.958 | 0.913 | 0.984 | 0.977 |
+| vltf3 | 752 of 1562 | 0.951 | 0.896 | 0.979 | 0.970 | 0.950 | 0.912 | 0.976 | 0.973 |
+
+### What the numbers show
+
+- The fraction of squared distance kept was higher with the quartet metric
+  for all ten genes: on the chart, a median of 0.302 (0.264 to 0.401)
+  against 0.184 (0.129 to 0.277), and in the best plane, 0.589 (0.487 to
+  0.666) against 0.445 (0.403 to 0.526).
+- On all elites, chart continuity was higher with the quartet metric for
+  nine genes and lower by 0.0005 for vltf3; plane continuity was
+  higher for all ten. Chart trustworthiness was higher for five genes and
+  lower for five.
+- At one elite count, chart trustworthiness was higher with the quartet
+  metric for four of nine genes and lower for five, and chart continuity
+  higher for six. The five genes with lower trustworthiness are the three
+  genes of the quartet chart pATPase+rnapol1+rnapol2, and tf2s and vltf3 of
+  the quartet chart primase+tf2s+vltf3.
+- capsid-polinto, the gene with the lowest branch-score chart
+  trustworthiness (0.823), had 0.959 with the quartet metric, on a
+  different chart.
+- The in-cell ratio was lower with the quartet metric for all ten genes
+  (0.152 to 0.336 against 0.409 to 0.555), at a cell of 0.02 against
+  0.0122 to 0.0335. The ratio depends on the cell, so this does not separate
+  the metric from the cell.
+- Two-dimensional classical scaling passed T and C of 0.95 at two
+  dimensions for seven genes with the quartet metric and for five with the
+  branch score.
+- The minimum spanning tree extension factor of the chart was higher with
+  the quartet metric for eight genes.
+
+The two surveys differ in their charts, cells and elite counts as well as
+in their metric. This comparison does not separate those effects.
+
 ## Open questions
 
 - How to know W before a survey, when the mix and the cell size are
