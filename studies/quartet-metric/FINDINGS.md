@@ -1151,22 +1151,27 @@ sample is the cap, 16,384 quartets, and the kernel runs at
 fill excludes the compilation of the kernel, which a first warm-up call
 made.
 
-| Elites | Pairs | Columns, GB10 CPU | Fill, GB10 GPU | Columns, CPU under llvmpipe run | Fill, llvmpipe |
-|---|---|---|---|---|---|
-| 1,582 | 1,250,571 | 6.4 to 9.7 s | 0.94 to 0.96 s | 6.5 s | 56 s |
-| 1,000 | 499,500 | 5.4 to 6.1 s | 0.36 to 0.42 s | 3.8 s | 18.5 s |
+| Elites | Pairs | Columns (CPU) | Fill, GB10 GPU | Fill, llvmpipe |
+|---|---|---|---|---|
+| 1,582 | 1,250,571 | 6.0 s | 0.88 s | 23.8 s |
+| 1,000 | 499,500 | 3.8 s | 0.34 s | 9.5 s |
 
 The GPU is the NVIDIA GB10, through Dawn on Vulkan. llvmpipe is Mesa's
 software Vulkan device on the 20 CPU cores of the same machine, forced with
-`VK_ICD_FILENAMES`. Every measurement was taken while a numba study run
-used all the CPU cores, with a load average of 20 to 28. The llvmpipe
-fill runs on those cores, so its times are inflated. Python's
-`pair_squared_distances` took 8.4 s on llvmpipe for 1,000 trees on an idle
-machine (the timing of `QUARTET_PAIR_SUBMIT` in `constants.py`), against
-18.5 s here. The GPU fill is near that of `constants.py`: 0.31 s for 1,000
-trees.
+`VK_ICD_FILENAMES`. The machine ran no other study during these
+measurements (load average 3 to 6). The columns are read on one CPU core
+in each run. The table gives those of the llvmpipe run, and the GB10 run
+gave the same to 0.1 s. Python's `pair_squared_distances` took 0.31 s on
+the GB10 and 8.4 s on llvmpipe for 1,000 trees (the timing of
+`QUARTET_PAIR_SUBMIT` in `constants.py`), near the fills of the page's
+code.
+
+An earlier measurement, under full CPU contention from a numba study run
+(load average 20 to 28), gave llvmpipe fills of 56 s and 18.5 s, and
+columns of 6.4 to 9.7 s and 5.4 to 6.1 s. The GPU fills were 0.94 s and
+0.42 s.
 
 On the GB10, the device fill takes less than 1 s at 1,582 elites. The
-columns cost more than the fill: about 4 to 6 ms for each elite. So the
-page reads them in a worker, and it stays responsive. On llvmpipe the fill
-of the largest record took about a minute under full CPU contention.
+columns cost more than the fill: about 4 ms for each elite. So the page
+reads them in a worker, and it stays responsive. On llvmpipe, the fill of
+the largest record takes about 24 s, and the page shows its progress.

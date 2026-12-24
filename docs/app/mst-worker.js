@@ -11,8 +11,8 @@
 // and the vertices of the gene's placement.  The worker posts the id with
 // the inputs of the device (mst.js, quartetTreeInputs): the elites kept,
 // their quartet columns, their positions and the count of taxa left out.
-// The columns took about 6 ms for each elite at 16,384 quartets in Node on
-// the CPU of an NVIDIA GB10, about 6 s for 1,000 elites, so the worker
+// The columns took about 4 ms for each elite at 16,384 quartets in Node on
+// the CPU of an NVIDIA GB10, about 4 s for 1,000 elites, so the worker
 // reads them and the page goes on.
 //
 // A worker does not read the page's import map, and mst.js imports
