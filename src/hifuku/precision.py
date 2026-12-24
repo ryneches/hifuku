@@ -31,6 +31,7 @@ from hifuku.constants import (
     FF_RSQRT_NEWTON_STEPS,
     FLOAT_TYPES,
     GAIN_FIXED_BITS,
+    HOST_HYPOT_ERROR,
     QUARTET_RHO,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
@@ -1025,7 +1026,8 @@ def _quartet_depth(n_quartets, kind, sum_depth, threads):
 def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance: float,
                                    path_edges: int, rho: float = QUARTET_RHO,
                                    sum_depth: int | None = None,
-                                   threads: int | None = None) -> float:
+                                   threads: int | None = None,
+                                   k_error: float = 0.0) -> float:
     """Return a bound on the rounding error of one computed quartet ``d^2``.
 
     The bound is on the distance between ``d^2`` computed at precision
@@ -1102,6 +1104,15 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
         :func:`quartet_reduction_depth`.  Give ``sum_depth`` or ``threads``,
         not both.  At "float32" one of the two is necessary.  At "float64"
         the default depth is N - 1, which holds for every order of summation.
+    k_error : float
+        A bound on the relative difference between the k_F of the reading
+        and the k_F of the exact ``d^2``, from
+        :func:`quartet_scale_constant_error`.  The scaled lengths of both
+        trees then have relative errors of at most
+        ``(1 + delta)(1 + k_error) - 1``
+        (docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
+        section 2).  0, the default, when the reading uses the k_F of the
+        exact ``d^2``.
 
     Returns
     -------
@@ -1112,12 +1123,15 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     ValueError
         If ``kind`` is unrecorded, unknown or "float-float", if the call at
         "float32" gives neither ``sum_depth`` nor ``threads``, if it gives
-        both, or if a ``k u`` or ``alpha`` reaches 1, where the bound has no
-        meaning.
+        both, if ``k_error`` is not in [0, 1), or if a ``k u`` or ``alpha``
+        reaches 1, where the bound has no meaning.
     """
     unit, figures = _quartet_arithmetic(kind)
     depth = _quartet_depth(n_quartets, kind, sum_depth, threads)
     division, root = figures["division"], figures["sqrt"]
+    kappa = float(k_error)
+    if not (math.isfinite(kappa) and 0.0 <= kappa < 1.0):
+        raise ValueError(f"k_error must be in [0, 1), not {kappa}.")
 
     delta_1, sigma_1 = _scale_errors(unit, division, path_edges, depth)
     # The second tree can come from the host in float64, held at ``kind``.
@@ -1126,6 +1140,9 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
                                            path_edges, n_quartets - 1)
     delta_2 = max(delta_1, (1.0 + host_delta) * (1.0 + unit) - 1.0)
     sigma_2 = max(sigma_1, (1.0 + host_sigma) * (1.0 + unit) - 1.0)
+    if kappa > 0.0:
+        delta_1 = (1.0 + delta_1) * (1.0 + kappa) - 1.0
+        delta_2 = (1.0 + delta_2) * (1.0 + kappa) - 1.0
 
     shape, c_norm = _divergence_error(kind, delta_1, delta_2)
     # Section 7: the rate term.
@@ -1142,7 +1159,7 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
 
 def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edges: int,
                            rho: float = QUARTET_RHO, sum_depth: int | None = None,
-                           threads: int | None = None) -> float:
+                           threads: int | None = None, k_error: float = 0.0) -> float:
     """Return a bound on the rounding error of one computed quartet distance d.
 
     The computed d is the square root of the computed ``d^2``.  With Delta
@@ -1159,7 +1176,7 @@ def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edg
 
     Parameters
     ----------
-    n_quartets, kind, path_edges, rho, sum_depth, threads
+    n_quartets, kind, path_edges, rho, sum_depth, threads, k_error
         As for :func:`quartet_squared_distance_error`.
     distance : float
         The exact d, or a d computed at precision ``kind``.
@@ -1178,7 +1195,7 @@ def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edg
     d = float(distance)
     upper = d / (1.0 - root)
     squared = quartet_squared_distance_error(n_quartets, kind, upper * upper, path_edges,
-                                             rho, sum_depth, threads)
+                                             rho, sum_depth, threads, k_error)
     lipschitz = squared * (1.0 + root) / d if d > 0.0 else math.inf
     m = min(lipschitz, math.sqrt(squared))
     return m + root * (upper + m)
@@ -1765,3 +1782,360 @@ def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: flo
         change = c * (moved / e_low + math.sqrt(v_hi) * eps_e / (e_lo * e_low))
         total += change + final * c * (math.sqrt(v_hi) + moved) / e_low
     return total
+
+
+# -- two readings of the chart quality and the misfit -----------------------------
+#
+# Each reading computes the triangle quality Q, or the misfit of a gene on a
+# chart, from its own anchor distances, with the float64 operations of
+# hifuku.anchor_triangle and hifuku.charts._chart_misfit in their order.  The
+# functions below evaluate the same operations on enclosures: each value is an
+# interval [lo, hi] that holds every float64 value the operation can give at
+# every input in the intervals of its operands.  Derived in
+# docs/theory/algebra/higham2002accuracy-chart-quality-misfit-enclosure.py.
+
+class _UndecidedBranch(ValueError):
+    """The program takes a branch on a comparison that the enclosure decides
+    both ways, so the readings can take different branches."""
+
+
+def _outward(lo: float, hi: float, rel: float = UNIT_ROUNDOFF["float64"]) -> tuple:
+    """The enclosure of the rounded results of an operation, from its endpoints
+    computed in float64.  Section 1 of the derivation: each computed endpoint
+    r is within ``rel`` of the exact endpoint e, every result at an input in
+    the operand enclosures is within ``rel`` of an exact value in [e_lo, e_hi],
+    and r - 2 rel |r| / (1 - rel) is at most e - rel |e|.  Two steps of
+    nextafter cover the rounding of the widening itself."""
+    widen = 2.0 * rel / (1.0 - rel) * (1.0 + 4.0 * UNIT_ROUNDOFF["float64"])
+    lo = math.nextafter(lo - widen * abs(lo), -math.inf, steps=2)
+    hi = math.nextafter(hi + widen * abs(hi), math.inf, steps=2)
+    return lo, hi
+
+
+def _box(value: float, bound: float = 0.0) -> tuple:
+    """The enclosure of the inputs within ``bound`` of ``value``."""
+    value, bound = float(value), float(bound)
+    if bound == 0.0:
+        return value, value
+    return (math.nextafter(value - bound, -math.inf),
+            math.nextafter(value + bound, math.inf))
+
+
+def _e_add(a, b):
+    return _outward(a[0] + b[0], a[1] + b[1])
+
+
+def _e_sub(a, b):
+    return _outward(a[0] - b[1], a[1] - b[0])
+
+
+def _e_mul(a, b):
+    products = (a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1])
+    return _outward(min(products), max(products))
+
+
+def _e_square(a):
+    """``x * x`` of one value: the same input in both factors."""
+    lo, hi = a
+    if lo >= 0.0:
+        return _outward(lo * lo, hi * hi)
+    if hi <= 0.0:
+        return _outward(hi * hi, lo * lo)
+    return _outward(0.0, max(lo * lo, hi * hi))
+
+
+def _e_div(a, b, step: str):
+    if b[0] <= 0.0 <= b[1]:
+        raise _UndecidedBranch(f"the divisor of {step} can be zero")
+    quotients = (a[0] / b[0], a[0] / b[1], a[1] / b[0], a[1] / b[1])
+    return _outward(min(quotients), max(quotients))
+
+
+def _e_sqrt(a):
+    """The square root of a nonnegative enclosure.  A computed square root is
+    nonnegative, so the lower end stays at 0 or above."""
+    lo, hi = _outward(math.sqrt(a[0]), math.sqrt(a[1]), ARITHMETIC_ERROR["float64"]["sqrt"])
+    return max(lo, 0.0), hi
+
+
+def _e_abs(a):
+    lo, hi = a
+    if lo >= 0.0:
+        return a
+    if hi <= 0.0:
+        return -hi, -lo
+    return 0.0, max(-lo, hi)
+
+
+def _e_clamp(a):
+    """``max(x, 0)``, an exact operation."""
+    return max(a[0], 0.0), max(a[1], 0.0)
+
+
+def _e_hull(*enclosures):
+    return min(e[0] for e in enclosures), max(e[1] for e in enclosures)
+
+
+def _e_embedding(d12, d13, d23):
+    """The vertex P3 = (x3, y3) of :func:`hifuku.anchor_triangle.embed_anchor_triangle`,
+    or None when no reading embeds the three distances."""
+    if d12[0] <= 0.0:
+        raise _UndecidedBranch("the anchor distance d12 can be zero, where the "
+                               "embedding refuses the triangle")
+    x3 = _e_div(_e_sub(_e_add(_e_square(d12), _e_square(d13)), _e_square(d23)),
+                _e_mul((2.0, 2.0), d12), "the embedding")
+    radicand = _e_sub(_e_square(d13), _e_square(x3))
+    if radicand[1] < 0.0:
+        return None
+    if radicand[0] < 0.0:
+        raise _UndecidedBranch("the embedding of the anchor triangle is decided "
+                               "both ways: the distances admit a triangle and "
+                               "distances within their bounds do not")
+    return x3, _e_sqrt(radicand)
+
+
+def _e_eigenvalues(d12, x3, y3):
+    """``(lambda_min, lambda_max)`` of
+    :func:`hifuku.anchor_triangle.triangle_quality` for the vertices (0, 0),
+    (d12, 0) and (x3, y3): the covariance as that function forms it, and the
+    rotation of :func:`hifuku.substitution.jacobi_eigh` on a 2x2 matrix.
+    Section 2 of the derivation."""
+    zero = (0.0, 0.0)
+    third = (3.0, 3.0)
+    xs, ys = (zero, d12, x3), (zero, zero, y3)
+    cx = _e_div(_e_add(_e_add(xs[0], xs[1]), xs[2]), third, "the centroid")
+    cy = _e_div(_e_add(_e_add(ys[0], ys[1]), ys[2]), third, "the centroid")
+    dx = [_e_sub(x, cx) for x in xs]
+    dy = [_e_sub(y, cy) for y in ys]
+    sxx = _e_div(_e_add(_e_add(_e_square(dx[0]), _e_square(dx[1])), _e_square(dx[2])),
+                 third, "the covariance")
+    sxy = _e_div(_e_add(_e_add(_e_mul(dx[0], dy[0]), _e_mul(dx[1], dy[1])),
+                        _e_mul(dx[2], dy[2])), third, "the covariance")
+    syy = _e_div(_e_add(_e_add(_e_square(dy[0]), _e_square(dy[1])), _e_square(dy[2])),
+                 third, "the covariance")
+    if sxy[0] == sxy[1] == 0.0:
+        rotations = [(sxx, syy)]
+    elif sxy[0] <= 0.0 <= sxy[1]:
+        raise _UndecidedBranch("the off-diagonal covariance can be zero, where "
+                               "the eigensolver makes no rotation")
+    else:
+        g = _e_mul((100.0, 100.0), _e_abs(sxy))
+        h = _e_sub(syy, sxx)
+        size = _e_abs(h)
+        if g[0] > size[1] * 2.0 ** -52:
+            # abs(h) + g != abs(h): the rotation from theta.
+            theta = _e_div(_e_mul((0.5, 0.5), h), sxy, "the rotation")
+            parts = []
+            if theta[1] >= 0.0:
+                parts.append(((max(theta[0], 0.0), theta[1]), 1.0))
+            if theta[0] < 0.0:
+                parts.append(((theta[0], min(theta[1], 0.0)), -1.0))
+            ts = []
+            for part, sign in parts:
+                t = _e_div((1.0, 1.0),
+                           _e_add(_e_abs(part), _e_sqrt(_e_add((1.0, 1.0), _e_square(part)))),
+                           "the rotation")
+                ts.append(t if sign > 0.0 else (-t[1], -t[0]))
+        elif g[1] < size[0] * 2.0 ** -54:
+            # abs(h) + g == abs(h): t = a_pq / h.
+            ts = [_e_div(sxy, h, "the rotation")]
+        else:
+            raise _UndecidedBranch("the eigensolver's test abs(h) + g == abs(h) "
+                                   "is decided both ways")
+        rotations = []
+        for t in ts:
+            turn = _e_mul(t, sxy)
+            rotations.append((_e_sub(sxx, turn), _e_add(syy, turn)))
+    lows, highs = [], []
+    for d0, d1 in rotations:
+        lows.append((min(d0[0], d1[0]), min(d0[1], d1[1])))
+        highs.append((max(d0[0], d1[0]), max(d0[1], d1[1])))
+    return _e_hull(*lows), _e_hull(*highs)
+
+
+def _e_quality(d12, d13, d23):
+    """The enclosure of Q, or None when no reading embeds the triangle."""
+    vertex = _e_embedding(d12, d13, d23)
+    if vertex is None:
+        return None
+    lam_min, lam_max = _e_eigenvalues(d12, *vertex)
+    if lam_max[0] <= 0.0:
+        raise _UndecidedBranch("the larger eigenvalue can be zero, where Q is refused")
+    return _e_div(lam_min, lam_max, "Q")
+
+
+def _e_residual(d12, x3, y3, squares):
+    """The enclosure of z of
+    :func:`hifuku.anchor_triangle.barycentric_from_squared` for the vertices
+    (0, 0), (d12, 0) and (x3, y3) and the squared distances ``squares``, with
+    the constants of :func:`hifuku.anchor_triangle.trilateration_arrays`."""
+    zero = (0.0, 0.0)
+    two = (2.0, 2.0)
+    a = _e_mul(two, _e_sub(d12, zero))
+    b = _e_mul(two, _e_sub(zero, zero))
+    c = _e_mul(two, _e_sub(x3, zero))
+    d = _e_mul(two, _e_sub(y3, zero))
+    det = _e_sub(_e_mul(a, d), _e_mul(b, c))
+    if det[0] <= 0.0 <= det[1]:
+        raise _UndecidedBranch("the trilateration matrix can be singular")
+    inverse = [_e_div(d, det, "the inverse"), _e_div((-b[1], -b[0]), det, "the inverse"),
+               _e_div((-c[1], -c[0]), det, "the inverse"), _e_div(a, det, "the inverse")]
+    norm1 = _e_add(_e_square(zero), _e_square(zero))
+    offset = [_e_sub(_e_add(_e_square(d12), _e_square(zero)), norm1),
+              _e_sub(_e_add(_e_square(x3), _e_square(y3)), norm1)]
+    s1, s2, s3 = squares
+    rhs0 = _e_sub(offset[0], _e_sub(s2, s1))
+    rhs1 = _e_sub(offset[1], _e_sub(s3, s1))
+    xu = _e_add(_e_mul(inverse[0], rhs0), _e_mul(inverse[1], rhs1))
+    xv = _e_add(_e_mul(inverse[2], rhs0), _e_mul(inverse[3], rhs1))
+    du, dv = _e_sub(xu, zero), _e_sub(xv, zero)
+    neg_c = _e_sub(s1, _e_add(_e_square(du), _e_square(dv)))
+    return _e_sqrt(_e_clamp(neg_c))
+
+
+def _e_misfit(anchor, gene, gene_values):
+    """The enclosure of the misfit of ``hifuku.charts._chart_misfit``, or None
+    when no reading embeds the anchor triangle."""
+    vertex = _e_embedding(*anchor)
+    if vertex is None:
+        return None
+    x3, y3 = vertex
+    lam_min, lam_max = _e_eigenvalues(anchor[0], x3, y3)
+    anisotropy = _e_abs(_e_sub(_e_sqrt(_e_clamp(lam_max)), _e_sqrt(_e_clamp(lam_min))))
+    residuals = []
+    if any(float(v) == 0.0 for v in gene_values):
+        # A distance of zero is the distance of an anchor to itself, which
+        # every reading computes as zero, and the place is the vertex.
+        residuals.append((0.0, 0.0))
+    else:
+        if any(g[0] <= 0.0 for g in gene):
+            residuals.append((0.0, 0.0))
+        residuals.append(_e_residual(anchor[0], x3, y3, [_e_square(g) for g in gene]))
+    out = []
+    for z in residuals:
+        lo = math.hypot(z[0], anisotropy[0])
+        hi = math.hypot(z[1], anisotropy[1])
+        out.append(_outward(lo, hi, HOST_HYPOT_ERROR))
+    lo, hi = _e_hull(*out)
+    return max(lo, 0.0), hi
+
+
+def _bound_from_enclosure(value: float, enclosure, quantity: str) -> float:
+    value = float(value)
+    if enclosure is None:
+        if math.isnan(value):
+            return 0.0
+        raise ValueError(f"the {quantity} {value} is outside its enclosure: no "
+                         f"reading forms the anchor triangle")
+    lo, hi = enclosure
+    if not lo <= value <= hi:
+        raise ValueError(f"the {quantity} {value} is outside its enclosure "
+                         f"[{lo}, {hi}], so it is not the value of the program "
+                         f"that the enclosure follows")
+    return max(hi - value, value - lo)
+
+
+def chart_quality_error(quality: float, distances, bounds) -> float:
+    """Return a bound on the difference of two readings of the triangle quality Q.
+
+    A reading computes Q of three anchor distances (d12, d13, d23) with
+    :func:`hifuku.anchor_triangle.triple_quality`: the embedding, the
+    covariance of the three vertices, the 2x2 rotation of the Jacobi
+    eigensolver and the ratio of the eigenvalues, each a fixed sequence of
+    float64 operations.  The first reading gives ``quality`` from
+    ``distances``.  The second reading takes distances that are each within
+    its entry of ``bounds`` of the first reading's.  The function evaluates
+    the same operations on intervals, with each result widened by the
+    rounding of model (2.4), and so encloses every value that the second
+    reading can give.  The bound is the larger distance from ``quality`` to
+    an end of the enclosure.
+
+    The enclosure is rigorous under model (2.4) with no underflow.  It can be
+    wide for a thin triangle, because the interval evaluation does not use
+    the correlation of the operands.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-chart-quality-misfit-enclosure.py,
+    sections 1 to 3.  Ref: higham2002accuracy (model (2.4)).
+
+    Parameters
+    ----------
+    quality : float
+        Q from the first reading, NaN where it forms no triangle.
+    distances : sequence of float
+        d12, d13 and d23 of the first reading.
+    bounds : sequence of float
+        A bound on the difference of each distance between the two readings.
+
+    Returns
+    -------
+    float
+        0 when no distance within the bounds forms a triangle, so that both
+        readings give NaN.
+
+    Raises
+    ------
+    ValueError
+        If the program takes a branch that the enclosure decides both ways,
+        for example a triangle that forms at the first reading's distances
+        and fails at distances within the bounds, or if ``quality`` is not
+        in the enclosure, which means that the enclosure does not follow the
+        program.
+    """
+    boxes = [_box(d, b) for d, b in zip(distances, bounds)]
+    return _bound_from_enclosure(quality, _e_quality(*boxes), "quality")
+
+
+def quartet_misfit_error(misfit: float, anchor_distances, anchor_bounds,
+                         gene_distances, gene_bounds) -> float:
+    """Return a bound on the difference of two readings of the misfit of a gene on a chart.
+
+    A reading computes the misfit of :func:`hifuku.charts._chart_misfit` from
+    six distances on the placement sample of the gene: the anchor distances
+    d12, d13 and d23, and the distances s1, s2 and s3 from the gene to the
+    three anchors.  It embeds the anchors, places the gene with
+    :func:`hifuku.anchor_triangle.barycentric_from_squared` and computes
+    ``hypot(|z|, sqrt(lambda_max) - sqrt(lambda_min))`` with the eigenvalues
+    of :func:`hifuku.anchor_triangle.triangle_quality`.  The first reading
+    gives ``misfit``.  The second reading takes distances that are each
+    within its entry of the bounds of the first reading's.  The function
+    encloses every value of the second reading by interval evaluation of the
+    same operations, as :func:`chart_quality_error` does, and returns the
+    larger distance from ``misfit`` to an end of the enclosure.
+
+    A gene distance of zero is the distance of an anchor to itself.  Every
+    reading computes it as zero, and puts the gene at the vertex with z = 0.
+    A gene distance that is not zero but whose bound reaches zero gives the
+    hull of the two branches.  The hypot of each reading is within
+    ``HOST_HYPOT_ERROR``, which is an assumption.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-chart-quality-misfit-enclosure.py,
+    sections 1 to 4.  Ref: higham2002accuracy (model (2.4)).
+
+    Parameters
+    ----------
+    misfit : float
+        The misfit from the first reading.
+    anchor_distances, anchor_bounds : sequence of float
+        d12, d13 and d23 of the first reading, and a bound on the difference
+        of each between the two readings.
+    gene_distances, gene_bounds : sequence of float
+        s1, s2 and s3 of the first reading, and a bound on the difference of
+        each between the two readings.
+
+    Returns
+    -------
+    float
+        0 when no distance within the bounds forms the anchor triangle, so
+        that both readings give NaN.
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`chart_quality_error`, or if the
+        trilateration matrix can be singular.
+    """
+    anchor = [_box(d, b) for d, b in zip(anchor_distances, anchor_bounds)]
+    gene = [_box(s, b) for s, b in zip(gene_distances, gene_bounds)]
+    return _bound_from_enclosure(misfit, _e_misfit(anchor, gene, gene_distances), "misfit")
