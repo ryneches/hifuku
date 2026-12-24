@@ -312,29 +312,9 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
         whole, _, _ = three_ways
         assert whole.archive.n_filled > 1
 
-    def test_carrying_on_in_memory_lands_where_never_stopping_does(
-            self, three_ways):
-        whole, in_memory, _ = three_ways
-        assert set(in_memory.archive.keys) == set(whole.archive.keys)
-
-    def test_carrying_on_from_a_file_lands_there_too(self, three_ways):
-        whole, _, from_disk = three_ways
-        assert set(from_disk.archive.keys) == set(whole.archive.keys)
-
-    def test_every_route_agrees_on_every_elite(self, three_ways):
-        whole, in_memory, from_disk = three_ways
-        for key in whole.archive.keys:
-            assert in_memory.archive.elites[key].logL == \
-                whole.archive.elites[key].logL
-            assert from_disk.archive.elites[key].logL == \
-                whole.archive.elites[key].logL
-
-    def test_every_route_agrees_on_the_history(self, three_ways):
-        whole, in_memory, from_disk = three_ways
-        assert np.allclose(in_memory.history, whole.history, equal_nan=True)
-        assert np.allclose(from_disk.history, whole.history, equal_nan=True)
-
     def test_every_route_agrees_on_every_tree(self, three_ways):
+        """The result digest holds every niche, tree and log-likelihood bit,
+        so it also covers the niche sets and the elite log-likelihoods."""
         _assert_same_trees(*three_ways)
 
     def test_every_route_agrees_on_the_history_exactly(self, three_ways):

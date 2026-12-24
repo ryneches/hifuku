@@ -14,12 +14,6 @@ requires_cuda = pytest.mark.skipif(
 )
 
 
-def test_version_importable():
-    import hifuku
-    assert isinstance(hifuku.__version__, str)
-    assert len(hifuku.__version__) > 0
-
-
 def test_version_pep440():
     """Version must be PEP 440 compatible (not a dirty/untagged dev string)."""
     import hifuku

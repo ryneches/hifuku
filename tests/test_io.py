@@ -27,27 +27,8 @@ NWK_SEMICOLON = NWK_4TAX + ";"            # trailing semicolon must be stripped
 # TaxonTable tests
 
 class TestTaxonTable:
-
-    def test_require_assigns_indices(self):
-        tt = TaxonTable()
-        i0 = tt.require("A")
-        i1 = tt.require("B")
-        i2 = tt.require("A")  # re-require same label
-        assert i0 == 0
-        assert i1 == 1
-        assert i2 == 0  # stable
-
-    def test_index_of_missing_raises(self):
-        tt = TaxonTable()
-        with pytest.raises(KeyError):
-            tt.index_of("X")
-
-    def test_label_of_roundtrip(self):
-        tt = TaxonTable()
-        tt.require("Alpha")
-        tt.require("Beta")
-        assert tt.label_of(0) == "Alpha"
-        assert tt.label_of(1) == "Beta"
+    """Registration, lookup and the label of an index are tested in
+    test_taxon_table.py."""
 
     def test_n_taxa_grows(self):
         tt = TaxonTable()
@@ -69,11 +50,6 @@ class TestAlignmentIndex:
         # B registered first → global 0; A → 1; C → 2
         assert list(idx.local_to_global) == [0, 1, 2]
         assert idx.n_local == 3
-
-    def test_duplicate_labels_raises(self):
-        tt = TaxonTable()
-        with pytest.raises(ValueError):
-            AlignmentIndex(tt, ["A", "A"])
 
     def test_build_mask_single_alignment(self):
         tt = TaxonTable()

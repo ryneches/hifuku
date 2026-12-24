@@ -75,14 +75,6 @@ def chain(tmp_path_factory, tmp_path):
     return Survey.load(path), path
 
 
-def test_a_leg_from_the_seed_replays(chain):
-    project, _ = chain
-    replay = replay_record(project, "leg1", "gA")
-    assert replay.matches
-    assert replay.recorded == project.run_by_label("leg1").surveys[0] \
-        .state_digest
-
-
 def test_a_continued_leg_replays_from_its_parent(chain):
     project, _ = chain
     for leg in ("leg2", "leg3"):
@@ -144,11 +136,13 @@ def test_a_leg_that_halted_replays_its_halt(synthetic_spec, framework, tmp_path)
 
 
 def test_a_leg_replays_its_landscape_and_tally(chain):
+    """Leg 1 starts from the seed, and leg 2 from the state leg 1 ended in."""
     project, _ = chain
     for leg in ("leg1", "leg2"):
         replay = replay_record(project, leg, "gA")
         assert replay.matches
         assert replay.differs == ()
+        assert replay.recorded == project.run_by_label(leg).surveys[0].state_digest
 
 
 def test_a_resealed_tally_does_not_replay_and_says_so(framework, chain):
