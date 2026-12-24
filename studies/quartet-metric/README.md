@@ -91,12 +91,26 @@ The steps that make runs, in the order of the findings:
     `chart-fidelity/results_survey/20261222T094751Z` (about 50 minutes on
     that machine, most of it the exact quartet distances of the largest
     archives). The survey ran from a separate worktree with `--results`, so
-    its `run.log` names the alignments by a path in that worktree; they are
-    the files of this repository at the commit in `code.txt`.
+    its `run.log` and its `plan.toml` name the alignments by a path in that
+    worktree, which was removed after the run; they are the files of this
+    repository at the commit in `code.txt`. The SHA-256 digests of the two
+    survey files that the stored measure run read are in `FINDINGS.md`.
+    `control` surveys the genes with the branch score on the charts and the
+    cell of the quartet survey, and `controls` measures each survey's
+    elites with the other metric and the control beside the quartet survey.
+    The stored runs are `results_control/20261224T002005Z` (6 minutes on
+    CUDA) and `results_controls/20261224T002918Z` (13 minutes). The control
+    also ran from a separate worktree, so its `run.log` and its `plan.toml`
+    name the alignments by a path in that removed worktree, as for the
+    survey.
 
 ```
 python studies/quartet-metric/end_to_end.py survey --device cuda
 python studies/quartet-metric/end_to_end.py measure --survey <time> \
+    --branch-score studies/chart-fidelity/results_survey/<time>/chart_fidelity.h5
+python studies/quartet-metric/end_to_end.py control --survey <time> --device cuda
+python studies/quartet-metric/end_to_end.py controls --survey <time> \
+    --control <time> \
     --branch-score studies/chart-fidelity/results_survey/<time>/chart_fidelity.h5
 ```
 
