@@ -27,14 +27,34 @@
 // which two candidates that cover the same pairs give, stays exact here and
 // is broken as Python breaks it.
 //
+// Under the quartet metric, the table follows chart_table with a
+// QuartetMetric: each anchor pair has the distance, the quality and the
+// quality floor of QuartetMetric.assess on the taxa that the pair shares, a
+// pair passes the gate when its quality is above its floor, and each gene is
+// measured on each chart on its own placement sample, as _chart_misfit
+// measures it.  These values agree with Python's within the bounds that the
+// fixture quartet_build.json records, and not bit for bit.
+//
 // Ref: deleeuw2009smacof; gower1966pcoa; laman1970rigidity; jacobs1997pebble.
 
 import { jacobiEigh } from "@hifuku/exact/linalg.js";
+import { anchorDistances as quartetAnchorDistances, anchorTable, assessPair, placementTaxa, sampleRows,
+  termsDistance } from "@hifuku/phylo/quartet.js";
 import { anchorDistances, barycentricFromSquared, chartConstants, embedTriangle, treeDistance,
   triangleQuality, trilaterationArrays } from "./chart.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 /** @typedef {import("./chart.js").MetricOptions} MetricOptions */
+/**
+ * The metric of a quartet chart search: the scale constant k, the weight
+ * rho of the rate term, the sample size n and the salt of the sample seed,
+ * the false-pass level delta and the largest number of length groups bins
+ * of the quality floor, and minTaxa, the floor of placement taxa
+ * (QUARTET_MIN_TAXA).
+ * @typedef {{kind: "quartet", globalIndex: Map<string, number>,
+ *            quartet: {k: number, rho: number, n: number, salt: bigint, delta: number,
+ *                      bins: number, minTaxa: number}}} QuartetSearchMetric
+ */
 
 /**
  * @typedef {{maxSweeps: number, smacofIters: number, smacofTol: number}} Numerics
@@ -248,8 +268,11 @@ export function smacof(D, W, dim, { maxSweeps, smacofIters, smacofTol }) {
 }
 
 /**
- * @typedef {{labels: string[], D: number[][], B: number[][], triples: number[][],
- *            Q: number[], genes: string[], fit: number[][]}} ChartTable
+ * The measured charts of a pool, as charts.ChartTable.  floor is the quality
+ * floor of each pair under the quartet metric, and null for the branch
+ * score, whose pairs are gated by a fixed threshold.
+ * @typedef {{labels: string[], D: number[][], B: number[][], floor: number[][]|null,
+ *            triples: number[][], Q: number[], genes: string[], fit: number[][]}} ChartTable
  */
 
 /**
@@ -282,20 +305,106 @@ function misfit(s, P, tri, anisotropy) {
 }
 
 /**
+ * The distance, the quality and the quality floor of every pair of anchors
+ * under the quartet metric, as anchor_triangle.anchor_assessments: symmetric,
+ * with a diagonal of zero distances, unit qualities and zero floors.
+ * @param {Tree[]} trees @param {QuartetSearchMetric} metric
+ */
+function quartetAssessments(trees, metric) {
+  const n = trees.length;
+  const D = Array.from({ length: n }, () => new Array(n).fill(0));
+  const B = Array.from({ length: n }, () => new Array(n).fill(1));
+  const floor = Array.from({ length: n }, () => new Array(n).fill(0));
+  const { k, rho, n: size, salt, delta, bins } = metric.quartet;
+  const options = { k, rho, n: size, salt, delta, bins, globalIndex: metric.globalIndex };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const pair = assessPair(trees[i], trees[j], options);
+      D[i][j] = D[j][i] = pair.dist;
+      B[i][j] = B[j][i] = pair.qual;
+      floor[i][j] = floor[j][i] = pair.floor;
+    }
+  }
+  return { D, B, floor };
+}
+
+/**
+ * The misfit of every gene on one quartet chart, as _chart_misfit under the
+ * quartet metric: each gene is read on its placement sample, the taxa that
+ * it shares with the three anchors, and the chart is the embedding of the
+ * three anchor distances on that sample (anchors_on_placement_taxa).  NaN
+ * for a gene with fewer than minTaxa placement taxa, and for a gene whose
+ * anchor distances do not embed in the plane.  The anchors' terms on a
+ * sample are kept between the genes that share that sample, as the store
+ * of quartet terms of ChartTable.misfit keeps them.
+ * @param {Tree[]} anchors  the chart's three anchor trees, in its order
+ * @param {Tree[]} genes @param {QuartetSearchMetric} metric @param {number} maxSweeps
+ * @returns {number[]}
+ */
+function quartetChartMisfits(anchors, genes, metric, maxSweeps) {
+  const { k, rho, n, salt, minTaxa } = metric.quartet;
+  const { globalIndex } = metric;
+  /**
+   * @type {Map<string, {table: ReturnType<typeof anchorTable>, P: number[][],
+   *   tri: ReturnType<typeof chartConstants>, anisotropy: number}|null>}
+   */
+  const charts = new Map();
+  return genes.map((gene) => {
+    const taxa = placementTaxa(gene.names.slice(0, gene.nLeaves), anchors, globalIndex);
+    if (taxa.length < minTaxa) return NaN;
+    const key = taxa.join(",");
+    let chart = charts.get(key);
+    if (chart === undefined) {
+      const table = anchorTable(anchors, sampleRows(taxa, n, salt), k, globalIndex);
+      const terms = [0, 1, 2].map((a) => ({ topology: table.topology[a], x: table.x[a], s: table.s[a] }));
+      const d = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => termsDistance(terms[i], terms[j], rho));
+      try {
+        const P = embedTriangle(d[0], d[1], d[2]);
+        const { lmin, lmax } = triangleQuality(P, maxSweeps);
+        const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
+        chart = { table, P, tri: chartConstants(P), anisotropy };
+      } catch {
+        chart = null;
+      }
+      charts.set(key, chart);
+    }
+    if (chart === null) return NaN;
+    const s = quartetAnchorDistances(gene, chart.table, k, rho, globalIndex);
+    return misfit(s, chart.P, chart.tri, chart.anisotropy);
+  });
+}
+
+/**
  * Every chart a pool of anchors admits, measured, as charts.chart_table with
- * each anchor also a gene: the distances and B_frac of every pair, the triples
- * a < b < c, the quality of each, and the misfit of every gene on each.
- * @param {Tree[]} trees @param {string[]} labels @param {MetricOptions} metric @param {Numerics} numerics
+ * each anchor also a gene: the distances and qualities of every pair, the
+ * triples a < b < c, the quality of each, and the misfit of every gene on
+ * each.  For the branch score, the quality of a pair is B_frac and the table
+ * has no floor.  For a metric of kind "quartet", the pairs have the distance,
+ * quality and floor of QuartetMetric.assess, and each gene is measured on
+ * its placement sample.
+ * @param {Tree[]} trees @param {string[]} labels
+ * @param {MetricOptions|QuartetSearchMetric} metric @param {Numerics} numerics
  * @returns {ChartTable}
  */
 export function chartTable(trees, labels, metric, numerics) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
+  if ("kind" in metric && metric.kind === "quartet") return quartetChartTable(trees, labels, metric, numerics);
+  return branchScoreChartTable(trees, labels, /** @type {MetricOptions} */ (metric), numerics);
+}
+
+/**
+ * chartTable under the branch score.
+ * @param {Tree[]} trees @param {string[]} labels @param {MetricOptions} metric @param {Numerics} numerics
+ * @returns {ChartTable}
+ */
+function branchScoreChartTable(trees, labels, metric, numerics) {
+  if (metric.quartet) {
+    throw new Error("a quartet chart table needs a metric of kind \"quartet\" with the constants of the " +
+                    "quality floor and the floor of placement taxa");
+  }
   const { dist: D, qual: B } = anchorDistances(trees, metric);
-  /** @type {number[][]} */
-  const triples = [];
+  const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const n = trees.length;
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);
-  const Q = triples.map(([a, b, c]) => tripleQuality(D, a, b, c, numerics.maxSweeps));
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
   // The distance from each gene's tree to each anchor, measured once, in the
   // order _chart_misfit measures it (the gene's tree first).
@@ -316,7 +425,47 @@ export function chartTable(trees, labels, metric, numerics) {
       fit[g][column] = misfit([distance(g, a), distance(g, b), distance(g, c)], P, tri, anisotropy);
     });
   });
-  return { labels, D, B, triples, Q, genes: labels.slice(), fit };
+  return { labels, D, B, floor: null, triples, Q, genes: labels.slice(), fit };
+}
+
+/**
+ * The triples a < b < c of a pool and the quality Q of each, as chart_table
+ * makes them.
+ * @param {number[][]} D @param {number} maxSweeps
+ */
+function triplesOf(D, maxSweeps) {
+  /** @type {number[][]} */
+  const triples = [];
+  const n = D.length;
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);
+  return { triples, Q: triples.map(([a, b, c]) => tripleQuality(D, a, b, c, maxSweeps)) };
+}
+
+/**
+ * chartTable under the quartet metric.
+ * @param {Tree[]} trees @param {string[]} labels @param {QuartetSearchMetric} metric @param {Numerics} numerics
+ * @returns {ChartTable}
+ */
+function quartetChartTable(trees, labels, metric, numerics) {
+  const { D, B, floor } = quartetAssessments(trees, metric);
+  const { triples, Q } = triplesOf(D, numerics.maxSweeps);
+  const fit = trees.map(() => new Array(triples.length).fill(NaN));
+  triples.forEach(([a, b, c], column) => {
+    if (!Number.isFinite(Q[column])) return;
+    quartetChartMisfits([trees[a], trees[b], trees[c]], trees, metric, numerics.maxSweeps)
+      .forEach((value, g) => { fit[g][column] = value; });
+  });
+  return { labels, D, B, floor, triples, Q, genes: labels.slice(), fit };
+}
+
+/**
+ * The genes that none of these charts can place, as the genes whose misfit
+ * is NaN on every one of them (the genes that assign_genes refuses).
+ * @param {ChartTable} table @param {number[]} rows
+ * @returns {string[]}
+ */
+export function unplaced(table, rows) {
+  return table.genes.filter((_gene, g) => rows.every((r) => Number.isNaN(table.fit[g][r])));
 }
 
 /** The pairs a set of triples measures, as ChartTable.covered_pairs. @param {ChartTable} table @param {number[]} rows */
@@ -413,19 +562,26 @@ export function independentEdgeCount(W) {
  * most anchors not yet covered and, among those, the lowest reconstruction
  * error; then add the triple that lowers the error most while it removes more
  * than tol.  Ties go to the lower row.  rigid says whether the chosen charts
- * hold the stitched frame still (Python warns when they do not).
+ * hold the stitched frame still (Python warns when they do not).  A triple
+ * is usable when its quality is at least qMin and each of its pairs passes
+ * the gate: a quality above the pair's floor when the table has a floor,
+ * and otherwise a quality of at least bFracMin.
  * @param {ChartTable} table
  * @param {{tol: number, qMin: number, bFracMin: number} & Numerics} options
  * @returns {{rows: number[], rigid: boolean}}
  */
 export function selectCharts(table, options) {
   const { tol, qMin, bFracMin } = options;
+  const { B, floor } = table;
+  /** Whether the pair i, j passes the gate of the metric. @type {(i: number, j: number) => boolean} */
+  const passes = floor === null ? (i, j) => B[i][j] >= bFracMin : (i, j) => B[i][j] > floor[i][j];
   const usable = table.triples.flatMap(([a, b, c], r) =>
     (Number.isFinite(table.Q[r]) && table.Q[r] >= qMin &&
-     Math.min(table.B[a][b], table.B[a][c], table.B[b][c]) >= bFracMin ? [r] : []));
+     passes(a, b) && passes(a, c) && passes(b, c) ? [r] : []));
   if (usable.length === 0) {
+    const gate = floor === null ? `every pair overlapping at least ${bFracMin}` : "every pair above its quality floor";
     throw new Error(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} ` +
-                    `with every pair overlapping at least ${bFracMin}`);
+                    `with ${gate}`);
   }
   /** @type {number[]} */
   const chosen = [];

@@ -1,6 +1,7 @@
 // The quartet framework build in the page against `hifuku charts --metric
-// quartet`: the scale constant k_F of the anchor trees, and the distance, the
-// quality and the quality floor of each pair of anchors.  Python's values,
+// quartet`: the scale constant k_F of the anchor trees, the distance, the
+// quality and the quality floor of each pair of anchors, and the chart
+// table, the chosen charts and the gene assignment.  Python's values,
 // with the bound on two float64 readings of each, are the fixture
 // quartet_build.json, which web_export.py writes.  The anchor trees are the
 // neighbor-joining trees of the alignments of the example, as the page builds
@@ -11,6 +12,7 @@ import {
   assessPair, lengthGroups, meanTotalLength, placementTaxa, quartetColumns, sampleRows,
   scaleConstant, treeTerms,
 } from "@hifuku/phylo/quartet.js";
+import { assignGenes, chartTable, selectCharts, unplaced } from "../../docs/app/charts.js";
 import { geneTree } from "../../docs/app/inputs.js";
 import { sha256Hex } from "../../docs/app/digest.js";
 
@@ -146,5 +148,74 @@ describe("the pair assessment", { timeout: 600000 }, () => {
   test("refuses a false-pass level outside (0, 1)", () => {
     expect(() => assessPair(trees[0], trees[1], { ...pairOptions, delta: 1 }))
       .toThrow("delta must be in (0, 1), not 1");
+  });
+});
+
+describe("the chart table", { timeout: 600000 }, () => {
+  const C = fw.constants;
+  const T = F.triples;
+  const metric = {
+    kind: /** @type {"quartet"} */ ("quartet"), globalIndex,
+    quartet: { k: scaleConstant(trees, options), rho: Q.rho, n: Q.n, salt: SALT,
+               delta: C.quartet_quality_delta, bins: C.quartet_floor_bins, minTaxa: C.quartet_min_taxa },
+  };
+  const numerics = { maxSweeps: C.jacobi_max_sweeps, smacofIters: C.smacof_iters, smacofTol: C.smacof_tol };
+  const table = chartTable(trees, F.labels, metric, numerics);
+  // The selection tolerance and the misfit argmin have no rounding bound,
+  // because SMACOF stops iteratively; the fixture records their margins, and
+  // the choices must be Python's.
+  const { rows } = selectCharts(table, { tol: C.selection_tol, qMin: C.anchor_q_min,
+                                         bFracMin: C.b_frac_threshold, ...numerics });
+
+  test("holds the triples of Python's table and the floor of each pair", () => {
+    expect(table.triples).toEqual(T.triples);
+    for (const p of F.pairs) {
+      const [i, j] = p.pair;
+      expect(/** @type {number[][]} */ (table.floor)[i][j] < table.B[i][j], `the pair ${p.labels}`).toBe(p.passes);
+    }
+  });
+
+  test("chooses Python's charts, in Python's order", () => {
+    expect(rows).toEqual(T.chosen);
+  });
+
+  test("measures each gene on each chosen chart within Python's misfit and its bound", () => {
+    table.genes.forEach((gene, g) => {
+      T.chosen.forEach((/** @type {number} */ r, /** @type {number} */ c) => {
+        const want = T.misfit[g][c];
+        const got = table.fit[g][r];
+        const name = `gene ${gene} on row ${r}`;
+        if (want === null) {
+          expect(got, name).toBeNaN();
+        } else {
+          expect(Math.abs(got - want), name).toBeLessThanOrEqual(T.misfit_bound[g][c]);
+        }
+      });
+    });
+  });
+
+  test("puts each gene on Python's chart and leaves Python's genes unplaced", () => {
+    expect(unplaced(table, rows)).toEqual(T.unplaced);
+    if (T.unplaced.length === 0) {
+      const { anchors, genes } = assignGenes(table, rows);
+      expect(anchors).toEqual(T.anchors);
+      expect(genes).toEqual(T.genes);
+    }
+  });
+
+  test("leaves out a gene below the floor of placement taxa, as _chart_misfit does", () => {
+    const index = new Map(globalIndex);
+    const names = trees[0].names.map((/** @type {string} */ name, /** @type {number} */ v) => {
+      if (v >= trees[0].nLeaves || v < C.quartet_min_taxa - 1) return name;
+      const other = `not shared ${v}`;
+      index.set(other, index.size);
+      return other;
+    });
+    const sparse = { ...trees[0], names };
+    const small = chartTable([trees[1], trees[2], trees[3], sparse], ["a", "b", "c", "sparse"],
+                             { ...metric, globalIndex: index }, numerics);
+    // Row 0 is the triple of a, b and c, which the sparse gene does not anchor.
+    expect(small.fit[3][0]).toBeNaN();
+    expect(unplaced(small, [0])).toEqual(["sparse"]);
   });
 });

@@ -1919,6 +1919,14 @@ function sampleRows(taxa, n, salt) {
   }
   return rows;
 }
+function placementTaxa(geneNames, anchors, globalIndex) {
+  let held = new Set(geneNames);
+  for (const anchor of anchors) {
+    const names = new Set(anchor.names.slice(0, anchor.nLeaves));
+    held = new Set([...held].filter((name) => names.has(name)));
+  }
+  return sortedTaxa([...held].map((name) => globalIndexOf(globalIndex, name)));
+}
 function globalIndexOf(globalIndex, name) {
   const g = globalIndex.get(name);
   if (g === void 0) throw new Error(`taxon ${name} is not in the framework's taxa`);
@@ -2036,7 +2044,305 @@ function quartetDistance(t1, t2, { k, rho, n, salt, globalIndex }) {
   if (rows.length === 0) return NaN;
   return termsDistance(treeTerms(t1, rows, k, globalIndex), treeTerms(t2, rows, k, globalIndex), rho);
 }
+function anchorTable(anchors, rows, k, globalIndex) {
+  if (rows.length === 0) throw new Error("an anchor table needs a sample with at least one quartet");
+  const terms = anchors.map((anchor) => treeTerms(anchor, rows, k, globalIndex));
+  return { rows, topology: terms.map((t) => t.topology), x: terms.map((t) => t.x), s: terms.map((t) => t.s) };
+}
+function anchorDistances(tree, table2, k, rho, globalIndex) {
+  const terms = treeTerms(tree, table2.rows, k, globalIndex);
+  return table2.s.map((s, a) => termsDistance(terms, { topology: table2.topology[a], x: table2.x[a], s }, rho));
+}
+function uniqueCounts(x) {
+  const sorted = Float64Array.from(x).sort();
+  const values = [];
+  const counts = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] === sorted[i - 1]) counts[counts.length - 1] += 1;
+    else {
+      values.push(sorted[i]);
+      counts.push(1);
+    }
+  }
+  return { values: Float64Array.from(values), counts: Float64Array.from(counts) };
+}
+function bytesOf(a) {
+  return new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+}
+function bytesAbove(a, b) {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return a.length > b.length;
+}
+function bytesEqual(a, b) {
+  return a.length === b.length && !bytesAbove(a, b) && !bytesAbove(b, a);
+}
+function baselineDistribution(x) {
+  const other = new Float64Array(x.length);
+  const big = new Float64Array(x.length);
+  for (let i = 0; i < x.length; i++) {
+    other[i] = Math.exp(-x[i]) / 3;
+    big[i] = x[i] === 0 ? 1 / 3 : 1 - 2 * other[i];
+  }
+  return { other, big };
+}
 var DIVERGENCES = new Float64Array(2);
+function typeDivergences(a, bigA, b, bigB) {
+  const low = pairTerm(a, b);
+  let same = pairTerm(bigA, bigB);
+  same += low;
+  same += low;
+  let diff = pairTerm(bigA, b);
+  diff += pairTerm(a, bigB);
+  diff += low;
+  DIVERGENCES[0] = Math.max(0, same / TWO_LN2);
+  DIVERGENCES[1] = Math.max(0, diff / TWO_LN2);
+}
+function unrelatedBaseline(x1, x2) {
+  let one = uniqueCounts(x1);
+  let two = uniqueCounts(x2);
+  if (one.values.length > two.values.length || one.values.length === two.values.length && bytesAbove(bytesOf(one.values), bytesOf(two.values))) {
+    [one, two] = [two, one];
+  }
+  let w1 = 0;
+  for (const w of one.counts) w1 += w;
+  let w2 = 0;
+  for (const w of two.counts) w2 += w;
+  const n2 = w1 * w2;
+  const d1 = baselineDistribution(one.values);
+  const d2 = baselineDistribution(two.values);
+  let total = 0;
+  for (let i = 0; i < one.values.length; i++) {
+    let row = 0;
+    for (let j = 0; j < two.values.length; j++) {
+      typeDivergences(d1.other[i], d1.big[i], d2.other[j], d2.big[j]);
+      row += two.counts[j] * ((DIVERGENCES[0] + 2 * DIVERGENCES[1]) / 3);
+    }
+    total += one.counts[i] * row;
+  }
+  return total / n2;
+}
+function lowerBound(a, v) {
+  let lo = 0;
+  let hi = a.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (a[mid] < v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function upperBound(a, v) {
+  let lo = 0;
+  let hi = a.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (a[mid] <= v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function quantileEdges(sorted, bins) {
+  const n = sorted.length;
+  const step = 1 / bins;
+  const edges = new Float64Array(bins - 1);
+  for (let i = 1; i < bins; i++) {
+    const p = i * step + 0;
+    const index = (n - 1) * p;
+    if (index >= n - 1) {
+      edges[i - 1] = sorted[n - 1];
+      continue;
+    }
+    const below = Math.floor(index);
+    const t = index - below;
+    const a = sorted[below];
+    const b = sorted[below + 1];
+    const diff = b - a;
+    edges[i - 1] = t >= 0.5 ? b - diff * (1 - t) : a + diff * t;
+  }
+  return edges;
+}
+function lengthGroupsOf(topology, x, bins) {
+  const kept = [];
+  for (let q = 0; q < x.length; q++) if (topology[q] >= 0) kept.push(x[q]);
+  const xr = Float64Array.from(kept);
+  const values = uniqueCounts(xr).values;
+  const group = new Int32Array(xr.length);
+  if (values.length <= bins) {
+    for (let i = 0; i < xr.length; i++) group[i] = lowerBound(values, xr[i]);
+    return { group, lengths: values };
+  }
+  const edges = quantileEdges(Float64Array.from(xr).sort(), bins);
+  const count = new Float64Array(bins);
+  const total = new Float64Array(bins);
+  for (let i = 0; i < xr.length; i++) {
+    const g = upperBound(edges, xr[i]);
+    group[i] = g;
+    count[g] += 1;
+    total[g] += xr[i];
+  }
+  const remap = new Int32Array(bins);
+  const lengths = [];
+  for (let g = 0; g < bins; g++) {
+    remap[g] = lengths.length;
+    if (count[g] > 0) lengths.push(total[g] / count[g]);
+  }
+  for (let i = 0; i < xr.length; i++) group[i] = remap[group[i]];
+  return { group, lengths: Float64Array.from(lengths) };
+}
+var POSITION_PAIRS = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+var TOGETHER = [[1, 0, 0, 0, 0, 1], [0, 1, 0, 0, 1, 0], [0, 0, 1, 1, 0, 0]];
+function pairGram(pairIndex, topology, x, scale, bins) {
+  const { group, lengths } = lengthGroupsOf(topology, x, bins);
+  const G = lengths.length;
+  const H = /* @__PURE__ */ new Map();
+  let i = 0;
+  for (let q = 0; q < x.length; q++) {
+    if (topology[q] < 0) continue;
+    const together = TOGETHER[topology[q]];
+    const g = group[i++];
+    for (let j = 0; j < 6; j++) {
+      const key = pairIndex[6 * q + j] * G + g;
+      const value = scale * (together[j] - 1 / 3);
+      H.set(key, (H.get(key) ?? 0) + value);
+    }
+  }
+  const keys = Float64Array.from(H.keys()).sort();
+  const gram = new Float64Array(G * G);
+  for (let start = 0; start < keys.length; ) {
+    const pair = Math.floor(keys[start] / G);
+    let end = start;
+    while (end < keys.length && Math.floor(keys[end] / G) === pair) end++;
+    for (let a = start; a < end; a++) {
+      const ga = keys[a] - pair * G;
+      const va = (
+        /** @type {number} */
+        H.get(keys[a])
+      );
+      for (let b = start; b < end; b++) {
+        gram[ga * G + (keys[b] - pair * G)] += va * /** @type {number} */
+        H.get(keys[b]);
+      }
+    }
+    start = end;
+  }
+  for (let e = 0; e < gram.length; e++) gram[e] *= 2;
+  return { gram, lengths };
+}
+function groupContrast(g1, g2) {
+  const d1 = baselineDistribution(g1);
+  const d2 = baselineDistribution(g2);
+  const out = new Float64Array(g1.length * g2.length);
+  for (let i = 0; i < g1.length; i++) {
+    for (let j = 0; j < g2.length; j++) {
+      typeDivergences(d1.other[i], d1.big[i], d2.other[j], d2.big[j]);
+      out[i * g2.length + j] = DIVERGENCES[1] - DIVERGENCES[0];
+    }
+  }
+  return out;
+}
+function pairVariance(M1, contrast, M2, G1, G2, m) {
+  const left = new Float64Array(G1);
+  const row = new Float64Array(G2);
+  let trace = 0;
+  for (let a = 0; a < G2; a++) {
+    left.fill(0);
+    for (let i = 0; i < G1; i++) {
+      const c = contrast[i * G2 + a];
+      if (c === 0) continue;
+      const base = i * G1;
+      for (let j = 0; j < G1; j++) left[j] += c * M1[base + j];
+    }
+    row.fill(0);
+    for (let j = 0; j < G1; j++) {
+      const c = left[j];
+      if (c === 0) continue;
+      const base = j * G2;
+      for (let b = 0; b < G2; b++) row[b] += c * contrast[base + b];
+    }
+    for (let b = 0; b < G2; b++) trace += row[b] * M2[a * G2 + b];
+  }
+  return 9 / 8 * trace / (m * (m - 3));
+}
+function quartetVariance(wRows, dRows, wCols, dCols, n) {
+  let total2 = 0;
+  for (const w of wCols) total2 += w;
+  let sum = 0;
+  for (let i = 0; i < wRows.length; i++) {
+    let s1 = 0;
+    let s2 = 0;
+    for (let j = 0; j < wCols.length; j++) {
+      typeDivergences(dRows.other[i], dRows.big[i], dCols.other[j], dCols.big[j]);
+      const same = DIVERGENCES[0];
+      const diff = DIVERGENCES[1];
+      s1 += wCols[j] * ((same + 2 * diff) / 3);
+      s2 += wCols[j] * ((same * same + 2 * diff * diff) / 3);
+    }
+    const first = s1 / total2;
+    const second = s2 / total2;
+    sum += wRows[i] * Math.max(second - first * first, 0);
+  }
+  return sum / (n * n);
+}
+function floorVariances(rows, nTaxa, top1, x1, top2, x2, bins) {
+  const xb1 = bytesOf(x1);
+  const xb2 = bytesOf(x2);
+  if (bytesAbove(xb1, xb2) || bytesEqual(xb1, xb2) && bytesAbove(bytesOf(top1), bytesOf(top2))) {
+    [top1, x1, top2, x2] = [top2, x2, top1, x1];
+  }
+  const n = rows.length;
+  const taxa = sortedTaxa(rows.flat());
+  const k = taxa.length;
+  const pos = new Map(taxa.map((t, i) => [t, i]));
+  const pairIndex = new Int32Array(6 * n);
+  for (let q = 0; q < n; q++) {
+    const p = rows[q].map((t) => (
+      /** @type {number} */
+      pos.get(t)
+    ));
+    POSITION_PAIRS.forEach(([i, j], slot) => {
+      pairIndex[6 * q + slot] = p[i] * (2 * k - p[i] - 1) / 2 + (p[j] - p[i] - 1);
+    });
+  }
+  const u1 = uniqueCounts(x1);
+  const u2 = uniqueCounts(x2);
+  const d1 = baselineDistribution(u1.values);
+  const d2 = baselineDistribution(u2.values);
+  let vPair = 0;
+  if (top1.some((t) => t >= 0) && top2.some((t) => t >= 0)) {
+    const scale1 = 1 / n;
+    const scale2 = nTaxa * (nTaxa - 1) / 2 / (6 * n);
+    const one = pairGram(pairIndex, top1, x1, scale1, bins);
+    const two = pairGram(pairIndex, top2, x2, scale2, bins);
+    const contrast = groupContrast(one.lengths, two.lengths);
+    vPair = pairVariance(one.gram, contrast, two.gram, one.lengths.length, two.lengths.length, nTaxa);
+  }
+  const vQuartet = Math.max(
+    quartetVariance(u1.counts, d1, u2.counts, d2, n),
+    quartetVariance(u2.counts, d2, u1.counts, d1, n)
+  );
+  return [vPair, vQuartet];
+}
+function qualityFloor(rows, nTaxa, top1, x1, top2, x2, baseline, delta, bins) {
+  if (!(delta > 0 && delta < 1)) throw new Error(`delta must be in (0, 1), not ${delta}`);
+  if (baseline === 0) return Infinity;
+  const [vPair, vQuartet] = floorVariances(rows, nTaxa, top1, x1, top2, x2, bins);
+  return Math.sqrt((1 - delta) / delta) * Math.sqrt(vPair + vQuartet) / baseline;
+}
+function assessPair(t1, t2, { k, rho, n, salt, delta, bins, globalIndex }) {
+  const taxa = placementTaxa(t1.names.slice(0, t1.nLeaves), [t2], globalIndex);
+  const rows = sampleRows(taxa, n, salt);
+  if (rows.length === 0) return { dist: NaN, qual: 0, floor: Infinity, taxa };
+  const a = treeTerms(t1, rows, k, globalIndex);
+  const b = treeTerms(t2, rows, k, globalIndex);
+  const shape = shapeTerm(a, b);
+  const rate = rateTerm(a.s, b.s);
+  const baseline = unrelatedBaseline(a.x, b.x);
+  const dist = Math.sqrt((1 - rho) * shape + rho * rate);
+  const qual = baseline === 0 ? 1 : Math.min(1, Math.max(0, 1 - shape / baseline));
+  const floor = qualityFloor(rows, taxa.length, a.topology, a.x, b.topology, b.x, baseline, delta, bins);
+  return { dist, qual, floor, taxa };
+}
 
 // docs/app/chart.js
 function treeDistance(t1, t2, options) {
@@ -2320,13 +2626,69 @@ function misfit(s, P, tri, anisotropy) {
   if (place === null) return NaN;
   return Math.hypot(Math.abs(place.z), anisotropy);
 }
+function quartetAssessments(trees, metric) {
+  const n = trees.length;
+  const D = Array.from({ length: n }, () => new Array(n).fill(0));
+  const B = Array.from({ length: n }, () => new Array(n).fill(1));
+  const floor = Array.from({ length: n }, () => new Array(n).fill(0));
+  const { k, rho, n: size, salt, delta, bins } = metric.quartet;
+  const options = { k, rho, n: size, salt, delta, bins, globalIndex: metric.globalIndex };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const pair = assessPair(trees[i], trees[j], options);
+      D[i][j] = D[j][i] = pair.dist;
+      B[i][j] = B[j][i] = pair.qual;
+      floor[i][j] = floor[j][i] = pair.floor;
+    }
+  }
+  return { D, B, floor };
+}
+function quartetChartMisfits(anchors, genes, metric, maxSweeps) {
+  const { k, rho, n, salt, minTaxa } = metric.quartet;
+  const { globalIndex } = metric;
+  const charts = /* @__PURE__ */ new Map();
+  return genes.map((gene) => {
+    const taxa = placementTaxa(gene.names.slice(0, gene.nLeaves), anchors, globalIndex);
+    if (taxa.length < minTaxa) return NaN;
+    const key = taxa.join(",");
+    let chart = charts.get(key);
+    if (chart === void 0) {
+      const table2 = anchorTable(anchors, sampleRows(taxa, n, salt), k, globalIndex);
+      const terms = [0, 1, 2].map((a) => ({ topology: table2.topology[a], x: table2.x[a], s: table2.s[a] }));
+      const d = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => termsDistance(terms[i], terms[j], rho));
+      try {
+        const P = embedTriangle(d[0], d[1], d[2]);
+        const { lmin, lmax } = triangleQuality(P, maxSweeps);
+        const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
+        chart = { table: table2, P, tri: chartConstants(P), anisotropy };
+      } catch {
+        chart = null;
+      }
+      charts.set(key, chart);
+    }
+    if (chart === null) return NaN;
+    const s = anchorDistances(gene, chart.table, k, rho, globalIndex);
+    return misfit(s, chart.P, chart.tri, chart.anisotropy);
+  });
+}
 function chartTable(trees, labels, metric, numerics) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
+  if ("kind" in metric && metric.kind === "quartet") return quartetChartTable(trees, labels, metric, numerics);
+  return branchScoreChartTable(
+    trees,
+    labels,
+    /** @type {MetricOptions} */
+    metric,
+    numerics
+  );
+}
+function branchScoreChartTable(trees, labels, metric, numerics) {
+  if (metric.quartet) {
+    throw new Error('a quartet chart table needs a metric of kind "quartet" with the constants of the quality floor and the floor of placement taxa');
+  }
   const { dist: D, qual: B } = anchorDistances2(trees, metric);
-  const triples = [];
+  const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const n = trees.length;
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);
-  const Q = triples.map(([a, b, c]) => tripleQuality(D, a, b, c, numerics.maxSweeps));
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
   const toAnchor = trees.map(() => new Array(n));
   const distance = (g, a) => {
@@ -2344,7 +2706,25 @@ function chartTable(trees, labels, metric, numerics) {
       fit[g][column] = misfit([distance(g, a), distance(g, b), distance(g, c)], P, tri, anisotropy);
     });
   });
-  return { labels, D, B, triples, Q, genes: labels.slice(), fit };
+  return { labels, D, B, floor: null, triples, Q, genes: labels.slice(), fit };
+}
+function triplesOf(D, maxSweeps) {
+  const triples = [];
+  const n = D.length;
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);
+  return { triples, Q: triples.map(([a, b, c]) => tripleQuality(D, a, b, c, maxSweeps)) };
+}
+function quartetChartTable(trees, labels, metric, numerics) {
+  const { D, B, floor } = quartetAssessments(trees, metric);
+  const { triples, Q } = triplesOf(D, numerics.maxSweeps);
+  const fit = trees.map(() => new Array(triples.length).fill(NaN));
+  triples.forEach(([a, b, c], column) => {
+    if (!Number.isFinite(Q[column])) return;
+    quartetChartMisfits([trees[a], trees[b], trees[c]], trees, metric, numerics.maxSweeps).forEach((value, g) => {
+      fit[g][column] = value;
+    });
+  });
+  return { labels, D, B, floor, triples, Q, genes: labels.slice(), fit };
 }
 function coveredPairs(table2, rows) {
   const n = table2.labels.length;
@@ -2424,9 +2804,12 @@ function independentEdgeCount(W) {
 }
 function selectCharts(table2, options) {
   const { tol, qMin, bFracMin } = options;
-  const usable = table2.triples.flatMap(([a, b, c], r) => Number.isFinite(table2.Q[r]) && table2.Q[r] >= qMin && Math.min(table2.B[a][b], table2.B[a][c], table2.B[b][c]) >= bFracMin ? [r] : []);
+  const { B, floor } = table2;
+  const passes = floor === null ? (i, j) => B[i][j] >= bFracMin : (i, j) => B[i][j] > floor[i][j];
+  const usable = table2.triples.flatMap(([a, b, c], r) => Number.isFinite(table2.Q[r]) && table2.Q[r] >= qMin && passes(a, b) && passes(a, c) && passes(b, c) ? [r] : []);
   if (usable.length === 0) {
-    throw new Error(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} with every pair overlapping at least ${bFracMin}`);
+    const gate = floor === null ? `every pair overlapping at least ${bFracMin}` : "every pair above its quality floor";
+    throw new Error(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} with ${gate}`);
   }
   const chosen = [];
   const uncovered = new Set(table2.labels.map((_, i) => i));
