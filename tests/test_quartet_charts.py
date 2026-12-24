@@ -27,7 +27,7 @@ from hifuku.anchor_triangle import (AnchorTriangle, PlacementFloorError,
 from hifuku.archive import _set_global_leaf_indices, locate_tree
 from hifuku.charts import (PlacementFloorWarning, _chart_misfit, assign_genes,
                            chart_table, placement_refusals)
-from hifuku.constants import QUARTET_MIN_TAXA
+from hifuku.constants import ARCHIVE_CELL, QUARTET_MIN_TAXA
 from hifuku.framework import Framework, FrameworkSpec
 from hifuku.framework_search import search_frameworks
 from hifuku.metric import BranchScoreMetric, QuartetMetric, QuartetSample
@@ -502,10 +502,15 @@ def test_quartet_framework_computes_k_before_the_search_and_stores_it(markers,
         a = metric.assess(trees[i], trees[j])
         assert chart.triangle.dist[0, 1] == a.distance
 
-    # Every placed gene gets a triangle on its own sample.
+    # Every placed gene gets a triangle on its own sample of N_g quartets.
+    from hifuku.anchor_triangle import quartet_sample_size
     for chart_index, genes in enumerate(result.genes):
         for gene in genes:
-            tri = framework.gene_triangle(chart_index, gene)
+            n = quartet_sample_size(ARCHIVE_CELL, framework.charts[chart_index].triangle,
+                                    framework.alignment(gene).nj_tree,
+                                    framework.taxon_table, warn=False)
+            tri = framework.gene_triangle(chart_index, gene, n=n)
+            assert len(tri.tree_metric.sample) == n
             assert tri.tree_metric.sample is not None
             assert np.all(np.isfinite(tri.dist))
 

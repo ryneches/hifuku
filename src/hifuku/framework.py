@@ -1111,7 +1111,7 @@ class Framework:
         """
         return self.charts[self.chart_index(key)]
 
-    def gene_triangle(self, chart, gene: str, n: int | None = None):
+    def gene_triangle(self, chart, gene: str, *, n: int):
         """Return the triangle that places one gene on one chart.
 
         The framework stores the triangle of each chart from the chart
@@ -1127,11 +1127,12 @@ class Framework:
             A position in ``charts``, or a chart label.
         gene : str
             An alignment label.
-        n : int, optional
-            The size of the sample.  The default is the cap ``quartet_n``.
-            A survey places the gene on a sample of N_g quartets, which its
-            record states as ``quartet_n``.  Give that value to get the
-            triangle of the survey.
+        n : int
+            The size of the sample.  A survey places the gene on a sample of
+            N_g quartets, which its record states as ``quartet_n``.  Give
+            that value to get the triangle of the survey.  N_g is not the cap
+            ``quartet_n`` of the framework, so the argument has no default.
+            Under the branch score, the function does not use it.
 
         Returns
         -------
