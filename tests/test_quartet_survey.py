@@ -158,22 +158,35 @@ def test_branch_score_survey_does_not_change(three_gene_anchors):
     """A short branch-score survey gives the elites it gave before this metric.
 
     The digest was recorded from the code before the quartet backend existed.
+    Each float is written to 12 significant digits.  Numba lowers exp and log
+    to the libm of the platform, so the last bits of a log-likelihood can
+    differ between machines, and the full repr is not stable.
     """
     import hashlib
+
+    def rounded(v):
+        if isinstance(v, tuple):
+            return tuple(rounded(u) for u in v)
+        if isinstance(v, float):
+            return "nan" if math.isnan(v) else f"{v:.12g}"
+        return v
+
     s = three_gene_anchors
     result = run_archive(s["r1"], s["r2"], s["r3"], s["alns"]["A"], jc69(),
                          [s["r1"]], s["triangle"], s["tt"], n_iters=2000,
                          seed=7, halt=False)
     h = hashlib.sha256()
     for key, logL, z, lam, newick in elite_rows(result.archive):
-        h.update(repr((key, logL, z, lam)).encode())
+        h.update(repr(rounded((key, logL, z, lam))).encode())
         h.update(newick.encode())
     assert h.hexdigest()[:16] == BRANCH_SCORE_SURVEY_DIGEST
 
 
 #: The digest of the elites of the survey of
-#: test_branch_score_survey_does_not_change, before the quartet backend.
-BRANCH_SCORE_SURVEY_DIGEST = "aa060462c91f9517"
+#: test_branch_score_survey_does_not_change, before the quartet backend, with
+#: each float to 12 significant digits.  The same digest comes from the code
+#: at commit 96db0b6.
+BRANCH_SCORE_SURVEY_DIGEST = "5a43088162912f5b"
 
 
 @needs_synthetic
