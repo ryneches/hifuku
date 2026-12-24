@@ -16,7 +16,8 @@ import dataclasses
 
 import pytest
 
-from tests.conftest import make_run
+from tests.conftest import four_taxon_spec, make_run
+from tests.scheduling import copy_of, shared_folder
 
 from hifuku.digest import AB_INITIO
 from hifuku.replay import replay_record
@@ -51,30 +52,51 @@ def _alone(framework, record):
     return Survey(framework=framework, runs=[run]), run
 
 
-def test_a_leg_from_the_seed_replays(synthetic_spec, framework, tmp_path):
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 1)
+def _write_chain(folder):
+    """The project file of :func:`chain`, with its alignments, in ``folder``."""
+    from hifuku.framework import Framework
+    spec = four_taxon_spec(folder)
+    _legs(spec, Framework.build(spec), folder / "p.h5", 3)
+
+
+@pytest.fixture
+def chain(tmp_path_factory, tmp_path):
+    """A project file of three sealed legs of gA, each continuing the one
+    before, and its path.
+
+    The chain is surveyed once per suite run.  Each test gets its own copy of
+    the file, read afresh, so a test that changes a record or the file
+    changes only its copy.  The framework digest is the digest of the
+    alignments' content, so the copy agrees with the ``framework`` fixture of
+    the test.
+    """
+    folder = shared_folder(tmp_path_factory, "test_replay-chain", _write_chain)
+    path = copy_of(folder / "p.h5", tmp_path / "p.h5")
+    return Survey.load(path), path
+
+
+def test_a_leg_from_the_seed_replays(chain):
+    project, _ = chain
     replay = replay_record(project, "leg1", "gA")
     assert replay.matches
     assert replay.recorded == project.run_by_label("leg1").surveys[0] \
         .state_digest
 
 
-def test_a_continued_leg_replays_from_its_parent(synthetic_spec, framework,
-                                                 tmp_path):
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 3)
+def test_a_continued_leg_replays_from_its_parent(chain):
+    project, _ = chain
     for leg in ("leg2", "leg3"):
         assert replay_record(project, leg, "gA").matches
 
 
-def test_a_resumed_leg_told_as_ab_initio_does_not_replay(
-        synthetic_spec, framework, tmp_path):
+def test_a_resumed_leg_told_as_ab_initio_does_not_replay(framework, chain):
     """The failure this guards against, with the leg's own budget.
 
     The second leg of a chain, resealed as a survey that started from nothing
     and made 1000 variations.  A survey from the seed that makes 1000
     variations does not end where this one did.
     """
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 2)
+    project, _ = chain
     second = project.run_by_label("leg2").surveys[0]
     forged = _told_as(framework, second, n_iters=1000)
     survey, run = _alone(framework, forged)
@@ -83,7 +105,7 @@ def test_a_resumed_leg_told_as_ab_initio_does_not_replay(
 
 
 def test_a_chain_told_as_one_survey_replays_only_because_it_equals_one(
-        synthetic_spec, framework, tmp_path):
+        framework, chain):
     """The limit of what any digest or replay can show.
 
     Two legs of 1000 variations, resealed as one survey of 2000 from the seed.
@@ -94,7 +116,7 @@ def test_a_chain_told_as_one_survey_replays_only_because_it_equals_one(
     record itself, and what it keeps is every leg: a file that holds the two
     legs shows the chain whatever another record says.
     """
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 2)
+    project, _ = chain
     second = project.run_by_label("leg2").surveys[0]
     forged = _told_as(framework, second, n_iters=2000)
     survey, run = _alone(framework, forged)
@@ -121,18 +143,16 @@ def test_a_leg_that_halted_replays_its_halt(synthetic_spec, framework, tmp_path)
     assert replay_record(project, "leg1", "gA").matches
 
 
-def test_a_leg_replays_its_landscape_and_tally(synthetic_spec, framework,
-                                              tmp_path):
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 2)
+def test_a_leg_replays_its_landscape_and_tally(chain):
+    project, _ = chain
     for leg in ("leg1", "leg2"):
         replay = replay_record(project, leg, "gA")
         assert replay.matches
         assert replay.differs == ()
 
 
-def test_a_resealed_tally_does_not_replay_and_says_so(synthetic_spec,
-                                                     framework, tmp_path):
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 1)
+def test_a_resealed_tally_does_not_replay_and_says_so(framework, chain):
+    project, _ = chain
     forged = _with_tally_changed(
         framework, project.run_by_label("leg1").surveys[0])
     survey, run = _alone(framework, forged)
@@ -142,19 +162,16 @@ def test_a_resealed_tally_does_not_replay_and_says_so(synthetic_spec,
     assert replay.differs == ("moves",)
 
 
-def test_a_record_that_does_not_match_its_seal_is_not_replayed(
-        synthetic_spec, framework, tmp_path):
-    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 1)
+def test_a_record_that_does_not_match_its_seal_is_not_replayed(chain):
+    project, _ = chain
     project.run_by_label("leg1").surveys[0].n_iters = 5
     with pytest.raises(ProvenanceError):
         replay_record(project, "leg1", "gA")
 
 
-def test_the_verify_command_passes_a_sound_file_and_its_replays(
-        synthetic_spec, framework, tmp_path, capsys):
+def test_the_verify_command_passes_a_sound_file_and_its_replays(chain, capsys):
     from hifuku.cli import main
-    path = tmp_path / "p.h5"
-    _legs(synthetic_spec, framework, path, 2)
+    _, path = chain
     with pytest.raises(SystemExit) as stop:
         main(["verify", str(path), "--replay", "leg1:gA",
               "--replay", "leg2:gA"])
@@ -164,13 +181,11 @@ def test_the_verify_command_passes_a_sound_file_and_its_replays(
     assert out.count("ends in the recorded state") == 2
 
 
-def test_the_verify_command_fails_a_changed_file(synthetic_spec, framework,
-                                                 tmp_path, capsys):
+def test_the_verify_command_fails_a_changed_file(chain, capsys):
     import h5py
 
     from hifuku.cli import main
-    path = tmp_path / "p.h5"
-    _legs(synthetic_spec, framework, path, 1)
+    _, path = chain
     with h5py.File(path, "r+") as f:
         survey = next(iter(next(iter(f["runs"].values()))["surveys"].values()))
         survey.attrs["n_iters"] = 5

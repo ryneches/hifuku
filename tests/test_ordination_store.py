@@ -22,6 +22,7 @@ from hifuku.ordination import distances, faithfulness, mds
 from hifuku.survey_io import Ordination, Survey, SurveyRun
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.scheduling import shared_object  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
@@ -46,9 +47,11 @@ def _survey(genes=("A", "B")):
     return Survey.run(_batch(genes, spec), Framework.build(spec), device="cpu")
 
 
-@pytest.fixture(scope="module")
-def survey():
-    return _survey()
+@pytest.fixture
+def survey(tmp_path_factory):
+    """A survey of genes A and B, run once per suite run.  Each test gets its
+    own copy, so an ordination that one test adds does not reach another."""
+    return shared_object(tmp_path_factory, "test_ordination_store-survey", _survey)
 
 
 # ---- the collection --------------------------------------------------------
@@ -59,7 +62,7 @@ def test_a_fresh_survey_has_no_ordinations(survey):
 
 
 def test_an_ordination_can_be_added_and_looked_up(survey):
-    s = _survey()
+    s = survey
     X = mds(distances(s), dim=2)
     s.add_ordination(X, label="classical", method="mds")
     assert len(s.ordinations) == 1
@@ -71,8 +74,8 @@ def test_a_missing_label_raises(survey):
         survey.ordination("nope")
 
 
-def test_the_added_ordination_records_the_cloud_it_came_from():
-    s = _survey()
+def test_the_added_ordination_records_the_cloud_it_came_from(survey):
+    s = survey
     X = mds(distances(s), dim=2)
     o = s.add_ordination(X, label="a", method="mds")
     assert isinstance(o, Ordination)
@@ -81,16 +84,16 @@ def test_the_added_ordination_records_the_cloud_it_came_from():
     assert o.cloud_digest
 
 
-def test_an_embedding_of_the_wrong_length_is_refused():
-    s = _survey()
+def test_an_embedding_of_the_wrong_length_is_refused(survey):
+    s = survey
     with pytest.raises(ValueError, match="rows"):
         s.add_ordination(np.zeros((3, 2)), label="a", method="mds")
 
 
 # ---- the round trip --------------------------------------------------------
 
-def test_two_ordinations_survive_a_round_trip(tmp_path):
-    s = _survey()
+def test_two_ordinations_survive_a_round_trip(survey, tmp_path):
+    s = survey
     D = distances(s)
     s.add_ordination(mds(D, dim=2), label="classical", method="mds",
                      params={"dim": 2})
@@ -106,15 +109,15 @@ def test_two_ordinations_survive_a_round_trip(tmp_path):
                        s.ordination("classical").X)
 
 
-def test_a_survey_with_no_ordinations_survives_a_round_trip(tmp_path):
-    s = _survey()
+def test_a_survey_with_no_ordinations_survives_a_round_trip(survey, tmp_path):
+    s = survey
     out = tmp_path / "s.h5"
     s.save(out)
     assert Survey.load(out).ordinations == []
 
 
-def test_the_faithfulness_of_an_ordination_survives(tmp_path):
-    s = _survey()
+def test_the_faithfulness_of_an_ordination_survives(survey, tmp_path):
+    s = survey
     D = distances(s)
     X = mds(D, dim=2)
     # The neighborhood size is scaled to how many elites the survey found, which
@@ -136,8 +139,8 @@ def test_the_faithfulness_of_an_ordination_survives(tmp_path):
     assert np.allclose(f.neighbor_rank, want.neighbor_rank)
 
 
-def test_an_ordination_without_faithfulness_survives(tmp_path):
-    s = _survey()
+def test_an_ordination_without_faithfulness_survives(survey, tmp_path):
+    s = survey
     s.add_ordination(mds(distances(s), dim=2), label="bare", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
@@ -146,7 +149,7 @@ def test_an_ordination_without_faithfulness_survives(tmp_path):
 
 # ---- the version -----------------------------------------------------------
 
-def test_save_writes_the_current_version(tmp_path):
+def test_save_writes_the_current_version(survey, tmp_path):
     """A writer stamps the version it writes, and reads it back.
 
     Named for the claim rather than for the number, so that a version bump
@@ -154,17 +157,17 @@ def test_save_writes_the_current_version(tmp_path):
     """
     import h5py
     from hifuku.survey_io import _SCHEMA_VERSION
-    s = _survey()
+    s = survey
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r") as f:
         assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
 
 
-def test_a_file_holding_no_ordinations_loads(tmp_path):
+def test_a_file_holding_no_ordinations_loads(survey, tmp_path):
     """Running none is a normal result, so the group may be empty."""
     import h5py
-    s = _survey()
+    s = survey
     out = tmp_path / "bare.h5"
     s.save(out)
     with h5py.File(out, "r+") as f:
@@ -175,10 +178,10 @@ def test_a_file_holding_no_ordinations_loads(tmp_path):
     assert {rec.gene for _run, rec in back.records()} == {"A", "B"}
 
 
-def test_an_earlier_version_is_refused_by_number(tmp_path):
+def test_an_earlier_version_is_refused_by_number(survey, tmp_path):
     """A file written before the framework existed cannot be read as one."""
     import h5py
-    s = _survey()
+    s = survey
     out = tmp_path / "v2.h5"
     s.save(out)
     with h5py.File(out, "r+") as f:
@@ -187,9 +190,9 @@ def test_an_earlier_version_is_refused_by_number(tmp_path):
         Survey.load(out)
 
 
-def test_an_unknown_version_still_raises(tmp_path):
+def test_an_unknown_version_still_raises(survey, tmp_path):
     import h5py
-    s = _survey()
+    s = survey
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r+") as f:
@@ -200,10 +203,10 @@ def test_an_unknown_version_still_raises(tmp_path):
 
 # ---- row alignment ---------------------------------------------------------
 
-def test_an_ordination_stored_against_a_different_cloud_raises(tmp_path):
+def test_an_ordination_stored_against_a_different_cloud_raises(survey, tmp_path):
     """Rows must not be read against points they do not describe."""
     import h5py
-    s = _survey()
+    s = survey
     s.add_ordination(mds(distances(s), dim=2), label="classical", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
@@ -218,9 +221,9 @@ def test_an_ordination_stored_against_a_different_cloud_raises(tmp_path):
         back.ordination_matrix("classical")
 
 
-def test_an_ordination_naming_a_cloud_that_is_gone_raises(tmp_path):
+def test_an_ordination_naming_a_cloud_that_is_gone_raises(survey, tmp_path):
     import h5py
-    s = _survey()
+    s = survey
     s.add_ordination(mds(distances(s), dim=2), label="classical", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
@@ -231,10 +234,10 @@ def test_an_ordination_naming_a_cloud_that_is_gone_raises(tmp_path):
 
 
 @pytest.mark.milestone
-def test_the_digest_is_stable_for_one_survey():
+def test_the_digest_is_stable_for_one_survey(survey):
     """It covers which niches were filled, not what landed in them.  A digest
     that changed between two reads would also fail the round-trip tests."""
-    s = _survey()
+    s = survey
     assert s.cloud().cloud_digest == s.cloud().cloud_digest
 
 

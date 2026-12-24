@@ -9,10 +9,14 @@ from tests.scheduling import copy_of, shared_folder
 
 @pytest.fixture
 def run_dir(tmp_path_factory, tmp_path):
-    """Three small survey files of two chained legs each, named as the
-    move-mix runs name theirs, and one leg that the QD-score rule halts.
+    """Three survey files of two chained legs each, named as the move-mix
+    runs name theirs, and one leg that the QD-score rule halts.
 
-    The surveys run once per suite run; each test gets its own copy."""
+    The three files are copies of one survey: the load tests read only the
+    file names, and the chain test reads one file.  The surveys run once per
+    suite run; each test gets its own copy."""
+    import shutil
+
     from hifuku.framework import Framework
     from tests.conftest import four_taxon_spec
     from tests.small_surveys import HALTING, sealed_legs
@@ -22,9 +26,11 @@ def run_dir(tmp_path_factory, tmp_path):
         spec = four_taxon_spec(shared / "alignments")
         framework = Framework.build(spec)
         (shared / "run").mkdir()
-        for name in ("gA__m0-s0", "gA__m0-s1", "gA__m1-s0"):
-            sealed_legs(spec, framework, shared / "run" / f"{name}.h5", 2,
-                        prefix=f"{name}-L")
+        first, *others = ("gA__m0-s0", "gA__m0-s1", "gA__m1-s0")
+        sealed_legs(spec, framework, shared / "run" / f"{first}.h5", 2,
+                    prefix="gA-L")
+        for name in others:
+            shutil.copy2(shared / "run" / f"{first}.h5", shared / "run" / f"{name}.h5")
         (shared / "halted").mkdir()
         sealed_legs(spec, framework, shared / "halted" / "halted.h5", 1, params=HALTING)
 

@@ -260,13 +260,26 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
     """
 
     @pytest.fixture
-    def three_ways(self, synthetic_spec, framework, tmp_path):
+    def three_ways(self, tmp_path_factory):
+        """The three surveys, run once per suite run; each test gets its own
+        copy."""
+        return shared_object(tmp_path_factory, "test_lineage-host-three_ways",
+                             lambda: self._three_ways(tmp_path_factory))
+
+    @staticmethod
+    def _three_ways(tmp_path_factory):
         from dataclasses import replace
 
         from hifuku.batch import Batch, WorkSpec
         from hifuku.driver import run_survey
-        from hifuku.survey_io import Run, Survey, SurveyRecord, SurveyRun
+        from hifuku.framework import Framework
+        from hifuku.survey_io import SurveyRun
 
+        from tests.conftest import four_taxon_spec
+
+        folder = tmp_path_factory.mktemp("host-three-ways")
+        synthetic_spec = four_taxon_spec(folder)
+        framework = Framework.build(synthetic_spec)
         batch = Batch(framework=synthetic_spec, label="leg",
                       work=[WorkSpec(chart=0, genes=["gA"])],
                       params=dict(cell=0.05, seed=0, force_full_run=True,
@@ -283,7 +296,7 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
                                resume=first.snapshot)
         _, from_disk = _two_sealed_legs(
             synthetic_spec, framework, "gA", {**batch.params, "n_iters": 1000},
-            "cpu", tmp_path / "legs.h5")
+            "cpu", folder / "legs.h5")
         return whole, in_memory, from_disk
 
     def test_the_second_leg_started_where_the_first_ended(

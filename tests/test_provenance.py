@@ -27,9 +27,11 @@ import h5py
 import numpy as np
 import pytest
 
-from tests.conftest import make_record, make_run
+from tests.conftest import four_taxon_spec, make_record, make_run
+from tests.scheduling import copy_of, shared_folder
 
 from hifuku.batch import Batch, WorkSpec
+from hifuku.framework import Framework
 from hifuku.digest import AB_INITIO
 from hifuku.driver import run_survey
 from hifuku.seal import (ProvenanceError, archive_state, record_problems,
@@ -54,11 +56,25 @@ def _first_leg(spec, framework, path):
     return Survey.load(path)
 
 
+def _write_project(folder):
+    """The project file of :func:`project`, with its alignments, in ``folder``."""
+    spec = four_taxon_spec(folder)
+    _first_leg(spec, Framework.build(spec), folder / "project.h5")
+
+
 @pytest.fixture
-def project(synthetic_spec, framework, tmp_path):
-    """A project file holding one sealed leg, and its path."""
-    path = tmp_path / "project.h5"
-    return _first_leg(synthetic_spec, framework, path), path
+def project(tmp_path_factory, tmp_path):
+    """A project file holding one sealed leg, and its path.
+
+    The leg is surveyed once per suite run.  Each test gets its own copy of
+    the file, read afresh, so a test that edits the file edits only its copy.
+    The framework digest is the digest of the alignments' content, so the
+    copy agrees with the ``framework`` fixture of the test.
+    """
+    folder = shared_folder(tmp_path_factory, "test_provenance-project",
+                           _write_project)
+    path = copy_of(folder / "project.h5", tmp_path / "project.h5")
+    return Survey.load(path), path
 
 
 @pytest.fixture

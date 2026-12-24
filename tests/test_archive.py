@@ -253,18 +253,24 @@ class TestLogLGate:
             cell=0.125, n_iters=8000, seed=0, halt=False, **kw,
         ).archive
 
-    def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup):
+    @pytest.fixture
+    def ungated(self, synthetic_setup, tmp_path_factory):
+        """The ungated baseline that both gate tests compare against, surveyed
+        once per suite run; each test gets its own copy."""
+        return shared_object(tmp_path_factory, "test_archive-ungated",
+                             lambda: self._run(synthetic_setup, logl_margin=None))
+
+    def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup, ungated):
         s = synthetic_setup
-        ungated = self._run(s, logl_margin=None)
         gated = self._run(s, logl_margin=30.0)
         assert gated.n_filled < ungated.n_filled
         ug = np.array([e.logL for e in ungated.elites.values()])
         gd = np.array([e.logL for e in gated.elites.values()])
         assert np.percentile(gd, 10) > np.percentile(ug, 10)
 
-    def test_absolute_floor_bounds_walk_niches(self, synthetic_setup):
+    def test_absolute_floor_bounds_walk_niches(self, synthetic_setup, ungated):
         s = synthetic_setup
-        base = self._run(s, logl_margin=None)
+        base = ungated
         floor = base.best_logL() - 30.0
         gated = self._run(s, logl_floor=floor)
         assert gated.n_filled < base.n_filled
