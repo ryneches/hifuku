@@ -154,6 +154,8 @@ end_to_end.py                                shipped
 measure_survey.py                            shipped
 results_survey/<time>                        generated: python studies/quartet-metric/end_to_end.py survey --device cuda
 results_measure/<time>                       generated: python studies/quartet-metric/end_to_end.py measure --survey <time> --branch-score <survey file>
+results_control/<time>                       generated: python studies/quartet-metric/end_to_end.py control --survey <time> --device cuda
+results_controls/<time>                      generated: python studies/quartet-metric/end_to_end.py controls --survey <time> --control <time> --branch-score <survey file>
 results_compare_count_form/<time>            generated: python studies/quartet-metric/compare_count_form.py
 results_compare_forms/<time>                 generated: python studies/quartet-metric/compare_forms.py
 results_missing_taxa/<time>                  generated: python studies/quartet-metric/missing_taxa.py

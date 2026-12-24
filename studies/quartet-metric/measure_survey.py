@@ -33,7 +33,22 @@ as CSV files, into an output folder:
   continuity of the chart and of the best plane on an evenly spaced subset
   of the elites, of the size in that file.  The neighborhood measures
   depend on the number of points, so this subset compares the two surveys
-  at one size.
+  at one size.  The subset is evenly spaced in the key order of the
+  archive, and is not random.
+
+Every table has the result digest of each record, so that a table can be
+checked against the records it was measured from.
+
+With ``--metric-from OTHER.h5``, the distances come from the metric of that
+survey file in place of the survey's own, for example quartet distances of
+the elites of a branch-score survey.  The chart was made with the other
+metric, so the script then writes only the measures of the elites' own
+distances: ``records.csv``, the best plane and the intrinsic dimension in
+``fidelity.csv``, ``dimensions.csv``, and the silhouette from the exact
+distances in ``clusters.csv``.
+
+With ``--matched-only``, the script writes only ``matched.csv``, and
+computes the distances of each subset only.
 
 The measures of a mapping are those of the study chart-fidelity
 (``studies/chart-fidelity/measure.py``), with its constants.
@@ -43,6 +58,7 @@ tree extension factor; silhouette inflation; the dimension count).
 Ref: venna2001neighborhood (trustworthiness and continuity).
 
     python measure_survey.py SURVEY.h5 OUT_DIR [--match OTHER.h5]
+        [--metric-from OTHER.h5] [--matched-only]
 """
 from __future__ import annotations
 
@@ -125,9 +141,30 @@ def elite_counts(path: Path) -> dict:
     return {rec.gene: len(rec.archive.elites) for _run, rec in survey.records()}
 
 
-def measure(path: Path, out: Path, match: Path | None) -> None:
+def even_subset(n: int, size: int) -> np.ndarray:
+    """``size`` positions evenly spaced in ``0 .. n - 1``, in the key order of
+    the archive.  The subset is not random."""
+    return np.unique(np.round(np.linspace(0, n - 1, size)).astype(np.int64))
+
+
+def matched_row(head, subset, Ds, Xs):
+    """Trustworthiness and continuity of the chart and of the best plane on a
+    subset of elites, from the distances ``Ds`` of the subset."""
+    ks = min(NEIGHBORS, (subset.size - 1) // 2)
+    fc = faithfulness(Ds, Xs, k=ks)
+    fp = faithfulness(Ds, mds(Ds, 2), k=ks)
+    return dict(**head, subset=int(subset.size),
+                chart_trustworthiness=fc.trustworthiness,
+                chart_continuity=fc.continuity,
+                plane_trustworthiness=fp.trustworthiness,
+                plane_continuity=fp.continuity)
+
+
+def measure(path: Path, out: Path, match: Path | None,
+            metric_from: Path | None = None, matched_only: bool = False) -> None:
     survey = Survey.load(path, verify=False)
-    metric = survey.metric
+    cross = metric_from is not None
+    metric = Survey.load(metric_from, verify=False).metric if cross else survey.metric
     targets = elite_counts(match) if match is not None else {}
     rows = {name: [] for name in ("records", "fidelity", "dimensions", "clusters",
                                   "matched")}
@@ -139,17 +176,61 @@ def measure(path: Path, out: Path, match: Path | None) -> None:
         trees = [arch.tree_at(key) for key in keys]
         n = len(trees)
         k = min(NEIGHBORS, (n - 1) // 2)
-        head = dict(gene=rec.gene, chart=rec.chart, n=n)
+        head = dict(gene=rec.gene, chart=rec.chart, n=n,
+                    result_digest=rec.result_digest)
         print(f"{rec.gene}: {n} elites", flush=True)
-
-        D, sample_size = exact_distances(trees, metric)
         x, y, _logL, z = arch.points(coords="cartesian")
         lam1, lam2, _logL, _z = arch.points(coords="barycentric")
         X = np.column_stack([x, y])
+        target = targets.get(rec.gene)
+
+        if matched_only:
+            # Only the distances of the subset are computed.
+            if target is not None and target < n:
+                subset = even_subset(n, target)
+                Ds, _size = exact_distances([trees[i] for i in subset], metric)
+                rows["matched"].append(matched_row(head, subset, Ds, X[subset]))
+            print(f"  {time.time() - started:.0f} s", flush=True)
+            continue
+
+        D, sample_size = exact_distances(trees, metric)
+        rows["records"].append(dict(
+            **head, anchors="+".join(survey.charts[rec.chart].anchors),
+            cell=arch.cell, quartet_n=int(rec.quartet_n),
+            distance_metric=type(metric).__name__,
+            distance_sample=sample_size))
+        Y = mds(D, max(DIMENSIONS))
+        plane_scores = map_scores(D, Y[:, :2], k)
+
+        if cross:
+            # The chart was made with the other metric, so only the measures
+            # of the elites' own distances are written.
+            rows["fidelity"].append({
+                **head,
+                **{f"plane_{key}": v for key, v in plane_scores.items()},
+                "distance_median": float(np.median(D[np.triu_indices(n, 1)])),
+                "intrinsic_dimension": intrinsic_dimension(D)})
+            dims = {}
+            first = None
+            for d in DIMENSIONS:
+                fd = faithfulness(D, Y[:, :d], k=k)
+                dims[f"dim_{d}"] = fd.trustworthiness * fd.continuity
+                if (first is None and fd.trustworthiness > FIDELITY_PASS
+                        and fd.continuity > FIDELITY_PASS):
+                    first = d
+            rows["dimensions"].append(dict(**head, **dims, first_passing=first))
+            s_exact, k_exact, _lab = best_clustering(D)
+            rows["clusters"].append(dict(**head, silhouette_exact=s_exact,
+                                         clusters_exact=k_exact))
+            print(f"  {time.time() - started:.0f} s", flush=True)
+            continue
 
         if isinstance(metric, QuartetMetric):
             # The pair distances of the quartet record measure are those of D,
-            # bit for bit: one kernel, on the same sample (cloud_sample).
+            # bit for bit: one kernel, on the same sample (cloud_sample).  D
+            # is already computed, so the measure reads every pair up to
+            # FIDELITY_EXACT_MAX elites, as for the branch score, and not up
+            # to the smaller limit of measure_record for the quartet metric.
             assert len(cloud_sample(trees, metric)) == sample_size
             f = distance_fidelity(lambda p: D[p[:, 0], p[:, 1]], X, z,
                                   places=np.column_stack([lam1, lam2]),
@@ -158,14 +239,7 @@ def measure(path: Path, out: Path, match: Path | None) -> None:
         else:
             f = measure_record(rec, metric)
 
-        rows["records"].append(dict(
-            **head, anchors="+".join(survey.charts[rec.chart].anchors),
-            cell=arch.cell, quartet_n=int(rec.quartet_n),
-            distance_sample=sample_size))
-
         chart_scores = map_scores(D, X, k)
-        Y = mds(D, max(DIMENSIONS))
-        plane_scores = map_scores(D, Y[:, :2], k)
         rows["fidelity"].append({
             **head,
             "record_trustworthiness": f.trustworthiness,
@@ -201,19 +275,10 @@ def measure(path: Path, out: Path, match: Path | None) -> None:
                        if lab_exact is not None and lab_chart is not None
                        else None)))
 
-        target = targets.get(rec.gene)
         if target is not None and target < n:
-            subset = np.unique(np.round(np.linspace(0, n - 1, target)).astype(np.int64))
-            Ds = D[np.ix_(subset, subset)]
-            ks = min(NEIGHBORS, (subset.size - 1) // 2)
-            fc = faithfulness(Ds, X[subset], k=ks)
-            fp = faithfulness(Ds, mds(Ds, 2), k=ks)
-            rows["matched"].append(dict(
-                **head, subset=int(subset.size),
-                chart_trustworthiness=fc.trustworthiness,
-                chart_continuity=fc.continuity,
-                plane_trustworthiness=fp.trustworthiness,
-                plane_continuity=fp.continuity))
+            subset = even_subset(n, target)
+            rows["matched"].append(matched_row(head, subset,
+                                               D[np.ix_(subset, subset)], X[subset]))
         print(f"  {time.time() - started:.0f} s", flush=True)
 
     out.mkdir(parents=True, exist_ok=True)
@@ -235,8 +300,15 @@ def main() -> None:
     ap.add_argument("--match", type=Path,
                     help="a survey file whose elite count of each gene sets the "
                          "size of the subsets of matched.csv")
+    ap.add_argument("--metric-from", type=Path,
+                    help="a survey file whose metric gives the distances, in "
+                         "place of the survey's own; only the measures of the "
+                         "elites' own distances are written")
+    ap.add_argument("--matched-only", action="store_true",
+                    help="write only matched.csv, from the distances of each "
+                         "subset")
     args = ap.parse_args()
-    measure(args.survey, args.out, args.match)
+    measure(args.survey, args.out, args.match, args.metric_from, args.matched_only)
 
 
 if __name__ == "__main__":
