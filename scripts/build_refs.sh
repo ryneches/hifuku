@@ -169,6 +169,7 @@ KEYS=(
   steele2014fast
   hoeffding1951combinatorial
   hubert1976quadratic
+  isserlis1918formula
 )
 
 declare -A DOI=(
@@ -309,6 +310,7 @@ declare -A DOI=(
   [steele2014fast]="10.1145/2660193.2660195"
   [hoeffding1951combinatorial]="10.1214/aoms/1177729545"
   [hubert1976quadratic]="10.1111/j.2044-8317.1976.tb00714.x"
+  [isserlis1918formula]="10.1093/biomet/12.1-2.134"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -601,6 +603,19 @@ cat >> "$OUT" <<'EOF'
   chapter      = {5.6: Floating-Point Computation},
   url          = {https://docs.nvidia.com/cuda/archive/13.5.0/cuda-programming-guide/05-appendices/mathematical-functions.html},
   note         = {See the mathematical functions accuracy tables, particularly Table 65, Single-Precision Only Floating-Point Intrinsic Functions}
+}
+
+@article{hajek1960limiting,
+  author  = {Hájek, Jaroslav},
+  title   = {Limiting Distributions in Simple Random
+             Sampling from a Finite Population},
+  journal = {Publications of the Mathematical Institute
+             of the Hungarian Academy of Sciences},
+  volume  = {5},
+  number  = {3},
+  pages   = {361--374},
+  year    = {1960},
+  url     = {https://real.mtak.hu/200979/1/cut_MATKUTINT_5_3_1960_pp361_-_374.pdf}
 }
 EOF
 
