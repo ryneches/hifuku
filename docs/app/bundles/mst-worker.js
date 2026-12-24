@@ -319,14 +319,169 @@ function splitmix64(seed) {
   return (z ^ z >> 31n) & M64;
 }
 
-// packages/phylo/splits.js
+// packages/phylo/quartet.js
 var M642 = (1n << 64n) - 1n;
+var TWO_64 = 1n << 64n;
+var GOLDEN_GAMMA = 0x9e3779b97f4a7c15n;
+var TWO_LN2 = 2 * Math.log(2);
+var TOPOLOGY_OF_PAIR = Int8Array.from({ length: 16 }, (_, v) => v === 3 || v === 12 ? 0 : v === 5 || v === 10 ? 1 : v === 9 || v === 6 ? 2 : -1);
+var POPCOUNT4 = Int8Array.from({ length: 16 }, (_, v) => (v & 1) + (v >> 1 & 1) + (v >> 2 & 1) + (v >> 3 & 1));
+function sortedTaxa(taxa) {
+  return [...new Set(taxa)].sort((a, b) => a - b);
+}
+function sampleSeed(taxa, salt) {
+  let acc = splitmix64(salt);
+  for (const g of sortedTaxa(taxa)) acc = acc + splitmix64(BigInt(g)) & M642;
+  return splitmix64(acc);
+}
+function quartetCount(m) {
+  const b = BigInt(m);
+  return b * (b - 1n) * (b - 2n) * (b - 3n) / 24n;
+}
+function bounded(nextWord, m) {
+  const bm = BigInt(m);
+  const limit = bm * (TWO_64 / bm);
+  let u = nextWord();
+  while (u >= limit) u = nextWord();
+  return Number(u % bm);
+}
+function sampleRows(taxa, n, salt) {
+  const sorted = sortedTaxa(taxa);
+  const m = sorted.length;
+  if (m < 4) return [];
+  const rows = [];
+  if (quartetCount(m) <= BigInt(n)) {
+    for (let a = 0; a < m; a++) {
+      for (let b = a + 1; b < m; b++) {
+        for (let c = b + 1; c < m; c++) {
+          for (let d = c + 1; d < m; d++) rows.push([sorted[a], sorted[b], sorted[c], sorted[d]]);
+        }
+      }
+    }
+    return rows;
+  }
+  let state = sampleSeed(sorted, salt);
+  const nextWord = () => {
+    const u = splitmix64(state);
+    state = state + GOLDEN_GAMMA & M642;
+    return u;
+  };
+  const draw = () => bounded(nextWord, m);
+  const seen = /* @__PURE__ */ new Set();
+  while (rows.length < n) {
+    const held = [];
+    while (held.length < 4) {
+      const i = draw();
+      if (!held.includes(i)) held.push(i);
+    }
+    const row = held.map((i) => sorted[i]).sort((a, b) => a - b);
+    const key = row.join(",");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(row);
+  }
+  return rows;
+}
+function cloudSample(trees, n, salt, globalIndex, minTaxa) {
+  if (trees.length === 0) return { rows: [], shared: [], leftOut: 0 };
+  let common = new Set(trees[0].names.slice(0, trees[0].nLeaves));
+  const all = new Set(common);
+  for (const tree of trees.slice(1)) {
+    const names = new Set(tree.names.slice(0, tree.nLeaves));
+    for (const name of names) all.add(name);
+    common = new Set([...common].filter((name) => names.has(name)));
+  }
+  if (common.size < minTaxa) {
+    throw new Error(`the trees hold ${common.size} taxa in common, below the ${minTaxa} that the quartet distance needs`);
+  }
+  const shared = sortedTaxa([...common].map((name) => globalIndexOf(globalIndex, name)));
+  return { rows: sampleRows(shared, n, salt), shared, leftOut: all.size - common.size };
+}
+function globalIndexOf(globalIndex, name) {
+  const g = globalIndex.get(name);
+  if (g === void 0) throw new Error(`taxon ${name} is not in the framework's taxa`);
+  return g;
+}
+function rootOf(tree) {
+  for (let v = tree.nNodes - 1; v >= 0; v--) if (tree.parent[v] < 0) return v;
+  throw new Error("the tree has no root");
+}
+function quartetColumns(tree, rows, globalIndex) {
+  const n = rows.length;
+  const topology = new Int8Array(n);
+  const central = new Float64Array(n);
+  const pendant = new Float64Array(n);
+  const leafOf = /* @__PURE__ */ new Map();
+  for (let i = 0; i < tree.nLeaves; i++) leafOf.set(globalIndexOf(globalIndex, tree.names[i]), i);
+  const root = rootOf(tree);
+  const { parent, edge } = tree;
+  const mask = new Uint8Array(tree.nNodes);
+  const reached = new Int32Array(tree.nNodes);
+  for (let q = 0; q < n; q++) {
+    const row = rows[q];
+    for (let j = 0; j < 3; j++) {
+      if (!(row[j] < row[j + 1])) throw new Error(`a quartet must hold four ascending global indices, not ${row}`);
+    }
+    let nReached = 0;
+    for (let j = 0; j < 4; j++) {
+      const bit = 1 << j;
+      let v = leafOf.get(row[j]);
+      if (v === void 0) throw new Error(`the tree does not hold global taxon ${row[j]}`);
+      while (v !== root) {
+        if (mask[v] === 0) reached[nReached++] = v;
+        mask[v] |= bit;
+        v = parent[v];
+      }
+    }
+    let top = -1;
+    let c = 0;
+    let p = 0;
+    for (let i = 0; i < nReached; i++) {
+      const v = reached[i];
+      const value = mask[v];
+      const bits = POPCOUNT4[value];
+      if (bits === 2) {
+        c += edge[v];
+        top = TOPOLOGY_OF_PAIR[value];
+      } else if (bits === 1 || bits === 3) {
+        p += edge[v];
+      }
+      mask[v] = 0;
+    }
+    topology[q] = c === 0 ? -1 : top;
+    central[q] = c;
+    pendant[q] = p;
+  }
+  return { topology, central, pendant };
+}
+function meanTotalLength(central, pendant) {
+  let total = 0;
+  for (let q = 0; q < central.length; q++) total += central[q] + pendant[q];
+  return total / central.length;
+}
+function pairColumns(trees, rows, globalIndex) {
+  const n = trees.length;
+  const N = rows.length;
+  const top = new Int32Array(n * N);
+  const central = new Float32Array(n * N);
+  const s = new Float64Array(n);
+  trees.forEach((tree, t) => {
+    const c = quartetColumns(tree, rows, globalIndex);
+    top.set(c.topology, t * N);
+    central.set(c.central, t * N);
+    s[t] = meanTotalLength(c.central, c.pendant);
+  });
+  return { top, central, s };
+}
+
+// packages/phylo/splits.js
+var M643 = (1n << 64n) - 1n;
 function leafValue(index) {
   return splitmix64(BigInt(index));
 }
 
 // packages/phylo/metric.js
-var M643 = (1n << 64n) - 1n;
+var M644 = (1n << 64n) - 1n;
 function sortAndGroup(keys, lengths) {
   const order = keys.map((_, i) => i).sort((a, b) => keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0);
   const outKeys = [];
@@ -371,15 +526,15 @@ function splitArrays(tree, globalIndex) {
   );
   for (const v of postOrder(tree)) {
     let total = 0n;
-    if (left[v] >= 0) total = total + clade[left[v]] & M643;
-    if (right[v] >= 0) total = total + clade[right[v]] & M643;
+    if (left[v] >= 0) total = total + clade[left[v]] & M644;
+    if (right[v] >= 0) total = total + clade[right[v]] & M644;
     clade[v] = total;
   }
   const full = clade[nNodes - 1];
   const keys = [];
   const lengths = [];
   for (let v = 0; v < nNodes - 1; v++) {
-    const other = full - clade[v] & M643;
+    const other = full - clade[v] & M644;
     keys.push(clade[v] < other ? clade[v] : other);
     lengths.push(finite(tree.edge[v]));
   }
@@ -481,13 +636,7 @@ function elitesTree(elites, w, vertices) {
   const globalIndex = new Map(names.map((name, i) => [name, i]));
   const { coords, width } = splitCoordinates(trees, w, globalIndex);
   const edges = minimumSpanningTree(coords, width);
-  const [p1, p2, p3] = vertices;
-  const xy = new Float64Array(2 * kept.length);
-  kept.forEach((e, k) => {
-    const [l1, l2] = e.place;
-    xy[2 * k] = p3[0] + l1 * (p1[0] - p3[0]) + l2 * (p2[0] - p3[0]);
-    xy[2 * k + 1] = p3[1] + l1 * (p1[1] - p3[1]) + l2 * (p2[1] - p3[1]);
-  });
+  const xy = planeOf(kept, vertices);
   const cell = kept.map((e) => e.key.split(",").map(Number));
   const links = new Int32Array(2 * edges.length);
   for (let k = 0; k < edges.length; k += 2) {
@@ -495,6 +644,22 @@ function elitesTree(elites, w, vertices) {
     links.set([a[0], a[1], b[0], b[1]], 2 * k);
   }
   return { links, extension: mstExtension(edges, xy), elites: kept.length };
+}
+function quartetTreeInputs(elites, quartet, globalIndex, vertices) {
+  const kept = elites.filter((e) => e.newick && e.place && Number.isFinite(e.place[0]) && Number.isFinite(e.place[1]));
+  const trees = kept.map((e) => readNewick(e.newick).tree);
+  const { rows, leftOut } = cloudSample(trees, quartet.n, BigInt(quartet.salt), globalIndex, quartet.min_taxa);
+  return { elites: kept, columns: pairColumns(trees, rows, globalIndex), xy: planeOf(kept, vertices), leftOut };
+}
+function planeOf(elites, vertices) {
+  const [p1, p2, p3] = vertices;
+  const xy = new Float64Array(2 * elites.length);
+  elites.forEach((e, k) => {
+    const [l1, l2] = e.place;
+    xy[2 * k] = p3[0] + l1 * (p1[0] - p3[0]) + l2 * (p2[0] - p3[0]);
+    xy[2 * k + 1] = p3[1] + l1 * (p1[1] - p3[1]) + l2 * (p2[1] - p3[1]);
+  });
+  return xy;
 }
 function elitesTreeOfDistances(elites, d2, xy) {
   const n = elites.length;
@@ -544,8 +709,14 @@ function elitesTreeOfDistances(elites, d2, xy) {
 // docs/app/mst-worker.js
 var scope = globalThis;
 scope.onmessage = (event) => {
-  const { id, elites, w, vertices, d2, xy } = event.data;
+  const { id, elites, w, vertices, d2, xy, quartet, globalIndex } = event.data;
   try {
+    if (quartet) {
+      const inputs = quartetTreeInputs(elites, quartet, globalIndex, vertices);
+      const { top, central, s } = inputs.columns;
+      scope.postMessage({ id, inputs }, [top.buffer, central.buffer, s.buffer, inputs.xy.buffer]);
+      return;
+    }
     const { links, extension, elites: n } = d2 ? elitesTreeOfDistances(elites, d2, xy) : elitesTree(elites, w, vertices);
     scope.postMessage({ id, links, extension, elites: n }, [links.buffer]);
   } catch (error) {

@@ -281,6 +281,19 @@ export function parseTask(framework, task) {
 }
 
 /**
+ * The placement of a gene on the framework's chart, as parseTask finds it
+ * with the framework's run parameters, or null for a chart of the branch
+ * score.  The placement does not depend on the run parameters, so it is
+ * the placement of every survey of the gene on the chart.
+ * @param {any} framework  framework.json
+ * @param {string} gene
+ * @returns {GenePlacement|null}
+ */
+export function placementOfGene(framework, gene) {
+  return parseTask(framework, { gene, inputs: { requested: framework.requested } }).quartet;
+}
+
+/**
  * What a framework holds, built from its FASTA texts as Framework.build
  * builds it: the taxa in the order of the taxon table and their global
  * indices, the chart's anchor trees, and the chart as

@@ -11,7 +11,7 @@ import { kernelConstants } from "../../docs/app/gpu/constants.js";
 import { chooseArithmetic, openDevice } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { buildSetup, kernelSource } from "../../docs/app/gpu/setup.js";
-import { completeTask, makeTask, makeTasks, parseTask, prepareFramework } from "../../docs/app/inputs.js";
+import { completeTask, makeTask, makeTasks, parseTask, placementOfGene, prepareFramework } from "../../docs/app/inputs.js";
 import { layerFromText, placeLayer } from "../../docs/app/layers.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 import { BUILD_NOTE, metricSupport } from "../../docs/app/support.js";
@@ -66,15 +66,22 @@ test("the chart's anchor distances are within the bound of two float64 readings 
   expect(Number.isNaN(chart.qual[0][1])).toBe(true);
 });
 
-describe("the tools that use the branch score only are off for a quartet framework, and the page says why", () => {
+describe("every tool is on for a quartet framework, and the page says that it builds with the branch score only", () => {
   const branch = read("../../docs/app/data/examples/ncldv_markers/framework.json");
   const anchorText = (/** @type {any} */ framework) => writeNewick(prepareFramework(framework).anchors[0]);
 
   test("the minimum spanning tree, the survey download and the dropped trees", () => {
-    const s = metricSupport(fw);
-    expect([s.mst, s.download, s.layers]).toEqual([false, false, false]);
-    expect(s.note).toMatch(/quartet metric/);
-    expect(s.note).toContain(BUILD_NOTE);
+    expect(metricSupport(fw)).toEqual({ mst: true, download: true, layers: true, note: BUILD_NOTE });
+  });
+
+  test("a dropped tree is placed with the placement of the gene shown, and a branch-score chart has none", () => {
+    const layer = layerFromText("anchor.nwk", anchorText(fw), new Set());
+    const placement = placementOfGene(fw, "primase");
+    expect(placement).toBe(parseTask(fw, { gene: "primase", inputs: { requested: fw.requested } }).quartet);
+    const q = placeLayer(layer, { ...prepareFramework(fw), quartet: placement ?? undefined });
+    expect(q.missing.size).toBe(0);
+    expect(Number.isFinite(q.points[0]) && Number.isFinite(q.points[1])).toBe(true);
+    expect(placementOfGene(branch, branch.chart.anchors[0])).toBe(null);
   });
 
   test("the branch score keeps every tool, with no note", () => {

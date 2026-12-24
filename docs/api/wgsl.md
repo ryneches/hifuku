@@ -255,6 +255,15 @@ runs for long. The host reports the progress and checks for a stop between
 submits. Each value is within the sum of the float32 bound and the float64
 bound of `quartet_squared_distance_error` of the numba distance, squared.
 
+The browser page runs the same kernel to draw the minimum spanning tree of a
+quartet survey's elites. A tree drawn from these device distances is a
+minimum spanning tree of the exact distances, up to edges whose competing
+lengths differ by less than the float32 bound. Where two candidate edges are
+that close, the float32 tree and the float64 tree can choose different
+edges. On an NVIDIA GB10, on the full records of the NCLDV quartet survey (primase, 1,251
+elites; capsid-polinto, 1,446; vltf3, 1,582), no edge of the float32 tree
+differed from the float64 tree, and the extension factors were equal.
+
 ::: hifuku.wgsl.pairs.pair_squared_distances
 
 ::: hifuku.wgsl.pairs.pair_columns

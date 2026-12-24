@@ -2,6 +2,7 @@
 // fidelity.minimum_spanning_tree and mst_extension, from the fixture of
 // @hifuku/phylo's tree space.
 import { describe, expect, test } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chooseArithmetic, openDevice } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
@@ -9,7 +10,7 @@ import { pairSquaredDistances } from "../../docs/app/gpu/pairs.js";
 import { prepareFramework } from "../../docs/app/inputs.js";
 import { readNewick } from "@hifuku/phylo/newick.js";
 import { pairColumns } from "@hifuku/phylo/quartet.js";
-import { elitesTree, elitesTreeOfDistances } from "../../docs/app/mst.js";
+import { elitesTree, elitesTreeOfDistances, quartetTreeInputs } from "../../docs/app/mst.js";
 
 /** @type {any} */
 const F = JSON.parse(readFileSync(new URL("../../packages/phylo/conformance/treespace.json", import.meta.url), "utf8"));
@@ -67,6 +68,46 @@ describe("the tree from the squared distances of the quartet pairs", () => {
     for (let k = 0; k < links.length; k += 4) out.push([at.get(`${links[k]},${links[k + 1]}`), at.get(`${links[k + 2]},${links[k + 3]}`)]);
     return out;
   };
+  describe("the inputs of the device", () => {
+    const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+    const { globalIndex } = prepareFramework(fw);
+    /** The fixture's elites with trees, each at a place of its own. */
+    const placed = () => keys.map((/** @type {string} */ key, /** @type {number} */ k) =>
+      ({ key, newick: Q.newick[k], place: [k / (2 * n), 0.25 + k / (4 * n)] }));
+    const sha = (/** @type {ArrayBufferView} */ a) =>
+      createHash("sha256").update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)).digest("hex");
+
+    test("are the columns of Python's cloud sample, and the places on the placement's triangle", () => {
+      const P = [[2, 1], [-1, 3], [0.5, -2]];
+      const got = quartetTreeInputs(placed(), fw.quartet, globalIndex, P);
+      expect(got.elites.map((e) => e.key)).toEqual(keys);
+      expect(got.leftOut).toBe(0);
+      expect(sha(got.columns.top)).toBe(Q.columns.top_sha256);
+      expect(sha(got.columns.central)).toBe(Q.columns.central_sha256);
+      got.elites.forEach((e, k) => {
+        const [l1, l2] = e.place;
+        const x = P[2][0] + l1 * (P[0][0] - P[2][0]) + l2 * (P[1][0] - P[2][0]);
+        const y = P[2][1] + l1 * (P[0][1] - P[2][1]) + l2 * (P[1][1] - P[2][1]);
+        expect([got.xy[2 * k], got.xy[2 * k + 1]]).toEqual([x, y]);
+      });
+    });
+
+    test("leave out an elite with no tree or no place", () => {
+      const elites = placed();
+      elites[0].newick = "";
+      elites[1].place = [NaN, 0];
+      const got = quartetTreeInputs(elites, fw.quartet, globalIndex, UNIT);
+      expect(got.elites.map((e) => e.key)).toEqual(keys.slice(2));
+      expect(got.columns.s.length).toBe(n - 2);
+      expect(got.xy.length).toBe(2 * (n - 2));
+    });
+
+    test("are refused when the elites share fewer taxa than the floor", () => {
+      expect(() => quartetTreeInputs(placed(), { ...fw.quartet, min_taxa: Q.taxa.length + 1 }, globalIndex, UNIT))
+        .toThrow(`the trees hold ${Q.taxa.length} taxa in common, below the ${Q.taxa.length + 1}`);
+    });
+  });
+
   /** The sum of the squared distances of a tree's edges, and of their bounds. */
   const sums = (/** @type {number[][]} */ edges, /** @type {ArrayLike<number>} */ d2) => {
     let length = 0, bound = 0;

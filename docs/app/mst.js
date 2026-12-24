@@ -13,6 +13,7 @@
 // Ref: smith2022robust.
 
 import { readNewick } from "@hifuku/phylo/newick.js";
+import { cloudSample, pairColumns } from "@hifuku/phylo/quartet.js";
 import { minimumSpanningTree, mstExtension, splitCoordinates } from "@hifuku/phylo/treespace.js";
 
 /**
@@ -39,13 +40,7 @@ export function elitesTree(elites, w, vertices) {
   const globalIndex = new Map(names.map((name, i) => [name, i]));
   const { coords, width } = splitCoordinates(trees, w, globalIndex);
   const edges = minimumSpanningTree(coords, width);
-  const [p1, p2, p3] = vertices;
-  const xy = new Float64Array(2 * kept.length);
-  kept.forEach((e, k) => {
-    const [l1, l2] = e.place;
-    xy[2 * k] = p3[0] + l1 * (p1[0] - p3[0]) + l2 * (p2[0] - p3[0]);
-    xy[2 * k + 1] = p3[1] + l1 * (p1[1] - p3[1]) + l2 * (p2[1] - p3[1]);
-  });
+  const xy = planeOf(kept, vertices);
   const cell = kept.map((e) => e.key.split(",").map(Number));
   const links = new Int32Array(2 * edges.length);
   for (let k = 0; k < edges.length; k += 2) {
@@ -53,6 +48,46 @@ export function elitesTree(elites, w, vertices) {
     links.set([a[0], a[1], b[0], b[1]], 2 * k);
   }
   return { links, extension: mstExtension(edges, xy), elites: kept.length };
+}
+
+/**
+ * The inputs of the quartet distances of elites on the device, as
+ * hifuku.widgets.SurveyView.show_mst reads them: the quartet columns of
+ * each elite on the cloud sample (ordination.cloud_sample: framework.quartet
+ * n quartets on the taxa that every elite holds), and the position of each
+ * elite on the plane of the anchor distances on the gene's placement taxa.
+ * An elite with no tree or no place is left out.  leftOut is the count of
+ * taxa that some elites hold and others do not, which the sample does not
+ * use.  Elites that share fewer taxa than framework.quartet.min_taxa are
+ * refused, as cloudSample refuses them.
+ * @param {Elite[]} elites
+ * @param {{n: number, salt: string, min_taxa: number}} quartet  the quartet fields of framework.json
+ * @param {Map<string, number>} globalIndex  the global index of each taxon of the framework
+ * @param {number[][]} vertices  the vertices P1, P2, P3 of the gene's placement
+ * @returns {{elites: Elite[], columns: {top: Int32Array, central: Float32Array, s: Float64Array},
+ *   xy: Float64Array, leftOut: number}}
+ */
+export function quartetTreeInputs(elites, quartet, globalIndex, vertices) {
+  const kept = elites.filter((e) => e.newick && e.place && Number.isFinite(e.place[0]) && Number.isFinite(e.place[1]));
+  const trees = kept.map((e) => readNewick(e.newick).tree);
+  const { rows, leftOut } = cloudSample(trees, quartet.n, BigInt(quartet.salt), globalIndex, quartet.min_taxa);
+  return { elites: kept, columns: pairColumns(trees, rows, globalIndex), xy: planeOf(kept, vertices), leftOut };
+}
+
+/**
+ * The position of each elite on the plane of a triangle: x and y of each
+ * place (l1, l2), P3 + l1 (P1 - P3) + l2 (P2 - P3).
+ * @param {Elite[]} elites @param {number[][]} vertices  P1, P2, P3
+ */
+function planeOf(elites, vertices) {
+  const [p1, p2, p3] = vertices;
+  const xy = new Float64Array(2 * elites.length);
+  elites.forEach((e, k) => {
+    const [l1, l2] = e.place;
+    xy[2 * k] = p3[0] + l1 * (p1[0] - p3[0]) + l2 * (p2[0] - p3[0]);
+    xy[2 * k + 1] = p3[1] + l1 * (p1[1] - p3[1]) + l2 * (p2[1] - p3[1]);
+  });
+  return xy;
 }
 
 /**

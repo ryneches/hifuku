@@ -49,8 +49,14 @@ the constants of the metric and the sample size N_g of each gene, which the
 page reads and does not compute. The fixture `quartet.json` holds its tasks,
 setups and the anchor distances on the placement taxa of each gene, the
 anchor distances of its chart search, and one pass of the
-gene primase on the device. The page opens and runs a quartet framework,
-but it builds frameworks with the branch score only.
+gene primase on the device. The fixture `quartet_pairs.json` holds the
+elites of a short survey of one gene: their quartet columns on the cloud
+sample, the numba squared distance of each pair with its float32 bound, and
+the float64 minimum spanning tree with its extension factor.
+`quartet_layers.json` holds the places that Python's `locate_tree` gives a
+few trees on that gene's placement. The page opens and runs a quartet
+framework with all its tools, but it builds frameworks with the branch
+score only.
 
 ## The widgets
 

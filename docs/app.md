@@ -41,7 +41,8 @@ hide:
 
     Press **Illuminate**. The chart fills as the survey finds trees. The
     same button stops the survey at its next checkpoint, and resumes it.
-    **Restart** begins it again. **Download JSON** saves the survey.
+    **Restart** begins it again. **Download JSON** saves the survey, with
+    its tree metric.
     The **▾** beside it opens the run settings: the budget in variations,
     the tau of the halt rule, the checkpoint size, and the seed (the
     default, a random one, or your own). The budget is **Quick** at first:
@@ -85,6 +86,21 @@ hide:
     over the shortest such tree on the chart. The factor is 1 for a chart
     that keeps the tree. The page finds the tree again at each checkpoint.
 
+    On a framework of the quartet metric, the tree uses the quartet
+    distances of the elites on the sample that chart fidelity uses: the
+    quartets of the taxa that every elite holds. The GPU finds the distance
+    of each pair of elites, and the diagnostics show how many pairs are
+    done. The survey also uses the GPU, so the page finds this tree at a
+    pause and at the end of a survey, not at each checkpoint. Resume,
+    Continue, Restart, or a new gene, chart or data set stops it. If some
+    elites hold taxa that others do not, the diagnostics give the number of
+    taxa that the sample leaves out. If the elites share too few taxa for
+    the quartet distance, the diagnostics give that reason in place of the
+    tree. The GPU adds the distances in single precision. The tree is
+    therefore a minimum spanning tree of the exact distances, apart from
+    edges whose competing lengths differ by less than the bound of the
+    single-precision error.
+
     ### Your own trees
 
     Drop a file of Newick trees on the page to see where the trees sit on
@@ -94,7 +110,11 @@ hide:
     trees in file order, or that line with the numbers, and then hides it.
     The first button shows or hides the survey's cells. Click a dot to see
     its tree. A tree whose taxa the chart cannot measure has no dot, and
-    the page says why.
+    the page says why. On a framework of the quartet metric, the page
+    places each tree as it places the survey's trees: with the anchor
+    distances on the placement taxa of the gene shown, which are the taxa
+    that the gene shares with all three anchors. A tree that does not hold
+    all of these taxa has no dot, and the page names the taxa it lacks.
 
     ### The trace
 

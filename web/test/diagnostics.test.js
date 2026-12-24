@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeFit, formatBytes, formatRate, probeMessage, rateRows } from "../../docs/app/diagnostics.js";
+import { describeFit, formatBytes, formatRate, mstText, pairProgressText, probeMessage, rateRows }
+  from "../../docs/app/diagnostics.js";
 import { probeWalkers } from "../../docs/app/gpu/probe.js";
 
 describe("the diagnostics text", () => {
@@ -7,6 +8,18 @@ describe("the diagnostics text", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(3 * 1024 * 1024)).toBe("3.00 MiB");
     expect(formatBytes(37.2 * 1024 ** 3)).toBe("37.2 GiB");
+  });
+
+  it("states the extension factor with the elites, and the taxa that the quartet sample left out", () => {
+    expect(mstText(2.4085, 1251, 60000)).toBe("2.41, 1,251 elites at 60,000 variations");
+    expect(mstText(2.4085, 1251, 60000, 3))
+      .toBe("2.41, 1,251 elites at 60,000 variations; the quartet sample left out 3 taxa that not every elite holds");
+    expect(mstText(2.4085, 40, 100, 1)).toMatch(/left out 1 taxon that not every elite holds$/);
+    expect(mstText(NaN, 0, 0)).toBe("none");
+  });
+
+  it("states the progress of the quartet distances of the elites' pairs", () => {
+    expect(pairProgressText(1500, 780625)).toBe("finding the quartet distances: 1,500 of 780,625 pairs");
   });
 
   it("states a rate to three significant figures", () => {

@@ -28,6 +28,29 @@ export function formatRate(rate) {
 }
 
 /**
+ * The line of the minimum spanning tree: the extension factor, the elites
+ * and the variations, and for the quartet metric the count of taxa that the
+ * cloud sample left out because not every elite holds them.
+ * @param {number} factor @param {number} elites @param {number} iters
+ * @param {number} [leftOut]  the taxa that the quartet sample left out
+ */
+export function mstText(factor, elites, iters, leftOut = 0) {
+  if (!Number.isFinite(factor)) return "none";
+  const left = leftOut > 0
+    ? `; the quartet sample left out ${leftOut} ${leftOut === 1 ? "taxon" : "taxa"} that not every elite holds` : "";
+  return `${factor.toFixed(2)}, ${elites.toLocaleString("en-US")} elites at ${iters.toLocaleString("en-US")} variations${left}`;
+}
+
+/**
+ * The line of the minimum spanning tree while the device finds the quartet
+ * distances of the elites' pairs.
+ * @param {number} done @param {number} total  the pairs done, and all pairs
+ */
+export function pairProgressText(done, total) {
+  return `finding the quartet distances: ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} pairs`;
+}
+
+/**
  * What the readout says while a survey opens, for one event of the fit.
  * @param {import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}} event
  * @returns {string|null}  null for an event that changes nothing on screen
@@ -154,12 +177,15 @@ export function createDiagnostics() {
      * the tree; larger as the chart separates elites that are near in tree
      * space.
      * @param {number} factor @param {number} elites @param {number} iters
+     * @param {number} [leftOut]  the taxa that the quartet sample left out
      */
-    setMst(factor, elites, iters) {
-      set("mst", Number.isFinite(factor)
-        ? `${factor.toFixed(2)}, ${elites.toLocaleString("en-US")} elites at ${iters.toLocaleString("en-US")} variations`
-        : "none");
-    },
+    setMst(factor, elites, iters, leftOut = 0) { set("mst", mstText(factor, elites, iters, leftOut)); },
+    /**
+     * A line in place of the extension factor: the progress of the quartet
+     * distances, or why the page has no tree.
+     * @param {string} text
+     */
+    setMstNote(text) { set("mst", text); },
     /** Forget the last survey's fit. */
     clearFit() {
       for (const key of ["walkers", "memory", "pool", "grid", "throughput", "mst"]) set(key, "none");
