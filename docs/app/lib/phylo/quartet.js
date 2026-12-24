@@ -163,6 +163,35 @@ export function sampleRows(taxa, n, salt) {
 }
 
 /**
+ * The one quartet sample on which a set of trees is compared, as
+ * hifuku.ordination.cloud_sample with no fixed sample: the sample of the
+ * taxa that every tree holds, with sample size n and the salt.  The trees
+ * can hold different taxa; the sample then leaves out each taxon that only
+ * some of them hold.  No trees give an empty sample.
+ * @param {Tree[]} trees
+ * @param {number} n  the sample size
+ * @param {bigint} salt
+ * @param {Map<string, number>} globalIndex
+ * @param {number} minTaxa  the floor of shared taxa, QUARTET_MIN_TAXA
+ *   (the min_taxa of the quartet fields of framework.json)
+ * @returns {number[][]}  rows of four ascending global indices
+ * @throws {Error} if the trees hold fewer than minTaxa taxa in common
+ */
+export function cloudSample(trees, n, salt, globalIndex, minTaxa) {
+  if (trees.length === 0) return [];
+  let common = new Set(trees[0].names.slice(0, trees[0].nLeaves));
+  for (const tree of trees.slice(1)) {
+    const names = new Set(tree.names.slice(0, tree.nLeaves));
+    common = new Set([...common].filter((name) => names.has(name)));
+  }
+  if (common.size < minTaxa) {
+    throw new Error(`the trees hold ${common.size} taxa in common, below the ${minTaxa} ` +
+                    "that the quartet distance needs");
+  }
+  return sampleRows([...common].map((name) => globalIndexOf(globalIndex, name)), n, salt);
+}
+
+/**
  * The taxa that a gene shares with each anchor tree of a chart, as global
  * indices in ascending order, as quartet.placement_taxa.
  * @param {Iterable<string>} geneNames
@@ -272,6 +301,32 @@ export function meanTotalLength(central, pendant) {
   let total = 0.0;
   for (let q = 0; q < central.length; q++) total += central[q] + pendant[q];
   return total / central.length;
+}
+
+/**
+ * The quartet columns of each tree on a sample, as the pair kernel reads
+ * them, as hifuku.wgsl.pairs.pair_columns.  Row t of top and of central
+ * holds the N values of tree t: the topology of each quartet (-1 where the
+ * central length is zero), and the float64 central length rounded once to
+ * float32.  s[t] is the mean total quartet length of tree t, in float64.
+ * @param {Tree[]} trees  each holds every taxon of the sample
+ * @param {number[][]} rows  quartets of four ascending global indices
+ * @param {Map<string, number>} globalIndex
+ * @returns {{top: Int32Array, central: Float32Array, s: Float64Array}}
+ */
+export function pairColumns(trees, rows, globalIndex) {
+  const n = trees.length;
+  const N = rows.length;
+  const top = new Int32Array(n * N);
+  const central = new Float32Array(n * N);
+  const s = new Float64Array(n);
+  trees.forEach((tree, t) => {
+    const c = quartetColumns(tree, rows, globalIndex);
+    top.set(c.topology, t * N);
+    central.set(c.central, t * N);
+    s[t] = meanTotalLength(c.central, c.pendant);
+  });
+  return { top, central, s };
 }
 
 /**

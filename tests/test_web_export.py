@@ -1,7 +1,9 @@
 """The pieces of the browser export: limits, the recorder, and the files."""
+import dataclasses
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -291,9 +293,14 @@ def test_the_pair_kernel_is_a_template_of_the_sample_size_and_its_constants_are_
     source = pairs_source(metric, 777)
     template = web.kernel_template(web.PAIR_ROLE, source)
     assert "{N_QUARTETS}" in template and "777u" not in template
-    assert web.fill_template(template, {"N_QUARTETS": "777u"}) == source
-    # The template is that of any sample size.
+    # The scale constant is the framework's, so the page sets it.
+    assert "{K_SCALE}" in template
+    k_scale = re.search(r"const K_SCALE: f32 = (.+);", source)[1]
+    assert web.fill_template(template, {"N_QUARTETS": "777u", "K_SCALE": k_scale}) == source
+    # The template is that of any sample size and any scale constant.
     assert web.kernel_template(web.PAIR_ROLE, pairs_source(metric, 5)) == template
+    other = dataclasses.replace(metric, k=2.0 * metric.k)
+    assert web.kernel_template(web.PAIR_ROLE, pairs_source(other, 5)) == template
     fields = json.loads(json.dumps(web.quartet_fields(framework, [quartet_task["record"]])))
     assert fields["quartet"]["pair_threads"] == QUARTET_PAIR_THREADS
     assert fields["quartet"]["pair_submit"] == QUARTET_PAIR_SUBMIT
@@ -342,12 +349,22 @@ def test_the_fixtures_of_a_survey_hold_the_subset_the_tree_and_the_places(
     assert pairs["keys"] == [list(keys[k]) for k in sub["indices"]]
     assert len(pairs["squared"]) == len(pairs["bound"]) == 6
     assert pairs["no_near_tie"] is True and len(pairs["edges"]) == 3
+    # The digests of the host columns of the chosen elites, and their s.
+    from hifuku.metric import QuartetSample
+    from hifuku.tree_io import read_tree
+    from hifuku.wgsl.pairs import pair_columns
+    trees = [read_tree(t, framework.taxon_table, from_string=True) for t in pairs["newick"]]
+    metric = framework.charts[0].triangle.tree_metric
+    sample = QuartetSample(pairs["taxa_global"], n=metric.n, salt=metric.salt)
+    top, central, s = pair_columns(metric, trees, sample)
+    assert pairs["columns"] == {"top_sha256": hashlib.sha256(top.tobytes()).hexdigest(),
+                                "central_sha256": hashlib.sha256(central.tobytes()).hexdigest(),
+                                "s": s.tolist()}
     assert layers["gene"] == web.QUARTET_GENE and layers["cases"]
     assert layers["missing"]["removed"] in layers["placement_taxa"]
     # Each case's place is what locate_tree gives for its tree, on the anchor
     # distances on the placement taxa of the gene.
     from hifuku.archive import locate_tree
-    from hifuku.tree_io import read_tree
     placed = framework.anchors_on_placement_taxa(0, web.QUARTET_GENE, n=quartet_n)
     for case in layers["cases"]:
         tree = read_tree(case["newick"], framework.taxon_table, from_string=True)

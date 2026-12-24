@@ -371,8 +371,8 @@ TASK_CONSTANTS = {
                                 + _indexed("ANCHOR_S", count=3) + _PLACE),
     # The quartet pair kernel (hifuku.wgsl.pairs.pairs_source).  The size of
     # the sample is that of the elites' shared taxa, which the page knows when
-    # it has the elites.
-    PAIR_ROLE: ["N_QUARTETS"],
+    # it has the elites.  The scale constant is that of the framework.
+    PAIR_ROLE: ["N_QUARTETS", "K_SCALE"],
 }
 
 
@@ -1702,6 +1702,10 @@ def quartet_fixtures(dataset: str) -> tuple:
       elites in the order of the archive;
     - ``taxa`` and ``taxa_global``: the labels and the global indices of the
       sample's taxa, and ``sample``: its quartets as rows of global indices;
+    - ``columns``: the SHA-256 digests of the bytes of the ``top`` and
+      ``central`` arrays of :func:`hifuku.wgsl.pairs.pair_columns` of the
+      chosen elites on the sample, as ``top_sha256`` and ``central_sha256``,
+      and ``s``, the mean total quartet length of each;
     - ``squared``: ``d^2`` of the numba distances, float64, as the upper
       triangle in row-major order, and ``bound``: the bound on the
       difference of a device value from each
@@ -1745,7 +1749,7 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
     from hifuku.archive import locate_tree
     from hifuku.fidelity import minimum_spanning_tree_of_distances, mst_extension
     from hifuku.ordination import cloud_sample
-    from hifuku.wgsl.pairs import pair_squared_bounds
+    from hifuku.wgsl.pairs import pair_columns, pair_squared_bounds
 
     table = framework.taxon_table
     keys = list(archive.elites)
@@ -1774,6 +1778,10 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
     x, y, _logL, _z = archive.points(coords="cartesian", anchors=placed)
     X = np.column_stack([x, y])[chosen]
     sample = on_sample.sample
+    top, central, s = pair_columns(on_sample, trees, sample)
+    columns = {"top_sha256": hashlib.sha256(top.tobytes()).hexdigest(),
+               "central_sha256": hashlib.sha256(central.tobytes()).hexdigest(),
+               "s": s.tolist()}
     pairs = {
         "gene": gene, "chart": 0, "quartet_n": quartet_n,
         "n_elites": n_all, "subset": subset,
@@ -1781,7 +1789,7 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
         "newick": [archive.newick_at(key) for key in keys],
         "taxa_global": [int(t) for t in sample.taxa],
         "taxa": [table.label_of(t) for t in sample.taxa],
-        "sample": sample.quartets.tolist(),
+        "sample": sample.quartets.tolist(), "columns": columns,
         "squared": [float(v) for v in squared], "bound": [float(v) for v in bound],
         "edges": edges.tolist(), "extension": mst_extension(None, X, edges=edges),
         "x": X.tolist(), "no_near_tie": True,

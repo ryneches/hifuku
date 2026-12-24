@@ -51,7 +51,7 @@ import { minOf } from "./numeric.js";
  * pending read can reject before device.lost resolves, so an error is a loss
  * when the report comes within this time.
  */
-const LOSS_REPORT_MS = 1000;
+export const LOSS_REPORT_MS = 1000;
 
 /**
  * The trailing-window coverage and precision rates of the history row, as
