@@ -23,9 +23,11 @@ values at the depth ``quartet_reduction_depth(N, QUARTET_PAIR_THREADS)``.
 The conditions are ``path_edges >= 2`` and ``path_edges + N + 1 <= 2^28``.
 The derivation is in
 docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py,
-section 1d.  So a device value and the square of the float64 numba value
+section 1d.  A device value and the square of the float64 numba value
 (:meth:`hifuku.metric.QuartetMetric.pair_distance_function`) agree within
-the sum of the float32 bound and the float64 bound.
+:func:`pair_squared_bounds`.  That bound is the float64 bound, plus gamma_3
+of float64 times d^2 for squaring the numba distance, plus the float32 bound
+evaluated at d^2 plus those two terms.
 """
 from __future__ import annotations
 
@@ -34,7 +36,8 @@ import time
 
 import numpy as np
 
-from hifuku.constants import QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS
+from hifuku.constants import (QUARTET_PAIR_SIZE_LIMIT, QUARTET_PAIR_SUBMIT,
+                              QUARTET_PAIR_THREADS)
 from hifuku.wgsl.library import sections
 
 #: The 32-bit words of the columns of one tree for each quartet: the
@@ -225,9 +228,7 @@ def pair_squared_distances(metric, trees, *, device=None, progress=None,
     condensed order of the upper triangle: row-major, as
     ``scipy.spatial.distance.squareform`` orders it.  The device computes
     d_shape^2 in float32, and the host adds rho H^2 in float64.  Each value
-    is within the sum of the float32 bound and the float64 bound of
-    :func:`hifuku.precision.quartet_squared_distance_error`, with
-    ``threads=QUARTET_PAIR_THREADS`` at float32, of the square of the numba
+    is within :func:`pair_squared_bounds` of the square of the numba
     distance.
 
     Parameters
@@ -257,8 +258,10 @@ def pair_squared_distances(metric, trees, *, device=None, progress=None,
         If ``stop`` returns True.
     ValueError
         For the reasons of :func:`hifuku.ordination.cloud_sample`, if a tree
-        does not hold a taxon of the sample, if the sample is empty, or if
-        the columns of one tree do not fit one storage binding.
+        does not hold a taxon of the sample, if the sample is empty, if the
+        columns of one tree do not fit one storage binding, or if the
+        longest path plus the sample size plus 1 is more than 2^28 (the
+        condition of the float32 bound).
     """
     from hifuku.ordination import cloud_sample
     from hifuku.wgsl.device import (KernelRecord, _wgpu, compute_pipeline, record,
@@ -273,6 +276,12 @@ def pair_squared_distances(metric, trees, *, device=None, progress=None,
     if N == 0:
         raise ValueError("the quartet pair distances need a sample with at least "
                          "one quartet")
+    path_edges = max(t.n_nodes for t in trees) - 1
+    if path_edges + N + 1 > QUARTET_PAIR_SIZE_LIMIT:
+        raise ValueError(f"the float32 bound of the pair distances needs the longest "
+                         f"path ({path_edges} edges) plus the sample size ({N}) plus 1 "
+                         f"to be at most 2^28 ({QUARTET_PAIR_SIZE_LIMIT}); the size is "
+                         f"{path_edges + N + 1}.")
     top, central, s = pair_columns(metric, trees, sample)
     s32 = s.astype(np.float32)
 

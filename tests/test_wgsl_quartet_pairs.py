@@ -181,6 +181,20 @@ def test_the_rate_term_comes_from_the_host(trees):
     assert_within_bound(metric, trees, got)
 
 
+def test_a_size_beyond_the_float32_bound_condition_raises(trees, monkeypatch):
+    """The bound needs path_edges + N + 1 <= the limit.  At the limit the
+    function runs, and one below the sum it raises."""
+    import hifuku.wgsl.pairs as pairs
+    n = SAMPLE_SIZES[0]
+    metric = metric_on(trees, n)
+    edges = max(t.n_nodes for t in trees) - 1
+    monkeypatch.setattr(pairs, "QUARTET_PAIR_SIZE_LIMIT", edges + n + 1)
+    pairs.pair_squared_distances(metric, trees)
+    monkeypatch.setattr(pairs, "QUARTET_PAIR_SIZE_LIMIT", edges + n)
+    with pytest.raises(ValueError, match="2\\^28|size"):
+        pairs.pair_squared_distances(metric, trees)
+
+
 def test_the_host_columns_are_those_of_the_metric(trees):
     from hifuku.metric.quartet import quartet_columns
     from hifuku.wgsl.pairs import pair_columns

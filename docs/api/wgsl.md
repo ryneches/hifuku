@@ -252,8 +252,12 @@ The columns of many trees do not fit one storage binding. The trees therefore
 go in blocks of `block_size` trees, and the kernel binds two blocks at a time.
 One submit holds at most `QUARTET_PAIR_SUBMIT` pairs, so no single dispatch
 runs for long. The host reports the progress and checks for a stop between
-submits. Each value is within the sum of the float32 bound and the float64
-bound of `quartet_squared_distance_error` of the numba distance, squared.
+submits. Each value is within `pair_squared_bounds` of the numba distance,
+squared. That bound adds the float64 bound of `quartet_squared_distance_error`,
+gamma_3 of float64 times d^2 for the square, and the float32 bound at the
+depth of the device reduction. The function raises `ValueError` when the
+longest path plus the sample size plus 1 is more than 2^28, the condition of
+the float32 bound.
 
 The browser page runs the same kernel to draw the minimum spanning tree of a
 quartet survey's elites. A tree drawn from these device distances is a

@@ -669,12 +669,20 @@ def minimum_spanning_tree_of_distances(D) -> np.ndarray:
     numpy.ndarray
         ``(n - 1, 2)`` int64: for each point but the first, the index of the
         point it joined and its own index, in the order they joined.
+
+    Raises
+    ------
+    ValueError
+        If ``D`` holds a NaN, or if the points that remain are at no finite
+        distance from the points that have joined.
     """
     D = np.asarray(D, dtype=np.float64)
     n = D.shape[0]
     edges = np.empty((max(n - 1, 0), 2), dtype=np.int64)
     if n < 2:
         return edges
+    if np.isnan(D).any():
+        raise ValueError("the distance matrix holds a NaN")
     inside = np.zeros(n, dtype=bool)
     best = np.full(n, np.inf)
     via = np.zeros(n, dtype=np.int64)
@@ -686,6 +694,8 @@ def minimum_spanning_tree_of_distances(D) -> np.ndarray:
         best[closer] = d[closer]
         via[closer] = v
         v = int(np.argmin(np.where(inside, np.inf, best)))
+        if not np.isfinite(best[v]):
+            raise ValueError("no distance from the tree to a remaining point is finite")
         edges[step] = (via[v], v)
     return edges
 

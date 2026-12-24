@@ -98,6 +98,12 @@ QUARTET_PAIR_THREADS: int = 64
 # 16,384, and 0.29 s and 0.060 s at 65,536; on llvmpipe 9.8 s and 0.11 s,
 # 8.4 s and 0.34 s, and 15.0 s and 2.1 s.
 QUARTET_PAIR_SUBMIT: int = 16384
+# The largest value of path_edges + N + 1 for which the float32 bound of the
+# WGSL quartet pair kernel holds, with N the quartet count of the sample.  It
+# is u / (2 w) for the float32 unit roundoff u = 2^-24 and the float64
+# division error w = 2^-53 (section 1d of
+# docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py).
+QUARTET_PAIR_SIZE_LIMIT: int = 2 ** 28
 # The compiled WGSL pipelines kept for reuse, least recently used first out.
 # A kernel whose source holds per-call sizes or offsets compiles once for each
 # distinct source, so the cache needs a bound.  A survey runs a few dozen

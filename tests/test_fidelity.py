@@ -252,6 +252,16 @@ def test_the_tree_of_distances_of_few_points_has_the_shapes_of_the_tree():
         == [[0, 1]]
 
 
+def test_the_tree_of_distances_refuses_a_nan_and_a_disconnected_point():
+    from hifuku.fidelity import minimum_spanning_tree_of_distances
+    nan = np.array([[0.0, 1.0, 2.0], [1.0, 0.0, np.nan], [2.0, np.nan, 0.0]])
+    with pytest.raises(ValueError, match="NaN"):
+        minimum_spanning_tree_of_distances(nan)
+    far = np.array([[0.0, 1.0, np.inf], [1.0, 0.0, np.inf], [np.inf, np.inf, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        minimum_spanning_tree_of_distances(far)
+
+
 def test_the_extension_factor_of_a_given_tree_does_not_read_the_original_points():
     from hifuku.fidelity import minimum_spanning_tree, mst_extension
     V, X, _z = _cloud(80, seed=6)
