@@ -9,7 +9,7 @@
 
 import { inverse2x2, jacobiEigh } from "@hifuku/exact/linalg.js";
 import { branchScore, sharedTaxa } from "@hifuku/phylo/metric.js";
-import { quartetDistance } from "@hifuku/phylo/quartet.js";
+import { anchorDistances as quartetAnchorDistances, quartetDistance } from "@hifuku/phylo/quartet.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 /**
@@ -266,18 +266,24 @@ export function chartConstants(P) {
  * @param {Tree} tree @param {Tree[]} anchors  the chart's three anchors
  * @param {number[][]} P  the chart's vertices
  * @param {MetricOptions} metric
+ * @param {{table: ReturnType<typeof import("@hifuku/phylo/quartet.js").anchorTable>}} [placement]  for the
+ *   quartet metric, the anchor terms on the placement sample of a gene
+ *   (QuartetMetric.anchor_table); the tree is then measured on that sample,
+ *   whatever taxa it has beyond the sample's, and P is the chart's
+ *   vertices on the same sample.
  * @returns {{lambda: number[], z: number} | {error: string}}
  */
-export function locateTree(tree, anchors, P, metric) {
+export function locateTree(tree, anchors, P, metric, placement) {
   const unknown = tree.names.filter((name) => !metric.globalIndex.has(name));
   if (unknown.length) {
     return { error: `${unknown.length} of its taxa are not in the alignments' taxa (${unknown.slice(0, 3).join(", ")}` +
                     `${unknown.length > 3 ? ", …" : ""})` };
   }
-  const sq = anchors.map((a) => {
-    const s = treeDistance(tree, a, metric)[0];
-    return s * s;
-  });
+  const q = metric.quartet;
+  const s = q && placement
+    ? quartetAnchorDistances(tree, placement.table, q.k, q.rho, metric.globalIndex)
+    : anchors.map((a) => treeDistance(tree, a, metric)[0]);
+  const sq = s.map((d) => d * d);
   if (!sq.every(Number.isFinite)) return { error: "it shares too few taxa with an anchor for the chart to measure it" };
   const place = barycentricFromSquared(sq, P, chartConstants(P));
   return place ?? { error: "the chart's anchors are collinear, so no tree has a place on it" };

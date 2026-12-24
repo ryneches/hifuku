@@ -72,3 +72,38 @@ test("posted elites, the minimum spanning tree's bundle posts what mst.js comput
   expect(posted[0].extension).toBe(want.extension);
   expect(posted[0].elites).toBe(c.trees.length);
 });
+
+test("posted elites and the quartet fields, the minimum spanning tree's bundle posts the inputs of the device", async () => {
+  const Q = read("../fixtures/quartet_pairs.json");
+  const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+  const { prepareFramework } = await import("../../docs/app/inputs.js");
+  const { globalIndex } = prepareFramework(fw);
+  const elites = Q.newick.map((/** @type {string} */ newick, /** @type {number} */ k) =>
+    ({ key: `${k},0`, newick, place: [k / 64, 0.5 - k / 64] }));
+  const vertices = [[2, 1], [-1, 3], [0.5, -2]];
+  /** @type {any[]} */
+  const posted = [];
+  const scope = /** @type {any} */ (globalThis);
+  const before = { onmessage: scope.onmessage, postMessage: scope.postMessage };
+  scope.postMessage = (/** @type {any} */ m) => posted.push(m);
+  try {
+    // A query of its own, so that the bundle runs again and sets onmessage.
+    await import(`${pathToFileURL(outOf("mst-worker.js")).href}?quartet`);
+    scope.onmessage({ data: { id: 3, elites, quartet: fw.quartet, globalIndex, vertices } });
+  } finally {
+    scope.onmessage = before.onmessage;
+    scope.postMessage = before.postMessage;
+  }
+  const { quartetTreeInputs } = await import("../../docs/app/mst.js");
+  const want = quartetTreeInputs(elites, fw.quartet, globalIndex, vertices);
+  expect(posted).toHaveLength(1);
+  expect(posted[0].id).toBe(3);
+  expect(posted[0].error).toBeUndefined();
+  const got = posted[0].inputs;
+  expect(got.elites.map((/** @type {any} */ e) => e.key)).toEqual(want.elites.map((e) => e.key));
+  expect(got.columns.top).toEqual(want.columns.top);
+  expect(got.columns.central).toEqual(want.columns.central);
+  expect(got.columns.s).toEqual(want.columns.s);
+  expect(got.xy).toEqual(want.xy);
+  expect(got.leftOut).toBe(0);
+});

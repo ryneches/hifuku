@@ -1029,7 +1029,14 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     figure, and the bound does not cover it.  The host evaluates each term as
     ``a log1p(e)``, with ``e = (a - b) / (a + b)``.  The second tree can be
     read on the device in the same way, or on the host in float64 and held
-    in float32 (the anchor tables).  The bound covers both.
+    in float32 (the anchor tables).  The bound covers both.  It also covers
+    a device that takes the central lengths and s of either tree from the
+    host in float64, each rounded once to float32, and forms the scaled
+    lengths itself (the pair kernel), when ``path_edges`` is at least 2 and
+    ``path_edges + n_quartets + 1`` is at most 2^28 (section 1d).  The
+    section gives the condition as ``k_e + N + 1 <= u / (2 w)``, with the
+    float64 division error equal to w.  With u = 2^-24 and w = 2^-53, the
+    limit is 2^28.
 
     The scale error, the reductions and the rate-term error are rigorous.
     The evaluation of the distributions, of one divergence and of H^2 is

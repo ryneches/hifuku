@@ -80,6 +80,30 @@ WGSL_WORKGROUP_SIZE: int = 64
 # 16; on 512 GTDB taxa (N_g = 2549, 128 walkers) 1.44, 1.29 and 1.25 ms.
 # The walk step changed by less than its noise of about 1%.
 WGSL_QUARTET_COLUMN_GROUPS: int = 16
+# Invocations per workgroup of the WGSL quartet pair kernel (quartet.wgsl,
+# section pairs), which takes one pair of trees per workgroup.  The tree
+# reduction needs a power of two.  Measured for 1,000 trees of 61 taxa on a
+# sample of 16,384 quartets (499,500 pairs, 16,384 pairs per submit), as the
+# sum of the device time of the submits: on an NVIDIA GB10 (Vulkan) 0.35 s at
+# 32 threads, 0.31 s at 64, 0.41 s at 128 and 0.45 s at 256; on Mesa
+# llvmpipe (LLVM 20, 20 cores of the same machine) 8.3, 8.4 and 8.4 s at 32,
+# 64 and 128.
+QUARTET_PAIR_THREADS: int = 64
+# The most pairs of trees in one submit of the WGSL quartet pair kernel.  The
+# host reads the distances back, reports the progress and checks for a stop
+# after each submit, so this value sets the time of one submit.  The value is
+# a declared limit of cost.  Measured as for QUARTET_PAIR_THREADS, at 64
+# threads, as the device time of all submits and of the longest one: on the
+# NVIDIA GB10 0.46 s and 0.010 s at 4,096 pairs, 0.31 s and 0.019 s at
+# 16,384, and 0.29 s and 0.060 s at 65,536; on llvmpipe 9.8 s and 0.11 s,
+# 8.4 s and 0.34 s, and 15.0 s and 2.1 s.
+QUARTET_PAIR_SUBMIT: int = 16384
+# The largest value of path_edges + N + 1 for which the float32 bound of the
+# WGSL quartet pair kernel holds, with N the quartet count of the sample.  It
+# is u / (2 w) for the float32 unit roundoff u = 2^-24 and the float64
+# division error w = 2^-53 (section 1d of
+# docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py).
+QUARTET_PAIR_SIZE_LIMIT: int = 2 ** 28
 # The compiled WGSL pipelines kept for reuse, least recently used first out.
 # A kernel whose source holds per-call sizes or offsets compiles once for each
 # distinct source, so the cache needs a bound.  A survey runs a few dozen

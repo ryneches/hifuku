@@ -280,6 +280,27 @@ def test_the_mst_option_draws_a_spanning_tree_of_the_elites(synthetic_spec, fram
     assert view.mst_extension >= 1.0 - 1e-12
 
 
+def test_the_branch_score_extension_factor_is_the_pinned_value(synthetic_spec, framework):
+    """The branch-score path of show_mst keeps the factor it gave when it was
+    first written."""
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.survey_io import Survey, SurveyRun
+
+    batch = Batch(framework=synthetic_spec, label="one",
+                  work=[WorkSpec(chart=0, genes=["gA"])],
+                  params=dict(cell=0.05, seed=0, force_full_run=True,
+                              logl_margin=50.0, n_iters=1000))
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    run.execute(run.tasks[0], monitor=False)
+    view = SurveyView(Survey(framework=framework, runs=[run.finish()]), gene="gA", chart=0)
+    assert view.show_mst() == pytest.approx(PINNED_BRANCH_SCORE_EXTENSION, rel=1e-6)
+
+
+#: The extension factor that test_the_branch_score_extension_factor_is_the_pinned_value
+#: measures on the synthetic survey, as computed before the quartet path existed.
+PINNED_BRANCH_SCORE_EXTENSION = 2.554209223887062
+
+
 def test_without_the_extra_the_import_names_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "anywidget", None)
     for name in [n for n in sys.modules if n.startswith("hifuku.widgets")]:

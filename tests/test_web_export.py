@@ -1,7 +1,9 @@
 """The pieces of the browser export: limits, the recorder, and the files."""
+import dataclasses
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -283,6 +285,164 @@ def test_the_quartet_framework_file_round_trips_the_metric_and_the_survey_sample
     assert result.quartet_n == fields["quartet_n"][web.QUARTET_GENE]
 
 
+def test_the_pair_kernel_is_a_template_of_the_sample_size_and_its_constants_are_exported(quartet_task):
+    from hifuku.constants import QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS
+    from hifuku.wgsl.pairs import pairs_source
+    web, framework = quartet_task["web"], quartet_task["framework"]
+    metric = quartet_task["placement"].triangle.tree_metric
+    source = pairs_source(metric, 777)
+    template = web.kernel_template(web.PAIR_ROLE, source)
+    assert "{N_QUARTETS}" in template and "777u" not in template
+    # The scale constant is the framework's, so the page sets it.
+    assert "{K_SCALE}" in template
+    k_scale = re.search(r"const K_SCALE: f32 = (.+);", source)[1]
+    assert web.fill_template(template, {"N_QUARTETS": "777u", "K_SCALE": k_scale}) == source
+    # The template is that of any sample size and any scale constant.
+    assert web.kernel_template(web.PAIR_ROLE, pairs_source(metric, 5)) == template
+    other = dataclasses.replace(metric, k=2.0 * metric.k)
+    assert web.kernel_template(web.PAIR_ROLE, pairs_source(other, 5)) == template
+    fields = json.loads(json.dumps(web.quartet_fields(framework, [quartet_task["record"]])))
+    assert fields["quartet"]["pair_threads"] == QUARTET_PAIR_THREADS
+    assert fields["quartet"]["pair_submit"] == QUARTET_PAIR_SUBMIT
+
+
+def test_a_quartet_task_exports_the_pair_kernel_beside_its_own(quartet_task):
+    web = quartet_task["web"]
+    exported = web.exported_roles(quartet_task["roles"], quartet_task["placement"])
+    assert set(exported) - set(quartet_task["roles"]) == {web.PAIR_ROLE}
+    assert all(exported[r] == c for r, c in quartet_task["roles"].items())
+    assert web.exported_roles(quartet_task["roles"], None) == quartet_task["roles"]
+
+
+@pytest.fixture(scope="module")
+def short_quartet_survey(quartet_task):
+    """A survey of QUARTET_GENE on the CPU backend, short enough for a fast
+    test, as ``(archive, quartet_n)``."""
+    import dataclasses
+    import warnings
+    from hifuku.cpu_backend import CpuBackend
+    from hifuku.driver import run_survey
+    s = quartet_task
+    params = dataclasses.replace(s["run"].params, n_iters=300, checkpoint_every=10,
+                                 n_walkers=4, walk_steps=2, halt=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = run_survey(CpuBackend(), s["run"].context(s["task"]), params, monitor=False)
+    return result.archive, int(result.quartet_n)
+
+
+def test_the_fixtures_of_a_survey_hold_the_subset_the_tree_and_the_places(
+        quartet_task, short_quartet_survey, monkeypatch):
+    web, framework = quartet_task["web"], quartet_task["framework"]
+    archive, quartet_n = short_quartet_survey
+    n = len(archive.elites)
+    assert n >= 4
+    monkeypatch.setattr(web, "_PAIR_FIXTURE_SIZES", (4,))
+    monkeypatch.setattr(web, "_PAIR_FIXTURE_MIN_ELITES", 4)
+    made = web._gene_fixtures(framework, web.QUARTET_GENE, archive, quartet_n)
+    assert not isinstance(made, str), made
+    pairs, layers = json.loads(json.dumps(made))
+    sub = pairs["subset"]
+    assert pairs["n_elites"] == n and sub["size"] == len(sub["indices"]) == 4
+    assert sub["indices"] == [sub["offset"] + sub["stride"] * k for k in range(4)]
+    keys = list(archive.elites)
+    assert pairs["keys"] == [list(keys[k]) for k in sub["indices"]]
+    assert len(pairs["squared"]) == len(pairs["bound"]) == 6
+    assert pairs["no_near_tie"] is True and len(pairs["edges"]) == 3
+    # The digests of the host columns of the chosen elites, and their s.
+    from hifuku.metric import QuartetSample
+    from hifuku.tree_io import read_tree
+    from hifuku.wgsl.pairs import pair_columns
+    trees = [read_tree(t, framework.taxon_table, from_string=True) for t in pairs["newick"]]
+    metric = framework.charts[0].triangle.tree_metric
+    sample = QuartetSample(pairs["taxa_global"], n=metric.n, salt=metric.salt)
+    top, central, s = pair_columns(metric, trees, sample)
+    assert pairs["columns"] == {"top_sha256": hashlib.sha256(top.tobytes()).hexdigest(),
+                                "central_sha256": hashlib.sha256(central.tobytes()).hexdigest(),
+                                "s": s.tolist()}
+    assert layers["gene"] == web.QUARTET_GENE and layers["cases"]
+    assert layers["missing"]["removed"] in layers["placement_taxa"]
+    # Each case's place is what locate_tree gives for its tree, on the anchor
+    # distances on the placement taxa of the gene.
+    from hifuku.archive import locate_tree
+    placed = framework.anchors_on_placement_taxa(0, web.QUARTET_GENE, n=quartet_n)
+    for case in layers["cases"]:
+        tree = read_tree(case["newick"], framework.taxon_table, from_string=True)
+        lam1, lam2, z = locate_tree(tree, framework.taxon_table, placed)
+        assert case["lam"] == pytest.approx([lam1, lam2], abs=1e-9)
+        assert case["z"] == pytest.approx(z, abs=1e-9)
+    # A survey with fewer elites than the fixture's floor names its reason.
+    monkeypatch.setattr(web, "_PAIR_FIXTURE_MIN_ELITES", n + 1)
+    assert web._gene_fixtures(framework, web.QUARTET_GENE, archive, quartet_n) == f"{n} elites"
+
+
+def test_a_near_tie_in_the_minimum_spanning_tree_is_found():
+    """Three points on a line, at squared distances 1 from the first to the
+    second and 1 + gap from the first to the third.  The two edges compete
+    at the first step of Prim's algorithm, so the tree is unambiguous only
+    when the gap exceeds the sum of their bounds."""
+    web = _exporter()
+
+    def matrix(gap):
+        return np.array([[0.0, 1.0, 1.0 + gap], [1.0, 0.0, 4.0], [1.0 + gap, 4.0, 0.0]])
+
+    def bounds(b):
+        return np.full((3, 3), b)
+
+    assert web.mst_has_no_near_tie(matrix(0.5), bounds(0.1))
+    assert not web.mst_has_no_near_tie(matrix(0.5), bounds(0.25))
+    assert not web.mst_has_no_near_tie(matrix(0.0), bounds(0.0))
+    assert web.mst_has_no_near_tie(matrix(1e-9), bounds(0.0))
+    assert web.mst_has_no_near_tie(np.zeros((2, 2)), bounds(0.1))
+
+
+def test_the_near_tie_check_runs_at_every_step_of_prim():
+    """The first step is clear, and the competing edges meet at the second
+    step only, from the points that joined."""
+    web = _exporter()
+    D = np.array([[0.0, 1.0, 9.0, 9.0],
+                  [1.0, 0.0, 4.0, 4.05],
+                  [9.0, 4.0, 0.0, 9.0],
+                  [9.0, 4.05, 9.0, 0.0]])
+    assert web.mst_has_no_near_tie(D, np.full((4, 4), 0.01))
+    assert not web.mst_has_no_near_tie(D, np.full((4, 4), 0.03))
+
+
+def test_a_subset_without_a_near_tie_is_taken_from_points_that_have_one():
+    """Sixty points on a line, spaced by 1 in d^2, with a bound of 0.7 on each
+    pair: every neighboring pair is a near-tie of the next, so the whole set
+    fails.  Every third point is 3 apart and passes."""
+    web = _exporter()
+    t = np.arange(60.0)
+    squared = np.abs(t[:, None] - t[None, :])
+    bound = np.full_like(squared, 0.7)
+    assert not web.mst_has_no_near_tie(squared, bound)
+    subset = web._subset_without_near_tie(squared, bound)
+    chosen = subset["indices"]
+    assert subset["size"] == len(chosen) and subset["size"] in web._PAIR_FIXTURE_SIZES
+    assert list(chosen) == list(range(subset["offset"],
+                                      subset["offset"] + subset["stride"] * subset["size"],
+                                      subset["stride"]))
+    assert web.mst_has_no_near_tie(squared[np.ix_(chosen, chosen)],
+                                   bound[np.ix_(chosen, chosen)])
+    assert web._subset_without_near_tie(squared, np.full_like(squared, 1e3)) is None
+
+
+def test_a_subset_may_need_a_nonzero_offset():
+    """Points 0 and 1 of the line are 1e-3 apart, so each subset that holds
+    point 0 has a near-tie at the first Prim step; the subsets of offset 1
+    are clear."""
+    web = _exporter()
+    t = np.arange(40.0) * 10.0
+    t[1] = t[0] + 1e-3
+    t[2] = t[0] + 2e-3
+    squared = np.abs(t[:, None] - t[None, :])
+    bound = np.full_like(squared, 0.5)
+    subset = web._subset_without_near_tie(squared, bound)
+    assert subset is not None and subset["offset"] > 0
+    assert 0 not in subset["indices"]
+
+
 def test_kernels_of_another_metric_join_the_kernel_files():
     """A role that the kernel files lack is added, and a role that they hold
     with another template is refused."""
@@ -306,7 +466,8 @@ _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2
                "kernels-fast-split.json", "kernels-int-split.json", "defaults.json"}
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
-             "params.json", "host_math.json", "archives.json", "quartet.json"}
+             "params.json", "host_math.json", "archives.json", "quartet.json",
+             "quartet_pairs.json", "quartet_layers.json"}
 
 
 @pytest.mark.slow
@@ -362,6 +523,50 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     assert set(example["quartet_n"]) == set(example["alignments"])
     for gene, made in quartet["setup"]["ncldv_markers_quartet"].items():
         assert made["task"]["quartet_n"] == example["quartet_n"][gene] == made["triangle"]["n"]
+    # Every kernel file holds the pair kernel, and the framework file holds
+    # its constants.
+    for path in app.glob("kernels-*.json"):
+        assert "pairs.quartet" in json.loads(path.read_text())["templates"], path.name
+    assert example["quartet"]["pair_threads"] > 0 and example["quartet"]["pair_submit"] > 0
+    # The pair fixture: the distances of every pair of the elites, a bound for
+    # each, the tree, and the check that it has no near-tie, which the check
+    # repeats here from the stored values.
+    pairs = json.loads((fixtures / "quartet_pairs.json").read_text())
+    n = len(pairs["newick"])
+    assert n >= 6 and len(pairs["squared"]) == len(pairs["bound"]) == n * (n - 1) // 2
+    assert pairs["no_near_tie"] is True and np.isfinite(pairs["extension"])
+    assert len(pairs["edges"]) == n - 1 and np.array(pairs["x"]).shape == (n, 2)
+    assert np.array(pairs["sample"]).shape[1] == 4
+    assert set(pairs["sample"][0]) <= set(pairs["taxa_global"])
+    web = _exporter()
+    assert web.mst_has_no_near_tie(web._square_matrix(pairs["squared"], n),
+                                   web._square_matrix(pairs["bound"], n))
+    from hifuku.fidelity import minimum_spanning_tree_of_distances
+    assert np.array_equal(
+        minimum_spanning_tree_of_distances(
+            np.sqrt(web._square_matrix(pairs["squared"], n))), pairs["edges"])
+    # The layers fixture: places of a few elites and one tree that cannot be
+    # placed.
+    layers = json.loads((fixtures / "quartet_layers.json").read_text())
+    assert layers["gene"] == pairs["gene"] and layers["cases"]
+    assert all(len(c["lam"]) == 2 and c["newick"] for c in layers["cases"])
+    assert layers["missing"]["removed"] in layers["placement_taxa"]
+    assert layers["missing"]["error"]
+    sub = pairs["subset"]
+    assert pairs["n_elites"] >= n == sub["size"] == len(sub["indices"])
+    assert sub["indices"] == [sub["offset"] + sub["stride"] * k for k in range(n)]
+    assert isinstance(pairs["skipped"], dict)
+    # The places are those that Python's locate_tree gives, on the anchor
+    # distances on the placement taxa of the gene.
+    from hifuku.archive import locate_tree
+    from hifuku.tree_io import read_tree
+    framework = web.framework_for("ncldv_markers", "quartet")[0]
+    placed = framework.anchors_on_placement_taxa(0, layers["gene"], n=layers["quartet_n"])
+    for case in layers["cases"]:
+        tree = read_tree(case["newick"], framework.taxon_table, from_string=True)
+        lam1, lam2, z = locate_tree(tree, framework.taxon_table, placed)
+        assert case["lam"] == pytest.approx([lam1, lam2], abs=1e-9)
+        assert case["z"] == pytest.approx(z, abs=1e-9)
     # The branch-score examples do not name a metric, as before the quartet
     # metric.
     for dataset in ("synthetic_2d", "ncldv_markers"):

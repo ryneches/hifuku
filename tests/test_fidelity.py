@@ -229,6 +229,48 @@ def test_the_spanning_tree_is_as_short_as_scipy_finds():
     assert D[edges[:, 0], edges[:, 1]].sum() == pytest.approx(scipy_mst(D).sum(), rel=1e-12)
 
 
+def test_the_tree_of_distances_is_the_tree_of_the_points_edge_for_edge():
+    from hifuku.fidelity import minimum_spanning_tree, minimum_spanning_tree_of_distances
+    V, _X, _z = _cloud(120, seed=2)
+    D = squareform(pdist(V))
+    assert np.array_equal(minimum_spanning_tree_of_distances(D), minimum_spanning_tree(V))
+    # Squared distances order the points the same way.
+    assert np.array_equal(minimum_spanning_tree_of_distances(D ** 2),
+                          minimum_spanning_tree(V))
+    # Points on an integer grid have many exact ties; the lower index joins first.
+    g = np.array([(a, b) for a in range(5) for b in range(5)], dtype=np.float64)
+    assert np.array_equal(minimum_spanning_tree_of_distances(squareform(pdist(g))),
+                          minimum_spanning_tree(g))
+
+
+def test_the_tree_of_distances_of_few_points_has_the_shapes_of_the_tree():
+    from hifuku.fidelity import minimum_spanning_tree_of_distances
+    for n, rows in [(0, 0), (1, 0), (2, 1)]:
+        edges = minimum_spanning_tree_of_distances(np.zeros((n, n)))
+        assert edges.shape == (rows, 2) and edges.dtype == np.int64
+    assert minimum_spanning_tree_of_distances(np.array([[0.0, 3.0], [3.0, 0.0]])).tolist() \
+        == [[0, 1]]
+
+
+def test_the_tree_of_distances_refuses_a_nan_and_a_disconnected_point():
+    from hifuku.fidelity import minimum_spanning_tree_of_distances
+    nan = np.array([[0.0, 1.0, 2.0], [1.0, 0.0, np.nan], [2.0, np.nan, 0.0]])
+    with pytest.raises(ValueError, match="NaN"):
+        minimum_spanning_tree_of_distances(nan)
+    far = np.array([[0.0, 1.0, np.inf], [1.0, 0.0, np.inf], [np.inf, np.inf, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        minimum_spanning_tree_of_distances(far)
+
+
+def test_the_extension_factor_of_a_given_tree_does_not_read_the_original_points():
+    from hifuku.fidelity import minimum_spanning_tree, mst_extension
+    V, X, _z = _cloud(80, seed=6)
+    edges = minimum_spanning_tree(V)
+    assert mst_extension(None, X, edges=edges) == mst_extension(V, X)
+    assert np.isnan(mst_extension(None, X[:1], edges=edges[:0]))
+    assert np.isnan(mst_extension(V[:0], X[:0]))
+
+
 def test_the_extension_factor_matches_its_definition():
     """The map length of the tree of the original distances, over the map's
     own minimum, computed here from scipy's tree."""

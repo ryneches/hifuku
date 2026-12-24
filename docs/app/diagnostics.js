@@ -28,6 +28,35 @@ export function formatRate(rate) {
 }
 
 /**
+ * The line of the minimum spanning tree: the extension factor, the elites
+ * and the variations, and for the quartet metric the count of taxa that the
+ * cloud sample left out because not every elite holds them.
+ * @param {number} factor @param {number} elites @param {number} iters
+ * @param {number} [leftOut]  the taxa that the quartet sample left out
+ */
+export function mstText(factor, elites, iters, leftOut = 0) {
+  if (!Number.isFinite(factor)) return "none";
+  const left = leftOut > 0
+    ? `; the quartet sample left out ${leftOut} ${leftOut === 1 ? "taxon" : "taxa"} that not every elite holds` : "";
+  return `${factor.toFixed(2)}, ${elites.toLocaleString("en-US")} elites at ${iters.toLocaleString("en-US")} variations${left}`;
+}
+
+/** The line of the minimum spanning tree when a stop ended the quartet distances. */
+export const MST_STOPPED = "none: the tree was stopped, and the next pause finds it again";
+
+/** The line of the minimum spanning tree of a quartet survey that goes on. */
+export const MST_NEXT_PAUSE = "none until the next pause, which finds the tree of the quartet distances";
+
+/**
+ * The line of the minimum spanning tree while the device finds the quartet
+ * distances of the elites' pairs.
+ * @param {number} done @param {number} total  the pairs done, and all pairs
+ */
+export function pairProgressText(done, total) {
+  return `finding the quartet distances: ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} pairs`;
+}
+
+/**
  * What the readout says while a survey opens, for one event of the fit.
  * @param {import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}} event
  * @returns {string|null}  null for an event that changes nothing on screen
@@ -101,9 +130,17 @@ export function createDiagnostics() {
   const names = [["device", "GPU"], ["arithmetic", "Arithmetic"], ["limit", "Largest buffer"],
     ["state", "Status"], ["walkers", "Walkers"], ["memory", "Device memory"], ["pool", "Elite pool"],
     ["grid", "Niche grid"], ["throughput", "Throughput"], ["mst", "MST extension"]];
+  // The line of the tree holds its text and a Stop button, which shows only
+  // while the GPU finds the quartet distances (offerMstStop).
+  const mstStop = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button mst-stop",
+    hidden: "" }, ["Stop"]));
+  /** @type {(() => void)|null} */
+  let onMstStop = null;
+  mstStop.addEventListener("click", () => onMstStop?.());
   const rows = names.map(([key, label]) => {
-    value[key] = el("dd", {}, ["none"]);
-    return [el("dt", {}, [label]), value[key]];
+    value[key] = key === "mst" ? el("span", {}, ["none"]) : el("dd", {}, ["none"]);
+    const dd = key === "mst" ? el("dd", {}, [value[key], " ", mstStop]) : value[key];
+    return [el("dt", {}, [label]), dd];
   }).flat();
   const rates = el("table", { class: "rates", hidden: "" });
   const panel = el("div", { class: "diagnostics" }, [el("dl", {}, rows), rates]);
@@ -154,11 +191,23 @@ export function createDiagnostics() {
      * the tree; larger as the chart separates elites that are near in tree
      * space.
      * @param {number} factor @param {number} elites @param {number} iters
+     * @param {number} [leftOut]  the taxa that the quartet sample left out
      */
-    setMst(factor, elites, iters) {
-      set("mst", Number.isFinite(factor)
-        ? `${factor.toFixed(2)}, ${elites.toLocaleString("en-US")} elites at ${iters.toLocaleString("en-US")} variations`
-        : "none");
+    setMst(factor, elites, iters, leftOut = 0) { set("mst", mstText(factor, elites, iters, leftOut)); },
+    /**
+     * A line in place of the extension factor: the progress of the quartet
+     * distances, or why the page has no tree.
+     * @param {string} text
+     */
+    setMstNote(text) { set("mst", text); },
+    /**
+     * Show the Stop button of the tree's line, which calls stop when
+     * pressed, or hide it (null).
+     * @param {(() => void)|null} stop
+     */
+    offerMstStop(stop) {
+      onMstStop = stop;
+      mstStop.hidden = stop === null;
     },
     /** Forget the last survey's fit. */
     clearFit() {

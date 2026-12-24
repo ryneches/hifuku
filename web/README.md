@@ -49,8 +49,15 @@ the constants of the metric and the sample size N_g of each gene, which the
 page reads and does not compute. The fixture `quartet.json` holds its tasks,
 setups and the anchor distances on the placement taxa of each gene, the
 anchor distances of its chart search, and one pass of the
-gene primase on the device. The page opens and runs a quartet framework,
-but it builds frameworks with the branch score only.
+gene primase on the device. The fixture `quartet_pairs.json` holds the
+elites of a short survey of one gene: their quartet columns on the cloud
+sample, the numba squared distance of each pair with its float32 bound, and
+the float64 minimum spanning tree with its extension factor.
+`quartet_layers.json` holds the places that Python's `locate_tree` gives a
+few trees on that gene's placement. The page lists the quartet example
+among its examples and opens its framework file as it is, without a
+build, because the page builds frameworks with the branch score only.
+Every tool of the page works on it.
 
 ## The widgets
 
@@ -108,8 +115,10 @@ On an NVIDIA GB10 the pass and the survey match Python exactly.
 a survey of the synthetic gene B to its halt, a hover trace, a click tree,
 the Labels toggle, the JSON download, a run that pauses and resumes and
 ends with the same survey, the reset when the gene changes, a pause on an
-NCLDV gene and a new gene while paused, reduced motion, and the bottom
-sheet at a phone viewport. It needs Playwright's Chromium (`npx playwright
+NCLDV gene and a new gene while paused, reduced motion, the bottom
+sheet at a phone viewport, and, on the quartet example, a paused survey's
+minimum spanning tree, its schema-5 download and a dropped Newick file
+with places. It needs Playwright's Chromium (`npx playwright
 install --with-deps chromium`):
 
 ```

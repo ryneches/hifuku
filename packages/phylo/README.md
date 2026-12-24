@@ -26,7 +26,7 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `distance.js` | `taxonOccupancy`, `pDistances`, `correctedDistances`, `treeDistances` | `hifuku.nj` (Jukes-Cantor, Kimura) |
 | `nj.js` | `neighborJoin`, `njTree`, `pyCompare` | `hifuku.nj._neighbor_join`, `nj_core.nj_joins`, `nj.nj_tree` |
 | `metric.js` | `branchScore`, `sharedTaxa`, `splitArrays`, `maskedSplitArrays` | `hifuku.metric.branch_score.BranchScoreMetric` |
-| `quartet.js` | `sampleRows`, `sampleSeed`, `placementTaxa`, `quartetColumns`, `scaledLengths`, `meanTotalLength`, `treeTerms`, `termsDistance`, `rateTerm`, `quartetDistance`, `distanceMatrix`, `anchorTable`, `anchorDistances` | `hifuku.metric.quartet` (`quartet_columns`, `QuartetMetric`), `hifuku.metric.quartet_reference.sample` |
+| `quartet.js` | `sampleRows`, `sampleSeed`, `cloudSample`, `placementTaxa`, `quartetColumns`, `pairColumns`, `scaledLengths`, `meanTotalLength`, `treeTerms`, `termsDistance`, `rateTerm`, `quartetDistance`, `distanceMatrix`, `anchorTable`, `anchorDistances` | `hifuku.metric.quartet` (`quartet_columns`, `QuartetMetric`), `hifuku.metric.quartet_reference.sample`, `hifuku.ordination.cloud_sample`, `hifuku.wgsl.pairs.pair_columns` |
 | `treespace.js` | `splitCoordinates`, `minimumSpanningTree`, `mstExtension` | `hifuku.ordination.split_coordinates`, `hifuku.fidelity.minimum_spanning_tree` and `mst_extension` |
 
 `tree.js` also has `restrictTree`, as `HifukuTree.restrict`.

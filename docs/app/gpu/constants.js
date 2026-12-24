@@ -98,6 +98,17 @@ export function squaredLengthSum(lengths) {
 }
 
 /**
+ * The constants of the quartet pair kernel, as hifuku.wgsl.pairs.pairs_source
+ * writes them: the sample size, and the scale constant k rounded to float32.
+ * @param {number} nQuartets
+ * @param {number} k
+ * @returns {Record<string, string>}
+ */
+export function pairConstants(nQuartets, k) {
+  return { N_QUARTETS: u32(nQuartets), K_SCALE: f32(k) };
+}
+
+/**
  * The constants of each kernel of a built setup, by role, as literals.  A
  * role of the archive or of the walk's glue takes the values of its group.
  * @param {any} framework  framework.json

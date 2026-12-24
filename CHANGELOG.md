@@ -38,6 +38,27 @@ describe only what is current.
 - The CPU, CUDA and WGSL engines and the browser application run surveys
   with the quartet metric. The tests compare the engines with tolerances
   from `hifuku.precision`.
+- On a quartet framework, the browser application draws the minimum
+  spanning tree of the elites with its extension factor, writes the survey
+  JSON, and places dropped trees. The tree uses the quartet distances of
+  the elites on the sample of the taxa that all the elites share
+  (`cloud_sample`), as the chart fidelity does. A worker reads the quartet
+  columns of the elites. A WGSL kernel (`hifuku.wgsl.pairs` in Python, and
+  `gpu/pairs.js` in the page) adds the divergences of each pair in float32,
+  in chunks of `QUARTET_PAIR_SUBMIT` pairs, with a progress line and a stop
+  between chunks. The page finds this tree at a pause and at the end of a
+  survey. The tree is a minimum spanning tree of the exact distances, up to
+  edges whose competing lengths differ by less than the float32 bound. On
+  an NVIDIA GB10, on the full records of the NCLDV quartet survey (1,251 to
+  1,582 elites), no edge differed from the float64 tree.
+  `SurveyView.show_mst` draws the same tree from the numba distances
+  (`hifuku.fidelity.minimum_spanning_tree_of_distances`). The survey JSON
+  is schema 5: it holds the metric and, for the quartet metric, the
+  constants of the metric, the sample size of the gene and the anchor
+  distances on its placement taxa. A dropped tree is placed with the anchor
+  distances on the placement taxa of the gene shown. The branch-score
+  output is the same, apart from the schema version and the `metric`
+  field.
 - `hifuku.ordination.distances` and `quartet_distances` give the quartet
   distances of a cloud of trees on one sample (`cloud_sample`).
 - The chart fidelity of a survey with the quartet metric is measured from

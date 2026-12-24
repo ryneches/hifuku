@@ -5,12 +5,13 @@
 import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { continueSettings, controlsFor, nextState } from "./controls.js";
-import { createDiagnostics, probeMessage } from "./diagnostics.js";
+import { createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pairProgressText, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
-import { makeTask, parseTask, prepareFramework } from "./inputs.js";
-import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
+import { makeTask, parseTask, placementOfGene, prepareFramework } from "./inputs.js";
+import { DeviceLost, pairSquaredDistances } from "./gpu/pairs.js";
+import { buildFramework, chartChoices, stemOf, storedChartChoices, storedGenes, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
@@ -29,6 +30,7 @@ import tree from "./widgets/tree/tree.js";
 const EXAMPLES = {
   synthetic_2d: "Three simulated genes (8 taxa)",
   ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
+  ncldv_markers_quartet: "Ten Nucleocytoviricota marker genes, quartet metric (49 taxa)",
 };
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
 /** The value of the Chart list's last entry, which shows every chart. */
@@ -721,13 +723,18 @@ async function main() {
 
   // The layers of trees that the reader drops on the chart (layers.js), in
   // the order they came, each placed on the chart of the framework shown.
+  // On a quartet chart, the trees are placed with the placement of the gene
+  // shown, as its walkers are.
   /** @type {LayerSource[]} */
   let layers = [];
   /** The reason each tree of a layer has no place, by the layer's id. @type {Map<string, Map<number, string>>} */
   const unplaced = new Map();
   /** Place every layer on the framework's chart, and give the layers to the chart. */
   const showLayers = () => {
-    const prepared = framework ? prepareFramework(framework) : null;
+    const prepared = framework
+      ? { ...prepareFramework(framework),
+          quartet: (framework.metric === "quartet" ? placementOfGene(framework, gene.value) : null) ?? undefined }
+      : null;
     unplaced.clear();
     chartModel.set("layers", layers.map((layer) => {
       const { points, missing } = prepared ? placeLayer(layer, prepared)
@@ -894,6 +901,7 @@ async function main() {
     readout.textContent = "Loading...";
     const made = await buildAside(files, await defaultsFile(), (text) => { readout.textContent = text; });
     built = made;
+    stored = null;
     datasetKey = key ?? "your-alignments";
     const nGenes = made.pool.labels.length;
     datasetName = key ? EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)]
@@ -911,6 +919,30 @@ async function main() {
     readout.textContent = `${datasetName}: chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}. ` +
       `This is ${made.chart.label}, recommended for ${gene.value}.` +
       (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "");
+  }
+
+  /**
+   * Show a framework as its file holds it, without a build: an example of
+   * the quartet metric, which the page cannot build.  Its genes are those of
+   * the file, and its chart is the file's one chart.
+   * @param {any} file  framework.json  @param {string} key  the example's key
+   */
+  async function loadStored(file, key) {
+    await discard();
+    move("select");
+    built = null;
+    stored = file;
+    datasetKey = key;
+    datasetName = EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)];
+    root.classList.remove("empty");
+    gene.replaceChildren(...storedGenes(file).map((g) => el("option", { value: g }, [g])));
+    gene.value = file.chart.genes[0] ?? storedGenes(file)[0];
+    await chooseGene();
+    // The page did not build this framework, and could not have: the note
+    // of its metric says so (support.js).
+    readout.textContent = `${datasetName}: the framework as hifuku built it in Python, on its one chart, ` +
+      `${file.chart.label}, recommended for ${gene.value}. ${metricSupport(file).note ?? ""}`.trim();
+    announce.urgent(readout.textContent);
   }
 
   /**
@@ -966,7 +998,7 @@ async function main() {
    * @param {boolean} all @param {boolean} keep
    */
   function fillCharts(all, keep) {
-    const choices = chartChoices(built, gene.value);
+    const choices = chartsOf(gene.value);
     const shown = all ? choices : choices.slice(0, CHART_LIST);
     chartSelect.replaceChildren(...shown.map((c) => el("option", { value: c.anchors.join("+") },
       [c.recommended ? `${c.label} (recommended)` : c.label])));
@@ -977,13 +1009,22 @@ async function main() {
     chartSelect.value = keep && shown.some((c) => c.anchors.join("+") === current) ? current : shown[0].anchors.join("+");
   }
   /**
-   * Show a chart of the built framework, by its anchors joined with "+".
+   * The charts of a gene, best first: those of the built framework, or the
+   * one chart of a framework shown as its file holds it.
+   * @param {string} g
+   * @returns {{anchors: string[], label: string, recommended: boolean}[]}
+   */
+  function chartsOf(g) {
+    return stored ? storedChartChoices(stored, g) : chartChoices(built, g);
+  }
+  /**
+   * Show a chart of the framework, by its anchors joined with "+".
    * @param {string} value
    */
   async function showChart(value) {
-    const chosen = chartChoices(built, gene.value).find((c) => c.anchors.join("+") === value);
+    const chosen = chartsOf(gene.value).find((c) => c.anchors.join("+") === value);
     if (!chosen) return;
-    await showFramework(await withChart(built, chosen.anchors));
+    await showFramework(stored ?? await withChart(built, chosen.anchors));
   }
 
   /** @type {any} */
@@ -1107,6 +1148,8 @@ async function main() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") showRunPanel(false); });
   /** The framework built from the alignments loaded, with every chart it offers. @type {any} */
   let built = null;
+  /** The framework shown as its file holds it, without a build (loadStored), or null. @type {any} */
+  let stored = null;
   /** The name of the data loaded, and its key for the names of downloads. */
   let datasetName = "";
   let datasetKey = "";
@@ -1134,6 +1177,19 @@ async function main() {
   // and drawn on the chart as its links.  A request made while the worker is
   // busy waits, and a newer one replaces it, so the tree shown is at most
   // one request behind the run.
+  //
+  // On a quartet chart, the tree is of the elites' quartet distances on the
+  // cloud sample.  A second worker reads the elites' quartet columns (mst.js,
+  // quartetTreeInputs), the GPU finds the distance of every pair from them
+  // (gpu/pairs.js), and the first worker finds the tree.  The GPU runs the
+  // survey, so the page finds this tree at a pause and at the end of a run,
+  // not at each checkpoint.  The diagnostics show the pairs done, with a
+  // Stop button that leaves the survey paused.  The Stop, or a control that
+  // goes on with the run or begins another (Resume, Continue, Restart, a new
+  // gene, chart or data), stops the columns at once and the pair distances
+  // at their next submit, and no tree is drawn from them.  Resume and
+  // Continue also clear the tree of the pause, and a tree of those elites
+  // that the worker gives later does not draw (treeEpoch).
   /** @type {Worker|null} */
   let mstWorker = null;
   let mstBusy = false;
@@ -1142,6 +1198,13 @@ async function main() {
   /** The generation and the variation count of each request, by its id. */
   const mstAsked = new Map();
   let mstId = 0;
+  /** Stops the quartet pair distances that the GPU finds, if any. @type {AbortController|null} */
+  let pairsControl = null;
+  /**
+   * Advanced when a quartet survey goes on (Resume, Continue), so that a
+   * tree of the elites before it does not draw.
+   */
+  let treeEpoch = 0;
   /** The place (l1, l2) of each filled niche's elite at the last checkpoint. @type {Map<string, number[]>} */
   let lastPlaces = new Map();
 
@@ -1154,7 +1217,7 @@ async function main() {
     }
     mstBusy = true;
     mstWorker ??= startMstWorker();
-    mstWorker.postMessage(request);
+    mstWorker.postMessage(request, request.d2 ? [request.d2.buffer, request.xy.buffer] : []);
   }
 
   function startMstWorker() {
@@ -1164,12 +1227,14 @@ async function main() {
       const { id, links, extension, elites, error } = event.data;
       const asked = mstAsked.get(id);
       mstAsked.delete(id);
-      if (asked && asked.generation === generation) {
+      if (asked && asked.generation === generation && asked.epoch === treeEpoch) {
         if (error) {
           console.warn(`minimum spanning tree: ${error}`);
+          chartModel.set("links", new Int32Array(0));
+          diagnostics.setMstNote(`none: ${error}`);
         } else {
           chartModel.set("links", links);
-          diagnostics.setMst(extension, elites, asked.iters);
+          diagnostics.setMst(extension, elites, asked.iters, asked.leftOut);
           console.log(`minimum spanning tree: ${elites} elites at ${asked.iters} variations, extension ${extension}`);
         }
       }
@@ -1184,6 +1249,8 @@ async function main() {
       mstBusy = false;
       mstWorker = null;
       worker.terminate();
+      chartModel.set("links", new Int32Array(0));
+      diagnostics.setMstNote(`none: the worker of the minimum spanning tree failed (${event.message})`);
     };
     return worker;
   }
@@ -1192,19 +1259,140 @@ async function main() {
    * Ask for the minimum spanning tree of the elites at their last places.
    * @param {number} iters  the variation count of the elites
    * @param {(key: string) => string|undefined} treeOf  the tree of a niche's elite
+   * @param {boolean} [running]  whether the run goes on (a checkpoint)
    */
-  function requestMst(iters, treeOf) {
+  function requestMst(iters, treeOf, running = false) {
     const elites = [...lastPlaces].map(([key, place]) => ({ key, place, newick: treeOf(key) }))
       .filter((e) => e.newick);
-    // The tree uses the branch score, so it is off for a quartet framework (support.js).
-    if (elites.length < 2 || !framework || !metricSupport(framework).mst) return;
+    if (elites.length < 2 || !framework) return;
+    if (framework.metric === "quartet") {
+      if (!running) requestQuartetMst(iters, /** @type {any} */ (elites));
+      return;
+    }
     const id = ++mstId;
-    mstAsked.set(id, { generation, iters });
+    mstAsked.set(id, { generation, iters, epoch: treeEpoch });
     postMst({ id, elites, w: framework.metric_w, vertices: chartModel.get("geometry").vertices });
+  }
+
+  /**
+   * Find the quartet distances of the elites' pairs on the GPU, then ask the
+   * worker for their minimum spanning tree.  The elites are placed on the
+   * plane of the anchor distances on the gene's placement taxa.  Elites that
+   * share too few taxa for the quartet distance get the reason in place of
+   * the tree.
+   * @param {number} iters
+   * @param {import("./mst.js").Elite[]} elites
+   */
+  async function requestQuartetMst(iters, elites) {
+    stopPairs();
+    const asked = generation;
+    const control = new AbortController();
+    pairsControl = control;
+    // While the columns and the pair distances run, the tree's line offers
+    // a Stop, which leaves the survey paused.
+    diagnostics.offerMstStop(stopPairs);
+    try {
+      const placement = /** @type {import("./inputs.js").GenePlacement} */ (placementOfGene(framework, gene.value));
+      diagnostics.setMstNote(`reading the quartet columns of ${elites.length.toLocaleString("en-US")} elites`);
+      const read = performance.now();
+      const inputs = await columnsAside({ elites, quartet: framework.quartet,
+        globalIndex: prepareFramework(framework).globalIndex, vertices: placement.vertices }, control.signal);
+      if (asked !== generation || control.signal.aborted) return;
+      const n = inputs.elites.length;
+      diagnostics.setMstNote(pairProgressText(0, (n * (n - 1)) / 2));
+      const started = performance.now();
+      console.log(`quartet columns: ${n} elites in ${((started - read) / 1000).toFixed(2)} s`);
+      const d2 = await pairSquaredDistances(opened.device, /** @type {Kernels} */ (kernels), inputs.columns,
+        framework.quartet, { signal: control.signal, progress: (done, total) => {
+          if (asked === generation && !control.signal.aborted) diagnostics.setMstNote(pairProgressText(done, total));
+        } });
+      // A stop that comes after the last submit leaves a full result, which
+      // is no longer the result of the elites shown.
+      if (asked !== generation || control.signal.aborted) return;
+      console.log(`quartet pair distances: ${d2.length} pairs of ${n} elites on ` +
+                  `${inputs.columns.top.length / Math.max(n, 1)} quartets in ` +
+                  `${((performance.now() - started) / 1000).toFixed(2)} s`);
+      const id = ++mstId;
+      mstAsked.set(id, { generation, iters, epoch: treeEpoch, leftOut: inputs.leftOut });
+      postMst({ id, elites: inputs.elites.map((e) => ({ key: e.key })), d2, xy: inputs.xy });
+    } catch (error) {
+      // A stop has said so (stopPairs), and a new gene or run has cleared the tree.
+      if (asked !== generation || control.signal.aborted) return;
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`minimum spanning tree: ${message}`);
+      chartModel.set("links", new Int32Array(0));
+      diagnostics.setMstNote(`none: ${message}`);
+      if (error instanceof DeviceLost) {
+        readout.textContent = `${message}. The survey is kept, and Download JSON saves it. ` +
+          "Reload the page to start again.";
+        announce.urgent(readout.textContent);
+      }
+    } finally {
+      // A newer request offers its own Stop.
+      if (pairsControl === control || pairsControl === null) diagnostics.offerMstStop(null);
+      if (pairsControl === control) pairsControl = null;
+    }
+  }
+
+  /**
+   * The inputs of the quartet pair distances (mst.js, quartetTreeInputs),
+   * read in a worker of their own (mst-worker.js).  A stop ends the worker,
+   * and the call rejects with an AbortError.
+   * @param {any} request  the elites, the quartet fields, the global index and the vertices
+   * @param {AbortSignal} signal
+   * @returns {Promise<ReturnType<typeof import("./mst.js").quartetTreeInputs>>}
+   */
+  function columnsAside(request, signal) {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL("./bundles/mst-worker.js", import.meta.url), { type: "module" });
+      const stop = () => {
+        worker.terminate();
+        reject(new DOMException("the quartet columns of the elites stopped", "AbortError"));
+      };
+      signal.addEventListener("abort", stop, { once: true });
+      worker.onmessage = ({ data }) => {
+        signal.removeEventListener("abort", stop);
+        worker.terminate();
+        if (data.error !== undefined) reject(new Error(data.error));
+        else resolve(data.inputs);
+      };
+      worker.onerror = (event) => {
+        signal.removeEventListener("abort", stop);
+        worker.terminate();
+        reject(new Error(`the worker of the quartet columns failed: ${event.message}`));
+      };
+      worker.postMessage({ id: 0, ...request });
+    });
+  }
+
+  /**
+   * Stop the quartet columns at once and the pair distances that the GPU
+   * finds at their next submit.
+   */
+  function stopPairs() {
+    if (!pairsControl) return;
+    pairsControl.abort();
+    pairsControl = null;
+    diagnostics.offerMstStop(null);
+    diagnostics.setMstNote(MST_STOPPED);
+  }
+
+  /**
+   * A quartet survey goes on (Resume, Continue): stop the tree of its last
+   * pause, clear it, and keep a tree of those elites from drawing later.
+   * The next pause finds the tree again.
+   */
+  function goOnWithTree() {
+    stopPairs();
+    if (framework?.metric !== "quartet") return;
+    treeEpoch += 1;
+    chartModel.set("links", new Int32Array(0));
+    diagnostics.setMstNote(MST_NEXT_PAUSE);
   }
 
   /** Forget the tree of the last run. */
   function clearMst() {
+    stopPairs();
     lastPlaces = new Map();
     chartModel.set("links", new Int32Array(0));
     diagnostics.setMst(NaN, 0, 0);
@@ -1304,11 +1492,10 @@ async function main() {
    * @param {import("./driver.js").SurveyResult} result
    */
   function keep(task, result) {
-    // The survey JSON names no metric, so a quartet survey has no download
-    // (support.js); the Download button stays off without an output.
-    session.finish(result.elites, metricSupport(framework).download
-      ? surveyJson(framework, task, result, { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name })
-      : null);
+    // A quartet survey's JSON holds the placement of its gene.
+    session.finish(result.elites, surveyJson(framework, task, result,
+      { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name },
+      framework.metric === "quartet" ? placementOfGene(framework, task.gene) : null));
     traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
     treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
@@ -1320,11 +1507,17 @@ async function main() {
 
   /**
    * Load an example: the files of its alignments, built as a reader's are.
+   * The page builds frameworks with the branch score only, so an example of
+   * the quartet metric opens as its file holds it (loadStored).
    * @param {string} key
    */
   async function loadExample(key) {
     readout.textContent = "Loading...";
     const example = await loadFramework(data(`examples/${key}/framework.json`));
+    if (example.metric === "quartet") {
+      await loadStored(example, key);
+      return;
+    }
     const encoder = new TextEncoder();
     await loadFiles(Object.entries(example.alignments).map(([label, text]) =>
       ({ name: `${label}.fasta`, bytes: encoder.encode(/** @type {string} */ (text)) })), key);
@@ -1344,12 +1537,6 @@ async function main() {
     // The layers' trees have their places on this framework's chart.
     showLayers();
     selectGene();
-    // The tools that the framework's metric turns off, and why.
-    const { note } = metricSupport(framework);
-    if (note) {
-      readout.textContent = note;
-      announce.urgent(note);
-    }
   }
 
   function selectGene() {
@@ -1394,6 +1581,7 @@ async function main() {
    * its backend can be released.  Its result is then ignored.
    */
   async function discard() {
+    stopPairs();
     lastResult = null;
     if (!current) return;
     generation += 1;
@@ -1429,6 +1617,7 @@ async function main() {
     // goes on.
     session.trees = new Map();
     session.output = null;
+    goOnWithTree();
     move("primary");
     await launch(result.carry);
   }
@@ -1520,7 +1709,7 @@ async function main() {
               chartModel.set("values", values);
               session.recordCheckpoint(cp.iters, byKey);
               if (trees) session.recordTrees(cp.iters, trees);
-              requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1));
+              requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1), true);
               traceModel.receive({ kind: "extend",
                 points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
               // A tree read during the run is the elite of an earlier
@@ -1663,6 +1852,7 @@ async function main() {
         // run that goes on.
         session.trees = new Map();
         session.output = null;
+        goOnWithTree();
         move("primary");
         readout.textContent = "Resuming...";
         restartClock();

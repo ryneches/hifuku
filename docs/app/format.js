@@ -31,16 +31,36 @@ function finite(value) {
  * budget (Continue), lists its legs: the variations made before each, its
  * budget, tau and halt, where it ended and why.  n_iters is the budget the
  * survey began with.
+ * Schema 5 adds the metric.  A survey with a placement (a quartet survey)
+ * also holds the constants of the quartet metric as the framework file
+ * gives them (quartet: k, rho, x_star, the salt as decimal text because it
+ * is a 64-bit integer, and cap, which is the framework's quartet.n, the cap
+ * of the sample size), the gene's sample size (quartet_n) and the three
+ * anchor distances on the gene's placement taxa with their vertices
+ * (placement_anchors: taxa, dist, vertices).  A survey without a placement
+ * has none of these three keys.  A quartet framework without a placement,
+ * and a placement with a branch-score framework, are refused.
  * @param {any} framework
  * @param {any} task
  * @param {import("./driver.js").SurveyResult} result
  * @param {{engine: string, adapter: string, arithmetic: string}} device
+ * @param {import("./inputs.js").GenePlacement|null} [placement]  the gene's
+ *   placement on a quartet chart; omitted for the branch score
  */
-export function surveyJson(framework, task, result, device) {
+export function surveyJson(framework, task, result, device, placement = null) {
   const p = task.params;
+  const quartet = framework.metric === "quartet";
+  if (quartet && !placement) {
+    throw new Error("a survey of the quartet metric is written with the placement of its gene; none was given");
+  }
+  if (!quartet && placement) {
+    throw new Error("a placement was given for a survey of the branch score, which has no placement");
+  }
+  const q = framework.quartet;
   return finite({
     format: "hifuku-web-survey",
-    schema_version: 4,
+    schema_version: 5,
+    metric: quartet ? "quartet" : "branch_score",
     dataset: framework.dataset,
     framework_digest: framework.framework_digest,
     model: framework.model,
@@ -72,5 +92,10 @@ export function surveyJson(framework, task, result, device) {
     elites: result.elites.map((e) => ({ i: e.i, j: e.j, logL: e.logl, z: e.z, lam: e.lam, newick: e.newick })),
     dropped: result.dropped,
     capacity: result.capacity,
+    ...(quartet && placement ? {
+      quartet: { k: q.k, rho: q.rho, x_star: q.x_star, salt: String(q.salt), cap: q.n },
+      quartet_n: placement.n,
+      placement_anchors: { taxa: placement.taxa, dist: placement.dist, vertices: placement.vertices },
+    } : {}),
   });
 }

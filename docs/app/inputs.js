@@ -158,9 +158,10 @@ const PARSED = new WeakMap();
 
 /**
  * The placement of a gene on a quartet chart, as cpu_backend.QuartetPlacement:
- * N_g, the rows of the placement sample, the terms of the three anchors on
- * it, and the anchor distances on the placement taxa with their vertices.
- * @typedef {{n: number, rows: number[][],
+ * N_g, the placement taxa (global indices, ascending), the rows of the
+ * placement sample, the terms of the three anchors on it, and the anchor
+ * distances on the placement taxa with their vertices.
+ * @typedef {{n: number, taxa: number[], rows: number[][],
  *            table: ReturnType<typeof anchorTable>,
  *            dist: number[], vertices: number[][]}} GenePlacement
  */
@@ -215,7 +216,7 @@ export function genePlacement(framework, gene, geneTree, anchors) {
   const rows = sampleRows(taxa, n, q.salt);
   const D = distanceMatrix(anchors, rows, q.k, q.rho, globalIndex);
   const dist = [D[0][1], D[0][2], D[1][2]];
-  return { n, rows, table: anchorTable(anchors, rows, q.k, globalIndex), dist,
+  return { n, taxa, rows, table: anchorTable(anchors, rows, q.k, globalIndex), dist,
            vertices: embedTriangle(dist[0], dist[1], dist[2]) };
 }
 
@@ -277,6 +278,19 @@ export function parseTask(framework, task) {
                    cell };
   made.set(key, parsed);
   return parsed;
+}
+
+/**
+ * The placement of a gene on the framework's chart, as parseTask finds it
+ * with the framework's run parameters, or null for a chart of the branch
+ * score.  The placement does not depend on the run parameters, so it is
+ * the placement of every survey of the gene on the chart.
+ * @param {any} framework  framework.json
+ * @param {string} gene
+ * @returns {GenePlacement|null}
+ */
+export function placementOfGene(framework, gene) {
+  return parseTask(framework, { gene, inputs: { requested: framework.requested } }).quartet;
 }
 
 /**

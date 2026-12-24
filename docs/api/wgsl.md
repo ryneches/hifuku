@@ -237,6 +237,45 @@ the placement.
 
 ::: hifuku.precision.z_squared_tolerance
 
+## Quartet pair distances
+
+The minimum spanning tree of a survey's elites needs the distance of every
+pair of elites. Under the quartet metric, each pair costs one divergence for
+each quartet of the sample. `pair_squared_distances` computes these sums on a
+WebGPU device, with one workgroup for each pair. The host reads the quartet
+columns of each tree once, and the device forms the scaled lengths and adds
+the divergences in float32, in a fixed order. The host adds the rate term in
+float64. The result is the condensed upper triangle of the squared
+distances, in the order of `scipy.spatial.distance.squareform`.
+
+The columns of many trees do not fit one storage binding. The trees therefore
+go in blocks of `block_size` trees, and the kernel binds two blocks at a time.
+One submit holds at most `QUARTET_PAIR_SUBMIT` pairs, so no single dispatch
+runs for long. The host reports the progress and checks for a stop between
+submits. Each value is within `pair_squared_bounds` of the numba distance,
+squared. That bound adds the float64 bound of `quartet_squared_distance_error`,
+gamma_3 of float64 times d^2 for the square, and the float32 bound at the
+depth of the device reduction. The function raises `ValueError` when the
+longest path plus the sample size plus 1 is more than 2^28, the condition of
+the float32 bound.
+
+The browser page runs the same kernel to draw the minimum spanning tree of a
+quartet survey's elites. A tree drawn from these device distances is a
+minimum spanning tree of the exact distances, up to edges whose competing
+lengths differ by less than the float32 bound. Where two candidate edges are
+that close, the float32 tree and the float64 tree can choose different
+edges. On an NVIDIA GB10, on the full records of the NCLDV quartet survey (primase, 1,251
+elites; capsid-polinto, 1,446; vltf3, 1,582), no edge of the float32 tree
+differed from the float64 tree, and the extension factors were equal.
+
+::: hifuku.wgsl.pairs.pair_squared_distances
+
+::: hifuku.wgsl.pairs.pair_columns
+
+::: hifuku.wgsl.pairs.block_size
+
+::: hifuku.wgsl.pairs.PairsStopped
+
 ## Walker moves
 
 `walk_moves` applies the CUDA walk's moves to walker states on a WebGPU

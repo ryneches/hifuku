@@ -128,31 +128,55 @@ class SurveyView:
         its elite.  Returns the extension factor, which
         :attr:`mst_extension` also holds.
 
+        For the quartet metric, the distances are those of the quartet
+        sample on the taxa that every elite holds
+        (:func:`hifuku.ordination.cloud_sample`), the distances that the
+        chart fidelity uses.  The elites' positions are those that the
+        anchor distances on the placement taxa of the gene give, as in
+        :func:`hifuku.fidelity.measure_record`.
+
         Raises
         ------
         ValueError
             The elites' trees are not known yet: a live run before its end.
         """
-        from hifuku.fidelity import minimum_spanning_tree, mst_extension
-        from hifuku.ordination import split_coordinates
+        from hifuku.fidelity import (minimum_spanning_tree, minimum_spanning_tree_of_distances,
+                                     mst_extension)
+        from hifuku.metric import QuartetMetric
+        from hifuku.ordination import cloud_sample, split_coordinates
 
-        archive = self._archive()
-        if archive is None:
+        record = self._record()
+        if record is None:
             raise ValueError("the elites' trees are known after the run ends")
+        archive = record.archive
         keys = list(archive.elites)
         trees = [archive.tree_at(key) for key in keys]
         lam1, lam2, logL, _z = archive.points(coords="barycentric")
-        x, y, _logL, _z = archive.points(coords="cartesian")
         # The chart's own metric: a live run has no survey-wide one, and the
         # coordinates read only its weight w.
-        metric = self.source.framework.charts[self.chart_index].triangle.tree_metric
-        V = split_coordinates(trees, metric)
-        edges = minimum_spanning_tree(V)
+        framework = self.source.framework
+        metric = framework.charts[self.chart_index].triangle.tree_metric
+        if isinstance(metric, QuartetMetric):
+            on_sample = metric.with_sample(cloud_sample(trees, metric))
+            i, j = np.triu_indices(len(trees), k=1)
+            D = np.zeros((len(trees), len(trees)), dtype=np.float64)
+            if len(i):
+                D[i, j] = D[j, i] = on_sample.pair_distance_function(trees)(
+                    np.column_stack([i, j]))
+            edges = minimum_spanning_tree_of_distances(D)
+            anchors = framework.anchors_on_placement_taxa(record.chart, record.gene,
+                                                          n=record.quartet_n)
+            x, y, _logL, _z = archive.points(coords="cartesian", anchors=anchors)
+            V = None
+        else:
+            V = split_coordinates(trees, metric)
+            edges = minimum_spanning_tree(V)
+            x, y, _logL, _z = archive.points(coords="cartesian")
         ij = np.array(keys, dtype=np.int64).reshape(-1, 2)
         self.chart.set_cells(ij, logL, places=np.column_stack([lam1, lam2]))
         self.chart.set_links(np.stack([ij[edges[:, 0]], ij[edges[:, 1]]], axis=1),
                              label="Minimum spanning tree")
-        self.mst_extension = mst_extension(V, np.column_stack([x, y]))
+        self.mst_extension = mst_extension(V, np.column_stack([x, y]), edges=edges)
         return self.mst_extension
 
     def sync(self) -> None:
@@ -166,12 +190,16 @@ class SurveyView:
         self.trace.sync()
         self.tree.sync()
 
-    def _archive(self):
-        """The archive that answers a tree request, or None before a live
+    def _record(self):
+        """The record that answers a tree request, or None before a live
         run ends."""
         if self._stored:
-            return self._chain()[-1].archive
-        record = self.source.record(self.chart_index, self.gene)
+            return self._chain()[-1]
+        return self.source.record(self.chart_index, self.gene)
+
+    def _archive(self):
+        """The archive of :meth:`_record`, or None."""
+        record = self._record()
         return None if record is None else record.archive
 
     def _answer(self, change) -> None:
