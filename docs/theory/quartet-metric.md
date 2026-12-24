@@ -243,8 +243,12 @@ $$
 N_g = \frac{Q B}{B + Q - 1}, \qquad B = \Big(\frac{\sigma_i}{h}\Big)^2,
 $$
 
-for the larger of the two coordinates. The samples of one taxon set are
-prefixes of each other, so the placement sample is the start of the pilot.
+for the larger of the two coordinates. When $Q$ is more than `QUARTET_N`,
+the samples of one taxon set are prefixes of each other, so the placement
+sample is the first $N_g$ quartets of the pilot. When $Q$ is at most
+`QUARTET_N`, the pilot holds every quartet, and a placement sample of fewer
+than $Q$ quartets is its own draw of $N_g$ quartets, not the start of the
+pilot.
 `QUARTET_N` is a cap: a declared limit of cost, from the time of the quartet
 phase of a CUDA walk step. When a gene needs more than the cap, the survey
 uses the cap and warns, with the $N$ that the gene would need. When the taxa
