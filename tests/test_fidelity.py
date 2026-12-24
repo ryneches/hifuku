@@ -13,6 +13,8 @@ Ref: venna2001neighborhood, gower1966pcoa.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import h5py
 import numpy as np
 import pytest
@@ -386,6 +388,67 @@ def test_the_survey_command_measures_and_stores_fidelity(tmp_path, capsys):
         assert held == measure_record(rec, survey.metric)
     main(["inspect", str(out)])
     assert "fidelity: T=" in capsys.readouterr().out
+
+
+def test_the_quartet_distance_count_has_no_step_at_the_exact_limit():
+    """At QUARTET_FIDELITY_EXACT_MAX the exact and the sampled counts meet,
+    so a record just above the limit costs no less than one just below."""
+    from hifuku.constants import FIDELITY_SAMPLE, QUARTET_FIDELITY_EXACT_MAX
+    from hifuku.fidelity import distance_pairs
+    counts = np.array([distance_pairs(n) for n in range(1, 3 * QUARTET_FIDELITY_EXACT_MAX)])
+    assert np.all(np.diff(counts) >= 0)
+    limit = QUARTET_FIDELITY_EXACT_MAX
+    step = distance_pairs(limit + 1) - distance_pairs(limit)
+    assert 0 <= step <= limit
+    assert distance_pairs(limit + 1) == FIDELITY_SAMPLE * (limit + 1)
+
+
+_PINNED_SURVEY = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
+                  / "20261217T065140Z" / "geneB__m0-s0.h5")
+
+
+def _record_digest(survey, **kwargs):
+    """The SHA-256 of every field of the record measure of each record.
+
+    Each float is written to 12 significant digits.  The measure sums and
+    sorts in float64, and a different BLAS or CPU can change the last bits
+    of a sum, so the full repr is not stable across machines.  Twelve digits
+    keep every change of the computation that a reader can see.
+    """
+    import dataclasses
+    import hashlib
+    import math
+
+    from hifuku.fidelity import measure_record
+
+    def field(v):
+        if isinstance(v, float):
+            return "nan" if math.isnan(v) else f"{v:.12g}"
+        return repr(v)
+
+    digest = hashlib.sha256()
+    for _run, rec in survey.records():
+        f = measure_record(rec, survey.metric, **kwargs)
+        digest.update(("|".join(field(getattr(f, x.name))
+                                for x in dataclasses.fields(f)) + "\n").encode())
+    return digest.hexdigest()
+
+
+@pytest.mark.skipif(not _PINNED_SURVEY.is_file(), reason="the shipped survey file is absent")
+@pytest.mark.parametrize("kwargs, expected", [
+    ({}, "5e387ec6b19e99904dd69058b672a64e091c6284d73ceef2d5b532a04954e5c6"),
+    (dict(exact_max=30, sample=12),
+     "606b97eecc55028e43dfdd114e91f1d130cce37121523e2aeb2ae84851ae8523"),
+])
+def test_the_branch_score_record_measure_is_pinned(kwargs, expected):
+    """The record measure of a branch-score survey does not change.
+
+    The digest covers every field of every record of a shipped survey file,
+    on the exact path and on the sampled path.  A change to the measure of
+    the branch score changes the digest, so the change must be deliberate.
+    """
+    survey = Survey.load(_PINNED_SURVEY, verify=False)
+    assert _record_digest(survey, **kwargs) == expected
 
 
 @_present

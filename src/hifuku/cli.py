@@ -42,9 +42,15 @@ _METRIC_HELP = (
 _FIDELITY_HELP = (
     "do not measure how faithfully each chart shows its elites. By default the "
     "measure is printed and stored in the survey file: trustworthiness and "
-    "continuity (estimated from a sample above a few thousand elites), the "
+    "continuity (estimated from a sample above 4,000 elites, or above 800 "
+    "with the quartet metric), the "
     "fraction of squared tree distance the chart keeps, the out-of-plane "
-    "residual, and the tree distance between elites within one cell side")
+    "residual, and the tree distance between elites within one cell side. "
+    "With the branch score this takes seconds. With the quartet metric each "
+    "distance is a sum over the quartet sample: on an NVIDIA GB10, up to about "
+    "21 s for a record of 800 elites and about 25 ms for each elite above it "
+    "(4 minutes for 10,000 elites), at a sample of 16,384 quartets. The "
+    "estimated count of distances is printed first")
 
 
 def _report_fidelity(survey, runs) -> None:
@@ -59,8 +65,41 @@ def _report_fidelity(survey, runs) -> None:
     For the branch score, the measures come from the split coordinates of
     the elites.  For the quartet metric, they come from the distances of
     pairs of elites on one quartet sample (:func:`hifuku.fidelity.distance_fidelity`).
+    Each quartet distance costs one divergence for each quartet of the
+    sample, so for the quartet metric this prints the number of distances
+    before it measures, and a progress line after each record once the
+    measurement takes more than ``FIDELITY_PROGRESS_SECONDS``.
     """
-    made = survey.measure_fidelity(runs)
+    import time
+
+    from hifuku.constants import FIDELITY_PROGRESS_SECONDS
+    from hifuku.fidelity import distance_pairs
+    from hifuku.metric import QuartetMetric
+
+    progress = None
+    if isinstance(survey.metric, QuartetMetric):
+        todo = [rec for run in runs for rec in run.surveys
+                if survey.fidelity_of(run, rec) is None]
+        counts = [distance_pairs(len(rec.archive.elites)) for rec in todo]
+        total = sum(counts)
+        if total:
+            print(f"chart fidelity: {total:,} quartet distances over "
+                  f"{len(todo)} records, each on a sample of up to "
+                  f"{survey.metric.n:,} quartets", file=sys.stderr, flush=True)
+            started = time.perf_counter()
+            done_pairs = [0]
+
+            def progress(_run, rec, done, n_records):
+                done_pairs[0] += counts[done - 1]
+                elapsed = time.perf_counter() - started
+                if elapsed < FIDELITY_PROGRESS_SECONDS:
+                    return
+                left = elapsed * (total - done_pairs[0]) / max(done_pairs[0], 1)
+                print(f"  chart fidelity: {done} of {n_records} records "
+                      f"({rec.gene}), {elapsed:.0f} s, about {left:.0f} s left",
+                      file=sys.stderr, flush=True)
+
+    made = survey.measure_fidelity(runs, progress=progress)
     if not made:
         return
     print("chart fidelity, against the exact tree distances between elites:")

@@ -1109,7 +1109,7 @@ class Survey:
                                   z=elite.z, run_id=run_id))
         return pts
 
-    def measure_fidelity(self, runs=None, **kwargs) -> list:
+    def measure_fidelity(self, runs=None, *, progress=None, **kwargs) -> list:
         """Measure the chart fidelity of every record that lacks it.
 
         A record lacks it when no measurement is held for it, or when the held
@@ -1120,6 +1120,11 @@ class Survey:
         ----------
         runs : iterable of Run, optional
             The runs to measure.  Default: every run of the survey.
+        progress : callable, optional
+            Called after each record is measured, with the arguments
+            ``(run, record, done, total)``: the record, the number of
+            records measured so far, and the number that this call
+            measures.
         **kwargs
             Passed to :func:`hifuku.fidelity.measure_record`.
 
@@ -1131,14 +1136,15 @@ class Survey:
         """
         from hifuku.fidelity import measure_record
 
+        todo = [(run, rec) for run in (self.runs if runs is None else runs)
+                for rec in run.surveys if self.fidelity_of(run, rec) is None]
         made = []
-        for run in (self.runs if runs is None else runs):
-            for rec in run.surveys:
-                if self.fidelity_of(run, rec) is not None:
-                    continue
-                measured = measure_record(rec, self.metric, **kwargs)
-                self.fidelity[(run.run_id, rec.chart, rec.gene)] = measured
-                made.append(((run, rec), measured))
+        for run, rec in todo:
+            measured = measure_record(rec, self.metric, **kwargs)
+            self.fidelity[(run.run_id, rec.chart, rec.gene)] = measured
+            made.append(((run, rec), measured))
+            if progress is not None:
+                progress(run, rec, len(made), len(todo))
         return made
 
     def fidelity_of(self, run, rec):

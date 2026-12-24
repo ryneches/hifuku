@@ -890,6 +890,21 @@ FIDELITY_EXACT_MAX: int = 4000
 # elites), 400 sampled elites estimated a trustworthiness of 0.8232 with a
 # standard error of 0.006.
 FIDELITY_SAMPLE: int = 400
+# The limit of FIDELITY_EXACT_MAX for the quartet metric, a declared cost limit.
+# A quartet distance costs one divergence for each quartet of the sample, so the
+# record measure reads far fewer distances for this metric than for the branch
+# score.  Up to this limit it reads every pair, n (n - 1) / 2; above it, it reads
+# FIDELITY_SAMPLE rows of n.  At twice FIDELITY_SAMPLE the two counts meet, so
+# the cost rises with n without a step at the limit.  On the NVIDIA GB10 (20 CPU
+# threads), the pair kernel read 15,000 to 18,400 distances a second on a sample
+# of 16,384 quartets, the cap QUARTET_N (records of 1,251 to 2,397 elites of 49
+# taxa).  At the cap, a record of up to this many elites then takes at most
+# about 21 s, and a larger record 22 to 27 ms for each elite: about 4 minutes
+# for 10,000 elites.  The time is proportional to the sample size.
+QUARTET_FIDELITY_EXACT_MAX: int = 2 * FIDELITY_SAMPLE
+# The chart fidelity printed by the command line prints a progress line after
+# each record once it has run this long, in seconds.
+FIDELITY_PROGRESS_SECONDS: float = 30.0
 # Elites whose distances to every other elite are computed at one time.  The
 # memory of one block is about four arrays of this many rows by the elite count,
 # in float64.

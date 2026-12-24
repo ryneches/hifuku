@@ -35,9 +35,20 @@ describe only what is current.
   distances of a cloud of trees on one sample (`cloud_sample`).
 - The chart fidelity of a survey with the quartet metric is measured from
   the distances of pairs of elites (`hifuku.fidelity.distance_fidelity`).
-  `measure_record` and `hifuku run` use it for a quartet record.
-  `QuartetMetric.pair_distance_function` gives the distances of listed pairs
-  of trees in more than one call.
+  `measure_record`, `hifuku run` and `hifuku survey` use it for a quartet
+  record, by default. Each quartet distance is a sum over the quartet
+  sample, so for this metric the exact limit is
+  `QUARTET_FIDELITY_EXACT_MAX` (800 elites, twice `FIDELITY_SAMPLE`), where
+  the exact and the sampled pair counts are equal. On an NVIDIA GB10, at a
+  sample of 16,384 quartets, the measure takes up to about 21 s for a
+  record of 800 elites, and 22 to 27 ms for each elite of a larger record
+  (about 4 minutes for 10,000 elites). The command line prints the count of
+  distances before it measures, and a progress line after each record when
+  the measurement takes longer than `FIDELITY_PROGRESS_SECONDS`.
+  `--no-fidelity` skips it. `QuartetMetric.pair_distance_function` gives
+  the distances of listed pairs of trees in more than one call, and
+  `hifuku.fidelity.distance_pairs` gives the count of distances that the
+  measure reads. `Survey.measure_fidelity` takes a `progress` callback.
 - The theory page "The Quartet Metric" gives the definition, the scale, the
   quality and its floor, the sample size of each gene and the precision.
 - The study `studies/quartet-metric` holds the measurements of the design,

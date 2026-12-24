@@ -26,13 +26,18 @@ the standard error.
 The quartet metric has no finite explicit coordinates. For a survey with the
 quartet metric, `measure_record` compares all the elites of a record on one
 quartet sample and calls `distance_fidelity`, which gives the same measures
-from the distances of pairs of elites. Up to `FIDELITY_EXACT_MAX` elites it
-reads every pair. Above it, it reads the distances from each sampled elite to
-every elite, and estimates the squared distance over all pairs from those
-rows. Each measure of the module needs only distances, so none is missing for
-the quartet metric. The out-of-plane residual is the residual that the survey
-stored for each elite. The minimum spanning tree of the notebook view still
-reads split coordinates, and so it is for the branch score only.
+from the distances of pairs of elites. Each quartet distance is a sum over
+the quartet sample, so for this metric the exact limit is
+`QUARTET_FIDELITY_EXACT_MAX` (800 elites), a declared cost limit. Up to the
+limit the function reads every pair. Above it, it reads the distances from
+each sampled elite to every elite, and estimates the squared distance over
+all pairs from those rows. At the limit the two counts of distances are
+equal, so the cost rises with the elite count without a step;
+`distance_pairs` gives the count. The record measures of the module need only
+distances, so none of them is missing for the quartet metric. The
+out-of-plane residual is the residual that the survey stored for each elite.
+The minimum spanning tree of the notebook view (`SurveyView(..., mst=True)`)
+still reads split coordinates, and so it is for the branch score only.
 
 Ref: venna2001neighborhood, gower1966pcoa, smith2022robust, endres2003metric.
 The identities are verified in
@@ -51,6 +56,8 @@ diagnostics.
 ::: hifuku.fidelity.chart_fidelity
 
 ::: hifuku.fidelity.distance_fidelity
+
+::: hifuku.fidelity.distance_pairs
 
 ::: hifuku.fidelity.measure_record
 

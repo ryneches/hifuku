@@ -15,6 +15,7 @@ survey machinery, not the chart.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import warnings
 
@@ -634,7 +635,10 @@ def test_run_with_the_quartet_metric_writes_a_quartet_survey(tmp_path, capsys):
         main(["run", *_ncldv_paths()[:3], str(out), "--model", "lg",
               "--metric", "quartet", "--device", "cpu", "--n-iters", "60",
               "--no-halt"])
-    assert "chart fidelity, against the exact tree distances" in capsys.readouterr().out
+    printed = capsys.readouterr()
+    assert "chart fidelity, against the exact tree distances" in printed.out
+    # The cost is printed before the measurement.
+    assert "quartet distances over" in printed.err
     survey = Survey.load(out)
     assert survey.framework.metric == "quartet"
     records = [(run, rec) for run, rec in survey.records()]
@@ -683,14 +687,20 @@ def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
 @needs_markers
 def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
     """The chart fidelity of a quartet record compares all its elites on one
-    sample, so its distances are those of quartet_distances, bit for bit."""
+    sample, so its distances are those of quartet_distances, bit for bit.
+    The record measure has the exact limit QUARTET_FIDELITY_EXACT_MAX by
+    default; a small limit also checks the sampled path."""
     import dataclasses
 
+    from hifuku.constants import FIDELITY_SAMPLE, QUARTET_FIDELITY_EXACT_MAX
     from hifuku.fidelity import distance_fidelity, measure_record
     from hifuku.ordination import quartet_distances
     from hifuku.survey_io import Survey
     survey = Survey.load(quartet_survey_file)
-    for _run, rec in survey.records():
+    limits = [(QUARTET_FIDELITY_EXACT_MAX, FIDELITY_SAMPLE, {}),
+              (6, 5, dict(exact_max=6, sample=5))]
+    for (_run, rec), (exact_max, sample, kwargs) in itertools.product(
+            survey.records(), limits):
         archive = rec.archive
         trees = [archive.tree_at(key) for key in archive.elites]
         found = quartet_distances(trees, survey.metric)
@@ -702,8 +712,9 @@ def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
                                  np.column_stack([x, y]), z,
                                  places=np.column_stack([lam1, lam2]),
                                  cell=archive.cell, seed=int(rec.seed),
+                                 exact_max=exact_max, sample=sample,
                                  result_digest=rec.result_digest)
-        got = measure_record(rec, survey.metric)
+        got = measure_record(rec, survey.metric, **kwargs)
         # NaN agrees with NaN: a short survey can hold too few elites for the
         # neighborhood measures.
         for a, b in zip(dataclasses.astuple(got), dataclasses.astuple(want)):

@@ -71,9 +71,11 @@ from hifuku.constants import (
     FIDELITY_EXACT_MAX,
     FIDELITY_NEIGHBORS,
     FIDELITY_SAMPLE,
+    QUARTET_FIDELITY_EXACT_MAX,
 )
 
-__all__ = ["ChartFidelity", "chart_fidelity", "distance_fidelity", "measure_record",
+__all__ = ["ChartFidelity", "chart_fidelity", "distance_fidelity", "distance_pairs",
+           "measure_record",
            "minimum_spanning_tree", "mst_extension"]
 
 
@@ -337,11 +339,11 @@ def distance_fidelity(pair_distances, X, z, *, places=None, cell=None,
     The fraction of squared distance kept is the spread of the chart
     positions about their centroid over the spread of the trees.  The
     spread of the trees is ``sum_{i<j} d_ij^2 / n``, the identity of a
-    Euclidean distance.  For a quartet metric with rho = 0, the square root
-    of the divergence embeds in a Hilbert space, so the identity applies.
-    For rho > 0, the function uses the same formula, but an embedding of
-    the rate term is not shown, so the ratio is not shown to be a ratio of
-    spreads.
+    Euclidean distance.  For the quartet metric, the square root of the
+    divergence embeds in a Hilbert space, and so does the square root of the
+    rate term H^2.  The mixed distance embeds in the direct sum of the two
+    spaces (docs/theory/algebra/endres2003metric-tavare1986-quartet-scale-and-rate.py,
+    section 3).  So the identity applies for every rho.
     Above ``exact_max`` elites, ``sum_{i<j} d_ij^2`` is half the sum over
     the elites of the squared distances from each elite.  The function
     estimates it from the sampled elites, without bias, and the ratio is
@@ -445,6 +447,32 @@ def _checked(n, what, X, z, places):
     return X, z, places
 
 
+def distance_pairs(n: int, exact_max: int = QUARTET_FIDELITY_EXACT_MAX,
+                   sample: int = FIDELITY_SAMPLE) -> int:
+    """Return the number of tree distances that :func:`distance_fidelity`
+    reads for ``n`` elites, apart from the pairs within one cell side.
+
+    Up to ``exact_max`` elites this is every pair, ``n (n - 1) / 2``.
+    Above it, it is ``sample * n``: the distances from each sampled elite to
+    every elite.  The defaults are those of :func:`measure_record` for the
+    quartet metric.
+
+    Parameters
+    ----------
+    n : int
+        The number of elites.
+    exact_max, sample : int
+        As for :func:`distance_fidelity`.
+
+    Returns
+    -------
+    int
+    """
+    if n <= exact_max or sample >= n:
+        return n * (n - 1) // 2
+    return sample * n
+
+
 def _rows(n, exact_max, sample, seed):
     """Every elite up to ``exact_max`` elites; above it, a simple random
     sample of ``sample`` elites, sorted, from ``seed``."""
@@ -516,7 +544,9 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
         distances (:func:`distance_fidelity`).
     **kwargs
         Passed to :func:`chart_fidelity` or :func:`distance_fidelity`.
-        ``seed`` defaults to the record's survey seed.
+        ``seed`` defaults to the record's survey seed.  For the quartet
+        metric, ``exact_max`` defaults to ``QUARTET_FIDELITY_EXACT_MAX``,
+        because each quartet distance is a sum over the quartet sample.
 
     Returns
     -------
@@ -538,6 +568,7 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
     lam1, lam2, _logL, _z = archive.points(coords="barycentric")
     kwargs.setdefault("seed", int(record.seed))
     if isinstance(metric, QuartetMetric):
+        kwargs.setdefault("exact_max", QUARTET_FIDELITY_EXACT_MAX)
         on_sample = metric.with_sample(cloud_sample(trees, metric))
         return distance_fidelity(on_sample.pair_distance_function(trees),
                                  np.column_stack([x, y]), z,
