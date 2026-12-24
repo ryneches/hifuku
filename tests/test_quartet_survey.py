@@ -758,6 +758,49 @@ def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
 
 
 @needs_markers
+def test_the_view_draws_the_tree_of_the_quartet_distances(quartet_survey_file):
+    """The links of a quartet survey are the minimum spanning tree of the
+    distances on the sample of the elites' shared taxa, bit for bit the
+    distances that the chart fidelity reads.  The factor is finite, and the
+    elites sit at the positions that the anchor distances on the placement
+    taxa give."""
+    pytest.importorskip("anywidget")
+    from hifuku.fidelity import minimum_spanning_tree_of_distances, mst_extension
+    from hifuku.ordination import cloud_sample
+    from hifuku.survey_io import Survey
+    from hifuku.widgets import SurveyView
+    survey = Survey.load(quartet_survey_file)
+    checked = 0
+    for _run, rec in survey.records():
+        archive = rec.archive
+        keys = list(archive.elites)
+        trees = [archive.tree_at(key) for key in keys]
+        if len(trees) < 3:
+            continue
+        view = SurveyView(survey, gene=rec.gene, chart=rec.chart)
+        got = view.show_mst()
+        assert math.isfinite(got) and got == view.mst_extension
+        # The numba matrix, built pair by pair from the metric's own distances.
+        on_sample = survey.metric.with_sample(cloud_sample(trees, survey.metric))
+        n = len(trees)
+        D = np.zeros((n, n))
+        for a in range(n):
+            for b in range(a + 1, n):
+                D[a, b] = D[b, a] = on_sample.distance(trees[a], trees[b])
+        edges = minimum_spanning_tree_of_distances(D)
+        anchors = survey.framework.anchors_on_placement_taxa(rec.chart, rec.gene,
+                                                             n=rec.quartet_n)
+        x, y, _logL, _z = archive.points(coords="cartesian", anchors=anchors)
+        assert got == mst_extension(None, np.column_stack([x, y]), edges=edges)
+        ij = np.array(keys, dtype=np.int64).reshape(-1, 2)
+        links = np.frombuffer(view.chart.links, dtype="<i4").reshape(-1, 2, 2)
+        assert links.tolist() == np.stack([ij[edges[:, 0]], ij[edges[:, 1]]],
+                                          axis=1).tolist()
+        checked += 1
+    assert checked, "no record of the survey holds three elites"
+
+
+@needs_markers
 def test_the_record_fidelity_of_a_quartet_record_needs_the_framework(
         quartet_survey_file):
     from hifuku.fidelity import measure_record

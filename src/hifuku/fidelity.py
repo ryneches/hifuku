@@ -77,7 +77,8 @@ from hifuku.constants import (
 
 __all__ = ["ChartFidelity", "chart_fidelity", "distance_fidelity", "distance_pairs",
            "measure_record",
-           "minimum_spanning_tree", "mst_extension"]
+           "minimum_spanning_tree", "minimum_spanning_tree_of_distances",
+           "mst_extension"]
 
 
 @dataclass(frozen=True)
@@ -650,7 +651,46 @@ def minimum_spanning_tree(P) -> np.ndarray:
     return edges
 
 
-def mst_extension(V, X) -> float:
+def minimum_spanning_tree_of_distances(D) -> np.ndarray:
+    """The edges of a minimum spanning tree, from a matrix of distances.
+
+    Prim's algorithm from point 0, as :func:`minimum_spanning_tree` runs it,
+    and with the same edges for the distances of the same points.  Squared
+    distances give the same tree as distances.  Of two equally near points,
+    the one of lower index joins first.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` symmetric float64 distances.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(n - 1, 2)`` int64: for each point but the first, the index of the
+        point it joined and its own index, in the order they joined.
+    """
+    D = np.asarray(D, dtype=np.float64)
+    n = D.shape[0]
+    edges = np.empty((max(n - 1, 0), 2), dtype=np.int64)
+    if n < 2:
+        return edges
+    inside = np.zeros(n, dtype=bool)
+    best = np.full(n, np.inf)
+    via = np.zeros(n, dtype=np.int64)
+    v = 0
+    for step in range(n - 1):
+        inside[v] = True
+        d = D[v]
+        closer = (d < best) & ~inside
+        best[closer] = d[closer]
+        via[closer] = v
+        v = int(np.argmin(np.where(inside, np.inf, best)))
+        edges[step] = (via[v], v)
+    return edges
+
+
+def mst_extension(V, X, edges=None) -> float:
     """Smith's minimum spanning tree extension factor of a map.
 
     The length on the map of the minimum spanning tree of the original
@@ -663,9 +703,13 @@ def mst_extension(V, X) -> float:
     Parameters
     ----------
     V : numpy.ndarray
-        ``(n, p)`` coordinates of the original distances.
+        ``(n, p)`` coordinates of the original distances.  Not read when
+        ``edges`` is given.
     X : numpy.ndarray
         ``(n, 2)`` positions on the map.
+    edges : numpy.ndarray, optional
+        ``(n - 1, 2)`` edges of the minimum spanning tree of the original
+        distances, for example from :func:`minimum_spanning_tree_of_distances`.
 
     Returns
     -------
@@ -680,4 +724,6 @@ def mst_extension(V, X) -> float:
         return float(np.linalg.norm(X[edges[:, 0]] - X[edges[:, 1]], axis=1).sum())
 
     own = length(minimum_spanning_tree(X))
-    return length(minimum_spanning_tree(V)) / own if own > 0 else float("nan")
+    if edges is None:
+        edges = minimum_spanning_tree(V)
+    return length(edges) / own if own > 0 else float("nan")
