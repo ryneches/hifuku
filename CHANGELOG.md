@@ -10,6 +10,17 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- `hifuku.precision` bounds the difference of two readings of the quartet
+  framework values. Two programs that compute in float64 on the same edge
+  lengths can add in different orders and use library functions that differ
+  in the last bits. The bounds cover the scale constant `k_F`
+  (`quartet_scale_constant_error`), the mean total and central lengths of an
+  anchor (`quartet_mean_total_length_error`,
+  `quartet_mean_central_length_error`), the pair quality
+  (`quartet_quality_error`) and the quality floor (`quartet_floor_error`).
+  The floor bound reads the matrices of the floor from the data. It holds
+  when both readings put each quartet in the same length group.
+  `hifuku.metric.quartet.length_groups` gives these groups.
 - A second tree metric, the quartet Jensen-Shannon metric
   (`hifuku.metric.QuartetMetric`), is available beside the branch score.
   For a fixed sample of quartets, each tree gives each quartet a

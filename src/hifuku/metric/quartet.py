@@ -726,6 +726,44 @@ def _length_groups(x, resolved, bins, values=None):
     return remap[group], total[keep] / count[keep]
 
 
+def length_groups(topology, x, bins: int = QUARTET_FLOOR_BINS) -> np.ndarray:
+    """Return the length group of each quartet of one tree, in sample order.
+
+    The groups are the groups that :func:`floor_variances` uses for V_pair.
+    When the resolved quartets have at most ``bins`` distinct scaled lengths,
+    each distinct length is one group, numbered in ascending order of length.
+    Otherwise the resolved quartets go into ``bins`` groups of equal count by
+    quantiles, and the empty groups are removed from the numbering.  Each
+    unresolved quartet gets -1.
+
+    Two readings of the floor of a pair agree within
+    :func:`hifuku.precision.quartet_floor_error` only when both readings give
+    each tree the same labels.
+
+    Parameters
+    ----------
+    topology : array_like of int
+        The topology codes of the tree on the sample.
+    x : array_like of float
+        The scaled lengths of the tree on the sample.
+    bins : int
+        The largest number of length groups.
+
+    Returns
+    -------
+    np.ndarray
+        int64, shape (N,).
+    """
+    t = np.asarray(topology, dtype=np.int8)
+    xs = np.asarray(x, dtype=np.float64)
+    resolved = t >= 0
+    labels = np.full(xs.shape[0], -1, dtype=np.int64)
+    if np.any(resolved):
+        values = _resolved_values(xs, resolved, np.unique(xs))
+        labels[resolved] = _length_groups(xs, resolved, bins, values)[0]
+    return labels
+
+
 def _resolved_values(x, resolved, values):
     """Return np.unique of the resolved lengths from ``values``, np.unique(x).
 
@@ -739,14 +777,29 @@ def _resolved_values(x, resolved, values):
     return None
 
 
-def _pair_gram(pair_index, n_pairs, topology, x, scale, bins, values=None):
+class _GramMagnitudes(NamedTuple):
+    """The magnitudes that the rounding bound of the floor reads from one tree.
+
+    ``gram`` is 2 |H|'|H|, ``counts`` the number of resolved quartets in each
+    group, and ``terms`` the largest number of quartets that add to one
+    entry of H.
+    """
+
+    gram: np.ndarray
+    counts: np.ndarray
+    terms: int
+
+
+def _pair_gram(pair_index, n_pairs, topology, x, scale, bins, values=None,
+               magnitudes=False):
     """Return M = 2 H'H and the group lengths of one tree.
 
     H[pair, group] is ``scale`` times the sum of p_q(pair) = P - 1/3 over the
     resolved quartets of the group that hold the pair.  P is 1 when the tree
     puts the two taxa of the pair together in the quartet.  An unresolved
     quartet adds nothing.  The factor 2 counts both orders of each pair.
-    ``values`` is as for :func:`_length_groups`.
+    ``values`` is as for :func:`_length_groups`.  When ``magnitudes`` is
+    true, the function also returns the :class:`_GramMagnitudes` of the tree.
     """
     from scipy import sparse
 
@@ -755,9 +808,78 @@ def _pair_gram(pair_index, n_pairs, topology, x, scale, bins, values=None):
     p = _TOGETHER[topology[resolved].astype(np.int64)] - 1.0 / 3.0
     rows = pair_index[resolved].ravel()
     cols = np.repeat(group, 6)
-    H = sparse.coo_matrix((scale * p.ravel(), (rows, cols)),
-                          shape=(n_pairs, lengths.shape[0])).tocsr()
-    return 2.0 * (H.T @ H).toarray(), lengths
+    shape = (n_pairs, lengths.shape[0])
+    H = sparse.coo_matrix((scale * p.ravel(), (rows, cols)), shape=shape).tocsr()
+    gram = 2.0 * (H.T @ H).toarray()
+    if not magnitudes:
+        return gram, lengths
+    abs_h = sparse.coo_matrix((np.abs(scale * p.ravel()), (rows, cols)),
+                              shape=shape).tocsr()
+    terms = sparse.coo_matrix((np.ones(rows.shape[0]), (rows, cols)),
+                              shape=shape).tocsr()
+    return gram, lengths, _GramMagnitudes(
+        2.0 * (abs_h.T @ abs_h).toarray(),
+        np.bincount(group, minlength=lengths.shape[0]),
+        int(terms.max()) if terms.nnz else 0)
+
+
+class _FloorParts(NamedTuple):
+    """The inputs of the floor of a pair, with the trees in their fixed order."""
+
+    n: int
+    m: int
+    top1: np.ndarray
+    x1: np.ndarray
+    top2: np.ndarray
+    x2: np.ndarray
+    pair_index: np.ndarray
+    n_pairs: int
+    w1: np.ndarray
+    d1: tuple
+    w2: np.ndarray
+    d2: tuple
+    values1: np.ndarray | None
+    values2: np.ndarray | None
+
+    @property
+    def resolved(self) -> bool:
+        """Whether both trees resolve a quartet of the sample, so V_pair can
+        be nonzero."""
+        return bool(np.any(self.top1 >= 0) and np.any(self.top2 >= 0))
+
+    def scales(self) -> tuple[float, float]:
+        """The scales of H for the first and the second tree."""
+        return 1.0 / self.n, math.comb(self.m, 2) / (6.0 * self.n)
+
+
+def _floor_parts(quartets, n_taxa, top1, x1, top2, x2) -> _FloorParts:
+    """Return the :class:`_FloorParts` of a pair of trees on a sample."""
+    q = np.ascontiguousarray(quartets, dtype=np.int64)
+    t1 = np.asarray(top1, dtype=np.int8)
+    t2 = np.asarray(top2, dtype=np.int8)
+    x1 = np.asarray(x1, dtype=np.float64)
+    x2 = np.asarray(x2, dtype=np.float64)
+
+    # The two trees go to the computation in one fixed order, so the rounding
+    # and the result do not change when the trees change places.
+    if (x1.tobytes(), t1.tobytes()) > (x2.tobytes(), t2.tobytes()):
+        t1, x1, t2, x2 = t2, x2, t1, x1
+
+    taxa = np.unique(q)
+    pos = np.searchsorted(taxa, q)
+    k = taxa.shape[0]
+    pair_index = np.stack([pos[:, i] * (2 * k - pos[:, i] - 1) // 2 + (pos[:, j] - pos[:, i] - 1)
+                           for i, j in _POSITION_PAIRS], axis=1)
+    # The distinct lengths of each tree, their counts and their
+    # distributions are computed once, for both orders of V_quartet and for
+    # the length groups of V_pair.
+    u1, w1 = np.unique(x1, return_counts=True)
+    u2, w2 = np.unique(x2, return_counts=True)
+    return _FloorParts(q.shape[0], int(n_taxa), t1, x1, t2, x2, pair_index,
+                       k * (k - 1) // 2, w1, _baseline_distribution(u1),
+                       w2, _baseline_distribution(u2),
+                       _resolved_values(x1, t1 >= 0, u1),
+                       _resolved_values(x2, t2 >= 0, u2))
 
 
 def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
@@ -801,48 +923,31 @@ def floor_variances(quartets, n_taxa: int, top1, x1, top2, x2,
     -------
     tuple of float
     """
-    q = np.ascontiguousarray(quartets, dtype=np.int64)
-    n = q.shape[0]
-    m = int(n_taxa)
-    t1 = np.asarray(top1, dtype=np.int8)
-    t2 = np.asarray(top2, dtype=np.int8)
-    x1 = np.asarray(x1, dtype=np.float64)
-    x2 = np.asarray(x2, dtype=np.float64)
-
-    # The two trees go to the computation in one fixed order, so the rounding
-    # and the result do not change when the trees change places.
-    if (x1.tobytes(), t1.tobytes()) > (x2.tobytes(), t2.tobytes()):
-        t1, x1, t2, x2 = t2, x2, t1, x1
-
-    taxa = np.unique(q)
-    pos = np.searchsorted(taxa, q)
-    k = taxa.shape[0]
-    pair_index = np.stack([pos[:, i] * (2 * k - pos[:, i] - 1) // 2 + (pos[:, j] - pos[:, i] - 1)
-                           for i, j in _POSITION_PAIRS], axis=1)
-    n_pairs = k * (k - 1) // 2
-    # The distinct lengths of each tree, their counts and their
-    # distributions are computed once, for both orders of V_quartet and for
-    # the length groups of V_pair.
-    u1, w1 = np.unique(x1, return_counts=True)
-    u2, w2 = np.unique(x2, return_counts=True)
-    d1 = _baseline_distribution(u1)
-    d2 = _baseline_distribution(u2)
+    f = _floor_parts(quartets, n_taxa, top1, x1, top2, x2)
     v_pair = 0.0
-    if np.any(t1 >= 0) and np.any(t2 >= 0):
-        M1, g1 = _pair_gram(pair_index, n_pairs, t1, x1, 1.0 / n, bins,
-                            _resolved_values(x1, t1 >= 0, u1))
-        M2, g2 = _pair_gram(pair_index, n_pairs, t2, x2,
-                            math.comb(m, 2) / (6.0 * n), bins,
-                            _resolved_values(x2, t2 >= 0, u2))
-        o1, b1 = _baseline_distribution(g1)
-        o2, b2 = _baseline_distribution(g2)
-        contrast = _type_contrast_kernel(o1, b1, o2, b2)
-        trace = float(np.sum((contrast.T @ M1 @ contrast) * M2))
-        v_pair = 9.0 / 8.0 * trace / (m * (m - 3))
-
-    v_quartet = max(_quartet_variance(w1, d1, w2, d2, n),
-                    _quartet_variance(w2, d2, w1, d1, n))
+    if f.resolved:
+        scale1, scale2 = f.scales()
+        M1, g1 = _pair_gram(f.pair_index, f.n_pairs, f.top1, f.x1, scale1, bins,
+                            f.values1)
+        M2, g2 = _pair_gram(f.pair_index, f.n_pairs, f.top2, f.x2, scale2, bins,
+                            f.values2)
+        v_pair = _pair_variance(M1, _group_contrast(g1, g2), M2, f.m)
+    v_quartet = max(_quartet_variance(f.w1, f.d1, f.w2, f.d2, f.n),
+                    _quartet_variance(f.w2, f.d2, f.w1, f.d1, f.n))
     return v_pair, v_quartet
+
+
+def _group_contrast(g1, g2):
+    """Return Delta = J_diff - J_same at the group lengths of the two trees."""
+    o1, b1 = _baseline_distribution(g1)
+    o2, b2 = _baseline_distribution(g2)
+    return _type_contrast_kernel(o1, b1, o2, b2)
+
+
+def _pair_variance(M1, contrast, M2, m: int) -> float:
+    """Return V_pair = (9/8) tr(Delta' M1 Delta M2) / (m (m - 3))."""
+    trace = float(np.sum((contrast.T @ M1 @ contrast) * M2))
+    return 9.0 / 8.0 * trace / (m * (m - 3))
 
 
 def _quartet_variance(w_rows, d_rows, w_cols, d_cols, n: int) -> float:

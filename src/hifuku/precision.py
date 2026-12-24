@@ -958,6 +958,25 @@ def _scale_errors(unit, division, path_edges, depth):
     return delta, sigma
 
 
+def _divergence_error(kind, delta_1, delta_2):
+    """``(A, c_n)``: one divergence of two distributions is within
+    ``A + c_n J`` of the exact one, when the scaled lengths of the two trees
+    have relative errors at most ``delta_1`` and ``delta_2``.  Sections 2 and
+    4 to 6 of the rounding derivation."""
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    e0, e1 = figures["exp"]
+    a_log, r_log = figures["log"]
+    eps_pi = _QUARTET_SLOPE_MAX * (e0 + division) + e1 * _QUARTET_G_MAX + unit
+    e_jsd = (2.0 * unit + division + a_log) / math.log(2.0) + 2.0 * r_log + 8.0 * unit
+    c_norm = r_log + division + unit
+    small = 4.0 * figures["min_normal"]
+    tau = 8.0 * small * (1.0 + math.log(1.0 / small)) / math.log(2.0)
+    shape = (e_jsd + 2.0 * eps_pi + tau
+             + _QUARTET_G_MAX * (delta_1 / (1.0 - delta_1) + delta_2 / (1.0 - delta_2)))
+    return shape, c_norm
+
+
 def quartet_reduction_depth(n_quartets: int, threads: int) -> int:
     """Return the depth of a device reduction of ``n_quartets`` terms.
 
@@ -1099,8 +1118,6 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     unit, figures = _quartet_arithmetic(kind)
     depth = _quartet_depth(n_quartets, kind, sum_depth, threads)
     division, root = figures["division"], figures["sqrt"]
-    e0, e1 = figures["exp"]
-    a_log, r_log = figures["log"]
 
     delta_1, sigma_1 = _scale_errors(unit, division, path_edges, depth)
     # The second tree can come from the host in float64, held at ``kind``.
@@ -1110,15 +1127,7 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     delta_2 = max(delta_1, (1.0 + host_delta) * (1.0 + unit) - 1.0)
     sigma_2 = max(sigma_1, (1.0 + host_sigma) * (1.0 + unit) - 1.0)
 
-    # Sections 4 to 6: the distributions, one divergence, and the entries
-    # below the normal range.
-    eps_pi = _QUARTET_SLOPE_MAX * (e0 + division) + e1 * _QUARTET_G_MAX + unit
-    e_jsd = (2.0 * unit + division + a_log) / math.log(2.0) + 2.0 * r_log + 8.0 * unit
-    c_norm = r_log + division + unit
-    small = 4.0 * figures["min_normal"]
-    tau = 8.0 * small * (1.0 + math.log(1.0 / small)) / math.log(2.0)
-    shape = (e_jsd + 2.0 * eps_pi + tau
-             + _QUARTET_G_MAX * (delta_1 / (1.0 - delta_1) + delta_2 / (1.0 - delta_2)))
+    shape, c_norm = _divergence_error(kind, delta_1, delta_2)
     # Section 7: the rate term.
     rate = (-math.log1p(-sigma_1) - math.log1p(-sigma_2)) / 4.0 + 2.0 * root
     # Sections 8 and 9: the reductions, the mixture and the solved form.
@@ -1273,3 +1282,449 @@ def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
         storage = (1 + ff_rsqrt_error()) ** 2 * (1 + unit) ** 2 * (1 + v) ** 3 - 1
         return c_err + d_z2 + storage * (c_mag + c_err) + FF_RSQRT_DOMAIN[0]
     return c_err + d_z2 + g3 * (c_mag + c_err)
+
+
+# -- two readings of k_F, the quality and the floor ------------------------------
+#
+# A reading is one evaluation of a quantity by one program on the same float64
+# edge lengths.  Each function below bounds the difference of two readings at
+# precision ``kind``: the sum of the bounds of the two readings against one
+# reference value.  Derived in
+# docs/theory/algebra/higham2002accuracy-quartet-host-quality.py.
+
+def _two_readings(relative: float) -> float:
+    """Two readings, each within ``relative`` of a reference value, differ by
+    at most ``2 relative / (1 - relative)`` of one of them.  Section 1b."""
+    if relative >= 1.0:
+        raise ValueError(f"a relative bound of {relative} has no meaning: it reaches 1.")
+    return 2.0 * relative / (1.0 - relative)
+
+
+def _mean_length_errors(n_quartets, path_edges, kind):
+    """``(sigma_s, sigma_c)``: the relative errors of one reading of s and of
+    cbar.  Section 1a."""
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    n, edges = int(n_quartets), int(path_edges)
+    if n < 1 or edges < 1:
+        raise ValueError(f"a mean length needs at least one quartet and one edge, "
+                         f"not {n} quartets and {edges} edges.")
+    total = (1.0 + _gamma(edges + n, unit)) * (1.0 + division) - 1.0
+    central = (1.0 + _gamma(edges + n - 1, unit)) * (1.0 + division) - 1.0
+    return total, central
+
+
+def quartet_mean_total_length_error(n_quartets: int, path_edges: int, kind: str) -> float:
+    """Return a bound on the relative difference of two readings of s.
+
+    s is the mean total quartet length of one tree on a sample of N
+    quartets: the sum of c_q + p_q in any order, divided by N.  Two readings
+    s_1 and s_2 at precision ``kind`` satisfy |s_1 - s_2| <= bound * s_1.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
+    sections 1a and 1b.  Ref: higham2002accuracy (Lemma 3.1; eq. (3.4)).
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    path_edges : int
+        The largest number of edges that one central or pendant length adds.
+    kind : str
+        The precision of both readings, "float32" or "float64".
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If ``kind`` is not a precision of the quartet bound, if N or
+        ``path_edges`` is less than 1, or if a ``k u`` reaches 1.
+    """
+    return _two_readings(_mean_length_errors(n_quartets, path_edges, kind)[0])
+
+
+def quartet_mean_central_length_error(n_quartets: int, path_edges: int, kind: str) -> float:
+    """Return a bound on the relative difference of two readings of cbar.
+
+    cbar is the mean central quartet length of one tree on a sample of N
+    quartets: the sum of the c_q in any order, divided by N.  Two readings
+    satisfy |cbar_1 - cbar_2| <= bound * cbar_1.  The bound is at most the
+    bound of :func:`quartet_mean_total_length_error`.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
+    sections 1a and 1b.  Ref: higham2002accuracy (Lemma 3.1; eq. (3.4)).
+
+    Parameters
+    ----------
+    n_quartets, path_edges, kind
+        As for :func:`quartet_mean_total_length_error`.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`quartet_mean_total_length_error`.
+    """
+    return _two_readings(_mean_length_errors(n_quartets, path_edges, kind)[1])
+
+
+def quartet_scale_constant_error(anchor_sizes: list[tuple[int, int]], kind: str,
+                                 k: float) -> float:
+    """Return a bound on the relative difference of two readings of k_F.
+
+    k_F = x* exp((1/n) sum_A ln(s_A / cbar_A)) over the n anchors, as
+    :func:`hifuku.metric.quartet.scale_constant` computes it.  Two readings
+    k_1 and k_2 at precision ``kind`` satisfy |k_1 - k_2| <= bound * k_1.
+    The bound holds for any order of the sums, and for a sum of the logs by
+    ``math.fsum`` or by plain additions.
+
+    The bound depends on the magnitude of the logs, so it reads ln(k / x*).
+    Each ln(s_A / cbar_A) is at least 0, and their mean is ln(k_F / x*).
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
+    section 1.  Ref: higham2002accuracy (Lemma 3.1; eqs. (3.4) and (4.4)).
+
+    Parameters
+    ----------
+    anchor_sizes : list of (int, int)
+        For each anchor, (N_A, path_edges_A): the number of quartets of its
+        sample, and the largest number of edges that one central or pendant
+        length of the anchor adds.
+    kind : str
+        The precision of both readings, "float32" or "float64".
+    k : float
+        k_F from one reading, k_1.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If there is no anchor, if ``k`` is not positive and finite, for the
+        reasons of :func:`quartet_mean_total_length_error`, or if the bound
+        is too large to bound the exact log mean (section 1g).
+    """
+    from hifuku.constants import QUARTET_X_STAR
+
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    e0, e1 = figures["exp"]
+    a_log, r_log = figures["log"]
+    sizes = [(int(a), int(b)) for a, b in anchor_sizes]
+    if not sizes:
+        raise ValueError("the scale constant needs at least one anchor.")
+    k = float(k)
+    if not (math.isfinite(k) and k > 0.0):
+        raise ValueError(f"k_F must be positive and finite, not {k}.")
+    # Section 1c: the error of each log ratio before the library log.
+    lambdas = []
+    for n_quartets, edges in sizes:
+        total, central = _mean_length_errors(n_quartets, edges, kind)
+        lambdas.append(-math.log1p(-total) - math.log1p(-division) - math.log1p(-central))
+    n = len(sizes)
+    # Sections 1d to 1g: the logs, their sum, the mean, exp and the product.
+    upper = max(math.log(k / QUARTET_X_STAR), 0.0) + 1.0
+    mean_error = a_log + r_log * upper + (1.0 + r_log) * math.fsum(lambdas) / n
+    eps_m = ((1.0 + division) * (mean_error + _gamma(n - 1, unit) * (upper + mean_error))
+             + division * upper)
+    rho = (1.0 + unit) ** 2 * (1.0 + e0 + e1 * (upper + eps_m)) * math.exp(eps_m) - 1.0
+    if rho >= 1.0 or -math.log1p(-rho) > 1.0:
+        raise ValueError(f"the scale constant of {n} anchors has no rounding bound "
+                         f"at {kind}: the bound {rho} is too large.")
+    return _two_readings(rho)
+
+
+def _shape_and_baseline_terms(n_quartets, kind, path_edges, k_error):
+    """``(alpha_S, alpha_E, A_1, A_2)`` for two readings of S and E0.
+
+    The first reading has scaled lengths within delta of the reference, and
+    the second within delta' = (1 + delta)(1 + kappa) - 1 (section 2).  S is
+    within alpha_S S + A and E0 within alpha_E E0 + A, with A the value of
+    the reading (section 3).
+    """
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    n = int(n_quartets)
+    if n < 1:
+        raise ValueError(f"a sample of {n} quartets has no quality.")
+    kappa = float(k_error)
+    if not (math.isfinite(kappa) and 0.0 <= kappa < 1.0):
+        raise ValueError(f"k_error must be in [0, 1), not {kappa}.")
+    delta, _sigma = _scale_errors(unit, division, int(path_edges), n - 1)
+    delta_2 = (1.0 + delta) * (1.0 + kappa) - 1.0
+    a_1, c_norm = _divergence_error(kind, delta, delta)
+    a_2, _c = _divergence_error(kind, delta_2, delta_2)
+    alpha_s = _gamma(n - 1, unit) + division + c_norm
+    alpha_e = c_norm + 2.0 * unit + 2.0 * division + _gamma(2 * n, unit)
+    if max(alpha_s, alpha_e) >= 1.0:
+        raise ValueError(f"a sample of {n} quartets has no rounding bound at "
+                         f"{kind}, because alpha reaches 1.")
+    return alpha_s, alpha_e, a_1, a_2
+
+
+def _baseline_readings(alpha_e, a_1, a_2, baseline):
+    """``(E_lo, eps_1, eps_2)``: a lower bound on the exact E0 and the bounds
+    of the two readings, from the value of the first reading.  Sections 3c
+    and 4a."""
+    e_c = float(baseline)
+    eps_1 = (alpha_e * e_c + a_1) / (1.0 - alpha_e)
+    eps_2 = alpha_e * (e_c + eps_1) + a_2
+    low = e_c - eps_1
+    if low - max(eps_1, eps_2) <= 0.0:
+        raise ValueError(f"the baseline {e_c} lies within its rounding bound of "
+                         f"zero, so the quality has no rounding bound.")
+    return low, eps_1, eps_2
+
+
+def quartet_quality_error(n_quartets: int, kind: str, shape: float, baseline: float,
+                          path_edges: int, k_error: float) -> float:
+    """Return a bound on the difference of two readings of the quality.
+
+    The quality is q = min(1, max(0, 1 - S / E0)), with S = d_shape^2 and E0
+    the baseline of :func:`hifuku.metric.quartet.unrelated_baseline`, as
+    :class:`hifuku.metric.quartet.QuartetMetric` computes it.  Each reading
+    computes the columns, the scaled lengths, S and E0 itself, at precision
+    ``kind``, with sums in any order.  The second reading can use a k_F that
+    differs from the first reading's k_F by at most ``k_error`` of it.
+
+    When E0 = 0, both readings give q = 1, because E0 is 0 only when every
+    scaled length is 0.  The function then returns 0.
+
+    The scale error, the reductions and the steps of the quality are
+    rigorous.  The divergences are first order, as in
+    :func:`quartet_squared_distance_error`, whose assumptions hold here.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
+    sections 2 to 4.  Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)).
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    kind : str
+        The precision of both readings, "float32" or "float64".
+    shape : float
+        S from the first reading.
+    baseline : float
+        E0 from the first reading.
+    path_edges : int
+        The largest number of edges that one central or pendant length of
+        either tree adds.
+    k_error : float
+        A bound on |k_2 - k_1| / k_1, from :func:`quartet_scale_constant_error`.
+        0 when both readings use the same k_F.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If ``kind`` is not a precision of the quartet bound, if ``k_error``
+        is not in [0, 1), if an alpha reaches 1, or if E0 lies within its
+        bound of zero.
+    """
+    if float(baseline) == 0.0:
+        return 0.0
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    alpha_s, alpha_e, a_1, a_2 = _shape_and_baseline_terms(n_quartets, kind, path_edges,
+                                                           k_error)
+    e_lo, eps_e1, eps_e2 = _baseline_readings(alpha_e, a_1, a_2, baseline)
+    s_c = float(shape)
+    eps_s1 = (alpha_s * s_c + a_1) / (1.0 - alpha_s)
+    s_hi = s_c + eps_s1
+    eps_s2 = alpha_s * s_hi + a_2
+    total = 0.0
+    for eps_s, eps_e in ((eps_s1, eps_e1), (eps_s2, eps_e2)):
+        # Section 4: the ratio, its division, the subtraction and the clamp.
+        low = e_lo - eps_e
+        ratio = eps_s / low + eps_e * s_hi / (e_lo * low)
+        total += ratio + division * (s_hi + eps_s) / low + unit
+    return total
+
+
+def _pair_variance_errors(kind, deltas, contrast, v_pair, gram_1, gram_2, n_pairs, m):
+    """The bound on V_pair of each reading, from the matrices of the first.
+
+    ``gram_1`` and ``gram_2`` are the :class:`_GramMagnitudes` of the two
+    trees.  Section 5 of the derivation.
+    """
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    groups_1, groups_2 = contrast.shape
+    count = int(max(gram_1.counts.max(), gram_2.counts.max()))
+    terms = max(gram_1.terms, gram_2.terms)
+    # Section 5c: H and M.
+    eta_h = (1.0 + _gamma(terms + 2, unit)) * (1.0 + division) - 1.0
+    eta_m = (1.0 + eta_h) ** 2 * (1.0 + _gamma(n_pairs, unit)) - 1.0
+    # Sections 5a and 5b: the group lengths and Delta.
+    offsets = []
+    for delta in deltas:
+        delta_g = (1.0 + delta) * (1.0 + _gamma(count - 1, unit)) * (1.0 + division) - 1.0
+        a_g, c_norm = _divergence_error(kind, delta_g, delta_g)
+        offsets.append(2.0 * (a_g + c_norm))
+    # Section 5d: the magnitudes that cover the inputs of both readings.
+    abs_c = np.abs(contrast)
+    c_b = abs_c * (1.0 + 2.0 * unit) + sum(offsets)
+    m1_b = (1.0 + eta_m) ** 2 * gram_1.gram
+    m2_b = (1.0 + eta_m) ** 2 * gram_2.gram
+    left = c_b.T @ m1_b
+    y_b = left @ c_b
+    y_bm = float(np.sum(y_b * m2_b))
+    evaluation = _gamma(2 * groups_1 + groups_2 * groups_2, unit)
+    scale = 9.0 / 8.0 / (m * (m - 3))
+    out = []
+    for offset in offsets:
+        e_c = offset + unit * abs_c
+        y_err = e_c.T @ m1_b @ c_b + eta_m * y_b + left @ e_c
+        t_err = float(np.sum(y_err * m2_b)) + (eta_m + evaluation) * y_bm
+        out.append(scale * t_err * (1.0 + unit) * (1.0 + division)
+                   + (unit + division) * (abs(v_pair) + scale * t_err))
+    return out
+
+
+def _quartet_variance_error(kind, delta, w_rows, d_rows, w_cols, d_cols, n):
+    """The bound on (1/N^2) sum_q v_q of one order of the trees for one
+    reading.  Section 5e of the derivation."""
+    from hifuku.metric.quartet import _row_moments_kernel
+
+    unit, figures = _quartet_arithmetic(kind)
+    division = figures["division"]
+    a, c_norm = _divergence_error(kind, delta, delta)
+    e_j = a + c_norm
+    e_b = e_j + unit + division
+    e_s = 2.0 * e_j + e_j * e_j + 3.0 * unit + division
+    first, second = _row_moments_kernel(d_rows[0], d_rows[1], d_cols[0], d_cols[1],
+                                        w_cols.astype(np.float64))
+    mean = _gamma(w_cols.shape[0], unit) + division
+    e_f = e_b + mean * first
+    e_v = (e_s + mean * second) + (2.0 * first + e_f) * e_f + unit * (first * first + second)
+    v = np.maximum(second - first * first, 0.0)
+    value = float(np.sum(w_rows * v)) / (n * n)
+    return (float(np.sum(w_rows * e_v)) / (n * n)
+            + (_gamma(w_rows.shape[0], unit) + division) * value)
+
+
+def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: float,
+                        kind: str, path_edges: int, k_error: float,
+                        bins: int | None = None) -> float:
+    """Return a bound on the difference of two readings of the quality floor.
+
+    The floor is the value of :func:`hifuku.metric.quartet.quality_floor` at
+    the level QUARTET_QUALITY_DELTA: f = c sqrt(V_pair + V_quartet) / E0.
+    Each reading computes the columns, the scaled lengths, the length
+    groups, the matrices of V_pair, V_quartet and E0 itself, at precision
+    ``kind``, with sums in any order.  The second reading can use a k_F that
+    differs from the first reading's k_F by at most ``k_error`` of it.  The
+    function reads the magnitudes of the matrices of the first reading from
+    the arguments, as :func:`lambda_tolerance` reads its trees, so the bound
+    is a running bound on the data.
+
+    The bound holds under one condition: both readings put every quartet of
+    each tree in the same length group, as
+    :func:`hifuku.metric.quartet.length_groups` labels them.  This covers
+    one group for each distinct length and groups by quantiles.  The groups
+    change with the scaled lengths, and a quartet that moves to another
+    group changes a group length by a step that the bound does not cover.
+    The function cannot check the condition.  The caller compares the labels
+    of the two readings.
+
+    When E0 = 0, both readings give an infinite floor, and the function
+    returns 0.
+
+    The scale error, the sums, the matrix products and the Cantelli step are
+    rigorous.  The divergences and V_quartet are first order, as in
+    :func:`quartet_squared_distance_error`, whose assumptions hold here.
+    numpy's exp is assumed to be within the figure of the library exp.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
+    sections 2, 3, 5 and 6.  Ref: higham2002accuracy (Lemmas 3.1 and 3.3;
+    eq. (3.5)); lin1991divergence (Eq. 4.1).
+
+    Parameters
+    ----------
+    quartets, n_taxa, top1, x1, top2, x2
+        As for :func:`hifuku.metric.quartet.floor_variances`, from the first
+        reading.
+    baseline : float
+        E0 from the first reading.
+    kind : str
+        The precision of both readings, "float32" or "float64".
+    path_edges : int
+        The largest number of edges that one central or pendant length of
+        either tree adds.
+    k_error : float
+        A bound on |k_2 - k_1| / k_1, from :func:`quartet_scale_constant_error`.
+    bins : int or None
+        The largest number of length groups of each tree.  None gives
+        QUARTET_FLOOR_BINS.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`quartet_quality_error`.
+    """
+    from hifuku.constants import QUARTET_FLOOR_BINS, QUARTET_QUALITY_DELTA
+    from hifuku.metric import quartet as qm
+
+    if float(baseline) == 0.0:
+        return 0.0
+    bins = QUARTET_FLOOR_BINS if bins is None else int(bins)
+    unit, figures = _quartet_arithmetic(kind)
+    division, root = figures["division"], figures["sqrt"]
+    f = qm._floor_parts(quartets, n_taxa, top1, x1, top2, x2)
+    _alpha_s, alpha_e, a_1, a_2 = _shape_and_baseline_terms(f.n, kind, path_edges,
+                                                            k_error)
+    e_lo, eps_e1, eps_e2 = _baseline_readings(alpha_e, a_1, a_2, baseline)
+    delta, _sigma = _scale_errors(unit, division, int(path_edges), f.n - 1)
+    deltas = (delta, (1.0 + delta) * (1.0 + float(k_error)) - 1.0)
+
+    v_pair, pair_errors = 0.0, [0.0, 0.0]
+    if f.resolved:
+        scale_1, scale_2 = f.scales()
+        m_1, g_1, gram_1 = qm._pair_gram(f.pair_index, f.n_pairs, f.top1, f.x1,
+                                         scale_1, bins, f.values1, magnitudes=True)
+        m_2, g_2, gram_2 = qm._pair_gram(f.pair_index, f.n_pairs, f.top2, f.x2,
+                                         scale_2, bins, f.values2, magnitudes=True)
+        contrast = qm._group_contrast(g_1, g_2)
+        v_pair = qm._pair_variance(m_1, contrast, m_2, f.m)
+        pair_errors = _pair_variance_errors(kind, deltas, contrast, v_pair, gram_1,
+                                            gram_2, f.n_pairs, f.m)
+    v_quartet = max(qm._quartet_variance(f.w1, f.d1, f.w2, f.d2, f.n),
+                    qm._quartet_variance(f.w2, f.d2, f.w1, f.d1, f.n))
+    quartet_errors = [max(_quartet_variance_error(kind, d, f.w1, f.d1, f.w2, f.d2, f.n),
+                          _quartet_variance_error(kind, d, f.w2, f.d2, f.w1, f.d1, f.n))
+                      for d in deltas]
+    v_c = v_pair + v_quartet
+    eps_v = [p + q + unit * (v_c + p + q) for p, q in zip(pair_errors, quartet_errors)]
+
+    # Section 6: the Cantelli step and its final rounding.
+    c = math.sqrt((1.0 - QUARTET_QUALITY_DELTA) / QUARTET_QUALITY_DELTA)
+    final = (1.0 + unit) ** 2 * (1.0 + division) ** 2 * (1.0 + root) ** 2 - 1.0
+    v_lo = max(v_c - eps_v[0], 0.0)
+    v_hi = v_c + eps_v[0]
+    total = 0.0
+    for eps, eps_e in zip(eps_v, (eps_e1, eps_e2)):
+        e_low = e_lo - eps_e
+        v_low = max(v_lo - eps, 0.0)
+        denominator = math.sqrt(v_lo) + math.sqrt(v_low)
+        moved = math.sqrt(eps)
+        if denominator > 0.0:
+            moved = min(moved, eps / denominator)
+        change = c * (moved / e_low + math.sqrt(v_hi) * eps_e / (e_lo * e_low))
+        total += change + final * c * (math.sqrt(v_hi) + moved) / e_low
+    return total
