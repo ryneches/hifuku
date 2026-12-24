@@ -143,6 +143,7 @@ markers = [
     "platform_pins: digits pinned on one platform, libm or device; skipped unless pytest runs with --optional=platform_pins or --optional=all",
     "quartet_full: full-size quartet surveys and builds on the NCLDV markers (Python and web); skipped unless pytest runs with --optional=quartet_full or --optional=all",
     "bench: wall-clock and speed-ratio assertions, the smoke-size scripts/bench.py survey level, and the browser 2 s GPU task bound on hardware; skipped unless pytest runs with --optional=bench or --optional=all",
+    "docs_full: the documented quick starts at their documented budgets; skipped unless pytest runs with --optional=docs_full or --optional=all",
     "nested: tests implied by a default sibling on the same or a larger input, or by the same check in a cheaper form; skipped unless pytest runs with --optional=nested or --optional=all",
     "survey_statistics: statistical properties of whole real surveys (halt calibration, coherence, CPU against GPU in distribution); skipped unless pytest runs with --optional=survey_statistics or --optional=all",
 ]

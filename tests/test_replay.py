@@ -188,16 +188,23 @@ except Exception:                       # pragma: no cover
     _CUDA_OK = False
 
 
+#: The length of each device leg.  With 32 walkers of 8 steps, a checkpoint
+#: holds 2048 variations, so a leg of 4096 is two whole checkpoints: its replay
+#: passes an interior checkpoint, and each checkpoint proposes every move kind.
+#: A longer leg repeats the same comparison.
+_DEVICE_LEG = 4096
+
+
 @pytest.fixture(scope="module")
 def device_project(tmp_path_factory):
     """Two sealed device legs of geneB through the file, and the framework."""
-    return _device_legs(tmp_path_factory, "cuda", n_iters=20000)
+    return _device_legs(tmp_path_factory, "cuda", n_iters=_DEVICE_LEG)
 
 
 @pytest.fixture(scope="module")
 def wgsl_project(tmp_path_factory):
     """Two sealed WebGPU legs of geneB through the file, and the framework."""
-    return _device_legs(tmp_path_factory, "wgsl", n_iters=4096)
+    return _device_legs(tmp_path_factory, "wgsl", n_iters=_DEVICE_LEG)
 
 
 def _wgsl_ok():

@@ -16,9 +16,11 @@ module scope. A module-scope import there closes the loop: importing
 ``metric.device``, which asks a half-built ``chain_tree`` for values it has yet
 to define.
 
-Each module is imported in a subprocess, because an import inside this process
-would find the package already built by the imports at the top of the suite,
-which is the ordering that hides the fault.
+The imports run in a subprocess, because an import inside this process would
+find the package already built by the imports at the top of the suite, which
+is the ordering that hides the fault.  The default test imports every module
+in one subprocess and forgets the package before each import.  The nested
+group imports each module in a subprocess of its own.
 """
 from __future__ import annotations
 
@@ -59,9 +61,41 @@ MODULES = [
 ]
 
 
+#: Run in one fresh interpreter: before each import, forget every hifuku
+#: module, so that the import builds the package from that module.  Numpy,
+#: numba and h5py stay loaded, which is most of the cost of a fresh
+#: interpreter.
+_EACH_FIRST = """
+import sys, traceback
+failed = []
+for module in sys.argv[1:]:
+    for name in [n for n in sys.modules if n == "hifuku" or n.startswith("hifuku.")]:
+        del sys.modules[name]
+    try:
+        __import__(module)
+    except Exception:
+        failed.append(module + ":\\n" + traceback.format_exc()[-2000:])
+print("\\n".join(failed))
+sys.exit(1 if failed else 0)
+"""
+
+
+def test_each_module_imports_first():
+    """No module requires another to have been imported before it."""
+    done = subprocess.run(
+        [sys.executable, "-c", _EACH_FIRST, *MODULES],
+        capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, (
+        f"these modules fail when imported first:\n{done.stdout}{done.stderr[-2000:]}")
+
+
+@pytest.mark.nested
 @pytest.mark.parametrize("module", MODULES)
 def test_it_imports_first(module):
-    """No module requires another to have been imported before it."""
+    """No module requires another to have been imported before it, each in
+    an interpreter of its own.  test_each_module_imports_first checks the
+    same imports in one interpreter; this form also isolates each import from
+    the side effects of the imports before it."""
     done = subprocess.run(
         [sys.executable, "-c", f"import {module}"],
         capture_output=True, text=True, timeout=300)

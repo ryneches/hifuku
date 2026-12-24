@@ -152,10 +152,21 @@ def test_runs_on_one_thread():
 """
 
 
+#: A conftest that applies the thread limit of the suite's conftest and
+#: nothing else.  The suite's conftest also probes the WebGPU device for its
+#: report header and orders the tests, which costs seconds in each worker.
+_LIMIT_ONLY_CONFTEST = """
+from tests.conftest import _limit_threads
+
+
+def pytest_configure(config):
+    _limit_threads(config)
+"""
+
+
 @needs_two
 def test_an_xdist_worker_runs_on_one_thread(pytester, monkeypatch):
-    pytester.makeconftest(
-        (Path(__file__).with_name("conftest.py")).read_text(encoding="utf-8"))
+    pytester.makeconftest(_LIMIT_ONLY_CONFTEST)
     pytester.makepyfile(test_worker=_WORKER_TEST)
     root = str(Path(__file__).resolve().parents[1])
     monkeypatch.delenv(THREADS_VARIABLE, raising=False)

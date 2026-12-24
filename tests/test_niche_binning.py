@@ -121,10 +121,13 @@ def test_a_device_survey_finds_the_same_niches_under_two_extents():
             for g in ("A", "B", "C")}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
     tri = AnchorTriangle.from_anchors(r1, r2, r3)
+    # Equal niche sets hold at any length.  The gate and the cell leave four
+    # niches to fill, and 4096 variations fill all four, as 20 000 do.
     runs = [run_archive_gpu(r1, r2, r3, alns["A"], jc69(), [r1], tri, tt,
-                            cell=0.125, seed=3, n_iters=20_000,
+                            cell=0.125, seed=3, n_iters=4096,
                             logl_margin=15.0, halt=False, extent=extent)
             for extent in (4.0, 9.0)]
     a, b = (r.archive for r in runs)
+    assert len(a.elites) > 1
     assert set(a.elites) == set(b.elites)
     assert all(a.elites[k].logL == b.elites[k].logL for k in a.elites)

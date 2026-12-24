@@ -49,9 +49,12 @@ def setup():
 def gpu_result(setup):
     from hifuku.gpu_walk import run_archive_gpu
     s = setup
+    # The tests ask that the walk left its seed niche, that the curves are
+    # monotone over several checkpoints and that the stored trees are the
+    # elites.  None of these depends on the length past a few checkpoints.
     return run_archive_gpu(
         s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
-        s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0, n_iters=250000,
+        s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0, n_iters=20000,
     )
 
 

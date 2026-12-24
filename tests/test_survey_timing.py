@@ -38,7 +38,9 @@ def _timed_survey():
                          model="jc69", w=0.5, min_occupancy=0.0)
     batch = Batch(framework=spec, label="timed",
                   work=[WorkSpec(chart=0, genes=["A", "B"])],
-                  params={"cell": 0.125, "n_iters": 3000, "seed": 0,
+                  # The tests read the timing fields, not the amount of
+                  # work, so a short survey serves.
+                  params={"cell": 0.125, "n_iters": 1000, "seed": 0,
                           "halt": False},
                   gpu_params={})
     return Survey.run(batch, Framework.build(spec), device="cpu")

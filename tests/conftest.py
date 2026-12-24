@@ -43,6 +43,7 @@ OPTIONAL_GROUPS: dict[str, str] = {
     "bench": "wall-clock and speed-ratio assertions, the smoke-size "
              "scripts/bench.py survey level, and the browser 2 s GPU task "
              "bound on hardware",
+    "docs_full": "the documented quick starts at their documented budgets",
     "nested": "tests implied by a default sibling on the same or a larger "
               "input, or by the same check in a cheaper form",
     "survey_statistics": "statistical properties of whole real surveys (halt "
