@@ -1140,7 +1140,7 @@ class Survey:
                 for rec in run.surveys if self.fidelity_of(run, rec) is None]
         made = []
         for run, rec in todo:
-            measured = measure_record(rec, self.metric, **kwargs)
+            measured = measure_record(rec, self.metric, self.framework, **kwargs)
             self.fidelity[(run.run_id, rec.chart, rec.gene)] = measured
             made.append(((run, rec), measured))
             if progress is not None:

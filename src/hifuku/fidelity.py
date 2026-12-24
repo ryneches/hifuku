@@ -527,14 +527,15 @@ def _fidelity(rows_sq, pair_distances, tree_spread, X, z, places, cell, k, rows,
                          continuity_se=cont_se, **spread)
 
 
-def measure_record(record, metric, **kwargs) -> ChartFidelity:
+def measure_record(record, metric, framework=None, **kwargs) -> ChartFidelity:
     """Measure the fidelity of one survey record's archive.
 
     Parameters
     ----------
     record : hifuku.survey_io.SurveyRecord
-        The record.  Its archive must hold its anchors, so that the chart
-        positions can be read in Cartesian coordinates.
+        The record.  For the branch score, its archive must hold its
+        anchors, so that the chart positions can be read in Cartesian
+        coordinates.
     metric : hifuku.metric.BranchScoreMetric or hifuku.metric.QuartetMetric
         The metric of the survey, :attr:`hifuku.survey_io.Survey.metric`.
         For the branch score, the function reads the split coordinates of
@@ -542,6 +543,14 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
         function compares all the elites on one quartet sample
         (:func:`hifuku.ordination.cloud_sample`), and reads their
         distances (:func:`distance_fidelity`).
+    framework : hifuku.framework.Framework, optional
+        The framework of the survey, :attr:`hifuku.survey_io.Survey.framework`.
+        The quartet metric needs it.  The survey placed each elite with the
+        triangle of the gene on its sample of N_g quartets, not with the
+        stored triangle of the chart.  The function gets that triangle from
+        :meth:`hifuku.framework.Framework.gene_triangle` with
+        ``n=record.quartet_n``, and maps the coordinates of each elite to
+        the chart plane through it.  The branch score does not use it.
     **kwargs
         Passed to :func:`chart_fidelity` or :func:`distance_fidelity`.
         ``seed`` defaults to the record's survey seed.  For the quartet
@@ -551,10 +560,19 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
     Returns
     -------
     ChartFidelity
+
+    Raises
+    ------
+    ValueError
+        The metric is the quartet metric, and ``framework`` is None.
     """
     from hifuku.metric import QuartetMetric
     from hifuku.ordination import cloud_sample, split_coordinates
 
+    quartet = isinstance(metric, QuartetMetric)
+    if quartet and framework is None:
+        raise ValueError("the chart fidelity of a quartet record needs the framework "
+                         "of the survey, for the triangle of the gene")
     archive = record.archive
     trees = [archive.tree_at(key) for key in archive.elites]
     if not trees:
@@ -564,10 +582,12 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
                              trustworthiness_se=nan, continuity_se=nan,
                              squared_distance_kept=nan, z_median=nan,
                              z_p90=nan, result_digest=record.result_digest)
-    x, y, _logL, z = archive.points(coords="cartesian")
+    anchors = (framework.gene_triangle(record.chart, record.gene, n=record.quartet_n)
+               if quartet else None)
+    x, y, _logL, z = archive.points(coords="cartesian", anchors=anchors)
     lam1, lam2, _logL, _z = archive.points(coords="barycentric")
     kwargs.setdefault("seed", int(record.seed))
-    if isinstance(metric, QuartetMetric):
+    if quartet:
         kwargs.setdefault("exact_max", QUARTET_FIDELITY_EXACT_MAX)
         on_sample = metric.with_sample(cloud_sample(trees, metric))
         return distance_fidelity(on_sample.pair_distance_function(trees),

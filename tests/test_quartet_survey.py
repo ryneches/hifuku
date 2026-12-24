@@ -701,8 +701,10 @@ def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
 def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
     """The chart fidelity of a quartet record compares all its elites on one
     sample, so its distances are those of quartet_distances, bit for bit.
-    The record measure has the exact limit QUARTET_FIDELITY_EXACT_MAX by
-    default; a small limit also checks the sampled path."""
+    The chart positions come from the triangle of the gene on its sample of
+    N_g quartets, which placed the elites.  The record measure has the exact
+    limit QUARTET_FIDELITY_EXACT_MAX by default; a small limit also checks
+    the sampled path."""
     import dataclasses
 
     from hifuku.constants import FIDELITY_SAMPLE, QUARTET_FIDELITY_EXACT_MAX
@@ -719,7 +721,8 @@ def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
         found = quartet_distances(trees, survey.metric)
         assert len(found.direct) == len(trees)
         D = found.D
-        x, y, _logL, z = archive.points(coords="cartesian")
+        triangle = survey.framework.gene_triangle(rec.chart, rec.gene, n=rec.quartet_n)
+        x, y, _logL, z = archive.points(coords="cartesian", anchors=triangle)
         lam1, lam2, _logL, _z = archive.points(coords="barycentric")
         want = distance_fidelity(lambda p: D[p[:, 0], p[:, 1]],
                                  np.column_stack([x, y]), z,
@@ -727,11 +730,26 @@ def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
                                  cell=archive.cell, seed=int(rec.seed),
                                  exact_max=exact_max, sample=sample,
                                  result_digest=rec.result_digest)
-        got = measure_record(rec, survey.metric, **kwargs)
+        got = measure_record(rec, survey.metric, survey.framework, **kwargs)
+        # The triangle of the chart gives other positions.
+        chart_x, chart_y, _logL, _z = archive.points(coords="cartesian")
+        assert not np.array_equal(np.column_stack([x, y]),
+                                  np.column_stack([chart_x, chart_y]))
         # NaN agrees with NaN: a short survey can hold too few elites for the
         # neighborhood measures.
         for a, b in zip(dataclasses.astuple(got), dataclasses.astuple(want)):
             assert a == b or (isinstance(a, float) and math.isnan(a) and math.isnan(b))
+
+
+@needs_markers
+def test_the_record_fidelity_of_a_quartet_record_needs_the_framework(
+        quartet_survey_file):
+    from hifuku.fidelity import measure_record
+    from hifuku.survey_io import Survey
+    survey = Survey.load(quartet_survey_file)
+    _run, rec = next(iter(survey.records()))
+    with pytest.raises(ValueError, match="framework"):
+        measure_record(rec, survey.metric)
 
 
 @needs_markers

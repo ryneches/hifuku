@@ -6,7 +6,10 @@ with the quartet metric.  For each survey record, it gets the exact tree
 distance of every pair of elites with the metric of the survey.  For the
 quartet metric, all the elites of a record are compared on one quartet
 sample of ``QUARTET_N`` quartets, from the taxa that they all hold
-(``hifuku.ordination.cloud_sample``).  The script then writes these tables,
+(``hifuku.ordination.cloud_sample``).  The chart position of each elite of
+a quartet survey comes from the triangle of its gene on the sample of N_g
+quartets that placed the gene (``Framework.gene_triangle``), as in
+``hifuku.fidelity.measure_record``.  The script then writes these tables,
 as CSV files, into an output folder:
 
 - ``records.csv``: for each record, the chart and its anchors, the number of
@@ -179,7 +182,12 @@ def measure(path: Path, out: Path, match: Path | None,
         head = dict(gene=rec.gene, chart=rec.chart, n=n,
                     result_digest=rec.result_digest)
         print(f"{rec.gene}: {n} elites", flush=True)
-        x, y, _logL, z = arch.points(coords="cartesian")
+        # A quartet survey placed each elite with the triangle of the gene on
+        # its sample of N_g quartets, so the chart positions come from that
+        # triangle and not from the stored triangle of the chart.
+        anchors = (survey.framework.gene_triangle(rec.chart, rec.gene, n=rec.quartet_n)
+                   if isinstance(survey.metric, QuartetMetric) else None)
+        x, y, _logL, z = arch.points(coords="cartesian", anchors=anchors)
         lam1, lam2, _logL, _z = arch.points(coords="barycentric")
         X = np.column_stack([x, y])
         target = targets.get(rec.gene)
