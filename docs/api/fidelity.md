@@ -31,8 +31,9 @@ the quartet sample, so for this metric the exact limit is
 `QUARTET_FIDELITY_EXACT_MAX` (800 elites), a declared cost limit. Up to the
 limit the function reads every pair. Above it, it reads the distances from
 each sampled elite to every elite, and estimates the squared distance over
-all pairs from those rows. At the limit the two counts of distances are
-equal, so the cost rises with the elite count without a step;
+all pairs from those rows. The exact and the sampled counts of distances are
+equal at 801 elites, one above the limit, so the cost rises with the elite
+count without a step;
 `distance_pairs` gives the count. The record measures of the module need only
 distances, so none of them is missing for the quartet metric. The
 out-of-plane residual is the residual that the survey stored for each elite.
