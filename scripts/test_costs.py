@@ -12,7 +12,15 @@ With ``--write-durations tests/durations.json``, it also writes the total
 seconds of each test to that file.  The test suite reads it to queue the
 longest tests first (see ``tests/scheduling.py``).  A test that the durations
 output does not name, because it took less than the display threshold, is
-not in the file, and the suite queues it last.
+not in the file, and the suite queues it last.  Give the durations of a run
+without CUDA and of a run on a GPU, so that the file names the tests that
+each run skips::
+
+    python scripts/test_costs.py cpu.txt gpu.txt \\
+        --write-durations tests/durations.json
+
+With several durations files, each test takes its cost from the run in which
+it cost the most, for the tables and for the durations file.
 
 With ``--coverage``, it also reads a coverage database recorded with
 ``pytest --cov=hifuku --cov-context=test`` over the whole suite, and reports,
@@ -195,6 +203,21 @@ def per_test_table(tests: dict[str, PhaseCost], count: int) -> str:
     return _table(["test", "call s", "setup s", "total s"], rows)
 
 
+def most_costly_run(runs) -> dict[str, PhaseCost]:
+    """Merge the costs of several runs.  Each test takes its cost from the run
+    in which its total was largest.
+
+    A run without CUDA skips the device tests, and a run on a GPU makes the
+    WGSL tests on llvmpipe look cheap, so neither run alone ranks every test.
+    """
+    merged: dict[str, PhaseCost] = {}
+    for run in runs:
+        for nodeid, cost in run.items():
+            if nodeid not in merged or cost.total > merged[nodeid].total:
+                merged[nodeid] = cost
+    return merged
+
+
 def seconds_by_test(tests: dict[str, PhaseCost]) -> dict[str, float]:
     """Return the total seconds of each test, to two decimal places, which is
     the precision of the pytest durations report."""
@@ -203,7 +226,9 @@ def seconds_by_test(tests: dict[str, PhaseCost]) -> dict[str, float]:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("durations", type=Path, help="pytest --durations=0 output")
+    parser.add_argument("durations", type=Path, nargs="+",
+                        help="pytest --durations=0 output; with several files, "
+                             "each test takes the run in which it cost the most")
     parser.add_argument("--vitest", type=Path, help="vitest --reporter=json output")
     parser.add_argument("--vitest-root", default="",
                         help="prefix to remove from vitest file paths")
@@ -218,7 +243,7 @@ def main(argv: list[str] | None = None) -> None:
                              "which the suite reads to queue the longest tests first")
     args = parser.parse_args(argv)
 
-    tests = read_durations(args.durations.read_text())
+    tests = most_costly_run(read_durations(path.read_text()) for path in args.durations)
     if args.write_durations:
         args.write_durations.write_text(
             json.dumps(seconds_by_test(tests), indent=1, sort_keys=True) + "\n")

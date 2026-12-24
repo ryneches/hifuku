@@ -25,6 +25,7 @@ import json
 import os
 import pickle
 import shutil
+import warnings
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -39,11 +40,27 @@ DURATIONS_FILE = Path(__file__).with_name("durations.json")
 
 
 def read_durations(path: Path = DURATIONS_FILE) -> dict[str, float]:
-    """Return the recorded seconds of each test, or nothing if no file."""
+    """Return the recorded seconds of each test, or nothing if no file.
+
+    A file that is not a JSON object of numbers, for example one with merge
+    conflict markers, gives a warning and nothing, so the run keeps the
+    collection order instead of stopping.
+    """
     try:
-        return json.loads(path.read_text())
+        durations = json.loads(path.read_text())
     except FileNotFoundError:
         return {}
+    except ValueError as exc:
+        warnings.warn(f"{path} is not valid JSON ({exc}); the tests run in "
+                      f"collection order", UserWarning, stacklevel=2)
+        return {}
+    if not isinstance(durations, dict) or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool)
+            for v in durations.values()):
+        warnings.warn(f"{path} is not an object that maps test ids to seconds; "
+                      f"the tests run in collection order", UserWarning, stacklevel=2)
+        return {}
+    return durations
 
 
 def _groups(nodeid: str) -> list[str]:
@@ -74,10 +91,12 @@ def longest_first(nodeids: Sequence[str], seconds: dict[str, float],
     Equal durations keep the collection order.  The tests that ``seconds``
     does not name follow, in collection order.
 
-    For ``workers`` above one, that order is dealt in turn to the runs of the
-    queue that the work-stealing scheduler gives each worker, so worker ``i``
-    starts with the ``i``-th test of the order, and the tests of one module
-    stay in sequence within each run.
+    For ``workers`` above one, the ``workers`` longest tests, each by its own
+    duration, start the runs of the queue that the work-stealing scheduler
+    gives each worker, one test for each run.  The other tests, in the order
+    above, are dealt in turn to the runs after them.  The tests of one module
+    thus stay in sequence within each run, and a worker builds a module
+    fixture at most once.
     """
     recorded = [i for i, nodeid in enumerate(nodeids) if nodeid in seconds]
     absent = [i for i, nodeid in enumerate(nodeids) if nodeid not in seconds]
@@ -100,9 +119,12 @@ def longest_first(nodeids: Sequence[str], seconds: dict[str, float],
             out += [-longest[group], first[group]]
         return out + [-seconds[nodeid]]
 
-    order = sorted(recorded, key=key) + absent
+    grouped = sorted(recorded, key=key)
     if workers <= 1:
-        return order
+        return grouped + absent
+    heads = sorted(recorded, key=lambda i: -seconds[nodeids[i]])[:workers]
+    chosen = set(heads)
+    order = heads + [i for i in grouped if i not in chosen] + absent
     sizes = _queue_sizes(len(order), workers)
     runs: list[list[int]] = [[] for _ in range(workers)]
     position = 0
@@ -131,6 +153,11 @@ def _shared_root(tmp_path_factory) -> Path:
 
 @contextlib.contextmanager
 def _locked(path: Path):
+    """Hold an exclusive lock on the file ``path`` for the ``with`` block.
+
+    Without ``fcntl`` there is no lock, and :func:`_shared_root` then gives
+    each process a folder of its own.
+    """
     if fcntl is None:
         yield
         return

@@ -60,6 +60,21 @@ def test_the_durations_file_holds_the_seconds_of_each_test(costs, tmp_path):
         "tests/test_b.py::TestThing::test_x": 3.5}
 
 
+def test_several_durations_files_keep_the_larger_time_of_each_test(costs, tmp_path):
+    cpu = tmp_path / "cpu.txt"
+    cpu.write_text(DURATIONS)
+    gpu = tmp_path / "gpu.txt"
+    gpu.write_text("2.00s call     tests/test_a.py::test_quick\n"
+                   "9.00s call     tests/test_c.py::test_device\n")
+    out = tmp_path / "durations.json"
+    costs.main([str(cpu), str(gpu), "--write-durations", str(out)])
+    assert json.loads(out.read_text()) == {
+        "tests/test_a.py::test_quick": 2.0,
+        "tests/test_a.py::test_slow[case one]": 16.5,
+        "tests/test_b.py::TestThing::test_x": 3.5,
+        "tests/test_c.py::test_device": 9.0}
+
+
 def test_vitest_tests_and_files_are_read_in_seconds(costs):
     report = {"testResults": [
         {"name": "/x/web/test/a.test.js", "startTime": 1000, "endTime": 3500,

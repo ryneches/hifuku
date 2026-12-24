@@ -4,7 +4,8 @@ import os
 
 import pytest
 
-from tests.scheduling import copy_of, longest_first, shared_folder, shared_object
+from tests.scheduling import (copy_of, longest_first, read_durations, shared_folder,
+                              shared_object)
 
 A = "tests/test_a.py"
 B = "tests/test_b.py"
@@ -50,6 +51,35 @@ def test_each_worker_starts_with_one_of_the_longest_tests():
     assert sorted(run[0] for run in runs) == [6, 7, 8, 9]
     for run in runs:
         assert run == sorted(run, reverse=True)
+
+
+def test_the_longest_tests_of_different_modules_start_different_workers():
+    """The second-longest test belongs to another module than the longest,
+    and still starts a run of its own."""
+    ids = ([f"{A}::test_longest"] + [f"{A}::test_{n}" for n in range(6)]
+           + [f"{B}::test_second"] + [f"{B}::test_{n}" for n in range(3)])
+    seconds = {nodeid: 1.0 for nodeid in ids}
+    seconds[f"{A}::test_longest"] = 100.0
+    seconds[f"{A}::test_0"] = 20.0
+    seconds[f"{B}::test_second"] = 50.0
+    order = [ids[i] for i in longest_first(ids, seconds, workers=2)]
+    sizes = [5, 6]
+    heads = {order[0], order[sizes[0]]}
+    assert heads == {f"{A}::test_longest", f"{B}::test_second"}
+    # Within each run, the tests of one module are next to each other.
+    for run in (order[:sizes[0]], order[sizes[0]:]):
+        files = [nodeid.split("::")[0] for nodeid in run[1:]]
+        assert files == sorted(files, key=files.index)
+
+
+def test_a_malformed_durations_file_warns_and_gives_no_durations(tmp_path):
+    path = tmp_path / "durations.json"
+    path.write_text('<<<<<<< HEAD\n{"tests/test_a.py::test_x": 1.0}\n')
+    with pytest.warns(UserWarning, match="collection order"):
+        assert read_durations(path) == {}
+    path.write_text('{"tests/test_a.py::test_x": "slow"}')
+    with pytest.warns(UserWarning, match="collection order"):
+        assert read_durations(path) == {}
 
 
 def test_a_shared_folder_is_built_once_and_each_copy_stands_alone(
