@@ -14,7 +14,7 @@ import { buildSetup, kernelSource } from "../../docs/app/gpu/setup.js";
 import { completeTask, makeTask, makeTasks, parseTask, prepareFramework } from "../../docs/app/inputs.js";
 import { layerFromText, placeLayer } from "../../docs/app/layers.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
-import { BUILD_NOTE, LAYER_NOTE, metricSupport } from "../../docs/app/support.js";
+import { BUILD_NOTE, metricSupport } from "../../docs/app/support.js";
 import { writeNewick } from "@hifuku/phylo/newick.js";
 
 /** @param {string} p */
@@ -82,10 +82,10 @@ describe("the tools that use the branch score only are off for a quartet framewo
     expect(metricSupport(null).note).toBe(null);
   });
 
-  test("a dropped tree has no place on a quartet chart, and a place on a branch-score chart", () => {
+  test("a dropped tree has no place on a quartet chart until a gene's placement is given, and a place on a branch-score chart", () => {
     const quartetLayer = layerFromText("anchor.nwk", anchorText(fw), new Set());
     const q = placeLayer(quartetLayer, prepareFramework(fw));
-    expect(q.missing.get(0)).toBe(LAYER_NOTE);
+    expect(q.missing.get(0)).toMatch(/no placement/);
     expect(Number.isNaN(q.points[0])).toBe(true);
     const branchLayer = layerFromText("anchor.nwk", anchorText(branch), new Set());
     const b = placeLayer(branchLayer, prepareFramework(branch));

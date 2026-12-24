@@ -5,7 +5,9 @@
 import { readNewick, splitNewick } from "@hifuku/phylo/newick.js";
 import { pyStrip } from "@hifuku/phylo/text.js";
 import { locateTree } from "./chart.js";
-import { LAYER_NOTE } from "./support.js";
+
+/** The most taxa that the reason of a tree that lacks placement taxa names. */
+const MISSING_TAXA_SHOWN = 5;
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 /** @typedef {ReturnType<typeof import("./inputs.js").prepareFramework>} Prepared */
@@ -49,11 +51,27 @@ export function layerFromText(name, text, taken) {
 }
 
 /**
+ * The names of the placement taxa that a tree lacks, in the order of the
+ * taxon table.
+ * @param {Tree} tree @param {number[]} placementTaxa  global indices
+ * @param {string[]} taxa  the framework's taxa, by global index
+ */
+function lackedTaxa(tree, placementTaxa, taxa) {
+  const held = new Set(tree.names.slice(0, tree.nLeaves));
+  return placementTaxa.map((g) => taxa[g]).filter((name) => !held.has(name));
+}
+
+/**
  * The places of a layer's trees on a chart, (lambda1, lambda2) pairs in file
  * order, NaN for a tree with no place, and the reason each such tree has
- * none, by its index.  On a chart of the quartet metric, no tree has a
- * place (support.js).
- * @param {LayerSource} layer @param {Prepared} prepared
+ * none, by its index.  On a chart of the quartet metric, a tree is placed
+ * with the placement of the gene that the page shows (prepared.quartet,
+ * from genePlacement): the tree is measured on the gene's sample against the
+ * anchors, and the place is in the triangle of the anchor distances on the
+ * gene's placement taxa.  A tree needs every placement taxon; its other taxa
+ * are not read.
+ * @param {LayerSource} layer
+ * @param {Prepared & {quartet?: import("./inputs.js").GenePlacement}} prepared
  * @returns {{points: Float64Array, missing: Map<number, string>}}
  */
 export function placeLayer(layer, prepared) {
@@ -65,11 +83,23 @@ export function placeLayer(layer, prepared) {
       missing.set(k, `it could not be read: ${t.error}`);
       return;
     }
-    if (prepared.metric.quartet) {
-      missing.set(k, LAYER_NOTE);
+    const placement = prepared.quartet;
+    if (prepared.metric.quartet && !placement) {
+      missing.set(k, "the page holds no placement of a gene on this chart");
       return;
     }
-    const place = locateTree(t.tree, prepared.anchors, prepared.chart.vertices, prepared.metric);
+    if (placement) {
+      const lacking = lackedTaxa(t.tree, placement.taxa, prepared.taxa);
+      if (lacking.length) {
+        const shown = lacking.slice(0, MISSING_TAXA_SHOWN).join(", ");
+        missing.set(k, `it lacks ${lacking.length} of the gene's placement taxa: ${shown}` +
+                       `${lacking.length > MISSING_TAXA_SHOWN ? ", ..." : ""}`);
+        return;
+      }
+    }
+    const place = placement
+      ? locateTree(t.tree, prepared.anchors, placement.vertices, prepared.metric, placement)
+      : locateTree(t.tree, prepared.anchors, prepared.chart.vertices, prepared.metric);
     if ("error" in place) {
       missing.set(k, place.error);
       return;

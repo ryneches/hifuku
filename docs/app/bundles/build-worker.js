@@ -2040,7 +2040,7 @@ function treeDistance(t1, t2, options) {
   if (q) return [quartetDistance(t1, t2, { ...q, globalIndex: options.globalIndex }), NaN];
   return branchScore(t1, t2, options);
 }
-function anchorDistances(trees, options) {
+function anchorDistances2(trees, options) {
   const n = trees.length;
   const dist = Array.from({ length: n }, () => new Array(n).fill(0));
   const qual = Array.from({ length: n }, () => new Array(n).fill(1));
@@ -2079,7 +2079,7 @@ function triangleQuality(P, maxSweeps) {
   return { Q: lmin / lmax, lmin, lmax };
 }
 function chartGeometry(anchors, options) {
-  const { dist, qual } = anchorDistances(anchors, options);
+  const { dist, qual } = anchorDistances2(anchors, options);
   for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
     if (!options.quartet && qual[i][j] < options.bFracMin) {
       throw new Error(`metric saturation: anchor pair (r${i + 1}, r${j + 1}) has B_frac ${qual[i][j]} < ${options.bFracMin}`);
@@ -2318,7 +2318,7 @@ function misfit(s, P, tri, anisotropy) {
 }
 function chartTable(trees, labels, metric, numerics) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
-  const { dist: D, qual: B } = anchorDistances(trees, metric);
+  const { dist: D, qual: B } = anchorDistances2(trees, metric);
   const triples = [];
   const n = trees.length;
   for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);

@@ -1749,6 +1749,7 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
     from hifuku.archive import locate_tree
     from hifuku.fidelity import minimum_spanning_tree_of_distances, mst_extension
     from hifuku.ordination import cloud_sample
+    from hifuku.precision import quartet_lambda_error
     from hifuku.wgsl.pairs import pair_columns, pair_squared_bounds
 
     table = framework.taxon_table
@@ -1799,11 +1800,20 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
     shown = sorted({0, len(trees) // 3, 2 * len(trees) // 3, len(trees) - 1})
     placement = [table.label_of(t) for t in placed.tree_metric.sample.taxa]
     cases = []
+    tolerances = []
     for k in shown:
         lam1, lam2, z = locate_tree(trees[k], table, placed, coords="barycentric")
         x1, y1, _z = locate_tree(trees[k], table, placed, coords="cartesian")
         cases.append({"key": list(map(int, keys[k])), "newick": archive.newick_at(keys[k]),
                       "lam": [lam1, lam2], "xy": [x1, y1], "z": z})
+        # Two float64 readings of the place differ by at most twice the bound
+        # of one reading (precision.quartet_lambda_error).
+        metric = placed.tree_metric
+        squared = [float(metric.distance(trees[k], a)) ** 2
+                   for a in (placed.r1, placed.r2, placed.r3)]
+        edges = max(t.n_nodes for t in (trees[k], placed.r1, placed.r2, placed.r3)) - 1
+        tolerances.append(2.0 * quartet_lambda_error(squared, placed, len(metric.sample),
+                                                     "float64", edges, metric.rho))
     cut = placement[0]
     short = trees[0].restrict([t for t in trees[0].leaf_labels if t != cut])
     try:
@@ -1813,7 +1823,7 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
     else:
         raise RuntimeError("locate_tree placed a tree that lacks a placement taxon")
     layers = {"gene": gene, "quartet_n": quartet_n, "placement_taxa": placement,
-              "cases": cases,
+              "cases": cases, "lambda_tolerance": max(tolerances),
               "missing": {"newick": short.as_newick(), "removed": cut, "error": refused}}
     return pairs, layers
 
