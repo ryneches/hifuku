@@ -1,8 +1,9 @@
 // The framework build of the browser application (build.js), in a Web
 // Worker, so that the page goes on drawing and answering while neighbor
-// joining and chart selection run.  The page posts the alignment files and
-// defaults.json; the worker posts each progress line, then the framework
-// or the reason it could not be built.
+// joining and chart selection run.  The page posts the alignment files,
+// defaults.json and the tree metric ("branch_score" when it posts none);
+// the worker posts each progress line, then the framework or the reason it
+// could not be built.
 //
 // No browser is known to apply a page's import map inside a worker, and
 // build.js imports the packages by name (@hifuku/exact, @hifuku/phylo).
@@ -15,10 +16,10 @@ import { buildFramework } from "./build.js";
 const scope = globalThis;
 
 scope.onmessage = async (/** @type {MessageEvent} */ event) => {
-  const { files, defaults } = event.data;
+  const { files, defaults, metric = "branch_score" } = event.data;
   try {
     const framework = await buildFramework(files, defaults, {
-      progress: (/** @type {string} */ text) => scope.postMessage({ progress: text }),
+      metric, progress: (/** @type {string} */ text) => scope.postMessage({ progress: text }),
     });
     scope.postMessage({ framework });
   } catch (error) {

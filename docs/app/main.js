@@ -918,7 +918,10 @@ async function main() {
     const failed = made.pool.failed.length;
     readout.textContent = `${datasetName}: chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}. ` +
       `This is ${made.chart.label}, recommended for ${gene.value}.` +
-      (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "");
+      (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "") +
+      // The warnings of a quartet build: a gene that needs more quartets
+      // than the cap on its chart.
+      (made.pool.warnings ?? []).map((/** @type {string} */ w) => ` Warning: ${w}.`).join("");
   }
 
   /**

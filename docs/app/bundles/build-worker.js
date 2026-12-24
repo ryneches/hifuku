@@ -1667,40 +1667,6 @@ function njTree(aln, { minOccupancy, cap, namespace }) {
   return keep.length === tree.nLeaves ? tree : restrictTree(tree, new Set(keep));
 }
 
-// packages/exact/sum.js
-function fsum(values) {
-  const partials = [];
-  for (let x of values) {
-    let i = 0;
-    for (let y of partials) {
-      if (Math.abs(x) < Math.abs(y)) [x, y] = [y, x];
-      const hi2 = x + y;
-      const lo2 = y - (hi2 - x);
-      if (lo2 !== 0) partials[i++] = lo2;
-      x = hi2;
-    }
-    partials.length = i;
-    partials.push(x);
-  }
-  let n = partials.length;
-  if (n === 0) return 0;
-  let hi = partials[--n];
-  let lo = 0;
-  while (n > 0) {
-    const x = hi;
-    const y = partials[--n];
-    hi = x + y;
-    lo = y - (hi - x);
-    if (lo !== 0) break;
-  }
-  if (n > 0 && (lo < 0 && partials[n - 1] < 0 || lo > 0 && partials[n - 1] > 0)) {
-    const y = lo * 2;
-    const x = hi + y;
-    if (y === x - hi) hi = x;
-  }
-  return hi;
-}
-
 // packages/exact/splitmix64.js
 var M64 = (1n << 64n) - 1n;
 function splitmix64(seed) {
@@ -1710,154 +1676,8 @@ function splitmix64(seed) {
   return (z ^ z >> 31n) & M64;
 }
 
-// packages/phylo/splits.js
-var M642 = (1n << 64n) - 1n;
-function leafValue(index) {
-  return splitmix64(BigInt(index));
-}
-
-// packages/phylo/metric.js
-var M643 = (1n << 64n) - 1n;
-function sortAndGroup(keys, lengths) {
-  const order = keys.map((_, i) => i).sort((a, b) => keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0);
-  const outKeys = [];
-  const outLengths = [];
-  for (const j of order) {
-    if (outKeys.length && outKeys[outKeys.length - 1] === keys[j]) {
-      outLengths[outLengths.length - 1] += lengths[j];
-    } else {
-      outKeys.push(keys[j]);
-      outLengths.push(lengths[j]);
-    }
-  }
-  return { keys: outKeys, lengths: outLengths };
-}
-var finite = (x) => Number.isFinite(x) ? x : 0;
-function postOrder(tree) {
-  const { nLeaves, nNodes, left, right } = tree;
-  const out = [];
-  const stack = [[nNodes - 1, false]];
-  while (stack.length) {
-    const [v, seen] = (
-      /** @type {[number, boolean]} */
-      stack.pop()
-    );
-    if (v < nLeaves) continue;
-    if (seen) {
-      out.push(v);
-      continue;
-    }
-    stack.push([v, true]);
-    if (left[v] >= 0) stack.push([left[v], false]);
-    if (right[v] >= 0) stack.push([right[v], false]);
-  }
-  return out;
-}
-function splitArrays(tree, globalIndex) {
-  const { nLeaves, nNodes, left, right } = tree;
-  const clade = new Array(nNodes).fill(0n);
-  for (let v = 0; v < nLeaves; v++) clade[v] = leafValue(
-    /** @type {number} */
-    globalIndex.get(tree.names[v])
-  );
-  for (const v of postOrder(tree)) {
-    let total = 0n;
-    if (left[v] >= 0) total = total + clade[left[v]] & M643;
-    if (right[v] >= 0) total = total + clade[right[v]] & M643;
-    clade[v] = total;
-  }
-  const full = clade[nNodes - 1];
-  const keys = [];
-  const lengths = [];
-  for (let v = 0; v < nNodes - 1; v++) {
-    const other = full - clade[v] & M643;
-    keys.push(clade[v] < other ? clade[v] : other);
-    lengths.push(finite(tree.edge[v]));
-  }
-  return sortAndGroup(keys, lengths);
-}
-function maskedSplitArrays(tree, shared, globalIndex) {
-  const { nLeaves, nNodes, left, right, parent } = tree;
-  const x = new Array(nNodes).fill(0n);
-  const acc = new Float64Array(nNodes);
-  for (let i = 0; i < nLeaves; i++) {
-    if (shared.has(tree.names[i])) x[i] = leafValue(
-      /** @type {number} */
-      globalIndex.get(tree.names[i])
-    );
-    acc[i] = finite(tree.edge[i]);
-  }
-  for (const v of postOrder(tree)) {
-    const lc = left[v];
-    const rc = right[v];
-    const xl = lc >= 0 ? x[lc] : 0n;
-    const xr = rc >= 0 ? x[rc] : 0n;
-    const total = xl + xr & M643;
-    x[v] = total;
-    let run = 0;
-    if (lc >= 0 && xl !== 0n && xl === total) run = acc[lc];
-    else if (rc >= 0 && xr !== 0n && xr === total) run = acc[rc];
-    acc[v] = finite(tree.edge[v]) + run;
-  }
-  const full = x[nNodes - 1];
-  const keys = [];
-  const lengths = [];
-  for (let v = 0; v < nNodes - 1; v++) {
-    const xv = x[v];
-    if (xv === 0n || xv === full) continue;
-    const p = parent[v];
-    if (p >= 0 && x[p] === xv) continue;
-    const other = full - xv & M643;
-    keys.push(xv < other ? xv : other);
-    lengths.push(acc[v]);
-  }
-  return sortAndGroup(keys, lengths);
-}
-function branchScore(t1, t2, { w, snap, minShared, globalIndex }) {
-  const names1 = t1.names.slice(0, t1.nLeaves);
-  const set2 = new Set(t2.names.slice(0, t2.nLeaves));
-  const set1 = new Set(names1);
-  const sameSets = set1.size === set2.size && names1.every((n) => set2.has(n));
-  let s1;
-  let s2;
-  let nShared;
-  if (sameSets) {
-    nShared = set1.size;
-    s1 = splitArrays(t1, globalIndex);
-    s2 = splitArrays(t2, globalIndex);
-  } else {
-    const shared = new Set(names1.filter((n) => set2.has(n)));
-    nShared = shared.size;
-    if (nShared < minShared) return [NaN, 0];
-    s1 = maskedSplitArrays(t1, shared, globalIndex);
-    s2 = splitArrays(restrictTree(t2, shared), globalIndex);
-  }
-  const A = fsum(s1.lengths.map((l) => l * l));
-  const C = fsum(s2.lengths.map((l) => l * l));
-  const at = new Map(s2.keys.map((k, i) => [k, i]));
-  const products = [];
-  s1.keys.forEach((k, i) => {
-    const j = at.get(k);
-    if (j !== void 0) products.push(s1.lengths[i] * s2.lengths[j]);
-  });
-  const B = fsum(products);
-  const rf = s1.keys.length + s2.keys.length - 2 * products.length;
-  if (A <= 0 || C <= 0) return [NaN, 0];
-  let cosine = B / Math.sqrt(A * C);
-  const [c0, c1] = snap;
-  if (cosine > 1) cosine = 1;
-  else if (rf === 0 && 1 - cosine <= c0 + c1 * (2 * nShared - 3)) cosine = 1;
-  const lengthTerm = 1 - cosine;
-  const rfMax = 2 * nShared - 6;
-  const topologyTerm = rfMax > 0 ? rf / rfMax : 0;
-  let dSq = (1 - w) * lengthTerm + w * topologyTerm;
-  if (dSq < 0) dSq = 0;
-  const bFrac = A + C > 0 ? 2 * B / (A + C) : 1;
-  return [Math.sqrt(dSq), bFrac];
-}
-
 // packages/phylo/quartet.js
-var M644 = (1n << 64n) - 1n;
+var M642 = (1n << 64n) - 1n;
 var TWO_64 = 1n << 64n;
 var GOLDEN_GAMMA = 0x9e3779b97f4a7c15n;
 var TWO_LN2 = 2 * Math.log(2);
@@ -1868,7 +1688,7 @@ function sortedTaxa(taxa) {
 }
 function sampleSeed(taxa, salt) {
   let acc = splitmix64(salt);
-  for (const g of sortedTaxa(taxa)) acc = acc + splitmix64(BigInt(g)) & M644;
+  for (const g of sortedTaxa(taxa)) acc = acc + splitmix64(BigInt(g)) & M642;
   return splitmix64(acc);
 }
 function quartetCount(m) {
@@ -1900,7 +1720,7 @@ function sampleRows(taxa, n, salt) {
   let state = sampleSeed(sorted, salt);
   const nextWord = () => {
     const u = splitmix64(state);
-    state = state + GOLDEN_GAMMA & M644;
+    state = state + GOLDEN_GAMMA & M642;
     return u;
   };
   const draw = () => bounded(nextWord, m);
@@ -1989,6 +1809,30 @@ function meanTotalLength(central, pendant) {
   for (let q = 0; q < central.length; q++) total += central[q] + pendant[q];
   return total / central.length;
 }
+function scaleConstant(trees, { n, salt, xStar, globalIndex, labels }) {
+  if (trees.length === 0) throw new Error("the scale constant needs at least one anchor tree");
+  if (labels !== void 0 && labels.length !== trees.length) {
+    throw new Error(`${trees.length} anchor trees and ${labels.length} labels; they must match`);
+  }
+  let logs = 0;
+  trees.forEach((tree, index) => {
+    const name = labels !== void 0 ? `'${labels[index]}'` : `${index}`;
+    const taxa = sortedTaxa(tree.names.slice(0, tree.nLeaves).map((t) => globalIndexOf(globalIndex, t)));
+    const rows = sampleRows(taxa, n, salt);
+    if (rows.length === 0) throw new Error(`anchor ${name} has ${taxa.length} taxa, and a quartet needs four`);
+    const { central, pendant } = quartetColumns(tree, rows, globalIndex);
+    const s = meanTotalLength(central, pendant);
+    let total = 0;
+    for (let q = 0; q < central.length; q++) total += central[q];
+    const cBar = total / central.length;
+    if (s === 0) throw new Error(`anchor ${name} has every sampled edge of length zero`);
+    if (cBar === 0) {
+      throw new Error(`anchor ${name} has no resolved quartet in its sample: every sampled central length is zero`);
+    }
+    logs += Math.log(s / cBar);
+  });
+  return xStar * Math.exp(logs / trees.length);
+}
 function scaledLengths(central, pendant, k) {
   const s = meanTotalLength(central, pendant);
   const out = new Float64Array(central.length);
@@ -2053,6 +1897,142 @@ function anchorTable(anchors, rows, k, globalIndex) {
 function anchorDistances(tree, table2, k, rho, globalIndex) {
   const terms = treeTerms(tree, table2.rows, k, globalIndex);
   return table2.s.map((s, a) => termsDistance(terms, { topology: table2.topology[a], x: table2.x[a], s }, rho));
+}
+function serialMean(v) {
+  let total = 0;
+  for (let q = 0; q < v.length; q++) total += v[q];
+  return total / v.length;
+}
+function sampleParts(tree, rows, k, globalIndex) {
+  const { topology, central, pendant } = quartetColumns(tree, rows, globalIndex);
+  const n = rows.length;
+  const total = new Float64Array(n);
+  for (let q = 0; q < n; q++) total[q] = central[q] + pendant[q];
+  const s = meanTotalLength(central, pendant);
+  const relative = new Float64Array(n);
+  if (s > 0) for (let q = 0; q < n; q++) relative[q] = total[q] / s - 1;
+  return { topology, x: scaledLengths(central, pendant, k), total, s, relative };
+}
+function typeProbabilities(topology, x) {
+  if (topology < 0) return { p: [1 / 3, 1 / 3, 1 / 3], dp: [0, 0, 0] };
+  const other = Math.exp(-x) / 3;
+  const p = [other, other, other];
+  const dp = [-other, -other, -other];
+  p[topology] = 1 - 2 * other;
+  dp[topology] = 2 * other;
+  return { p, dp };
+}
+function divergenceSlope(top1, x1, top2, x2) {
+  const { p, dp } = typeProbabilities(top1, x1);
+  const { p: q } = typeProbabilities(top2, x2);
+  let total = 0;
+  for (let t = 0; t < 3; t++) {
+    const m = 0.5 * (p[t] + q[t]);
+    total += p[t] > 0 ? dp[t] * Math.log2(p[t] / m) / 2 : 0;
+  }
+  return total;
+}
+function rateSlopes(a, b) {
+  if (a <= 0 || b <= 0) return [0, 0];
+  const root = Math.sqrt(a * b) * (a + b) ** 2;
+  return [-b * (b - a) / root, -a * (a - b) / root];
+}
+function rateCurvatures(a, b) {
+  if (a <= 0 || b <= 0) return [0, 0, 0];
+  const cube = (a + b) ** 3;
+  const hAA = -Math.sqrt(b) * (3 * a * a - 6 * a * b - b * b) / (2 * a ** 1.5 * cube);
+  const hAB = (a * a - 6 * a * b + b * b) / (2 * Math.sqrt(a * b) * cube);
+  const hBB = Math.sqrt(a) * (a * a + 6 * a * b - 3 * b * b) / (2 * b ** 1.5 * cube);
+  return [hAA, hAB, hBB];
+}
+function divergenceCurvatures(top1, x1, top2, x2) {
+  const n = x1.length;
+  const g1 = new Float64Array(n);
+  const g2 = new Float64Array(n);
+  const h11 = new Float64Array(n);
+  const h22 = new Float64Array(n);
+  const h12 = new Float64Array(n);
+  const ln2 = Math.log(2);
+  for (let i = 0; i < n; i++) {
+    const { p, dp } = typeProbabilities(top1[i], x1[i]);
+    const { p: q, dp: dq } = typeProbabilities(top2[i], x2[i]);
+    const a = x1[i];
+    const b = x2[i];
+    for (let t = 0; t < 3; t++) {
+      const m = 0.5 * (p[t] + q[t]);
+      const dpL = a * dp[t];
+      const dqL = b * dq[t];
+      const ddpL = a * (1 - a) * dp[t];
+      const ddqL = b * (1 - b) * dq[t];
+      const slopeP = p[t] > 0 ? Math.log2(p[t] / m) / 2 : 0;
+      const slopeQ = q[t] > 0 ? Math.log2(q[t] / m) / 2 : 0;
+      const bendP = p[t] > 0 ? (1 / p[t] - 0.5 / m) / (2 * ln2) : 0;
+      const bendQ = q[t] > 0 ? (1 / q[t] - 0.5 / m) / (2 * ln2) : 0;
+      const cross = m > 0 ? -0.25 / (ln2 * m) : 0;
+      g1[i] += slopeP * dpL;
+      g2[i] += slopeQ * dqL;
+      h11[i] += bendP * dpL ** 2 + slopeP * ddpL;
+      h22[i] += bendQ * dqL ** 2 + slopeQ * ddqL;
+      h12[i] += cross * dpL * dqL;
+    }
+  }
+  return { g1, g2, h11, h22, h12 };
+}
+function squaredDistanceTerms(tree, anchors, rows, k, rho, globalIndex) {
+  if (rows.length === 0) throw new Error("the first-order terms need a sample with at least one quartet");
+  const n = rows.length;
+  const T = sampleParts(tree, rows, k, globalIndex);
+  return anchors.map((anchor) => {
+    const A = sampleParts(anchor, rows, k, globalIndex);
+    const slopeT = new Float64Array(n);
+    const slopeA = new Float64Array(n);
+    for (let q = 0; q < n; q++) {
+      slopeT[q] = T.x[q] * divergenceSlope(T.topology[q], T.x[q], A.topology[q], A.x[q]);
+      slopeA[q] = A.x[q] * divergenceSlope(A.topology[q], A.x[q], T.topology[q], T.x[q]);
+    }
+    const betaT = serialMean(slopeT);
+    const betaA = serialMean(slopeA);
+    const y = new Float64Array(n);
+    for (let q = 0; q < n; q++) {
+      const divergence = quartetDivergence(T.topology[q], T.x[q], A.topology[q], A.x[q]);
+      y[q] = divergence - betaT * T.relative[q] - betaA * A.relative[q];
+    }
+    if (rho > 0) {
+      const [hA, hB] = rateSlopes(T.s, A.s);
+      for (let q = 0; q < n; q++) {
+        y[q] = (1 - rho) * y[q] + rho * (hA * (T.total[q] - T.s) + hB * (A.total[q] - A.s));
+      }
+    }
+    return y;
+  });
+}
+function secondOrderTerms(tree, anchors, rows, k, rho, globalIndex) {
+  if (rows.length === 0) throw new Error("the second-order terms need a sample with at least one quartet");
+  const n = anchors.length;
+  const size = 1 + 3 * n;
+  const T = sampleParts(tree, rows, k, globalIndex);
+  const values = Array.from({ length: size }, () => new Float64Array(rows.length));
+  const forms = Array.from({ length: n }, () => Array.from({ length: size }, () => new Array(size).fill(0)));
+  values[0] = T.relative;
+  const w = 1 - rho;
+  anchors.forEach((anchor, j) => {
+    const A = sampleParts(anchor, rows, k, globalIndex);
+    const { g1, g2, h11, h22, h12 } = divergenceCurvatures(T.topology, T.x, A.topology, A.x);
+    const uA = 1 + j;
+    const dgT = 1 + n + j;
+    const dgA = 1 + 2 * n + j;
+    values[uA] = A.relative;
+    values[dgT] = g1;
+    values[dgA] = g2;
+    const [rAA, rAB, rBB] = rateCurvatures(T.s, A.s);
+    const form = forms[j];
+    form[0][0] = w * (serialMean(h11) + serialMean(g1)) + rho * T.s * T.s * rAA;
+    form[uA][uA] = w * (serialMean(h22) + serialMean(g2)) + rho * A.s * A.s * rBB;
+    form[0][uA] = form[uA][0] = w * serialMean(h12) + rho * T.s * A.s * rAB;
+    form[0][dgT] = form[dgT][0] = -w;
+    form[uA][dgA] = form[dgA][uA] = -w;
+  });
+  return { values, forms };
 }
 function uniqueCounts(x) {
   const sorted = Float64Array.from(x).sort();
@@ -2345,6 +2325,186 @@ function assessPair(t1, t2, { k, rho, n, salt, delta, bins, globalIndex }) {
   return { dist, qual, floor, taxa };
 }
 
+// packages/exact/sum.js
+function fsum(values) {
+  const partials = [];
+  for (let x of values) {
+    let i = 0;
+    for (let y of partials) {
+      if (Math.abs(x) < Math.abs(y)) [x, y] = [y, x];
+      const hi2 = x + y;
+      const lo2 = y - (hi2 - x);
+      if (lo2 !== 0) partials[i++] = lo2;
+      x = hi2;
+    }
+    partials.length = i;
+    partials.push(x);
+  }
+  let n = partials.length;
+  if (n === 0) return 0;
+  let hi = partials[--n];
+  let lo = 0;
+  while (n > 0) {
+    const x = hi;
+    const y = partials[--n];
+    hi = x + y;
+    lo = y - (hi - x);
+    if (lo !== 0) break;
+  }
+  if (n > 0 && (lo < 0 && partials[n - 1] < 0 || lo > 0 && partials[n - 1] > 0)) {
+    const y = lo * 2;
+    const x = hi + y;
+    if (y === x - hi) hi = x;
+  }
+  return hi;
+}
+
+// packages/phylo/splits.js
+var M643 = (1n << 64n) - 1n;
+function leafValue(index) {
+  return splitmix64(BigInt(index));
+}
+
+// packages/phylo/metric.js
+var M644 = (1n << 64n) - 1n;
+function sortAndGroup(keys, lengths) {
+  const order = keys.map((_, i) => i).sort((a, b) => keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0);
+  const outKeys = [];
+  const outLengths = [];
+  for (const j of order) {
+    if (outKeys.length && outKeys[outKeys.length - 1] === keys[j]) {
+      outLengths[outLengths.length - 1] += lengths[j];
+    } else {
+      outKeys.push(keys[j]);
+      outLengths.push(lengths[j]);
+    }
+  }
+  return { keys: outKeys, lengths: outLengths };
+}
+var finite = (x) => Number.isFinite(x) ? x : 0;
+function postOrder(tree) {
+  const { nLeaves, nNodes, left, right } = tree;
+  const out = [];
+  const stack = [[nNodes - 1, false]];
+  while (stack.length) {
+    const [v, seen] = (
+      /** @type {[number, boolean]} */
+      stack.pop()
+    );
+    if (v < nLeaves) continue;
+    if (seen) {
+      out.push(v);
+      continue;
+    }
+    stack.push([v, true]);
+    if (left[v] >= 0) stack.push([left[v], false]);
+    if (right[v] >= 0) stack.push([right[v], false]);
+  }
+  return out;
+}
+function splitArrays(tree, globalIndex) {
+  const { nLeaves, nNodes, left, right } = tree;
+  const clade = new Array(nNodes).fill(0n);
+  for (let v = 0; v < nLeaves; v++) clade[v] = leafValue(
+    /** @type {number} */
+    globalIndex.get(tree.names[v])
+  );
+  for (const v of postOrder(tree)) {
+    let total = 0n;
+    if (left[v] >= 0) total = total + clade[left[v]] & M644;
+    if (right[v] >= 0) total = total + clade[right[v]] & M644;
+    clade[v] = total;
+  }
+  const full = clade[nNodes - 1];
+  const keys = [];
+  const lengths = [];
+  for (let v = 0; v < nNodes - 1; v++) {
+    const other = full - clade[v] & M644;
+    keys.push(clade[v] < other ? clade[v] : other);
+    lengths.push(finite(tree.edge[v]));
+  }
+  return sortAndGroup(keys, lengths);
+}
+function maskedSplitArrays(tree, shared, globalIndex) {
+  const { nLeaves, nNodes, left, right, parent } = tree;
+  const x = new Array(nNodes).fill(0n);
+  const acc = new Float64Array(nNodes);
+  for (let i = 0; i < nLeaves; i++) {
+    if (shared.has(tree.names[i])) x[i] = leafValue(
+      /** @type {number} */
+      globalIndex.get(tree.names[i])
+    );
+    acc[i] = finite(tree.edge[i]);
+  }
+  for (const v of postOrder(tree)) {
+    const lc = left[v];
+    const rc = right[v];
+    const xl = lc >= 0 ? x[lc] : 0n;
+    const xr = rc >= 0 ? x[rc] : 0n;
+    const total = xl + xr & M644;
+    x[v] = total;
+    let run = 0;
+    if (lc >= 0 && xl !== 0n && xl === total) run = acc[lc];
+    else if (rc >= 0 && xr !== 0n && xr === total) run = acc[rc];
+    acc[v] = finite(tree.edge[v]) + run;
+  }
+  const full = x[nNodes - 1];
+  const keys = [];
+  const lengths = [];
+  for (let v = 0; v < nNodes - 1; v++) {
+    const xv = x[v];
+    if (xv === 0n || xv === full) continue;
+    const p = parent[v];
+    if (p >= 0 && x[p] === xv) continue;
+    const other = full - xv & M644;
+    keys.push(xv < other ? xv : other);
+    lengths.push(acc[v]);
+  }
+  return sortAndGroup(keys, lengths);
+}
+function branchScore(t1, t2, { w, snap, minShared, globalIndex }) {
+  const names1 = t1.names.slice(0, t1.nLeaves);
+  const set2 = new Set(t2.names.slice(0, t2.nLeaves));
+  const set1 = new Set(names1);
+  const sameSets = set1.size === set2.size && names1.every((n) => set2.has(n));
+  let s1;
+  let s2;
+  let nShared;
+  if (sameSets) {
+    nShared = set1.size;
+    s1 = splitArrays(t1, globalIndex);
+    s2 = splitArrays(t2, globalIndex);
+  } else {
+    const shared = new Set(names1.filter((n) => set2.has(n)));
+    nShared = shared.size;
+    if (nShared < minShared) return [NaN, 0];
+    s1 = maskedSplitArrays(t1, shared, globalIndex);
+    s2 = splitArrays(restrictTree(t2, shared), globalIndex);
+  }
+  const A = fsum(s1.lengths.map((l) => l * l));
+  const C = fsum(s2.lengths.map((l) => l * l));
+  const at = new Map(s2.keys.map((k, i) => [k, i]));
+  const products = [];
+  s1.keys.forEach((k, i) => {
+    const j = at.get(k);
+    if (j !== void 0) products.push(s1.lengths[i] * s2.lengths[j]);
+  });
+  const B = fsum(products);
+  const rf = s1.keys.length + s2.keys.length - 2 * products.length;
+  if (A <= 0 || C <= 0) return [NaN, 0];
+  let cosine = B / Math.sqrt(A * C);
+  const [c0, c1] = snap;
+  if (cosine > 1) cosine = 1;
+  else if (rf === 0 && 1 - cosine <= c0 + c1 * (2 * nShared - 3)) cosine = 1;
+  const lengthTerm = 1 - cosine;
+  const rfMax = 2 * nShared - 6;
+  const topologyTerm = rfMax > 0 ? rf / rfMax : 0;
+  let dSq = (1 - w) * lengthTerm + w * topologyTerm;
+  if (dSq < 0) dSq = 0;
+  const bFrac = A + C > 0 ? 2 * B / (A + C) : 1;
+  return [Math.sqrt(dSq), bFrac];
+}
+
 // docs/app/chart.js
 function treeDistance(t1, t2, options) {
   const q = options.quartet;
@@ -2440,6 +2600,107 @@ function chartConstants(P) {
   } catch {
     return null;
   }
+}
+var PlacementFloorError = class extends Error {
+  /**
+   * @param {number} count  the number of placement taxa: the taxa that the
+   *   gene shares with all three anchors
+   * @param {number} floor  the least number of placement taxa, QUARTET_MIN_TAXA
+   */
+  constructor(count, floor) {
+    super(`the gene shares ${count} taxa with all three anchors of the chart, below the floor of ${floor} taxa that the quartet distance needs to place a gene; the gene is not placed on this chart`);
+    this.name = "PlacementFloorError";
+    this.count = count;
+    this.floor = floor;
+  }
+};
+function coordinateMap(tri) {
+  const M = tri.mBaryInv;
+  const A = tri.aInv;
+  return [0, 1].map((i) => [0, 1].map((j) => M[2 * i] * A[j] + M[2 * i + 1] * A[2 + j]));
+}
+function positionSpread(y, L) {
+  const n = y[0].length;
+  return [0, 1].map((i) => {
+    const w = new Float64Array(n);
+    for (let q = 0; q < n; q++) w[q] = -((y[1][q] - y[0][q]) * L[i][0] + (y[2][q] - y[0][q]) * L[i][1]);
+    let total = 0;
+    for (let q = 0; q < n; q++) total += w[q];
+    const mean = total / n;
+    let squares = 0;
+    for (let q = 0; q < n; q++) squares += (w[q] - mean) * (w[q] - mean);
+    return Math.sqrt(squares / n);
+  });
+}
+function secondOrderSpread(terms, L) {
+  const { values, forms: E } = terms;
+  const size = values.length;
+  const n = values[0].length;
+  const centered = values.map((row) => {
+    let total = 0;
+    for (let q = 0; q < n; q++) total += row[q];
+    const mean = total / n;
+    return row.map((v) => v - mean);
+  });
+  const scale = 1 / n;
+  const C = centered.map((a) => centered.map((b) => {
+    let total = 0;
+    for (let q = 0; q < n; q++) total += a[q] * b[q];
+    return total * scale;
+  }));
+  const product = (X, Y) => X.map((row) => Y[0].map((_v, j) => {
+    let total = 0;
+    for (let r = 0; r < size; r++) total += row[r] * Y[r][j];
+    return total;
+  }));
+  const trace = (X) => {
+    let total = 0;
+    for (let r = 0; r < size; r++) total += X[r][r];
+    return total;
+  };
+  return [0, 1].map((i) => {
+    const H = E[0].map((row, r) => row.map((_v, c) => -(L[i][0] * (E[1][r][c] - E[0][r][c]) + L[i][1] * (E[2][r][c] - E[0][r][c]))));
+    const HC = product(H, C);
+    return Math.sqrt(trace(HC) ** 2 + 2 * trace(product(HC, HC)));
+  });
+}
+function positionError(n, q, spread) {
+  if (n >= q || q <= 1) return 0;
+  return spread * Math.sqrt((q - n) / (n * (q - 1)));
+}
+function sampleForCell(cell, q, spread) {
+  if (q <= 1) return Math.max(q, 0);
+  if (spread === 0) return 1;
+  if (cell <= 0) return q;
+  const b = (spread / cell) ** 2;
+  let n = Math.min(q, Math.max(1, Math.ceil(q * b / (b + q - 1))));
+  while (n < q && positionError(n, q, spread) > cell) n++;
+  while (n > 1 && positionError(n - 1, q, spread) <= cell) n--;
+  return n;
+}
+function sampleFloor(q, spread, curvature, cell, tolerance) {
+  const sizes = spread.map((s, i) => {
+    const r = curvature[i];
+    if (s > 0 || r === 0) return sampleForCell(2 * tolerance * s, q, r);
+    return sampleForCell(Math.sqrt(2 * tolerance * cell / r), q, 1);
+  });
+  return Math.max(...sizes);
+}
+function quartetSampleSize(cell, anchors, tree, { cap, salt, k, rho, globalIndex, tolerance, minTaxa }) {
+  const taxa = placementTaxa(tree.names.slice(0, tree.nLeaves), anchors, globalIndex);
+  if (taxa.length < minTaxa) throw new PlacementFloorError(taxa.length, minTaxa);
+  const rows = sampleRows(taxa, cap, salt);
+  const table2 = anchorTable(anchors, rows, k, globalIndex);
+  const terms = [0, 1, 2].map((a) => ({ topology: table2.topology[a], x: table2.x[a], s: table2.s[a] }));
+  const d = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => termsDistance(terms[i], terms[j], rho));
+  const P = embedTriangle(d[0], d[1], d[2]);
+  const L = coordinateMap(trilaterationArrays(P[0], P[1], P[2]));
+  const nQuartets = Number(quartetCount(taxa.length));
+  const spread = positionSpread(squaredDistanceTerms(tree, anchors, rows, k, rho, globalIndex), L);
+  const curvature = secondOrderSpread(secondOrderTerms(tree, anchors, rows, k, rho, globalIndex), L);
+  const firstOrder = sampleForCell(cell, nQuartets, Math.max(...spread));
+  const secondOrder = sampleFloor(nQuartets, spread, curvature, cell, tolerance);
+  return { n: Math.min(Math.max(firstOrder, secondOrder), cap), firstOrder, secondOrder, nQuartets };
 }
 
 // docs/app/charts.js
@@ -2627,19 +2888,22 @@ function misfit(s, P, tri, anisotropy) {
   if (place === null) return NaN;
   return Math.hypot(Math.abs(place.z), anisotropy);
 }
-function quartetAssessments(trees, metric) {
+function quartetAssessments(trees, metric, progress) {
   const n = trees.length;
   const D = Array.from({ length: n }, () => new Array(n).fill(0));
   const B = Array.from({ length: n }, () => new Array(n).fill(1));
   const floor = Array.from({ length: n }, () => new Array(n).fill(0));
   const { k, rho, n: size, salt, delta, bins } = metric.quartet;
   const options = { k, rho, n: size, salt, delta, bins, globalIndex: metric.globalIndex };
+  const pairs = n * (n - 1) / 2;
+  let done = 0;
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
       const pair = assessPair(trees[i], trees[j], options);
       D[i][j] = D[j][i] = pair.dist;
       B[i][j] = B[j][i] = pair.qual;
       floor[i][j] = floor[j][i] = pair.floor;
+      progress(`Measuring the anchor pairs (${++done} of ${pairs})...`);
     }
   }
   return { D, B, floor };
@@ -2672,9 +2936,12 @@ function quartetChartMisfits(anchors, genes, metric, maxSweeps) {
     return misfit(s, chart.P, chart.tri, chart.anisotropy);
   });
 }
-function chartTable(trees, labels, metric, numerics) {
+function chartTable(trees, labels, metric, numerics, { progress = () => {
+} } = {}) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
-  if ("kind" in metric && metric.kind === "quartet") return quartetChartTable(trees, labels, metric, numerics);
+  if ("kind" in metric && metric.kind === "quartet") {
+    return quartetChartTable(trees, labels, metric, numerics, progress);
+  }
   return branchScoreChartTable(
     trees,
     labels,
@@ -2715,17 +2982,22 @@ function triplesOf(D, maxSweeps) {
   for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);
   return { triples, Q: triples.map(([a, b, c]) => tripleQuality(D, a, b, c, maxSweeps)) };
 }
-function quartetChartTable(trees, labels, metric, numerics) {
-  const { D, B, floor } = quartetAssessments(trees, metric);
+function quartetChartTable(trees, labels, metric, numerics, progress) {
+  const { D, B, floor } = quartetAssessments(trees, metric, progress);
   const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
   triples.forEach(([a, b, c], column) => {
-    if (!Number.isFinite(Q[column])) return;
-    quartetChartMisfits([trees[a], trees[b], trees[c]], trees, metric, numerics.maxSweeps).forEach((value, g) => {
-      fit[g][column] = value;
-    });
+    if (Number.isFinite(Q[column])) {
+      quartetChartMisfits([trees[a], trees[b], trees[c]], trees, metric, numerics.maxSweeps).forEach((value, g) => {
+        fit[g][column] = value;
+      });
+    }
+    progress(`Measuring the genes on the charts (${column + 1} of ${triples.length})...`);
   });
   return { labels, D, B, floor, triples, Q, genes: labels.slice(), fit };
+}
+function unplaced(table2, rows) {
+  return table2.genes.filter((_gene, g) => rows.every((r) => Number.isNaN(table2.fit[g][r])));
 }
 function coveredPairs(table2, rows) {
   const n = table2.labels.length;
@@ -2931,6 +3203,18 @@ async function frameworkDigest(f) {
     parts.push(UTF8.encode(`${position}\0${anchors.join("\0")}`), f8(P), f8(dist), f8(qual));
   });
   parts.push(UTF8.encode("settings"), UTF8.encode(f.model), f8([f.w]));
+  if (f.quartet) {
+    const { n, salt, x_star, k, rho } = f.quartet;
+    for (const [name, value] of Object.entries({ x_star, k, rho })) {
+      if (!Number.isFinite(value)) throw new Error(`the quartet parameter ${name} must be finite, not ${value}`);
+    }
+    parts.push(
+      UTF8.encode("quartet"),
+      UTF8.encode(String(n)),
+      UTF8.encode(BigInt(salt).toString()),
+      f8([x_star, k, rho])
+    );
+  }
   return canonicalDigest(f.scheme, parts);
 }
 
@@ -2977,8 +3261,17 @@ function stemOf(name) {
 }
 var breath = () => new Promise((resolve) => setTimeout(resolve, 0));
 var reasonOf = (error) => error instanceof Error ? error.message : String(error);
+function formatG4(x) {
+  const [mantissa, e] = x.toExponential(3).split("e");
+  const exp = Number(e);
+  const trim = (s) => s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
+  if (exp < -4 || exp >= 4) return `${trim(mantissa)}e${exp < 0 ? "-" : "+"}${String(Math.abs(exp)).padStart(2, "0")}`;
+  return trim(x.toFixed(3 - exp));
+}
+var UNPLACED = "it does not fit any of the chosen charts";
 async function buildFramework(files, defaults, { progress = () => {
-} } = {}) {
+}, metric = "branch_score" } = {}) {
+  if (metric !== "branch_score" && metric !== "quartet") throw new Error(`unknown tree metric ${metric}`);
   const bytes = /* @__PURE__ */ new Map();
   for (const f of files) {
     const label = stemOf(f.name);
@@ -3011,72 +3304,158 @@ async function buildFramework(files, defaults, { progress = () => {
       failed.push({ label, reason: reasonOf(error) });
     }
   }
-  const labels = [...trees.keys()];
-  if (labels.length < 3) {
-    const why = failed.length ? ` (${failed.map((f) => `${f.label}: ${f.reason}`).join("; ")})` : "";
-    throw new Error(`a framework needs at least 3 alignments, and ${labels.length === 1 ? "1 was" : `${labels.length} were`} usable${why}`);
-  }
-  const alignments = Object.fromEntries(labels.map((label) => [label, texts[label]]));
-  const framework = {
-    schema: 1,
-    dataset: null,
-    model: resolveModel(
-      settings.model,
-      /** @type {"DNA"|"AA"} */
-      seqType
-    ).label,
-    metric_w: settings.w,
-    alignments,
-    constants,
-    layout: defaults.layout,
-    requested: defaults.requested
-  };
   const c = constants;
-  progress("Choosing the charts...");
-  await breath();
-  const taxa = frameworkTaxa(framework);
-  const metric = {
-    w: framework.metric_w,
-    snap: c.anchor_snap,
-    minShared: c.metric_min_shared_taxa,
-    globalIndex: new Map(taxa.map((t, i) => [t, i]))
-  };
   const numerics = { maxSweeps: c.jacobi_max_sweeps, smacofIters: c.smacof_iters, smacofTol: c.smacof_tol };
-  const table2 = chartTable(labels.map((label) => (
-    /** @type {Tree} */
-    trees.get(label)
-  )), labels, metric, numerics);
-  const { rows } = selectCharts(table2, {
-    tol: c.selection_tol,
-    qMin: c.anchor_q_min,
-    bFracMin: c.b_frac_threshold,
-    ...numerics
-  });
-  const { anchors, genes } = assignGenes(table2, rows);
-  const chosen = anchors.map((a, i) => ({ index: i, anchors: a, label: a.join("+"), genes: genes[i] }));
-  progress("Taking the digests...");
-  const sha256 = {};
-  for (const label of labels) sha256[label] = await sha256Hex(
-    /** @type {Uint8Array} */
-    bytes.get(label)
-  );
-  const pool = {
-    files,
-    failed,
-    labels,
-    trees,
-    taxa,
-    table: table2,
-    chosen,
-    metric,
-    newick: new Map(labels.map((label) => [label, writeNewick(
+  const model = () => resolveModel(
+    settings.model,
+    /** @type {"DNA"|"AA"} */
+    seqType
+  ).label;
+  for (; ; ) {
+    const labels = [...trees.keys()];
+    if (labels.length < 3) {
+      const why = failed.length ? ` (${failed.map((f) => `${f.label}: ${f.reason}`).join("; ")})` : "";
+      throw new Error(`a framework needs at least 3 alignments, and ${labels.length === 1 ? "1 was" : `${labels.length} were`} usable${why}`);
+    }
+    const alignments = Object.fromEntries(labels.map((label) => [label, texts[label]]));
+    const framework = {
+      schema: 1,
+      dataset: null,
+      model: model(),
+      metric_w: settings.w,
+      alignments,
+      constants,
+      layout: defaults.layout,
+      requested: defaults.requested
+    };
+    progress("Choosing the charts...");
+    await breath();
+    const taxa = frameworkTaxa(framework);
+    const globalIndex = new Map(taxa.map((t, i) => [t, i]));
+    const pool = labels.map((label) => (
       /** @type {Tree} */
       trees.get(label)
-    )])),
-    check: { ...metric, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min, maxSweeps: c.jacobi_max_sweeps }
+    ));
+    const branchScore2 = { w: framework.metric_w, snap: c.anchor_snap, minShared: c.metric_min_shared_taxa, globalIndex };
+    let table2;
+    let fields = {};
+    let metricOptions = branchScore2;
+    if (metric === "quartet") {
+      progress("Computing the scale constant k_F of the quartet metric...");
+      await breath();
+      const quartet = quartetConstants(c, pool, labels, globalIndex);
+      metricOptions = { ...branchScore2, quartet: { k: quartet.k, rho: quartet.rho, n: quartet.n, salt: BigInt(quartet.salt) } };
+      const search = {
+        kind: (
+          /** @type {"quartet"} */
+          "quartet"
+        ),
+        globalIndex,
+        quartet: {
+          ...metricOptions.quartet,
+          delta: c.quartet_quality_delta,
+          bins: c.quartet_floor_bins,
+          minTaxa: c.quartet_min_taxa
+        }
+      };
+      table2 = chartTable(pool, labels, search, numerics, { progress });
+      fields = { metric: "quartet", quartet };
+    } else {
+      table2 = chartTable(pool, labels, branchScore2, numerics);
+    }
+    const { rows } = selectCharts(table2, {
+      tol: c.selection_tol,
+      qMin: c.anchor_q_min,
+      bFracMin: c.b_frac_threshold,
+      ...numerics
+    });
+    const lost = metric === "quartet" ? unplaced(table2, rows) : [];
+    if (lost.length) {
+      for (const label of lost) {
+        failed.push({ label, reason: UNPLACED });
+        trees.delete(label);
+      }
+      continue;
+    }
+    const { anchors, genes } = assignGenes(table2, rows);
+    const chosen = anchors.map((a, i) => ({ index: i, anchors: a, label: a.join("+"), genes: genes[i] }));
+    const check = { ...metricOptions, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min, maxSweeps: c.jacobi_max_sweeps };
+    const warnings = metric === "quartet" ? sampleSizeWarnings(chosen, trees, fields.quartet, c, globalIndex) : [];
+    progress("Taking the digests...");
+    const sha256 = {};
+    for (const label of labels) sha256[label] = await sha256Hex(
+      /** @type {Uint8Array} */
+      bytes.get(label)
+    );
+    const held = {
+      files,
+      failed,
+      labels,
+      trees,
+      taxa,
+      table: table2,
+      chosen,
+      metric: metricOptions,
+      check,
+      newick: new Map(labels.map((label) => [label, writeNewick(
+        /** @type {Tree} */
+        trees.get(label)
+      )])),
+      ...metric === "quartet" ? { warnings } : {}
+    };
+    const built = { ...framework, ...fields, sha256, pool: held, charts: chosen, chart: chosen[0] };
+    return { ...built, framework_digest: await digestOf(built, chosen) };
+  }
+}
+function quartetConstants(c, trees, labels, globalIndex) {
+  const k = scaleConstant(trees, {
+    n: c.quartet_n,
+    salt: BigInt(c.quartet_salt),
+    xStar: c.quartet_x_star,
+    globalIndex,
+    labels
+  });
+  return {
+    k,
+    n: c.quartet_n,
+    salt: c.quartet_salt,
+    rho: c.quartet_rho,
+    x_star: c.quartet_x_star,
+    min_taxa: c.quartet_min_taxa,
+    auto_cell: c.quartet_cell,
+    column_groups: c.quartet_column_groups,
+    pair_threads: c.quartet_pair_threads,
+    pair_submit: c.quartet_pair_submit
   };
-  const built = { ...framework, sha256, pool, charts: chosen, chart: chosen[0] };
-  return { ...built, framework_digest: await digestOf(built, chosen) };
+}
+function sampleSizeWarnings(charts, trees, quartet, c, globalIndex) {
+  const options = {
+    cap: quartet.n,
+    salt: BigInt(quartet.salt),
+    k: quartet.k,
+    rho: quartet.rho,
+    globalIndex,
+    tolerance: c.quartet_second_order_tolerance,
+    minTaxa: quartet.min_taxa
+  };
+  return charts.flatMap((chart) => {
+    const anchors = chart.anchors.map((label) => (
+      /** @type {Tree} */
+      trees.get(label)
+    ));
+    return chart.genes.flatMap((gene) => {
+      const size = quartetSampleSize(
+        quartet.auto_cell,
+        anchors,
+        /** @type {Tree} */
+        trees.get(gene),
+        options
+      );
+      const needed = Math.max(size.firstOrder, size.secondOrder);
+      if (needed <= quartet.n) return [];
+      return [`gene '${gene}' on chart '${chart.label}' needs a quartet sample of N = ${needed} quartets to match the cell ${formatG4(quartet.auto_cell)}, which is more than the cap of ${quartet.n}.  The survey uses ${quartet.n} quartets`];
+    });
+  });
 }
 async function digestOf(framework, charts) {
   const pool = framework.pool;
@@ -3103,16 +3482,18 @@ async function digestOf(framework, charts) {
       );
     }),
     model: framework.model,
-    w: framework.metric_w
+    w: framework.metric_w,
+    ...framework.metric === "quartet" ? { quartet: framework.quartet } : {}
   });
 }
 
 // docs/app/build-worker.js
 var scope = globalThis;
 scope.onmessage = async (event) => {
-  const { files, defaults } = event.data;
+  const { files, defaults, metric = "branch_score" } = event.data;
   try {
     const framework = await buildFramework(files, defaults, {
+      metric,
       progress: (text) => scope.postMessage({ progress: text })
     });
     scope.postMessage({ framework });

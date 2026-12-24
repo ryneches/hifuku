@@ -679,7 +679,8 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
         WENDLAND_SUPPORT_FACTOR,
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE,
         ARCHIVE_CELL, QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N, QUARTET_QUALITY_DELTA,
-        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE, QUARTET_X_STAR)
+        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE, QUARTET_X_STAR,
+        QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS, WGSL_QUARTET_COLUMN_GROUPS)
     from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
     from hifuku.params import SelectionParams
@@ -828,7 +829,14 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
             # length groups of the floor, the share of the second-order term
             # in N_g, and the cell of N_g.  The salt is decimal text, because
             # it does not fit the integers that JSON readers hold exactly.
+            # The workgroups of the column dispatch for each walker, and the
+            # invocations of a workgroup and the most pairs in one submit of
+            # the pair kernel, go into the quartet fields of a framework that
+            # the page builds, as quartet_fields writes them.
             "quartet_n": QUARTET_N, "quartet_salt": str(QUARTET_SALT),
+            "quartet_column_groups": WGSL_QUARTET_COLUMN_GROUPS,
+            "quartet_pair_threads": QUARTET_PAIR_THREADS,
+            "quartet_pair_submit": QUARTET_PAIR_SUBMIT,
             "quartet_x_star": float(QUARTET_X_STAR), "quartet_rho": float(QUARTET_RHO),
             "quartet_min_taxa": QUARTET_MIN_TAXA,
             "quartet_quality_delta": float(QUARTET_QUALITY_DELTA),

@@ -308,21 +308,26 @@ function misfit(s, P, tri, anisotropy) {
  * The distance, the quality and the quality floor of every pair of anchors
  * under the quartet metric, as anchor_triangle.anchor_assessments: symmetric,
  * with a diagonal of zero distances, unit qualities and zero floors.
+ * progress is given a line after each pair.
  * @param {Tree[]} trees @param {QuartetSearchMetric} metric
+ * @param {(text: string) => void} progress
  */
-function quartetAssessments(trees, metric) {
+function quartetAssessments(trees, metric, progress) {
   const n = trees.length;
   const D = Array.from({ length: n }, () => new Array(n).fill(0));
   const B = Array.from({ length: n }, () => new Array(n).fill(1));
   const floor = Array.from({ length: n }, () => new Array(n).fill(0));
   const { k, rho, n: size, salt, delta, bins } = metric.quartet;
   const options = { k, rho, n: size, salt, delta, bins, globalIndex: metric.globalIndex };
+  const pairs = (n * (n - 1)) / 2;
+  let done = 0;
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
       const pair = assessPair(trees[i], trees[j], options);
       D[i][j] = D[j][i] = pair.dist;
       B[i][j] = B[j][i] = pair.qual;
       floor[i][j] = floor[j][i] = pair.floor;
+      progress(`Measuring the anchor pairs (${++done} of ${pairs})...`);
     }
   }
   return { D, B, floor };
@@ -381,14 +386,18 @@ function quartetChartMisfits(anchors, genes, metric, maxSweeps) {
  * each.  For the branch score, the quality of a pair is B_frac and the table
  * has no floor.  For a metric of kind "quartet", the pairs have the distance,
  * quality and floor of QuartetMetric.assess, and each gene is measured on
- * its placement sample.
+ * its placement sample, and progress is given a line after each pair and
+ * after each triple.
  * @param {Tree[]} trees @param {string[]} labels
  * @param {MetricOptions|QuartetSearchMetric} metric @param {Numerics} numerics
+ * @param {{progress?: (text: string) => void}} [options]
  * @returns {ChartTable}
  */
-export function chartTable(trees, labels, metric, numerics) {
+export function chartTable(trees, labels, metric, numerics, { progress = () => {} } = {}) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
-  if ("kind" in metric && metric.kind === "quartet") return quartetChartTable(trees, labels, metric, numerics);
+  if ("kind" in metric && metric.kind === "quartet") {
+    return quartetChartTable(trees, labels, metric, numerics, progress);
+  }
   return branchScoreChartTable(trees, labels, /** @type {MetricOptions} */ (metric), numerics);
 }
 
@@ -444,16 +453,19 @@ function triplesOf(D, maxSweeps) {
 /**
  * chartTable under the quartet metric.
  * @param {Tree[]} trees @param {string[]} labels @param {QuartetSearchMetric} metric @param {Numerics} numerics
+ * @param {(text: string) => void} progress
  * @returns {ChartTable}
  */
-function quartetChartTable(trees, labels, metric, numerics) {
-  const { D, B, floor } = quartetAssessments(trees, metric);
+function quartetChartTable(trees, labels, metric, numerics, progress) {
+  const { D, B, floor } = quartetAssessments(trees, metric, progress);
   const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
   triples.forEach(([a, b, c], column) => {
-    if (!Number.isFinite(Q[column])) return;
-    quartetChartMisfits([trees[a], trees[b], trees[c]], trees, metric, numerics.maxSweeps)
-      .forEach((value, g) => { fit[g][column] = value; });
+    if (Number.isFinite(Q[column])) {
+      quartetChartMisfits([trees[a], trees[b], trees[c]], trees, metric, numerics.maxSweeps)
+        .forEach((value, g) => { fit[g][column] = value; });
+    }
+    progress(`Measuring the genes on the charts (${column + 1} of ${triples.length})...`);
   });
   return { labels, D, B, floor, triples, Q, genes: labels.slice(), fit };
 }

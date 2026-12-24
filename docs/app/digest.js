@@ -47,9 +47,13 @@ function f8(values) {
  * digest.framework_digest: the taxa in their order; each alignment's label,
  * SHA-256 and neighbor-joining tree, sorted as Python sorts the tuples;
  * each chart's position and anchors, vertices, distances and qualities; the
- * model and the metric weight.
+ * model and the metric weight.  A framework of the quartet metric adds the
+ * parts of digest._quartet_parts: the word "quartet", the sample size n and
+ * the salt as decimal text, and x_star, k and rho as float64 values.  A
+ * framework of the branch score adds nothing.
  * @param {{scheme: string, taxa: string[], alignments: [string, string, string][],
- *   charts: [string[], number[][], number[][], number[][]][], model: string, w: number}} f
+ *   charts: [string[], number[][], number[][], number[][]][], model: string, w: number,
+ *   quartet?: {n: number, salt: string, x_star: number, k: number, rho: number}}} f
  */
 export async function frameworkDigest(f) {
   /** Python's order of strings: by code point. @param {string} a @param {string} b */
@@ -67,6 +71,14 @@ export async function frameworkDigest(f) {
     parts.push(UTF8.encode(`${position}\0${anchors.join("\0")}`), f8(P), f8(dist), f8(qual));
   });
   parts.push(UTF8.encode("settings"), UTF8.encode(f.model), f8([f.w]));
+  if (f.quartet) {
+    const { n, salt, x_star, k, rho } = f.quartet;
+    for (const [name, value] of Object.entries({ x_star, k, rho })) {
+      if (!Number.isFinite(value)) throw new Error(`the quartet parameter ${name} must be finite, not ${value}`);
+    }
+    parts.push(UTF8.encode("quartet"), UTF8.encode(String(n)), UTF8.encode(BigInt(salt).toString()),
+               f8([x_star, k, rho]));
+  }
   return canonicalDigest(f.scheme, parts);
 }
 

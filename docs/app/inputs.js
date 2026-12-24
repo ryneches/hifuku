@@ -17,7 +17,7 @@ import { njTree, pyCompare } from "@hifuku/phylo/nj.js";
 import { anchorTable, distanceMatrix, placementTaxa, sampleRows } from "@hifuku/phylo/quartet.js";
 import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
 import { canonicalPermutation, relabelTo } from "@hifuku/phylo/tree.js";
-import { chartGeometry, embedTriangle, gridExtent, resonantCell } from "./chart.js";
+import { chartGeometry, embedTriangle, gridExtent, quartetSampleSize, resonantCell } from "./chart.js";
 import { sha256Hex, taskDigest } from "./digest.js";
 import { pack } from "./packing.js";
 import { modelPacked } from "./model.js";
@@ -185,26 +185,29 @@ export function quartetOf(framework) {
 }
 
 /**
- * The placement of a gene on a quartet chart, as QuartetPlacement.for_gene
- * with the stored N_g: the placement taxa (the taxa the gene shares with
- * all three anchors), their sample of N_g quartets, the three anchor
- * distances on that sample (QuartetMetric.distance_matrix), their
- * embedding in the plane (anchor_triangle.anchors_on_placement_taxa) and
- * the anchor table.
+ * The placement of a gene on a quartet chart, as QuartetPlacement.for_gene:
+ * the placement taxa (the taxa the gene shares with all three anchors),
+ * their sample of N_g quartets, the three anchor distances on that sample
+ * (QuartetMetric.distance_matrix), their embedding in the plane
+ * (anchor_triangle.anchors_on_placement_taxa) and the anchor table.
+ * N_g is the framework's quartet_n of the gene when the framework holds
+ * one, as an exported framework does for its one chart.  Otherwise N_g is
+ * computed for the chart the framework shows, at the given cell, as
+ * anchor_triangle.quartet_sample_size computes it at the gene's tree.
+ * The sample is sampleRows of the placement taxa with N_g rows: the first
+ * N_g rows of the pilot when the placement taxa have more quartets than
+ * the cap, and otherwise a draw of its own of N_g rows.
  * A gene with fewer placement taxa than the floor is refused, as
  * PlacementFloorError refuses it.
  * @param {any} framework
  * @param {string} gene
- * @param {Tree} geneTree  a tree of the gene; only its taxa are read
+ * @param {Tree} geneTree  a tree of the gene, normally its neighbor-joining tree
  * @param {Tree[]} anchors
+ * @param {number} [cell]  the niche side, by default the cell that "auto" gives
  * @returns {GenePlacement}
  */
-export function genePlacement(framework, gene, geneTree, anchors) {
+export function genePlacement(framework, gene, geneTree, anchors, cell = framework.quartet.auto_cell) {
   const q = /** @type {NonNullable<ReturnType<typeof quartetOf>>} */ (quartetOf(framework));
-  const n = framework.quartet_n?.[gene];
-  if (!Number.isInteger(n) || n < 1) {
-    throw new Error(`the framework holds no quartet sample size for gene ${gene}`);
-  }
   const { globalIndex } = prepareFramework(framework);
   const taxa = placementTaxa(geneTree.names.slice(0, geneTree.nLeaves), anchors, globalIndex);
   const floor = framework.quartet.min_taxa;
@@ -213,6 +216,13 @@ export function genePlacement(framework, gene, geneTree, anchors) {
                     `${framework.chart.label}, below the floor of ${floor} taxa that the quartet ` +
                     "distance needs to place a gene; the gene is not placed on this chart");
   }
+  const held = framework.quartet_n?.[gene];
+  if (held !== undefined && (!Number.isInteger(held) || held < 1)) {
+    throw new Error(`the quartet sample size ${held} of gene ${gene} is not a positive integer`);
+  }
+  const n = held ?? quartetSampleSize(cell, anchors, geneTree, {
+    cap: q.n, salt: q.salt, k: q.k, rho: q.rho, globalIndex,
+    tolerance: framework.constants.quartet_second_order_tolerance, minTaxa: floor }).n;
   const rows = sampleRows(taxa, n, q.salt);
   const D = distanceMatrix(anchors, rows, q.k, q.rho, globalIndex);
   const dist = [D[0][1], D[0][2], D[1][2]];
@@ -269,10 +279,12 @@ export function parseTask(framework, task) {
   // For a quartet chart, the anchor distances on the placement taxa place
   // the walkers and set the extent (WgslBackend._allocate), and "auto" is
   // the fixed cell of the quartet constants (driver._resolve_cell).
-  const quartet = metric.quartet ? genePlacement(framework, task.gene, start, anchors) : null;
-  const auto = () => (quartet ? framework.quartet.auto_cell
+  // N_g, when the framework does not hold it, is computed at this cell
+  // (driver._resolve_quartet_sample).
+  const auto = () => (metric.quartet ? framework.quartet.auto_cell
     : resonantCell(chart.vertices, start, anchors, metric));
   const cell = requested.cell === "auto" ? auto() : requested.cell;
+  const quartet = metric.quartet ? genePlacement(framework, task.gene, start, anchors, cell) : null;
   const parsed = { alignment, startTrees: [start], anchors, quartet,
                    extent: gridExtent(quartet ? quartet.vertices : chart.vertices, requested.origin),
                    cell };
