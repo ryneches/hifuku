@@ -303,6 +303,25 @@ export function locateTree(tree, anchors, P, metric, placement) {
 // two sizes, so a size that is near a step can differ from Python's.
 
 /**
+ * A gene shares too few taxa with the anchors of a chart to be placed, as
+ * anchor_triangle.PlacementFloorError with no gene or chart name.
+ */
+export class PlacementFloorError extends Error {
+  /**
+   * @param {number} count  the number of placement taxa: the taxa that the
+   *   gene shares with all three anchors
+   * @param {number} floor  the least number of placement taxa, QUARTET_MIN_TAXA
+   */
+  constructor(count, floor) {
+    super(`the gene shares ${count} taxa with all three anchors of the chart, below the floor of ${floor} ` +
+          "taxa that the quartet distance needs to place a gene; the gene is not placed on this chart");
+    this.name = "PlacementFloorError";
+    this.count = count;
+    this.floor = floor;
+  }
+}
+
+/**
  * L = M A^-1, the affine map from the differences of squared distances to the
  * two barycentric coordinates, from the trilateration constants.
  * @param {ReturnType<typeof trilaterationArrays>} tri
@@ -388,6 +407,12 @@ function secondOrderSpread(terms, L) {
  * quartets drawn without replacement, as
  * anchor_triangle.quartet_position_error: sigma sqrt((Q - N) / (N (Q - 1))),
  * and zero when the sample holds every quartet.
+ *
+ * Python divides two exact integers, with one rounding.  Here Q - N is
+ * exact, and N (Q - 1) is exact while it is below 2^53.  sampleForCell
+ * reads N up to Q, so the two agree for every N only while Q^2 < 2^53:
+ * Q below about 9.49e7, which is at most 219 placement taxa.  For a larger
+ * Q, the quotient can differ from Python's in the last bit.
  * @param {number} n  N @param {number} q  Q @param {number} spread  sigma
  */
 function positionError(n, q, spread) {
@@ -460,17 +485,12 @@ function sampleFloor(q, spread, curvature, cell, tolerance) {
  *   the sample seed, the scale constant, the weight of the rate term, each taxon's position
  *   in the framework's taxon table, QUARTET_SECOND_ORDER_TOLERANCE and QUARTET_MIN_TAXA
  * @returns {{n: number, firstOrder: number, secondOrder: number, nQuartets: number}}
- * @throws {Error} if the gene has fewer than minTaxa placement taxa, as
- *   PlacementFloorError, or if the anchor distances on the pilot do not
- *   embed in the plane
+ * @throws {PlacementFloorError} if the gene has fewer than minTaxa placement taxa
+ * @throws {Error} if the anchor distances on the pilot do not embed in the plane
  */
 export function quartetSampleSize(cell, anchors, tree, { cap, salt, k, rho, globalIndex, tolerance, minTaxa }) {
   const taxa = placementTaxa(tree.names.slice(0, tree.nLeaves), anchors, globalIndex);
-  if (taxa.length < minTaxa) {
-    throw new Error(`the gene shares ${taxa.length} taxa with all three anchors of the chart, below the floor ` +
-                    `of ${minTaxa} taxa that the quartet distance needs to place a gene; the gene is not ` +
-                    "placed on this chart");
-  }
+  if (taxa.length < minTaxa) throw new PlacementFloorError(taxa.length, minTaxa);
   const rows = sampleRows(taxa, cap, salt);
   const table = anchorTable(anchors, rows, k, globalIndex);
   const terms = [0, 1, 2].map((a) => ({ topology: table.topology[a], x: table.x[a], s: table.s[a] }));

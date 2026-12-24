@@ -14,7 +14,7 @@ import {
   scaleConstant, treeTerms,
 } from "@hifuku/phylo/quartet.js";
 import { assignGenes, chartTable, selectCharts, unplaced } from "../../docs/app/charts.js";
-import { quartetSampleSize } from "../../docs/app/chart.js";
+import { PlacementFloorError, quartetSampleSize } from "../../docs/app/chart.js";
 import { geneTree } from "../../docs/app/inputs.js";
 import { sha256Hex } from "../../docs/app/digest.js";
 
@@ -244,9 +244,12 @@ describe("the placement sample size", { timeout: 600000 }, () => {
   /** The tree of a gene. @param {string} gene */
   const treeOf = (gene) => trees[F.labels.indexOf(gene)];
 
-  // N_g has no rounding bound: the fixture records the smallest relative
-  // change of a spread that would change one N_g, and N_g must be Python's.
-  test("of each gene on its chart is Python's N_g, from the same two sizes", () => {
+  // N_g and its two sizes have no rounding bound: the fixture records the
+  // smallest relative change of a spread that would change one N_g, and N_g
+  // and both sizes must be Python's.  On this fixture the first-order size
+  // sets every N_g, so only the equality of the second-order size tests the
+  // port of R_i and quartet_sample_floor.
+  test("of each gene on its chart is Python's N_g, from Python's two sizes", () => {
     const genes = Object.keys(F.quartet_n);
     expect(genes.length).toBeGreaterThan(0);
     for (const gene of genes) {
@@ -255,8 +258,8 @@ describe("the placement sample size", { timeout: 600000 }, () => {
       const name = `gene ${gene} on row ${want.chart}`;
       expect(got.nQuartets, name).toBe(want.n_quartets);
       expect(got.n, name).toBe(want.n);
-      // The fixture gives no bound on the two sizes, so they must give the same N_g.
-      expect(Math.min(Math.max(got.firstOrder, got.secondOrder), Q.n), name).toBe(want.n);
+      expect(got.firstOrder, name).toBe(want.cell_n);
+      expect(got.secondOrder, name).toBe(want.floor_n);
     }
   });
 
@@ -313,9 +316,17 @@ describe("the placement sample size", { timeout: 600000 }, () => {
     const anchors = anchorsOf(F.quartet_n[gene].chart);
     const count = placementTaxa(names.slice(0, sparse.nLeaves), anchors, index).length;
     expect(count).toBeLessThan(C.quartet_min_taxa);
-    // The message of PlacementFloorError, with no gene or chart label.
-    expect(() => quartetSampleSize(Q.auto_cell, anchors, sparse, { ...sizeOptions, globalIndex: index }))
-      .toThrow(`the gene shares ${count} taxa with all three anchors of the chart, below the floor of ` +
+    const refuse = () => quartetSampleSize(Q.auto_cell, anchors, sparse, { ...sizeOptions, globalIndex: index });
+    expect(refuse).toThrow(PlacementFloorError);
+    try {
+      refuse();
+    } catch (error) {
+      expect(error).toBeInstanceOf(PlacementFloorError);
+      expect(/** @type {PlacementFloorError} */ (error).count).toBe(count);
+      expect(/** @type {PlacementFloorError} */ (error).floor).toBe(C.quartet_min_taxa);
+    }
+    // The message of Python's PlacementFloorError, with no gene or chart label.
+    expect(refuse).toThrow(`the gene shares ${count} taxa with all three anchors of the chart, below the floor of ` +
                `${C.quartet_min_taxa} taxa that the quartet distance needs to place a gene; the gene is ` +
                "not placed on this chart");
   });
