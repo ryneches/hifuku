@@ -732,7 +732,9 @@ async function main() {
   /** Place every layer on the framework's chart, and give the layers to the chart. */
   const showLayers = () => {
     const prepared = framework
-      ? { ...prepareFramework(framework), quartet: placementOfGene(framework, gene.value) ?? undefined } : null;
+      ? { ...prepareFramework(framework),
+          quartet: (framework.metric === "quartet" ? placementOfGene(framework, gene.value) : null) ?? undefined }
+      : null;
     unplaced.clear();
     chartModel.set("layers", layers.map((layer) => {
       const { points, missing } = prepared ? placeLayer(layer, prepared)
@@ -1492,7 +1494,8 @@ async function main() {
   function keep(task, result) {
     // A quartet survey's JSON holds the placement of its gene.
     session.finish(result.elites, surveyJson(framework, task, result,
-      { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name }, placementOfGene(framework, task.gene)));
+      { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name },
+      framework.metric === "quartet" ? placementOfGene(framework, task.gene) : null));
     traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
     treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>

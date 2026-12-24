@@ -124,9 +124,8 @@ const stopped = (done, total) =>
  *
  * Entry p is d^2 of the pair (i, j), i < j, in the condensed order of the
  * upper triangle: row-major, as scipy.spatial.distance.squareform orders it.
- * Each value is within the sum of the float32 bound and the float64 bound
- * of hifuku.precision.quartet_squared_distance_error of the square of the
- * numba distance.
+ * Each value is within hifuku.wgsl.pairs.pair_squared_bounds of the square
+ * of the numba distance.
  *
  * The signal is read when the function starts and before each submit.  An
  * abort takes effect before the next submit: the function then rejects with
@@ -245,9 +244,8 @@ export async function pairSquaredDistances(device, kernels, columns, { k, rho, p
     throw error;
   }
   if (rho === 0) return shape;
-  const out = new Float64Array(total);
   for (let i = 0, p = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++, p++) out[p] = (1 - rho) * shape[p] + rho * rateTerm(s[i], s[j]);
+    for (let j = i + 1; j < n; j++, p++) shape[p] = (1 - rho) * shape[p] + rho * rateTerm(s[i], s[j]);
   }
-  return out;
+  return shape;
 }
