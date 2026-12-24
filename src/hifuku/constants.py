@@ -203,6 +203,13 @@ ARITHMETIC_ERROR: dict = {
         "min_normal": 2.0 ** -126,
     },
 }
+# The relative error of the host hypot of two float64 numbers, in Python
+# (math.hypot) and in JavaScript (Math.hypot).  Neither language specifies the
+# accuracy of its hypot, so the value is an assumption, not a sourced value:
+# 2 ULP, the figure that ARITHMETIC_ERROR gives the float64 exp.  The bound on
+# two readings of the chart misfit uses it
+# (hifuku.precision.quartet_misfit_error).
+HOST_HYPOT_ERROR: float = 4 * UNIT_ROUNDOFF["float64"]
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand

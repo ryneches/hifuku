@@ -5,8 +5,9 @@
 // file named by its label.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildFramework, chartChoices, stemOf, withChart } from "../../docs/app/build.js";
-import { frameworkTaxa, makeTask } from "../../docs/app/inputs.js";
+import { sampleRows } from "@hifuku/phylo/quartet.js";
+import { buildFramework, chartChoices, formatG4, stemOf, withChart } from "../../docs/app/build.js";
+import { frameworkTaxa, genePlacement, geneTree, makeTask } from "../../docs/app/inputs.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -95,6 +96,128 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       });
     });
 }
+
+// The quartet framework that the page builds from the ncldv_markers
+// alignments, against `hifuku charts --metric quartet` on the same files:
+// the exported framework ncldv_markers_quartet, and the chart search that
+// the fixture quartet_build.json records with its bounds.
+describe("ncldv_markers: the page builds the quartet framework that hifuku charts --metric quartet makes",
+  { timeout: 600000 }, () => {
+    const Q = read("../fixtures/quartet_build.json");
+    const example = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+    const exported = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+    /** @type {string[]} */
+    const lines = [];
+    /** @type {Promise<any>} */
+    const built = buildFramework(filesOf(example), DEFAULTS,
+                                 { metric: "quartet", progress: (text) => lines.push(text) });
+
+    test("the charts and the gene assignment are Python's", async () => {
+      const fw = await built;
+      expect(fw.metric).toBe("quartet");
+      expect(fw.charts.map((/** @type {any} */ c) => c.anchors)).toEqual(Q.triples.anchors);
+      expect(fw.charts.map((/** @type {any} */ c) => c.genes)).toEqual(Q.triples.genes);
+      expect(fw.chart).toBe(fw.charts[0]);
+      expect({ anchors: fw.chart.anchors, label: fw.chart.label, genes: fw.chart.genes })
+        .toEqual({ anchors: exported.chart.anchors, label: exported.chart.label, genes: exported.chart.genes });
+      expect(fw.pool.failed).toEqual([]);
+    });
+
+    test("k is Python's k_F within its bound, and the other quartet constants are the exported ones", async () => {
+      const fw = await built;
+      expect(Math.abs(fw.quartet.k - Q.k.value)).toBeLessThanOrEqual(Q.k.k_bound * Q.k.value);
+      const { k: _k, ...rest } = fw.quartet;
+      const { k: _want, ...wanted } = exported.quartet;
+      expect(rest).toEqual(wanted);
+      expect(fw.quartet_n).toBeUndefined();
+    });
+
+    test("the digest covers the quartet fields and differs from the branch-score build's", async () => {
+      const fw = await built;
+      expect(fw.framework_digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(fw.framework_digest).not.toBe((await buildFramework(filesOf(example), DEFAULTS)).framework_digest);
+      expect(fw.framework_digest).not.toBe(example.framework_digest);
+    });
+
+    test("the build reports its progress over the anchor pairs and the misfits", async () => {
+      await built;
+      const n = Object.keys(example.alignments).length;
+      const pairs = (n * (n - 1)) / 2;
+      const triples = (n * (n - 1) * (n - 2)) / 6;
+      expect(lines).toContain(`Measuring the anchor pairs (${pairs} of ${pairs})...`);
+      expect(lines).toContain(`Measuring the genes on the charts (${triples} of ${triples})...`);
+    });
+
+    test("each gene's placement on its chart has the fixture's N_g", async () => {
+      const fw = await built;
+      const { salt } = fw.quartet;
+      for (const chart of fw.charts) {
+        const shown = await withChart(fw, chart.anchors);
+        const anchors = chart.anchors.map((/** @type {string} */ a) => geneTree(fw, a));
+        for (const gene of chart.genes) {
+          const placed = genePlacement(shown, gene, geneTree(fw, gene), anchors);
+          expect(placed.n, gene).toBe(Q.quartet_n[gene].n);
+          expect(placed.rows).toEqual(sampleRows(placed.taxa, placed.n, BigInt(salt)));
+        }
+      }
+    });
+
+    test("each gene's chart list starts with its chart, and every chart passes the floor of each pair", async () => {
+      const fw = await built;
+      const { table } = fw.pool;
+      const index = (/** @type {string} */ label) => table.labels.indexOf(label);
+      for (const chart of fw.charts) {
+        for (const gene of chart.genes) {
+          const choices = chartChoices(fw, gene);
+          expect(choices[0].anchors, gene).toEqual(chart.anchors);
+          expect(choices[0].recommended).toBe(true);
+          for (const c of choices) {
+            const [a, b, x] = c.anchors.map(index);
+            for (const [i, j] of [[a, b], [a, x], [b, x]]) expect(table.B[i][j]).toBeGreaterThan(table.floor[i][j]);
+          }
+        }
+      }
+    });
+
+    test("a gene that needs more than the cap of quartets is named with Python's warning", async () => {
+      const fw = await built;
+      const cap = fw.quartet.n;
+      const label = (/** @type {string} */ gene) =>
+        /** @type {any} */ (fw.charts.find((/** @type {any} */ c) => c.genes.includes(gene))).label;
+      const want = Object.entries(Q.quartet_n)
+        .filter(([, s]) => Math.max(s.cell_n, s.floor_n) > cap)
+        .map(([gene, s]) => `gene '${gene}' on chart '${label(gene)}' needs a quartet sample of ` +
+          `N = ${Math.max(s.cell_n, s.floor_n)} quartets to match the cell ${formatG4(fw.quartet.auto_cell)}, ` +
+          `which is more than the cap of ${cap}.  The survey uses ${cap} quartets`);
+      expect(want.length).toBeGreaterThan(0);
+      expect(fw.pool.warnings).toEqual(want);
+    });
+
+    test("a gene that no chosen chart places is left out with its reason, and the rest make the framework",
+      async () => {
+        // A copy of tf2s that shares fewer than QUARTET_MIN_TAXA taxa with
+        // any other gene: every sequence after the first few takes a name
+        // that no other alignment holds.
+        const keep = DEFAULTS.constants.quartet_min_taxa - 5;
+        let k = 0;
+        const sparse = example.alignments.tf2s.replace(/^>.*$/gm, (/** @type {string} */ head) =>
+          (k++ < keep ? head : `>sparse_taxon_${k}`));
+        const withSparse = await buildFramework([...filesOf(example), { name: "sparse.fasta", bytes: UTF8.encode(sparse) }],
+                                                DEFAULTS, { metric: "quartet" });
+        expect(withSparse.pool.failed).toEqual([{ label: "sparse", reason: "it does not fit any of the chosen charts" }]);
+        expect(Object.keys(withSparse.alignments)).not.toContain("sparse");
+        expect(withSparse.framework_digest).toBe((await built).framework_digest);
+      });
+  });
+
+test("Python's format(x, '.4g')", () => {
+  expect(formatG4(0.02)).toBe("0.02");
+  expect(formatG4(0.0123456)).toBe("0.01235");
+  expect(formatG4(1e-5)).toBe("1e-05");
+  expect(formatG4(12346)).toBe("1.235e+04");
+  expect(formatG4(1234)).toBe("1234");
+  expect(formatG4(0.5)).toBe("0.5");
+});
 
 test("a file's stem is Python's Path.stem", () => {
   expect(stemOf("a/b/gene1.fasta")).toBe("gene1");

@@ -10,6 +10,41 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- `hifuku.precision` bounds the difference of two readings of the quartet
+  framework values. Two programs that compute in float64 on the same edge
+  lengths can add in different orders and use library functions that differ
+  in the last bits. The bounds cover the scale constant `k_F`
+  (`quartet_scale_constant_error`), the mean total and central lengths of an
+  anchor (`quartet_mean_total_length_error`,
+  `quartet_mean_central_length_error`), the pair quality
+  (`quartet_quality_error`) and the quality floor (`quartet_floor_error`).
+  The floor bound reads the matrices of the floor from the data. It holds
+  when both readings put each quartet in the same length group.
+  `hifuku.metric.quartet.length_groups` gives these groups.
+- `buildFramework` of the browser page builds a framework with the quartet
+  metric (`metric: "quartet"`), in the build worker. It finds the scale
+  constant `k_F`, the distances between anchors, the pair qualities, the
+  quality floors, the charts, the chart of each gene and the sample size
+  `N_g`, with the same rules as the Python build, with one difference. Python
+  refuses a gene that no chosen chart places (`UnplacedGeneError`). The page
+  drops that gene, lists it with the reason, recomputes `k_F` and builds
+  again. On the `ncldv_markers` example, its charts, its gene assignment and
+  its `N_g` are those of Python. The selection tolerance, the selection
+  order and `N_g` have no rounding bound, so a decision that is within
+  rounding of its threshold could differ. Its `k_F`, anchor distances,
+  qualities, floors and misfits differ from the Python values by at most the
+  bounds of `hifuku.precision`. Its framework digest is its own, and is not
+  the digest of the Python build. Two anchors are compared on the sample of
+  the taxa that they share, and a pair has no distance only when it shares
+  fewer than 4 taxa. `QUARTET_MIN_TAXA` applies to the placement of a gene,
+  not to a pair of anchors. The page has no control that selects the quartet
+  metric yet, so the page builds frameworks with the branch score only.
+- The build of the `ncldv_markers` files with the quartet metric ran on one
+  thread, under Node v26.8.2 on an NVIDIA GB10 (aarch64, 20 cores). It took
+  38.0 s. The parts were timed separately, and their times do not sum to the
+  total: 24.4 s for `k_F` and the 45 anchor pairs, 12.2 s for the misfits of
+  120 triples, and 0.9 s for the rest. The branch-score build of the same
+  files takes 0.3 s.
 - A second tree metric, the quartet Jensen-Shannon metric
   (`hifuku.metric.QuartetMetric`), is available beside the branch score.
   For a fixed sample of quartets, each tree gives each quartet a

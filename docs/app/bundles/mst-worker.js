@@ -473,6 +473,7 @@ function pairColumns(trees, rows, globalIndex) {
   });
   return { top, central, s };
 }
+var DIVERGENCES = new Float64Array(2);
 
 // packages/phylo/splits.js
 var M643 = (1n << 64n) - 1n;

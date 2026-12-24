@@ -26,7 +26,10 @@ run of ``DeviceBackend.prepare`` and ``seed``, recorded with
 :func:`hifuku.wgsl.resident.recording`.  ``quartet.json`` holds the
 setups, the anchor distances on the placement taxa of each gene, the anchor
 distances of the chart search and one pass
-of the quartet example.
+of the quartet example.  ``quartet_build.json`` holds the quartet framework
+build of the example's alignments (:func:`quartet_build_record`): k_F, the
+assessment of every anchor pair, the chosen charts, the misfits, N_g, the
+bound on two float64 readings of each value and the margin of each decision.
 Everything comes from the Python code of this checkout, run on this
 machine's WebGPU device and sized to the WebGPU default limits.
 """
@@ -35,6 +38,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import itertools
 import json
 import math
 import re
@@ -673,7 +677,10 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
         WALKER_PROBE_FRACTION, WALKER_PROBE_KNEE_EXPONENT,
         WALKER_PROBE_PASSES, WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP,
         WENDLAND_SUPPORT_FACTOR,
-        WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
+        WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE,
+        ARCHIVE_CELL, QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N, QUARTET_QUALITY_DELTA,
+        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE, QUARTET_X_STAR,
+        QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS, WGSL_QUARTET_COLUMN_GROUPS)
     from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
     from hifuku.params import SelectionParams
@@ -814,6 +821,28 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
             # Chart selection (charts.smacof, SelectionParams).
             "smacof_iters": _SMACOF_ITERS, "smacof_tol": float(_SMACOF_TOL),
             "selection_tol": float(SelectionParams().tol),
+            # The quartet framework build (metric.quartet.scale_constant,
+            # QuartetMetric.assess, quality_floor, charts._chart_misfit and
+            # anchor_triangle.quartet_sample_size): the cap and the salt of
+            # the sample, the scaled length x*, the weight of the rate term,
+            # the floor of placement taxa, the false-pass level and the
+            # length groups of the floor, the share of the second-order term
+            # in N_g, and the cell of N_g.  The salt is decimal text, because
+            # it does not fit the integers that JSON readers hold exactly.
+            # The workgroups of the column dispatch for each walker, and the
+            # invocations of a workgroup and the most pairs in one submit of
+            # the pair kernel, go into the quartet fields of a framework that
+            # the page builds, as quartet_fields writes them.
+            "quartet_n": QUARTET_N, "quartet_salt": str(QUARTET_SALT),
+            "quartet_column_groups": WGSL_QUARTET_COLUMN_GROUPS,
+            "quartet_pair_threads": QUARTET_PAIR_THREADS,
+            "quartet_pair_submit": QUARTET_PAIR_SUBMIT,
+            "quartet_x_star": float(QUARTET_X_STAR), "quartet_rho": float(QUARTET_RHO),
+            "quartet_min_taxa": QUARTET_MIN_TAXA,
+            "quartet_quality_delta": float(QUARTET_QUALITY_DELTA),
+            "quartet_floor_bins": QUARTET_FLOOR_BINS,
+            "quartet_second_order_tolerance": float(QUARTET_SECOND_ORDER_TOLERANCE),
+            "quartet_cell": float(ARCHIVE_CELL),
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
             # The record sizes of the walk's kernels and the offsets of the
             # pool's statistics, from which the page sizes a task's buffers
@@ -1828,6 +1857,448 @@ def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
     return pairs, layers
 
 
+# -- the quartet framework build ----------------------------------------------------
+
+class MarginError(RuntimeError):
+    """A decision of the quartet framework build whose margin is not larger
+    than the bound on the difference of two readings, so that a port can
+    decide it the other way."""
+
+
+def _distance_bound(n: int, distance: float, edges: int, rho: float, k_error: float):
+    """The bound on two float64 readings of a quartet distance on ``n``
+    quartets: the first reading with the first reading's k_F, and the second
+    with a k_F within ``k_error`` of it (precision.quartet_distance_error).
+    None for an empty sample."""
+    from hifuku.precision import quartet_distance_error
+    if n == 0 or not math.isfinite(distance):
+        return None
+    first = quartet_distance_error(n, "float64", distance, edges, rho)
+    second = quartet_distance_error(n, "float64", distance + first, edges, rho,
+                                    k_error=k_error)
+    return first + second
+
+
+def _groups_record(topology, x) -> tuple:
+    """The number of length groups of one tree on a sample, and the SHA-256 of
+    its group labels (metric.quartet.length_groups) as int32 little-endian, in
+    sample order."""
+    from hifuku.constants import QUARTET_FLOOR_BINS
+    from hifuku.metric.quartet import length_groups
+    labels = length_groups(topology, x, QUARTET_FLOOR_BINS)
+    digest = hashlib.sha256(labels.astype("<i4").tobytes()).hexdigest()
+    return int(np.unique(labels[labels >= 0]).size), digest
+
+
+def _scale_record(trees, labels, metric) -> dict:
+    """k_F of the framework and the bound on two readings of it, with s and
+    cbar of each anchor on its own sample and the bound on two readings of
+    each (metric.quartet.scale_constant)."""
+    from hifuku.metric.quartet import (_mean_total_length, _sample_rows, _serial_mean,
+                                       quartet_columns)
+    from hifuku.precision import (quartet_mean_central_length_error,
+                                  quartet_mean_total_length_error,
+                                  quartet_scale_constant_error)
+    anchors, sizes = {}, []
+    for label, tree in zip(labels, trees):
+        taxa = tuple(sorted({int(g) for g in tree.global_leaf_indices[:tree.n_leaves]}))
+        quartets = _sample_rows(taxa, int(metric.n), int(metric.salt))
+        _topology, central, pendant = quartet_columns(tree, quartets)
+        edges = int(tree.n_nodes) - 1
+        n = int(quartets.shape[0])
+        sizes.append((n, edges))
+        anchors[label] = {
+            "n": n, "s": float(_mean_total_length(central, pendant)),
+            "c_bar": float(_serial_mean(central)),
+            "s_bound": quartet_mean_total_length_error(n, edges, "float64"),
+            "c_bar_bound": quartet_mean_central_length_error(n, edges, "float64")}
+    k = float(metric.k)
+    return {"value": k, "k_bound": quartet_scale_constant_error(sizes, "float64", k),
+            "anchors": anchors}
+
+
+def _pair_records(table, metric, k_bound: float) -> list:
+    """For each pair i < j of the pool, the record of its assessment on the
+    sample of its shared taxa, with the bounds on two readings of the
+    distance, the quality and the floor, and the length groups of each tree."""
+    from hifuku.constants import QUARTET_FLOOR_BINS
+    from hifuku.metric.quartet import unrelated_baseline
+    from hifuku.precision import quartet_floor_error, quartet_quality_error
+    trees = table.anchor_trees
+    out = []
+    for i, j in itertools.combinations(range(len(trees)), 2):
+        t1, t2 = trees[i], trees[j]
+        shared = np.intersect1d(t1.global_leaf_indices[:t1.n_leaves],
+                                t2.global_leaf_indices[:t2.n_leaves])
+        edges = max(int(t1.n_nodes), int(t2.n_nodes)) - 1
+        record = {"pair": [i, j], "labels": [table.labels[i], table.labels[j]],
+                  "taxa_global": [int(t) for t in shared],
+                  "dist": _finite(table.D[i, j]), "qual": float(table.B[i, j]),
+                  "floor": _finite(table.floor[i, j]),
+                  "passes": bool(table.B[i, j] > table.floor[i, j])}
+        parts = metric._shape_and_rate(t1, t2)
+        if parts is None:
+            record.update({"n": 0, "baseline": None, "dist_bound": None, "qual_bound": None,
+                           "floor_bound": None, "groups": [0, 0],
+                           "groups_digest": [hashlib.sha256(b"").hexdigest()] * 2})
+            out.append(record)
+            continue
+        shape, _rate, (quartets, n_taxa, top1, x1, top2, x2) = parts
+        n = int(quartets.shape[0])
+        baseline = unrelated_baseline(x1, x2)
+        groups = [_groups_record(top1, x1), _groups_record(top2, x2)]
+        record.update({
+            "n": n, "baseline": float(baseline),
+            "dist_bound": _distance_bound(n, float(table.D[i, j]), edges, metric.rho, k_bound),
+            "qual_bound": quartet_quality_error(n, "float64", shape, baseline, edges, k_bound),
+            "floor_bound": quartet_floor_error(quartets, n_taxa, top1, x1, top2, x2, baseline,
+                                               "float64", edges, k_bound, QUARTET_FLOOR_BINS),
+            "groups": [g[0] for g in groups], "groups_digest": [g[1] for g in groups]})
+        out.append(record)
+    return out
+
+
+def _misfit_records(table, rows, k_bound: float) -> tuple:
+    """The misfit of each gene on each chosen chart, and the bound on two
+    readings of each (precision.quartet_misfit_error), from the six distances
+    on the placement sample of the gene (charts._chart_misfit)."""
+    from hifuku.anchor_triangle import anchors_on_placement_taxa
+    from hifuku.charts import _triangle_for
+    from hifuku.precision import quartet_misfit_error
+    measured = table.misfit(rows)
+    bounds = np.full(measured.shape, np.nan)
+    for column, row in enumerate(rows):
+        a, b, c = table.triples[row]
+        triangle = _triangle_for(table.anchor_trees, table.D, table.B, a, b, c, table.metric)
+        columns = {}
+        for g, tree in enumerate(table.gene_trees):
+            if not np.isfinite(measured[g, column]):
+                continue
+            placed = anchors_on_placement_taxa(triangle, tree, columns=columns)
+            metric = placed.tree_metric
+            four = (tree, placed.r1, placed.r2, placed.r3)
+            D = metric.distance_matrix(four, columns)
+            n = len(metric.sample)
+            anchor = [float(placed.dist[0, 1]), float(placed.dist[0, 2]),
+                      float(placed.dist[1, 2])]
+            gene = [float(D[0, 1]), float(D[0, 2]), float(D[0, 3])]
+            pairs = [(1, 2), (1, 3), (2, 3)]
+            anchor_bounds = [_distance_bound(n, d, max(int(four[p].n_nodes), int(four[q].n_nodes)) - 1,
+                                             metric.rho, k_bound) for d, (p, q) in zip(anchor, pairs)]
+            gene_bounds = [_distance_bound(n, s, max(int(tree.n_nodes), int(four[q].n_nodes)) - 1,
+                                           metric.rho, k_bound) for s, q in zip(gene, (1, 2, 3))]
+            bounds[g, column] = quartet_misfit_error(float(measured[g, column]), anchor,
+                                                     anchor_bounds, gene, gene_bounds)
+    return measured, bounds
+
+
+def _selection_margins(table, tol: float, q_min: float) -> tuple:
+    """The rows that ChartTable.select chooses on a table with a floor,
+    replayed, and its decisions on
+    reconstruction errors: the smallest |error - best_error - tol| of the
+    comparison that stops or continues the second stage, and the smallest gap
+    between the best candidate of a round and another candidate that covers
+    other pairs.  Candidates that cover the same pairs give the same error
+    in every reading, and the lower row takes the tie, so they are not
+    decisions on a value."""
+    usable_rows = np.arange(table.triples.shape[0])
+    passes = table.B > table.floor
+    keeps = np.isfinite(table.Q) & (table.Q >= q_min) & np.array(
+        [bool(passes[a, b] and passes[a, c] and passes[b, c]) for a, b, c in table.triples])
+    usable = usable_rows[keeps]
+    tolerance = {"margin": math.inf, "item": None}
+    order = {"margin": math.inf, "item": None}
+
+    def gaps(stage, candidates, sets, errors, best):
+        covered = table.covered_pairs(sets[best])
+        for other in range(len(candidates)):
+            if other != best and not np.array_equal(table.covered_pairs(sets[other]), covered):
+                gap = float(errors[other] - errors[best])
+                if gap < order["margin"]:
+                    order.update(margin=gap, item=f"{stage}: row {candidates[best]} before "
+                                                  f"row {candidates[other]}")
+
+    chosen, uncovered = [], set(range(len(table.labels)))
+    while uncovered:
+        candidates = [r for r in usable if uncovered & set(table.triples[r].tolist())]
+        if not candidates:
+            break
+        gains = [len(uncovered & set(table.triples[r].tolist())) for r in candidates]
+        contenders = [r for r, g in zip(candidates, gains) if g == max(gains)]
+        best = 0
+        if len(contenders) > 1:
+            sets = [chosen + [r] for r in contenders]
+            errors = table.reconstruction_errors(sets)
+            best = int(np.argmin(errors))
+            gaps("the covering stage", contenders, sets, errors, best)
+        chosen.append(contenders[best])
+        uncovered -= set(table.triples[contenders[best]].tolist())
+    error = float(table.reconstruction_errors([chosen])[0])
+    while True:
+        rest = [r for r in usable if r not in chosen]
+        if not rest:
+            break
+        sets = [chosen + [r] for r in rest]
+        errors = table.reconstruction_errors(sets)
+        first = int(np.argmin(errors))
+        if len(rest) > 1:
+            gaps("the adding stage", rest, sets, errors, first)
+        step = abs(error - float(errors[first]) - tol)
+        if step < tolerance["margin"]:
+            tolerance.update(margin=step, item=f"row {rest[first]} against the tolerance "
+                                               f"{tol} after rows {sorted(map(int, chosen))}")
+        if error - float(errors[first]) <= tol:
+            break
+        chosen.append(rest[first])
+        error = float(errors[first])
+    return np.array(sorted(chosen), dtype=int), tolerance, order
+
+
+def _size_slack(target: float, spread: float, q: int, size: int, final: int,
+                cap: int) -> float:
+    """The relative change of ``spread / target`` that keeps the final sample
+    size, for one size of anchor_triangle.quartet_sample_for_cell: the least
+    N with ``spread f(N) <= target``.  A size that sets the final size must
+    keep it; a smaller size must stay at or below it."""
+    from hifuku.anchor_triangle import quartet_position_error
+    if spread == 0.0 or target <= 0.0:
+        return math.inf
+    slack = math.inf
+    binding = min(size, cap) == final
+    if binding and final > 1:
+        # The size must not fall below the final size.
+        slack = min(slack, 1.0 - target / quartet_position_error(final - 1, q, spread))
+    if final < q and (not binding or size < cap):
+        # The size must not rise above the final size.
+        err = quartet_position_error(final, q, spread)
+        if err > 0.0:
+            slack = min(slack, target / err - 1.0)
+    return slack
+
+
+def _sample_size_record(table, rows, chart_of: dict, taxon_table) -> tuple:
+    """N_g of each gene on its chart at the default cell
+    (anchor_triangle.quartet_sample_size), with the two sizes of
+    quartet_sample_bounds, and the smallest relative change of a spread that
+    would change one N_g."""
+    from hifuku.anchor_triangle import (quartet_sample_bounds, quartet_sample_for_cell,
+                                        quartet_sample_size)
+    from hifuku.charts import _triangle_for
+    from hifuku.constants import ARCHIVE_CELL, QUARTET_SECOND_ORDER_TOLERANCE
+    out, worst = {}, {"margin": math.inf, "item": None}
+    for g, gene in enumerate(table.genes):
+        row = chart_of.get(gene)
+        if row is None:
+            continue
+        a, b, c = table.triples[row]
+        triangle = _triangle_for(table.anchor_trees, table.D, table.B, a, b, c, table.metric)
+        tree = table.gene_trees[g]
+        cap = int(triangle.tree_metric.n)
+        bounds = quartet_sample_bounds(ARCHIVE_CELL, triangle, tree, taxon_table, cap=cap)
+        n = quartet_sample_size(ARCHIVE_CELL, triangle, tree, taxon_table, cap=cap, warn=False)
+        if n != min(bounds.needed, cap):
+            raise RuntimeError(f"gene {gene}: N_g {n} is not the smaller of the cap and "
+                               f"the larger size of quartet_sample_bounds")
+        q = bounds.n_quartets
+        slacks = [_size_slack(ARCHIVE_CELL, float(np.max(bounds.spread)), q, bounds.cell_n, n, cap)]
+        for s, r in zip(bounds.spread, bounds.curvature):
+            s, r = float(s), float(r)
+            if s > 0.0 or r == 0.0:
+                target, spread = 2.0 * QUARTET_SECOND_ORDER_TOLERANCE * s, r
+            else:
+                target = math.sqrt(2.0 * QUARTET_SECOND_ORDER_TOLERANCE * ARCHIVE_CELL / r)
+                spread = 1.0
+            size = quartet_sample_for_cell(target, q, spread)
+            slacks.append(_size_slack(target, spread, q, size, n, cap))
+        slack = min(slacks)
+        out[gene] = {"chart": int(row), "n": int(n), "n_quartets": int(q),
+                     "cell_n": int(bounds.cell_n), "floor_n": int(bounds.floor_n),
+                     "slack": _finite(slack)}
+        if slack < worst["margin"]:
+            worst.update(margin=slack, item=f"N_g of gene {gene}")
+    return out, worst
+
+
+def _margin(kind: str, margin: float, bound, item: str) -> dict:
+    """One margin record; a margin not larger than its bound is refused."""
+    if bound is not None and not margin > bound:
+        raise MarginError(f"{kind}: the margin {margin:.6g} of {item} is not larger than "
+                          f"its bound {bound:.6g}, so a port can decide it the other way")
+    return {"margin": _finite(margin), "bound": None if bound is None else float(bound),
+            "item": item}
+
+
+def quartet_build_record(trees, labels, taxon_table) -> dict:
+    """The quartet framework build of a pool of anchor trees, as ``hifuku
+    charts --metric quartet`` makes it, with the bound on two float64
+    readings of every value that a port compares and the margin of every
+    decision that the build takes on a threshold.
+
+    The trees are on ``taxon_table`` and in the sorted order of ``labels``,
+    as hifuku.cli._select_charts takes them.  The record holds:
+
+    - ``labels`` and ``taxa``, the labels of the global taxa;
+    - ``k``: k_F (``value``), ``k_bound`` (relative, from
+      precision.quartet_scale_constant_error), and for each anchor its sample
+      size ``n``, ``s`` and ``c_bar`` with the relative bounds ``s_bound`` and
+      ``c_bar_bound``;
+    - ``pairs``: for each pair i < j, its shared ``taxa_global``, the sample
+      size ``n``, ``dist``, ``qual``, ``baseline``, ``floor`` and ``passes``,
+      the bounds ``dist_bound``, ``qual_bound`` and ``floor_bound``, and for
+      each tree the number of length groups (``groups``) and the SHA-256 of
+      its group labels as int32 little-endian in sample order
+      (``groups_digest``).  The floor bound holds only when both readings
+      give each tree the same groups;
+    - ``triples``: the ``triples`` of the table, ``Q`` of each, ``chosen``
+      (rows in order), ``anchors`` and ``genes`` of the assignment,
+      ``misfit`` of each gene on each chosen chart with ``misfit_bound``,
+      and ``unplaced``, the genes that no chosen chart can place;
+    - ``quartet_n``: for each gene, N_g on its chart at the default cell
+      (``n``), with ``cell_n`` and ``floor_n`` of quartet_sample_bounds,
+      ``n_quartets`` and the relative ``slack`` of the spreads;
+    - ``margins``: for each kind of decision, the smallest margin, its bound
+      and the item: ``pair_gate`` (|quality - floor| against the sum of their
+      bounds), ``triple_quality`` (|Q - q_min| against the bound of Q, for
+      the triples whose pairs pass), ``assignment`` (for each gene, the gap
+      from its best misfit to another, against the sum of their bounds),
+      ``selection_tolerance`` and ``selection_order`` (the reconstruction
+      errors of ChartTable.select) and ``sample_size`` (the slack of N_g).
+      No function of hifuku.precision bounds the reconstruction error or
+      the spreads of N_g, so these three kinds carry no bound.  A kind with
+      no decision in the pool is left out.
+
+    Raises
+    ------
+    MarginError
+        If a margin is not larger than its bound.  The message names the
+        decision and the item.
+    """
+    import warnings
+    from hifuku.charts import LooseAnchorFrameWarning, assign_genes, chart_table
+    from hifuku.metric import QuartetMetric
+    from hifuku.params import SelectionParams
+    from hifuku.precision import chart_quality_error
+
+    trees, labels = list(trees), list(labels)
+    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    scale = _scale_record(trees, labels, metric)
+    k_bound = scale["k_bound"]
+    table = chart_table(trees, labels, metric)
+    selection = SelectionParams()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LooseAnchorFrameWarning)
+        rows = table.select(tol=selection.tol, q_min=selection.q_min,
+                            b_frac_min=selection.b_frac_min)
+    replayed, tolerance, order = _selection_margins(table, selection.tol, selection.q_min)
+    if replayed.tolist() != rows.tolist():
+        raise RuntimeError(f"the replay of the selection chose {replayed.tolist()}, "
+                           f"and ChartTable.select chose {rows.tolist()}")
+    pairs = _pair_records(table, metric, k_bound)
+    margins = {}
+
+    # The pair gate: quality above the floor.
+    gate = None
+    for p in pairs:
+        if p["n"] == 0 or p["floor"] is None:
+            continue    # an empty sample or E0 = 0: no reading passes
+        margin = abs(p["qual"] - p["floor"])
+        bound = p["qual_bound"] + p["floor_bound"]
+        item = f"the pair {p['labels'][0]} and {p['labels'][1]}"
+        _margin("the pair gate", margin, bound, item)
+        if gate is None or margin - bound < gate[0] - gate[1]:
+            gate = (margin, bound, item)
+    if gate is not None:
+        margins["pair_gate"] = _margin("the pair gate", *gate)
+
+    # The triple quality: Q at least q_min, for the triples whose pairs pass.
+    bound_of = {tuple(p["pair"]): p["dist_bound"] for p in pairs}
+    passes = {tuple(p["pair"]): p["passes"] for p in pairs}
+    quality = None
+    for row, (a, b, c) in enumerate(table.triples):
+        sides = [(a, b), (a, c), (b, c)]
+        if not all(passes[s] for s in sides):
+            continue
+        item = f"the triple {'+'.join(table.labels[i] for i in (a, b, c))}"
+        try:
+            bound = chart_quality_error(float(table.Q[row]), [table.D[s] for s in sides],
+                                        [bound_of[s] for s in sides])
+        except ValueError as error:
+            raise MarginError(f"the triple quality: {item}: {error}") from error
+        if not np.isfinite(table.Q[row]):
+            continue
+        margin = abs(float(table.Q[row]) - selection.q_min)
+        _margin("the triple quality", margin, bound, item)
+        if quality is None or margin - bound < quality[0] - quality[1]:
+            quality = (margin, bound, item)
+    if quality is not None:
+        margins["triple_quality"] = _margin("the triple quality", *quality)
+
+    # The assignment: each gene on the chart of its least misfit.
+    measured, misfit_bound = _misfit_records(table, rows, k_bound)
+    unplaced = [gene for g, gene in enumerate(table.genes) if np.all(np.isnan(measured[g]))]
+    anchors, genes = ([], []) if unplaced else assign_genes(table, rows, measured=measured)
+    assignment = None
+    for g, gene in enumerate(table.genes):
+        finite = np.flatnonzero(np.isfinite(measured[g]))
+        if finite.size < 2:
+            continue
+        best = finite[np.argmin(measured[g, finite])]
+        for other in finite:
+            if other == best:
+                continue
+            margin = float(measured[g, other] - measured[g, best])
+            bound = float(misfit_bound[g, other] + misfit_bound[g, best])
+            item = (f"gene {gene} on row {int(rows[best])} before row {int(rows[other])}")
+            _margin("the assignment", margin, bound, item)
+            if assignment is None or margin - bound < assignment[0] - assignment[1]:
+                assignment = (margin, bound, item)
+    if assignment is not None:
+        margins["assignment"] = _margin("the assignment", *assignment)
+    margins["selection_tolerance"] = _margin("the selection tolerance", tolerance["margin"],
+                                             None, str(tolerance["item"]))
+    margins["selection_order"] = _margin("the selection order", order["margin"], None,
+                                         str(order["item"]))
+
+    # N_g of each gene on the chart that the assignment gives it.
+    chart_of = {}
+    for (names, anchor) in zip(genes, anchors):
+        row = next(int(r) for r in rows
+                   if tuple(table.labels[i] for i in table.triples[r]) == tuple(anchor))
+        for gene in names:
+            chart_of[gene] = row
+    quartet_n, size = _sample_size_record(table, rows, chart_of, taxon_table)
+    margins["sample_size"] = _margin("the sample size", size["margin"], None, str(size["item"]))
+
+    def finite(matrix):
+        return [[_finite(x) for x in line] for line in np.atleast_2d(matrix)]
+
+    return {
+        "labels": labels, "taxa": list(taxon_table.labels), "k": scale, "pairs": pairs,
+        "triples": {"triples": table.triples.tolist(),
+                    "Q": [_finite(q) for q in table.Q],
+                    "chosen": [int(r) for r in rows],
+                    "anchors": [list(a) for a in anchors], "genes": genes,
+                    "misfit": finite(measured), "misfit_bound": finite(misfit_bound),
+                    "unplaced": unplaced},
+        "quartet_n": quartet_n, "margins": margins,
+    }
+
+
+def quartet_build_fixture(dataset: str) -> dict:
+    """:func:`quartet_build_record` of the alignments of ``dataset``, with
+    the trees that ``hifuku charts --metric quartet`` builds from them."""
+    from hifuku.cli import _labels_for, _load_pool
+    from hifuku.constants import MIN_TAXON_OCCUPANCY
+
+    folder, pattern, model = DATASETS[dataset]
+    paths = sorted(folder.glob(pattern))
+    pairs = sorted(zip(_labels_for(paths, "stems"), paths), key=lambda pair: pair[0])
+    labels = [label for label, _path in pairs]
+    taxon_table, trees, _model = _load_pool([p for _l, p in pairs], labels, model,
+                                            min_occupancy=MIN_TAXON_OCCUPANCY)
+    return {"dataset": dataset, **quartet_build_record(trees, labels, taxon_table)}
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--app", type=Path, default=ROOT / "docs" / "app" / "data")
@@ -1858,6 +2329,9 @@ def main(argv=None) -> None:
         pairs, layers = quartet_fixtures(dataset)
         _dump(args.fixtures / "quartet_pairs.json", pairs)
         _dump(args.fixtures / "quartet_layers.json", layers)
+        # The quartet framework build of the example's alignments, which the
+        # page's quartet build is compared with.
+        _dump(args.fixtures / "quartet_build.json", quartet_build_fixture(dataset))
         _dump(args.app / "defaults.json", defaults_file(args.app))
         synthetic = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())

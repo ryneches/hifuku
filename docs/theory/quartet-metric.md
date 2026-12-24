@@ -323,6 +323,22 @@ reductions, the rate term and the step from $d^2$ to $d$ are bounded
 rigorously. The evaluation of the distributions, of one divergence and of
 $H^2$ is bounded to first order in the rounding errors.
 
+The framework itself, not only a survey, can be built by two programs. The
+browser page has a build that computes $k_F$, the anchor distances, the
+qualities, the floors, the charts, the assignment of each gene and $N_g$ with
+the same quartet samples and the same rules as Python. Two float64 readings of
+$k_F$, of the mean lengths of an anchor, of the quality and of the floor
+differ by at most the bounds of `hifuku.precision`
+(`quartet_scale_constant_error`, `quartet_mean_total_length_error`,
+`quartet_mean_central_length_error`, `quartet_quality_error`,
+`quartet_floor_error`). The floor bound holds when both readings put each
+quartet in the same length group. On the `ncldv_markers` example, the charts
+and the assignment of the genes are the same as those of Python. A decision
+that is within rounding of its threshold could differ, because the selection
+tolerance, the selection order and $N_g$ have no rounding bound. The
+framework digest of the page is its own, and is not the digest of the Python
+build.
+
 !!! info "Sources"
     - Smith, M. R. (2022). Robust analysis of phylogenetic tree space. *Systematic Biology*, **71**(5), 1255-1270. The comparison of topological tree distances, and the recommendation of the quartet and information-theoretic distances.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syab100) · [:material-note-text-outline: Smith 2022](literature/smith2022robust.md)

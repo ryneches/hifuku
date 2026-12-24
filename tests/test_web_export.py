@@ -467,7 +467,120 @@ _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
              "params.json", "host_math.json", "archives.json", "quartet.json",
-             "quartet_pairs.json", "quartet_layers.json"}
+             "quartet_pairs.json", "quartet_layers.json", "quartet_build.json"}
+
+
+# -- the quartet framework build ---------------------------------------------------
+
+def _quartet_pool():
+    """Four related trees on 40 taxa: one random tree, and three copies with
+    their edge lengths moved by random factors.  One copy lacks five taxa, so
+    that its pairs have other shared taxa than the rest."""
+    import copy
+    from hifuku.taxa import TaxonTable
+    from tests.test_quartet_metric import make_tree
+    rng = np.random.default_rng(11)
+    table = TaxonTable()
+    base = make_tree(40, rng, table, zero_fraction=0.0)
+    trees = [base]
+    for _ in range(3):
+        tree = copy.deepcopy(base)
+        tree.edge_len = base.edge_len * rng.lognormal(0.0, 0.4, size=base.edge_len.shape)
+        trees.append(tree)
+    kept = [t for t in trees[3].leaf_labels][5:]
+    trees[3] = trees[3].restrict(kept)
+    from hifuku.archive import _set_global_leaf_indices
+    for tree in trees:
+        _set_global_leaf_indices(tree, table)
+    return trees, ["g0", "g1", "g2", "g3"], table
+
+
+_BUILD_FIELDS = {
+    "pairs": {"pair", "labels", "taxa_global", "n", "dist", "qual", "baseline", "floor",
+              "passes", "dist_bound", "qual_bound", "floor_bound", "groups", "groups_digest"},
+    "triples": {"triples", "Q", "chosen", "anchors", "genes", "misfit", "misfit_bound",
+                "unplaced"},
+    "margins": {"pair_gate", "triple_quality", "assignment", "selection_tolerance",
+                "selection_order", "sample_size"},
+}
+
+
+def test_the_quartet_build_record_holds_the_build_and_its_bounds():
+    import warnings
+    from hifuku.charts import LooseAnchorFrameWarning, chart_table
+    from hifuku.metric import QuartetMetric
+    trees, labels, table = _quartet_pool()
+    record = _exporter().quartet_build_record(trees, labels, table)
+    assert {"labels", "taxa", "k", "pairs", "triples", "quartet_n", "margins"} <= set(record)
+    assert record["labels"] == labels and record["taxa"] == list(table.labels)
+    assert {"value", "k_bound", "anchors"} <= set(record["k"])
+    assert all({"s", "c_bar", "s_bound", "c_bar_bound"} <= set(a)
+               for a in record["k"]["anchors"].values())
+    assert len(record["pairs"]) == 6
+    for pair in record["pairs"]:
+        assert _BUILD_FIELDS["pairs"] <= set(pair)
+        assert pair["dist_bound"] > 0 and pair["qual_bound"] > 0 and pair["floor_bound"] > 0
+    # The pairs of the copy that lacks five taxa share 35 taxa, the others 40.
+    assert sorted(len(p["taxa_global"]) for p in record["pairs"]) == [35, 35, 35, 40, 40, 40]
+    assert _BUILD_FIELDS["triples"] <= set(record["triples"])
+    assert _BUILD_FIELDS["margins"] == set(record["margins"])
+    for kind in ("pair_gate", "triple_quality", "assignment"):
+        m = record["margins"][kind]
+        assert m["margin"] > m["bound"] > 0, kind
+    # The chosen rows are those of the chart search.
+    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LooseAnchorFrameWarning)
+        rows = chart_table(trees, labels, metric).select()
+    assert record["triples"]["chosen"] == rows.tolist()
+    assert record["k"]["value"] == metric.k
+    placed = [g for genes in record["triples"]["genes"] for g in genes]
+    assert sorted(placed) == labels and record["triples"]["unplaced"] == []
+    assert set(record["quartet_n"]) == set(labels)
+    for gene, sizes in record["quartet_n"].items():
+        assert sizes["n"] == min(max(sizes["cell_n"], sizes["floor_n"]),
+                                 metric.n), gene
+
+
+def test_a_pair_quality_within_its_bound_of_its_floor_is_refused(monkeypatch):
+    import hifuku.charts as charts
+    trees, labels, table = _quartet_pool()
+    assess = charts.anchor_assessments
+
+    def near_tie(anchor_trees, metric):
+        # The floor of the first pair one unit in the last place below its
+        # quality: the pair passes, by less than the bounds.
+        D, B, F = assess(anchor_trees, metric)
+        F = F.copy()
+        F[0, 1] = F[1, 0] = np.nextafter(B[0, 1], -np.inf)
+        return D, B, F
+
+    monkeypatch.setattr(charts, "anchor_assessments", near_tie)
+    web = _exporter()
+    with pytest.raises(web.MarginError, match="the pair gate: .* the pair g0 and g1"):
+        web.quartet_build_record(trees, labels, table)
+
+
+@pytest.mark.slow
+def test_the_quartet_build_of_the_example_is_the_exported_framework():
+    web = _exporter()
+    dataset = web.QUARTET_EXAMPLES["ncldv_markers_quartet"]
+    record = web.quartet_build_fixture(dataset)
+    framework, spec, batch = web.framework_for(dataset, "quartet")
+    assert [tuple(a) for a in record["triples"]["anchors"]] == [tuple(c) for c in spec.charts]
+    assert record["triples"]["genes"] == [list(w.genes) for w in batch.work]
+    assert record["triples"]["unplaced"] == []
+    assert record["k"]["value"] == framework.quartet_k
+    # N_g of each gene on its chart; the genes of chart 0 have it in the
+    # framework file too.
+    for gene in batch.work[0].genes:
+        assert record["quartet_n"][gene]["chart"] == record["triples"]["chosen"][0]
+    for kind, m in record["margins"].items():
+        assert m["margin"] > 0, kind
+        if m["bound"] is not None:
+            assert m["margin"] > m["bound"], kind
+    for kind in ("pair_gate", "triple_quality", "assignment"):
+        assert record["margins"][kind]["bound"] is not None, kind
 
 
 @pytest.mark.slow
@@ -528,6 +641,19 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     for path in app.glob("kernels-*.json"):
         assert "pairs.quartet" in json.loads(path.read_text())["templates"], path.name
     assert example["quartet"]["pair_threads"] > 0 and example["quartet"]["pair_submit"] > 0
+    # The constants of the quartet framework build reach the page, and the
+    # fixture of that build holds every margin within its bound.
+    from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_QUALITY_DELTA,
+                                  QUARTET_SECOND_ORDER_TOLERANCE)
+    defaults = json.loads((app / "defaults.json").read_text())["constants"]
+    assert defaults["quartet_floor_bins"] == QUARTET_FLOOR_BINS
+    assert defaults["quartet_quality_delta"] == QUARTET_QUALITY_DELTA
+    assert defaults["quartet_second_order_tolerance"] == QUARTET_SECOND_ORDER_TOLERANCE
+    build = json.loads((fixtures / "quartet_build.json").read_text())
+    assert build["triples"]["anchors"] and set(build["quartet_n"]) == set(example["alignments"])
+    assert all(m["bound"] is None or m["margin"] > m["bound"] for m in build["margins"].values())
+    for gene in example["chart"]["genes"]:
+        assert build["quartet_n"][gene]["n"] == example["quartet_n"][gene], gene
     # The pair fixture: the distances of every pair of the elites, a bound for
     # each, the tree, and the check that it has no near-tie, which the check
     # repeats here from the stored values.
