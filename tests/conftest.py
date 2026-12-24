@@ -29,12 +29,44 @@ from hifuku.seal import params_dict, record_task_digest, seal_record
 from hifuku.survey_io import Run, Survey, SurveyRecord
 
 
+#: The opt-in groups.  A test marked with a group name skips unless pytest runs
+#: with --optional naming that group (or "all").  Each name is also a marker in
+#: pyproject.toml.
+OPTIONAL_GROUPS: dict[str, str] = {
+    "milestone": "tests written to reach a construction milestone, which no "
+                 "longer exercise a likely failure",
+}
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--datasets", action="store_true", default=False,
         help="also run the tests of the example data distributed with hifuku "
              "(the stored synthetic and NCLDV surveys): that the files are "
              "intact, and that this commit reads and writes them")
+    parser.addoption(
+        "--optional", action="store", default="", metavar="GROUPS",
+        help="also run the optional test groups named here, separated by "
+             "commas, or 'all'.  Groups: "
+             + "; ".join(f"{n} ({d})" for n, d in OPTIONAL_GROUPS.items()))
+
+
+def pytest_configure(config):
+    """Refuse an unknown group name before any test is collected."""
+    _optional_groups(config)
+
+
+def _optional_groups(config) -> set[str]:
+    """The groups that ``--optional`` names, or every group for ``all``."""
+    named = {n.strip() for n in config.getoption("--optional").split(",") if n.strip()}
+    if "all" in named:
+        return set(OPTIONAL_GROUPS)
+    unknown = sorted(named - set(OPTIONAL_GROUPS))
+    if unknown:
+        listing = "\n".join(f"  {n}: {d}" for n, d in OPTIONAL_GROUPS.items())
+        raise pytest.UsageError(
+            f"unknown optional group {', '.join(unknown)}; the groups are:\n{listing}")
+    return named
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -59,17 +91,27 @@ def pytest_report_header(config):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip the tests of the example data unless pytest runs with --datasets.
+    """Skip the tests of the example data unless pytest runs with --datasets,
+    and the tests of an optional group unless it runs with --optional naming
+    the group.
 
     The example data are surveys distributed with hifuku, not part of it, and
-    they take more than a few minutes to make again.
+    they take more than a few minutes to make again.  A test marked with a
+    group and with ``datasets`` needs both options.
     """
-    if config.getoption("--datasets"):
-        return
-    skip = pytest.mark.skip(reason="a test of the example data; run pytest --datasets")
+    on = _optional_groups(config)
+    skip_data = None
+    if not config.getoption("--datasets"):
+        skip_data = pytest.mark.skip(
+            reason="a test of the example data; run pytest --datasets")
     for item in items:
-        if item.get_closest_marker("datasets") is not None:
-            item.add_marker(skip)
+        if skip_data is not None and item.get_closest_marker("datasets") is not None:
+            item.add_marker(skip_data)
+        for group in OPTIONAL_GROUPS:
+            if group not in on and item.get_closest_marker(group) is not None:
+                item.add_marker(pytest.mark.skip(
+                    reason=f"an optional test of the group {group}; "
+                           f"run pytest --optional={group}"))
 
 
 def four_taxon_spec(folder: Path) -> FrameworkSpec:

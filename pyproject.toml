@@ -77,6 +77,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-xdist",
+    "pytest-timeout",
     "hypothesis",
     "packaging",
     "pandas",
@@ -135,6 +136,7 @@ addopts = ["-n", "4", "--dist", "loadfile"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "datasets: tests the example data distributed with hifuku (stored surveys): that the files are intact and that this commit reads and writes them; run with --datasets",
+    "milestone: a test written to reach a construction milestone, which no longer exercises a likely failure; skipped unless pytest runs with --optional=milestone or --optional=all (the groups are listed in tests/conftest.py)",
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -61,7 +61,14 @@ jobs:
       - name: Run the test suite with coverage
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.
         # .coveragerc.ci omits the device modules the runner cannot execute.
-        run: pytest -q --cov=hifuku --cov-config=.coveragerc.ci --cov-report=xml --cov-report=term-missing
+        #
+        # The timeout makes a hung test fail and name itself, instead of
+        # holding the runner until the job limit.  The slowest single test
+        # takes 115 s on a GB10 GPU; llvmpipe on the CPU runner can take about
+        # five times as long, so the limit is 900 s.  The thread method works
+        # on every platform and reports the stack of every thread.  Revisit the
+        # value after the suite is slimmed.
+        run: pytest -q --timeout=900 --timeout-method=thread --cov=hifuku --cov-config=.coveragerc.ci --cov-report=xml --cov-report=term-missing
 
       - name: Upload coverage to Codecov
         # Upload once, from a single matrix entry, to avoid duplicate reports.
