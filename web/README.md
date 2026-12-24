@@ -47,7 +47,8 @@ The export also writes one framework of the quartet metric,
 `examples/ncldv_markers_quartet/`, from the NCLDV alignments. Its file holds
 the constants of the metric and the sample size N_g of each gene, which the
 page reads and does not compute. The fixture `quartet.json` holds its tasks,
-setups and gene triangles, the triangle of its chart, and one pass of the
+setups and the anchor distances on the placement taxa of each gene, the
+anchor distances of its chart search, and one pass of the
 gene primase on the device. The page opens and runs a quartet framework,
 but it builds frameworks with the branch score only.
 

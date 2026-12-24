@@ -43,10 +43,10 @@ describe only what is current.
 - The chart fidelity of a survey with the quartet metric is measured from
   the distances of pairs of elites (`hifuku.fidelity.distance_fidelity`).
   `measure_record`, `hifuku run` and `hifuku survey` use it for a quartet
-  record, by default. The chart position of each elite comes from the
-  triangle of its gene on its sample of `N_g` quartets
-  (`Framework.gene_triangle`), which placed the elite, so
-  `measure_record` needs the framework for a quartet record. Each quartet
+  record, by default. The position of each elite in the plane comes from
+  the anchor distances on the placement taxa of its gene, on its sample of
+  `N_g` quartets (`Framework.anchors_on_placement_taxa`), which placed the
+  elite, so `measure_record` needs the framework for a quartet record. Each quartet
   distance is a sum over the quartet sample, so for this metric the exact
   limit is `QUARTET_FIDELITY_EXACT_MAX` (800 elites, twice
   `FIDELITY_SAMPLE`). The exact and the sampled pair counts are equal at

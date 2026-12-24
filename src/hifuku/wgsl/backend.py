@@ -208,8 +208,9 @@ class WgslBackend(DeviceBackend):
                         f"restored elites, does not allocate on this device") from None
                 capacity = max(needed, capacity // 2)
         r1, r2, r3 = common["anchors"]
-        # For a quartet chart, the triangle of the gene places the walkers and
-        # sets the extent of the grid, as in prepare.
+        # For a quartet chart, the anchor distances on the placement taxa of
+        # the gene place the walkers and set the extent of the grid, as in
+        # prepare.
         placement = common["placement"]
         extent = self._extent(ctx, params.origin,
                               None if placement is None else placement.triangle)

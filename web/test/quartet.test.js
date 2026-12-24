@@ -1,5 +1,5 @@
 // The page on a framework of the quartet metric against Python: the task of
-// each gene, the triangle of the gene on its placement sample, the setup,
+// each gene, the anchor distances on its placement sample, the setup,
 // the kernels, and one pass of the walkers on the device.  What Python made
 // is the fixture quartet.json, which web_export.py writes beside the export
 // of the quartet example.
@@ -29,7 +29,7 @@ const RECORDED = F.setup[EXAMPLE];
 /** @type {any} */
 const fw = read(`../../docs/app/data/examples/${EXAMPLE}/framework.json`);
 const VARIANTS = ["fast-fma", "fast-split", "int-split"];
-/** The role whose constants follow the triangle of the gene. */
+/** The role whose constants follow the anchor distances on the placement taxa. */
 const TRIANGLE_ROLE = "stage.quartet_placement";
 
 /**
@@ -111,7 +111,7 @@ for (const [gene, made] of Object.entries(RECORDED)) {
       for (const field of Object.keys(M.task)) expect(got[field], field).toEqual(M.task[field]);
     });
 
-    test("the triangle of the gene is within the bound of two float64 readings of Python's", () => {
+    test("the anchor distances on the placement taxa are within the bound of two float64 readings of Python's", () => {
       const parsed = parseTask(fw, { gene, inputs: { requested: fw.requested } });
       const q = /** @type {NonNullable<typeof parsed.quartet>} */ (parsed.quartet);
       // The three anchors share one placement sample.
@@ -132,7 +132,8 @@ for (const [gene, made] of Object.entries(RECORDED)) {
     });
 
     test("every kernel, from the one template and the page's constants, is Python's", async () => {
-      // The page reads the triangle of the gene with exp and log of its own.
+      // The page reads the anchor distances on the placement taxa with exp
+      // and log of its own.
       // Where its vertices are Python's bit for bit, the page's own constants
       // of the quartet placement must be Python's.  Elsewhere the distances
       // between the page's vertices are within the bound of two float64
@@ -167,7 +168,7 @@ for (const [gene, made] of Object.entries(RECORDED)) {
   });
 }
 
-test("the page completes a quartet task with the quartet tables and the triangle of the gene", async () => {
+test("the page completes a quartet task with the quartet tables and the anchor distances on the placement taxa", async () => {
   const task = completeTask(fw, await makeTask(fw, F.pass.gene));
   const made = RECORDED[F.pass.gene];
   expect(task.inputs.quartet.n_quartets).toBe(made.triangle.n_quartets[0]);

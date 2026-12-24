@@ -29,8 +29,8 @@ Each state count has one kernel for each metric.  For the branch score, the
 kernel reads the masked splits of the tree against the split table of each
 anchor.  For the quartet metric, the kernel reads the quartet columns of the
 tree on the placement sample of the gene, in a phase at the same place in the
-step (:mod:`hifuku.metric.quartet_device`).  The anchor table of the gene and
-the triangle of the gene come from the host
+step (:mod:`hifuku.metric.quartet_device`).  The anchor table and the anchor
+distances on the placement taxa of the gene come from the host
 (:class:`~hifuku.cpu_backend.QuartetPlacement`), as for the host survey.
 
 Ref: mouret2015mapelites (the archive, the empty-or-better placement, and the
@@ -1010,7 +1010,8 @@ class ChartMetric:
     """The parts of a chart that the walk kernel and the eval kernel read.
 
     ``triangle`` gives the placement constants: the chart for the branch
-    score, and the triangle of the gene for the quartet metric.  ``metric_w``
+    score, and the anchor distances on the placement taxa of the gene for
+    the quartet metric.  ``metric_w``
     is the branch-score weight, or zero for the quartet metric.
     ``quartet`` holds the quartet tables, or the placeholder tables for the
     branch score.  ``placement`` is the

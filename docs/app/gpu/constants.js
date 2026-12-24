@@ -119,7 +119,8 @@ export function kernelConstants(framework, built) {
   const peelOffsets = offsets(inputs.layouts.peel, "INPUT");
 
   // The chart's constants (placement._chart_constants).  A quartet chart
-  // places the walkers on the triangle of the gene, with no topology weight
+  // places the walkers with the anchor distances on the placement taxa of
+  // the gene, with no topology weight
   // (placement.quartet_chart_data).
   const quartet = inputs.quartet;
   const w = quartet ? 0 : framework.metric_w;

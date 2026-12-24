@@ -295,7 +295,8 @@ class CudaBackend(DeviceBackend):
         sdim = state_dim(chains.n_nodes)
 
         # The anchor table of a quartet chart goes to the device with the
-        # chart data.  The walkers are placed with the triangle of the gene.
+        # chart data.  The walkers are placed with the anchor distances on
+        # the placement taxa of the gene.
         chart = chart_metric(triangle, canon_seeds[0], ctx.taxon_table, M,
                              placement=common["placement"], cell=params.cell)
         A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(chart.triangle)

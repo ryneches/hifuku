@@ -2,8 +2,9 @@
 // a survey on a framework of the quartet metric, as the Python host does,
 // but three of its tools use the branch score only: the minimum spanning
 // tree of the elites, the survey JSON (which names no metric), and the
-// places of dropped trees (which use the pairwise samples on the
-// framework's chart, while the walkers use the triangle of the gene).  The
+// places of dropped trees (which use the anchor distances of the chart
+// search, each on the taxa that its anchor pair shares, while the walkers
+// use the anchor distances on the placement taxa of the gene).  The
 // page also builds frameworks with the branch score only.  For a quartet
 // framework, these tools are off, and the page says why.
 
@@ -24,7 +25,8 @@ export function metricSupport(framework) {
     note: "This framework uses the quartet metric. The survey runs, but three tools are off: " +
       "the minimum spanning tree of the elites and the survey download, which use or name only " +
       "the branch score, and the places of dropped trees, which the page would measure on the " +
-      "chart of the framework while the walkers are placed on the triangle of the gene. " + BUILD_NOTE,
+      "anchor distances of the chart search while the walkers are placed with the anchor " +
+      "distances on the taxa that the gene shares with all three anchors. " + BUILD_NOTE,
   };
 }
 

@@ -870,13 +870,15 @@ that it read:
 - `chart-fidelity/results_survey/20261222T094751Z/chart_fidelity.h5`:
   `548c7e9d5a54586a765c496d068a6956b7f87ec9d497c304c20e0c1d4174a896`
 
-The quartet survey placed each gene with its own triangle, from the anchor
-distances on its sample of N_g quartets. The chart positions of the quartet
-elites come from that triangle. The earlier measure run
-`results_measure/20261223T224449Z` (commit f15b566) mapped them through the
-stored triangle of the chart, whose sides are 0.984 to 1.021 times those of
-the gene triangles. Its chart measures of the quartet survey are
-superseded. Its branch-score tables, and every quartet column that does not
+The quartet survey placed each gene with the anchor distances measured
+again on its placement taxa, the taxa that it shares with all three
+anchors, on its sample of N_g quartets. The positions of the quartet elites
+in the plane come from these distances. The earlier measure run
+`results_measure/20261223T224449Z` (commit f15b566) mapped them with the
+stored anchor distances of the chart search, each measured on the taxa that
+its anchor pair shares. Those distances are 0.984 to 1.021 times the
+distances on the placement taxa. Its chart measures of the quartet survey
+are superseded. Its branch-score tables, and every quartet column that does not
 read the chart positions, equal those of the new run.
 
 Four things differ between the two surveys besides the metric, and every
@@ -1029,7 +1031,8 @@ minutes); its `settings.json` holds the SHA-256 of each input file. The
 control survey file has the SHA-256
 `b83fcf40d2b9527c89018bd89da697a4e2f947930217eed26077d4f1f9890061`. The
 earlier controls run `results_controls/20261224T002918Z` (commit 965e09a)
-mapped the quartet elites through the stored triangle of the chart. Of its
+mapped the quartet elites with the stored anchor distances of the chart
+search. Of its
 tables, only the chart T and C of the quartet subsets
 (`quartet_matched/`) read those positions, and the new run supersedes
 them. Its other tables equal those of the new run.

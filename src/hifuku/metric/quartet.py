@@ -983,10 +983,9 @@ def placement_sample(gene_taxa, anchor_trees, *, n: int = QUARTET_N,
     """Return the quartet sample that places a gene on a chart.
 
     The sample is drawn from the placement taxa of :func:`placement_taxa`.
-    The trees of the gene, the three anchors and the triangle of the gene are
-    all compared on this one sample, so their distances embed together in the
-    plane.  The sample depends only on the taxa, so a gene added later gets
-    the same sample.
+    The trees of the gene and the three anchors are all compared on this one
+    sample, so their distances embed together in the plane.  The sample
+    depends only on the taxa, so a gene added later gets the same sample.
 
     Parameters
     ----------

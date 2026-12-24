@@ -180,8 +180,9 @@ class DeviceBackend:
         For a chart with the quartet metric, this computes the placement of
         the gene, as the host backend does
         (:class:`~hifuku.cpu_backend.QuartetPlacement`), on
-        ``ctx.quartet_n`` quartets.  The triangle of the gene places the
-        walkers, so it also sets the extent of the device allocation.  A gene
+        ``ctx.quartet_n`` quartets.  The anchor distances on the placement
+        taxa of the gene place the walkers, so they also set the extent of
+        the device allocation.  A gene
         below the placement floor raises ``PlacementFloorError`` here.
         """
         from hifuku.archive import _set_global_leaf_indices

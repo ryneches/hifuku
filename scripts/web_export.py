@@ -24,7 +24,8 @@ JavaScript tests compare with.  For each task, that includes the task
 itself and its recorded setup: every buffer allocation, write and kernel
 run of ``DeviceBackend.prepare`` and ``seed``, recorded with
 :func:`hifuku.wgsl.resident.recording`.  ``quartet.json`` holds the
-setups, the triangles of the genes, the triangle of the chart and one pass
+setups, the anchor distances on the placement taxa of each gene, the anchor
+distances of the chart search and one pass
 of the quartet example.
 Everything comes from the Python code of this checkout, run on this
 machine's WebGPU device and sized to the WebGPU default limits.
@@ -714,10 +715,11 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
                                                    "kernels": {}})
             made["kernels"][name] = {role: _sha(code) for role, code in roles.items()}
             if handle.placement is not None and variant == chosen:
-                # The triangle of the gene and the literals of the quartet
-                # placement kernel, which follow from it.  The page computes
-                # the triangle with exp and log of its own, so its digest of
-                # that kernel can differ in the last bits of a vertex, and
+                # The anchor distances on the placement taxa of the gene and
+                # the literals of the quartet placement kernel, which follow
+                # from them.  The page computes the distances with exp and
+                # log of its own, so its digest of that kernel can differ in
+                # the last bits of a vertex, and
                 # web/test/quartet.test.js compares these values instead.
                 made["triangle"] = {"n": int(handle.placement.n),
                                     **triangle_record(handle.placement.triangle)}
@@ -1554,8 +1556,9 @@ def main(argv=None) -> None:
         for name, k in kernels.items():
             _dump(args.app / f"kernels-{name}.json", k)
         _dump(args.fixtures / "setup.json", {d: e[1] for d, e in exported.items()})
-        # The setups and gene triangles of the quartet examples, the triangle
-        # of the first example's chart, and one pass of that example.
+        # The setups and the anchor distances on the placement taxa of each
+        # gene of the quartet examples, the anchor distances of the chart
+        # search of the first example's chart, and one pass of that example.
         dataset = next(iter(QUARTET_EXAMPLES.values()))
         chart = framework_for(dataset, "quartet")[0].charts[0].triangle
         _dump(args.fixtures / "quartet.json",

@@ -105,9 +105,11 @@ The steps that make runs, in the order of the findings:
     name the alignments by a path in that removed worktree, as for the
     survey. The measure and controls runs also ran from a separate worktree
     with `--results`. The earlier runs `results_measure/20261223T224449Z`
-    and `results_controls/20261224T002918Z` mapped the quartet elites
-    through the stored triangle of the chart, not the triangle of the gene,
-    and their chart measures of the quartet survey are superseded.
+    and `results_controls/20261224T002918Z` mapped the quartet elites to
+    the plane with the stored anchor distances of the chart search, each on
+    the taxa that its anchor pair shares, not with the anchor distances on
+    the placement taxa of the gene, and their chart measures of the quartet
+    survey are superseded.
 
 ```
 python studies/quartet-metric/end_to_end.py survey --device cuda

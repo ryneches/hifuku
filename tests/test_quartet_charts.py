@@ -5,8 +5,8 @@ A quartet framework computes its scale constant k_F from the anchor tree of
 every gene before the chart search, measures each anchor pair on the sample
 of the taxa that pair shares, and gates a pair by the Cantelli quality floor.
 Each gene is then placed on the sample of the taxa it shares with all three
-anchors of a chart, and its triangle is measured on the same sample, so the
-gene's trees and its triangle embed together in the plane.
+anchors of a chart, and the three anchor distances are measured again on the
+same sample, so the gene's trees and the anchors embed together in the plane.
 
 Branch-score frameworks do not change.
 """

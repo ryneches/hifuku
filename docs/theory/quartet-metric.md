@@ -200,12 +200,17 @@ distinct lengths.
 
 The walkers of one gene on one chart, and the chart's three anchors, are
 compared on one sample $Q$, drawn from the placement taxa: the taxa that the
-gene shares with all three anchors. The triangle of that gene is computed on
-the same sample. So its walkers' distances and its triangle embed together in
-the plane. The positions are barycentric, so the triangle of each gene maps
-onto the one chart. The branch score already measures each distance on the
-taxa of its own pair, so the genes of one chart see slightly different
-metrics with either metric.
+gene shares with all three anchors. The three anchor distances are measured
+again on the same sample. So the distances of its walkers and the anchor
+distances embed together in the plane. One chart has one anchor triangle.
+The chart search measures each of its three sides on the taxa that its
+anchor pair shares. The placement of a gene measures the three sides again
+on the placement taxa of the gene, so they differ slightly from the sides of
+the chart search. The positions are barycentric, and the barycentric
+coordinates of every gene of a chart are drawn in the triangle of the chart
+search, which all genes of the chart share. The branch score already
+measures each distance on the taxa of its own pair, so the genes of one
+chart see slightly different metrics with either metric.
 
 The sample is a uniform random order of all quartets of the taxon set, read
 as a prefix. Its seed is SplitMix64 of the sorted global indices of the taxa,

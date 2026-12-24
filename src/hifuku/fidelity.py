@@ -34,7 +34,8 @@ pairs of elites, all on one quartet sample.  Each measure needs only
 distances: the ranks of the distances, the sum of the squared distances
 over the pairs, and the distances of the pairs within one cell side.  The
 out-of-plane residual is the residual that the survey stored for each elite,
-from its three anchor distances and the triangle of its gene, as for the
+from its three distances to the anchors and the anchor distances on the
+placement taxa of its gene, as for the
 branch score.  Up to ``FIDELITY_EXACT_MAX`` elites, it gets the distance of
 every pair.  Above it, it gets the distances from each sampled elite to
 every elite.

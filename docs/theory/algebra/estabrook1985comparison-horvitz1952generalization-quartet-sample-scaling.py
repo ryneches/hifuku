@@ -16,9 +16,10 @@ three sample-size rules and the dependence of their inputs on m.
      probability 1 - delta needs N >= ln(delta)/ln(1 - phi).
   3. The position error against the position on all quartets, for a fixed
      anchor triangle.  The triangle P_1, P_2, P_3 is held fixed, so lambda_0
-     and L are constants.  In the program, the triangle of a gene is built
-     on the same sample as the distances, and this rule leaves out the
-     sampling variation of the triangle itself.  The
+     and L are constants.  In the program, the anchor distances are measured
+     on the placement taxa of the gene, on the same sample as the distances
+     of the tree, and this rule leaves out the sampling variation of the
+     anchor distances.  The
      barycentric coordinates are lambda = lambda_0 - L Delta, with
      Delta = (e_2 - e_1, e_3 - e_1), e_j the squared distance to anchor j,
      and L = M A^-1 a matrix of the anchor triangle.  To first order, e_j on

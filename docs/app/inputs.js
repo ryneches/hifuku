@@ -159,7 +159,7 @@ const PARSED = new WeakMap();
 /**
  * The placement of a gene on a quartet chart, as cpu_backend.QuartetPlacement:
  * N_g, the rows of the placement sample, the terms of the three anchors on
- * it, and the triangle of the gene (its anchor distances and vertices).
+ * it, and the anchor distances on the placement taxa with their vertices.
  * @typedef {{n: number, rows: number[][],
  *            table: ReturnType<typeof anchorTable>,
  *            dist: number[], vertices: number[][]}} GenePlacement
@@ -265,9 +265,9 @@ export function parseTask(framework, task) {
   const alignment = readAlignment(framework.alignments[task.gene]);
   const start = geneTree(framework, task.gene);
   const requested = task.inputs.requested;
-  // For a quartet chart, the triangle of the gene places the walkers and
-  // sets the extent (WgslBackend._allocate), and "auto" is the fixed cell
-  // of the quartet constants (driver._resolve_cell).
+  // For a quartet chart, the anchor distances on the placement taxa place
+  // the walkers and set the extent (WgslBackend._allocate), and "auto" is
+  // the fixed cell of the quartet constants (driver._resolve_cell).
   const quartet = metric.quartet ? genePlacement(framework, task.gene, start, anchors) : null;
   const auto = () => (quartet ? framework.quartet.auto_cell
     : resonantCell(chart.vertices, start, anchors, metric));
@@ -534,7 +534,8 @@ export function completeTask(framework, task) {
     layouts: { peel: peel.layout, place: tables.packed.layout, model: modelBuffer.layout },
     anchors: tables.anchors,
     // The quartet placement of the gene: its sample size, the mean total
-    // quartet length of each anchor and the triangle of the gene.
+    // quartet length of each anchor and the vertices of the anchor
+    // distances on the placement taxa.
     ...(quartet ? { quartet: { n_quartets: quartet.rows.length, anchor_s: quartet.table.s,
                                vertices: quartet.vertices } } : {}),
   };
