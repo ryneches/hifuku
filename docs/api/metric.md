@@ -14,3 +14,40 @@ metric instance built with its topology weight.
 ::: hifuku.metric.BranchScoreMetric
 
 ::: hifuku.metric.TreeMetric
+
+## Quartet metric
+
+The quartet Jensen-Shannon metric is the second implementation of
+`TreeMetric`. For a fixed sample of quartets, each tree gives each quartet a
+distribution over its three resolved types, from the scaled length of its
+central edge. The squared distance is the mean Jensen-Shannon divergence of
+the two distributions, in bits, with an optional rate term. A framework
+selects it with `metric = "quartet"`, and `hifuku run` and `hifuku charts`
+with `--metric quartet`. The [theory page](../theory/quartet-metric.md) gives
+the definition, the scale, the quality, the sample and the precision.
+
+::: hifuku.metric.QuartetMetric
+
+::: hifuku.metric.QuartetSample
+
+::: hifuku.metric.quartet.scale_constant
+
+::: hifuku.metric.quartet.placement_taxa
+
+::: hifuku.metric.quartet.placement_sample
+
+::: hifuku.metric.quartet.quartet_columns
+
+::: hifuku.metric.quartet.scaled_lengths
+
+::: hifuku.metric.quartet.tree_distributions
+
+::: hifuku.metric.quartet.unrelated_baseline
+
+::: hifuku.metric.quartet.quality_floor
+
+::: hifuku.metric.quartet.QuartetTerms
+
+::: hifuku.metric.quartet.QuartetAssessment
+
+::: hifuku.metric.quartet.AnchorTable

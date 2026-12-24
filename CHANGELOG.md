@@ -10,6 +10,40 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- A second tree metric, the quartet Jensen-Shannon metric
+  (`hifuku.metric.QuartetMetric`), is available beside the branch score.
+  For a fixed sample of quartets, each tree gives each quartet a
+  distribution over its three types, from the central length of the quartet
+  over the mean total quartet length of the tree. The squared distance is
+  the mean Jensen-Shannon divergence of the two distributions, in bits, with
+  an optional rate term. `hifuku run` and `hifuku charts` select the metric
+  with `--metric quartet`, and a plan with `metric = "quartet"`. The branch
+  score stays the default, and its results and digests do not change.
+- A framework with the quartet metric stores the scale constant `k_F`, the
+  sample cap `QUARTET_N`, the salt and the rate weight, and its digests
+  include them. The chart search uses the quartet distance, its quality and
+  a quality floor from Cantelli's inequality. Each gene is placed on each
+  chart from one sample of the taxa that it shares with the anchors. The
+  size `N_g` of that sample comes from the spread of the gene, so that its
+  position error is at most the cell side. The survey stores `N_g` for each
+  record, and a load checks it. For a quartet framework, `cell = "auto"` is
+  `ARCHIVE_CELL`.
+- The CPU, CUDA and WGSL engines and the browser application run surveys
+  with the quartet metric. The tests compare the engines with tolerances
+  from `hifuku.precision`.
+- `hifuku.ordination.distances` and `quartet_distances` give the quartet
+  distances of a cloud of trees on one sample (`cloud_sample`).
+- The chart fidelity of a survey with the quartet metric is measured from
+  the distances of pairs of elites (`hifuku.fidelity.distance_fidelity`).
+  `measure_record` and `hifuku run` use it for a quartet record.
+  `QuartetMetric.pair_distance_function` gives the distances of listed pairs
+  of trees in more than one call.
+- The theory page "The Quartet Metric" gives the definition, the scale, the
+  quality and its floor, the sample size of each gene and the precision.
+- The study `studies/quartet-metric` holds the measurements of the design,
+  and `end_to_end.py`, which surveys the ten Nucleocytoviricota core genes
+  with the quartet metric and measures that survey and a branch-score survey
+  with the same measures. Its `FINDINGS.md` gives the comparison.
 - `hifuku run` and `hifuku survey` measure how faithfully each chart shows
   the elites of its archive, print the result, and store it in the survey
   file. The measures are the trustworthiness and the continuity of the chart

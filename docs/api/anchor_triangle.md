@@ -20,3 +20,32 @@ places a query tree in barycentric coordinates. See
 ::: hifuku.anchor_triangle.barycentric
 
 ::: hifuku.anchor_triangle.gdop
+
+## Quartet placement
+
+For a chart with the quartet metric, each gene is placed on the triangle of
+its own quartet sample, drawn from the taxa that it shares with the three
+anchors. The sample size `N_g` of each gene is the smallest size at which the
+position error, estimated from the gene's own tree, is no larger than the cell
+side, with `QUARTET_N` as a cap. See the
+[quartet metric](../theory/quartet-metric.md#3-the-sample-and-the-sample-size-of-each-gene).
+
+::: hifuku.anchor_triangle.gene_triangle
+
+::: hifuku.anchor_triangle.quartet_sample_size
+
+::: hifuku.anchor_triangle.quartet_sample_bounds
+
+::: hifuku.anchor_triangle.QuartetSampleBounds
+
+::: hifuku.anchor_triangle.quartet_position_spread
+
+::: hifuku.anchor_triangle.quartet_second_order_spread
+
+::: hifuku.anchor_triangle.quartet_position_error
+
+::: hifuku.anchor_triangle.quartet_sample_for_cell
+
+::: hifuku.anchor_triangle.quartet_sample_floor
+
+::: hifuku.anchor_triangle.QuartetCellWarning
