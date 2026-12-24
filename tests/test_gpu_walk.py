@@ -9,6 +9,7 @@ effort is insufficient.  CUDA required; skipped otherwise.
 """
 from __future__ import annotations
 
+import warnings
 
 import numpy as np
 import pytest
@@ -52,10 +53,14 @@ def gpu_result(setup):
     # The tests ask that the walk left its seed niche, that the curves are
     # monotone over several checkpoints and that the stored trees are the
     # elites.  None of these depends on the length past a few checkpoints.
-    return run_archive_gpu(
-        s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
-        s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0, n_iters=20000,
-    )
+    # A survey this short has not settled, and says so.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "The QD-score is still growing",
+                                RuntimeWarning)
+        return run_archive_gpu(
+            s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
+            s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0,
+            n_iters=20000)
 
 
 # ---------------------------------------------------------------------------
