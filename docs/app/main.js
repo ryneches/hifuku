@@ -5,7 +5,7 @@
 import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { continueSettings, controlsFor, nextState } from "./controls.js";
-import { createDiagnostics, pairProgressText, probeMessage } from "./diagnostics.js";
+import { createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pairProgressText, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
@@ -1181,10 +1181,13 @@ async function main() {
   // quartetTreeInputs), the GPU finds the distance of every pair from them
   // (gpu/pairs.js), and the first worker finds the tree.  The GPU runs the
   // survey, so the page finds this tree at a pause and at the end of a run,
-  // not at each checkpoint.  The diagnostics show the pairs done.  A control
-  // that goes on with the run or begins another (Resume, Continue, Restart,
-  // a new gene, chart or data) stops the columns at once and the pair
-  // distances at their next submit, and no tree is drawn from them.
+  // not at each checkpoint.  The diagnostics show the pairs done, with a
+  // Stop button that leaves the survey paused.  The Stop, or a control that
+  // goes on with the run or begins another (Resume, Continue, Restart, a new
+  // gene, chart or data), stops the columns at once and the pair distances
+  // at their next submit, and no tree is drawn from them.  Resume and
+  // Continue also clear the tree of the pause, and a tree of those elites
+  // that the worker gives later does not draw (treeEpoch).
   /** @type {Worker|null} */
   let mstWorker = null;
   let mstBusy = false;
@@ -1195,6 +1198,11 @@ async function main() {
   let mstId = 0;
   /** Stops the quartet pair distances that the GPU finds, if any. @type {AbortController|null} */
   let pairsControl = null;
+  /**
+   * Advanced when a quartet survey goes on (Resume, Continue), so that a
+   * tree of the elites before it does not draw.
+   */
+  let treeEpoch = 0;
   /** The place (l1, l2) of each filled niche's elite at the last checkpoint. @type {Map<string, number[]>} */
   let lastPlaces = new Map();
 
@@ -1217,10 +1225,11 @@ async function main() {
       const { id, links, extension, elites, error } = event.data;
       const asked = mstAsked.get(id);
       mstAsked.delete(id);
-      if (asked && asked.generation === generation) {
+      if (asked && asked.generation === generation && asked.epoch === treeEpoch) {
         if (error) {
           console.warn(`minimum spanning tree: ${error}`);
-          if (asked.leftOut !== undefined) diagnostics.setMstNote(`none: ${error}`);
+          chartModel.set("links", new Int32Array(0));
+          diagnostics.setMstNote(`none: ${error}`);
         } else {
           chartModel.set("links", links);
           diagnostics.setMst(extension, elites, asked.iters, asked.leftOut);
@@ -1238,6 +1247,8 @@ async function main() {
       mstBusy = false;
       mstWorker = null;
       worker.terminate();
+      chartModel.set("links", new Int32Array(0));
+      diagnostics.setMstNote(`none: the worker of the minimum spanning tree failed (${event.message})`);
     };
     return worker;
   }
@@ -1257,7 +1268,7 @@ async function main() {
       return;
     }
     const id = ++mstId;
-    mstAsked.set(id, { generation, iters });
+    mstAsked.set(id, { generation, iters, epoch: treeEpoch });
     postMst({ id, elites, w: framework.metric_w, vertices: chartModel.get("geometry").vertices });
   }
 
@@ -1275,6 +1286,9 @@ async function main() {
     const asked = generation;
     const control = new AbortController();
     pairsControl = control;
+    // While the columns and the pair distances run, the tree's line offers
+    // a Stop, which leaves the survey paused.
+    diagnostics.offerMstStop(stopPairs);
     try {
       const placement = /** @type {import("./inputs.js").GenePlacement} */ (placementOfGene(framework, gene.value));
       diagnostics.setMstNote(`reading the quartet columns of ${elites.length.toLocaleString("en-US")} elites`);
@@ -1297,7 +1311,7 @@ async function main() {
                   `${inputs.columns.top.length / Math.max(n, 1)} quartets in ` +
                   `${((performance.now() - started) / 1000).toFixed(2)} s`);
       const id = ++mstId;
-      mstAsked.set(id, { generation, iters, leftOut: inputs.leftOut });
+      mstAsked.set(id, { generation, iters, epoch: treeEpoch, leftOut: inputs.leftOut });
       postMst({ id, elites: inputs.elites.map((e) => ({ key: e.key })), d2, xy: inputs.xy });
     } catch (error) {
       // A stop has said so (stopPairs), and a new gene or run has cleared the tree.
@@ -1312,6 +1326,8 @@ async function main() {
         announce.urgent(readout.textContent);
       }
     } finally {
+      // A newer request offers its own Stop.
+      if (pairsControl === control || pairsControl === null) diagnostics.offerMstStop(null);
       if (pairsControl === control) pairsControl = null;
     }
   }
@@ -1347,12 +1363,29 @@ async function main() {
     });
   }
 
-  /** Stop the quartet pair distances that the GPU finds, at their next submit. */
+  /**
+   * Stop the quartet columns at once and the pair distances that the GPU
+   * finds at their next submit.
+   */
   function stopPairs() {
     if (!pairsControl) return;
     pairsControl.abort();
     pairsControl = null;
-    diagnostics.setMstNote("none: stopped");
+    diagnostics.offerMstStop(null);
+    diagnostics.setMstNote(MST_STOPPED);
+  }
+
+  /**
+   * A quartet survey goes on (Resume, Continue): stop the tree of its last
+   * pause, clear it, and keep a tree of those elites from drawing later.
+   * The next pause finds the tree again.
+   */
+  function goOnWithTree() {
+    stopPairs();
+    if (framework?.metric !== "quartet") return;
+    treeEpoch += 1;
+    chartModel.set("links", new Int32Array(0));
+    diagnostics.setMstNote(MST_NEXT_PAUSE);
   }
 
   /** Forget the tree of the last run. */
@@ -1581,7 +1614,7 @@ async function main() {
     // goes on.
     session.trees = new Map();
     session.output = null;
-    stopPairs();
+    goOnWithTree();
     move("primary");
     await launch(result.carry);
   }
@@ -1816,7 +1849,7 @@ async function main() {
         // run that goes on.
         session.trees = new Map();
         session.output = null;
-        stopPairs();
+        goOnWithTree();
         move("primary");
         readout.textContent = "Resuming...";
         restartClock();

@@ -93,8 +93,12 @@ hide:
     quartets of the taxa that every elite holds. The GPU finds the distance
     of each pair of elites, and the diagnostics show how many pairs are
     done. The survey also uses the GPU, so the page finds this tree at a
-    pause and at the end of a survey, not at each checkpoint. Resume,
-    Continue, Restart, or a new gene, chart or data set stops it. If some
+    pause and at the end of a survey, not at each checkpoint. While the GPU
+    finds the distances, a **Stop** button shows beside the progress in
+    the diagnostics. It stops the tree, and the survey stays paused.
+    Resume, Continue, Restart, or a new gene, chart or data set also stops
+    it. Resume and Continue clear the tree, and the next pause finds it
+    again. If some
     elites hold taxa that others do not, the diagnostics give the number of
     taxa that the sample leaves out. If the elites share too few taxa for
     the quartet distance, the diagnostics give that reason in place of the
