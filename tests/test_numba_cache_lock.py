@@ -36,12 +36,64 @@ _TRY = textwrap.dedent("""
 """)
 
 
+#: A module of two cached functions, the first of which calls the second.  The
+#: constant makes the code new to every cache.
+_CACHED_MODULE = textwrap.dedent("""
+    from numba import njit
+
+    @njit(cache=True)
+    def inner(x):
+        return x * 3 + {stamp}
+
+    @njit(cache=True)
+    def outer(x):
+        total = 0
+        for i in range(x):
+            total += inner(i)
+        return total
+""")
+
+#: One cold process: import hifuku and the module, wait for the start signal
+#: on stdin, call the cached function, and report whether it wrote the cache.
+_FILL = textwrap.dedent("""
+    import importlib.util, sys
+    import hifuku
+    spec = importlib.util.spec_from_file_location("cached_module", sys.argv[1])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    print("ready", flush=True)
+    sys.stdin.readline()
+    module.outer(10)
+    wrote = sum(module.outer.stats.cache_misses.values()) > 0
+    print("wrote" if wrote else "loaded", flush=True)
+""")
+
+
 def _fresh_function():
-    """A jitted function that no process has compiled before."""
+    """A jitted function without a disk cache that no process has compiled."""
     from numba import njit
     namespace = {}
     exec(f"def f(x):\n    return x + {time.perf_counter_ns()}\n", namespace)
     return njit(namespace["f"])
+
+
+def _cached_module_file(directory):
+    """Write a module of cached functions that no cache holds yet."""
+    path = directory / f"cached_{time.perf_counter_ns()}.py"
+    path.write_text(_CACHED_MODULE.format(stamp=time.perf_counter_ns()))
+    return path
+
+
+def _fresh_cached_function(directory):
+    """A jitted function with a disk cache that no process has compiled."""
+    import importlib.util
+    path = _cached_module_file(directory)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.outer
 
 
 def test_importing_hifuku_installs_the_guard():
@@ -60,8 +112,20 @@ def private_lock(tmp_path, monkeypatch):
     return path
 
 
-def test_a_compile_waits_for_a_lock_held_by_another_process(private_lock):
-    f = _fresh_function()
+@pytest.fixture
+def held_lock(private_lock):
+    """The private lock, held by another process until the test ends."""
+    holder = subprocess.Popen([sys.executable, "-c", _HOLD, str(private_lock), "120"],
+                              stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "held"
+    yield holder
+    holder.kill()
+    holder.wait(timeout=30)
+
+
+def test_a_cached_compile_waits_for_a_lock_held_by_another_process(
+        private_lock, tmp_path):
+    f = _fresh_cached_function(tmp_path)
     holder = subprocess.Popen([sys.executable, "-c", _HOLD, str(private_lock), "1.0"],
                               stdout=subprocess.PIPE, text=True)
     try:
@@ -74,11 +138,75 @@ def test_a_compile_waits_for_a_lock_held_by_another_process(private_lock):
         holder.wait(timeout=30)
 
 
-def test_the_lock_is_free_after_a_compile(private_lock):
-    _fresh_function()(2)
+def test_the_lock_is_free_after_a_cached_compile(private_lock, tmp_path):
+    _fresh_cached_function(tmp_path)(2)
     out = subprocess.run([sys.executable, "-c", _TRY, str(private_lock)],
                          capture_output=True, text=True, timeout=30)
     assert out.stdout.strip() == "free"
+
+
+def test_an_uncached_compile_does_not_take_the_lock(held_lock):
+    """The compile ends while another process still holds the lock."""
+    _fresh_function()(3)
+    assert held_lock.poll() is None
+
+
+def test_a_cuda_compile_does_not_take_the_lock(held_lock):
+    """No CUDA kernel has a disk cache, so a kernel compile does not wait."""
+    cuda = pytest.importorskip("numba.cuda")
+    if not cuda.is_available():
+        pytest.skip("CUDA required")
+    import numpy as np
+    namespace = {"cuda": cuda}
+    exec(f"def k(out):\n    out[0] = {time.perf_counter_ns() % 1000}\n", namespace)
+    kernel = cuda.jit(namespace["k"])
+    out = cuda.to_device(np.zeros(1, dtype=np.int64))
+    kernel[1, 1](out)
+    cuda.synchronize()
+    assert held_lock.poll() is None
+
+
+def test_one_of_several_cold_processes_writes_the_cache(tmp_path):
+    """Processes that start together on an empty cache take turns: one
+    compiles and writes, and the others load what it wrote."""
+    import os
+    n_processes = 4
+    path = _cached_module_file(tmp_path)
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path / "cache"))
+    procs = [subprocess.Popen([sys.executable, "-c", _FILL, str(path)], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+             for _ in range(n_processes)]
+    try:
+        for p in procs:
+            assert p.stdout.readline().strip() == "ready"
+        for p in procs:
+            p.stdin.write("start\n")
+            p.stdin.flush()
+        results = [p.stdout.readline().strip() for p in procs]
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait(timeout=30)
+    assert sorted(results) == ["loaded"] * (n_processes - 1) + ["wrote"], results
+
+
+def test_no_cuda_kernel_of_the_package_uses_the_disk_cache():
+    """A tripwire for the scope of the file lock.
+
+    The lock covers the compiles of CPU functions that use the disk cache.  A
+    CUDA kernel compiles through another dispatcher, which the lock does not
+    cover.  If this test fails, extend the lock to that dispatcher.
+    """
+    users = []
+    for path in pathlib.Path(__file__).resolve().parents[1].joinpath(
+            "src", "hifuku").rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and any(
+                    "cuda.jit" in ast.unparse(d) and "cache" in ast.unparse(d)
+                    for d in node.decorator_list):
+                users.append(f"{path.name}:{node.name}")
+    assert users == []
 
 
 def test_at_most_one_cached_function_uses_a_numpy_sorting_template():

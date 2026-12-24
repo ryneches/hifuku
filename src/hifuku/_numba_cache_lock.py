@@ -10,19 +10,27 @@ Numba's maintainers advise filling the cache from one process.  See
 https://github.com/numba/numba/issues/10128 and
 https://github.com/numba/numba/issues/11016.
 
-Numba holds its process-wide compiler lock while it loads a function from the
-cache, compiles it, and saves it, and it reports that lock through its event
-API as ``numba:compiler_lock``.  :func:`install` registers a listener that holds
-an advisory file lock for as long as the compiler lock is held in this process.
-Processes on one machine that share a cache then take turns, and a process that
-finds the cache filled loads it and writes nothing.
+A CPU dispatcher loads a function from the cache, compiles it, and saves it in
+its ``compile`` method.  :func:`install` wraps that method.  For a dispatcher
+that has a disk cache, the wrapper holds an advisory file lock for the full
+method.  Processes on one machine that share a cache then take turns, and a
+process that finds the cache filled loads it and writes nothing.  The compile
+of a cached function also compiles the cached functions that it calls, so the
+lock is nestable in a process.  The wrapper takes Numba's compiler lock before
+the file lock, so the threads of one process take the file lock in turn.
+
+A function without a disk cache does not take the file lock.  A CUDA kernel
+does not take it either, because it compiles through a different dispatcher.
+No CUDA kernel of the package has a disk cache.  Thus processes compile such
+code at the same time and do not wait for each other.
 
 The lock uses ``fcntl.flock``, so it applies on Linux and macOS.  On a system
-without ``fcntl`` the listener is not installed.  The lock does not reach
+without ``fcntl``, the wrapper is not installed.  The lock does not reach
 across machines that share a cache over a network file system.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import tempfile
 import threading
@@ -72,24 +80,31 @@ def _release():
 
 
 def install() -> None:
-    """Register the listener once per process.  Does nothing without ``fcntl``."""
+    """Wrap the compile method once per process.  Does nothing without ``fcntl``."""
     if fcntl is None or _STATE["installed"]:
         return
-    from numba.core import event
+    from numba.core.caching import NullCache
+    from numba.core.compiler_lock import global_compiler_lock
+    from numba.core.dispatcher import Dispatcher
 
-    class _CacheLock(event.Listener):
-        # Numba nests the compiler lock, and the threads of one process take
-        # it in turn, so a count of open events tells when the last one ends.
-        def on_start(self, ev):
+    unguarded = Dispatcher.compile
+
+    @functools.wraps(unguarded)
+    def compile(self, sig):
+        if isinstance(self._cache, NullCache):
+            return unguarded(self, sig)
+        # The compiler lock is reentrant, so Numba takes it again inside.
+        with global_compiler_lock:
             _acquire()
+            try:
+                return unguarded(self, sig)
+            finally:
+                _release()
 
-        def on_end(self, ev):
-            _release()
-
-    event.register("numba:compiler_lock", _CacheLock())
+    Dispatcher.compile = compile
     _STATE["installed"] = True
 
 
 def installed() -> bool:
-    """Return True when the listener is registered in this process."""
+    """Return True when the wrapper is installed in this process."""
     return _STATE["installed"]

@@ -206,6 +206,10 @@ describe only what is current.
 - The package `@hifuku/phylo` has the module `treespace.js`
   (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
   conformance fixtures check against Python.
+- The file lock that lets one process at a time fill Numba's on-disk cache
+  applies only to functions that use the disk cache. Processes that compile
+  CUDA kernels, or functions without a disk cache, do not wait for each
+  other. One process fills the cache, and the others load it.
 
 ### Fixed
 - The walker probe merges a sweep with an earlier sweep of the same gene
