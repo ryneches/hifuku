@@ -18,6 +18,17 @@ test("a group is off when the list is empty or names others", () => {
 });
 
 test("the variable HIFUKU_OPTIONAL is the default source", () => {
-  const named = (process.env.HIFUKU_OPTIONAL ?? "").split(",").map((s) => s.trim());
-  expect(optional("quartet_full")).toBe(named.includes("quartet_full") || named.includes("all"));
+  const before = process.env.HIFUKU_OPTIONAL;
+  try {
+    process.env.HIFUKU_OPTIONAL = "quartet_full";
+    expect(optional("quartet_full")).toBe(true);
+    expect(optional("other")).toBe(false);
+    process.env.HIFUKU_OPTIONAL = "all";
+    expect(optional("other")).toBe(true);
+    delete process.env.HIFUKU_OPTIONAL;
+    expect(optional("quartet_full")).toBe(false);
+  } finally {
+    if (before === undefined) delete process.env.HIFUKU_OPTIONAL;
+    else process.env.HIFUKU_OPTIONAL = before;
+  }
 });

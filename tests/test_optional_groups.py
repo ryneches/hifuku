@@ -64,6 +64,12 @@ def test_group_and_datasets_runs_only_with_both_flags(inner):
     assert _outcomes(result) == {"passed": 1, "skipped": 2}
 
 
+def test_unknown_group_beside_all_is_a_usage_error(inner):
+    result = inner.runpytest("-p", "no:xdist", "--optional=all,bogus")
+    assert result.ret != 0
+    result.stderr.fnmatch_lines(["*bogus*"])
+
+
 def test_unknown_group_is_a_usage_error_listing_the_groups(inner):
     result = inner.runpytest("-p", "no:xdist", "--optional=nosuchgroup")
     assert result.ret != 0

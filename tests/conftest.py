@@ -59,13 +59,13 @@ def pytest_configure(config):
 def _optional_groups(config) -> set[str]:
     """The groups that ``--optional`` names, or every group for ``all``."""
     named = {n.strip() for n in config.getoption("--optional").split(",") if n.strip()}
-    if "all" in named:
-        return set(OPTIONAL_GROUPS)
-    unknown = sorted(named - set(OPTIONAL_GROUPS))
+    unknown = sorted(named - set(OPTIONAL_GROUPS) - {"all"})
     if unknown:
         listing = "\n".join(f"  {n}: {d}" for n, d in OPTIONAL_GROUPS.items())
         raise pytest.UsageError(
             f"unknown optional group {', '.join(unknown)}; the groups are:\n{listing}")
+    if "all" in named:
+        return set(OPTIONAL_GROUPS)
     return named
 
 

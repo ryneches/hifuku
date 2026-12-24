@@ -142,7 +142,11 @@ jobs:
         run: python -c "from hifuku.wgsl.device import adapter_summary, fused_fma, rounds_to_nearest; print(adapter_summary(), 'fused fma:', fused_fma(), 'rounds to nearest:', rounds_to_nearest())"
 
       - name: Run the test suite
-        run: pytest -q
+        # The timeout makes a hung test fail and name itself.  The slowest
+        # single test takes 115 s on a GB10 GPU; a runner without a GPU can
+        # take about five times as long, so the limit is 900 s.  Revisit the
+        # value after the suite is slimmed.
+        run: pytest -q --timeout=900 --timeout-method=thread
 
   web:
     name: browser app (JavaScript) · ${{ matrix.os }}
