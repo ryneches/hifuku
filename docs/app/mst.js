@@ -54,3 +54,57 @@ export function elitesTree(elites, w, vertices) {
   }
   return { links, extension: mstExtension(edges, xy), elites: kept.length };
 }
+
+/**
+ * The minimum spanning tree of elites from the squared distances of every
+ * pair, and the chart's extension factor of it, as
+ * hifuku.fidelity.minimum_spanning_tree_of_distances and mst_extension give
+ * them.  Prim's algorithm from the first elite; of two equally near elites,
+ * the one of lower index joins first.  Squared distances give the tree of
+ * the distances.
+ * @param {{key: string}[]} elites  the elites, in the order of the distances
+ * @param {Float64Array|Float32Array|number[]} d2  the squared distances, for i < j, row after row
+ * @param {Float64Array|number[]} xy  the position of each elite on the chart's plane, x and y
+ * @returns {{links: Int32Array, extension: number, elites: number}}
+ */
+export function elitesTreeOfDistances(elites, d2, xy) {
+  const n = elites.length;
+  if (n < 2) return { links: new Int32Array(0), extension: NaN, elites: n };
+  if (d2.length !== (n * (n - 1)) / 2) {
+    throw new Error(`${d2.length} squared distances do not match ${n} elites`);
+  }
+  if (xy.length !== 2 * n) throw new Error(`${xy.length / 2} positions do not match ${n} elites`);
+  const edges = new Int32Array(2 * (n - 1));
+  const inside = new Uint8Array(n);
+  const best = new Float64Array(n).fill(Infinity);
+  const via = new Int32Array(n);
+  let v = 0;
+  for (let step = 0; step < n - 1; step++) {
+    inside[v] = 1;
+    let next = -1;
+    let nearest = Infinity;
+    for (let u = 0; u < n; u++) {
+      if (inside[u]) continue;
+      const d = v < u ? d2[v * n - (v * (v + 1)) / 2 + u - v - 1] : d2[u * n - (u * (u + 1)) / 2 + v - u - 1];
+      if (d < best[u]) {
+        best[u] = d;
+        via[u] = v;
+      }
+      if (best[u] < nearest) {
+        nearest = best[u];
+        next = u;
+      }
+    }
+    if (next < 0) throw new Error("a squared distance is not a number");
+    edges[2 * step] = via[next];
+    edges[2 * step + 1] = next;
+    v = next;
+  }
+  const cell = elites.map((e) => e.key.split(",").map(Number));
+  const links = new Int32Array(2 * edges.length);
+  for (let k = 0; k < edges.length; k += 2) {
+    const a = cell[edges[k]], b = cell[edges[k + 1]];
+    links.set([a[0], a[1], b[0], b[1]], 2 * k);
+  }
+  return { links, extension: mstExtension(edges, xy), elites: n };
+}

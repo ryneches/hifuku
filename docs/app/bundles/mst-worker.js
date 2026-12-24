@@ -496,13 +496,54 @@ function elitesTree(elites, w, vertices) {
   }
   return { links, extension: mstExtension(edges, xy), elites: kept.length };
 }
+function elitesTreeOfDistances(elites, d2, xy) {
+  const n = elites.length;
+  if (n < 2) return { links: new Int32Array(0), extension: NaN, elites: n };
+  if (d2.length !== n * (n - 1) / 2) {
+    throw new Error(`${d2.length} squared distances do not match ${n} elites`);
+  }
+  if (xy.length !== 2 * n) throw new Error(`${xy.length / 2} positions do not match ${n} elites`);
+  const edges = new Int32Array(2 * (n - 1));
+  const inside = new Uint8Array(n);
+  const best = new Float64Array(n).fill(Infinity);
+  const via = new Int32Array(n);
+  let v = 0;
+  for (let step = 0; step < n - 1; step++) {
+    inside[v] = 1;
+    let next = -1;
+    let nearest = Infinity;
+    for (let u = 0; u < n; u++) {
+      if (inside[u]) continue;
+      const d = v < u ? d2[v * n - v * (v + 1) / 2 + u - v - 1] : d2[u * n - u * (u + 1) / 2 + v - u - 1];
+      if (d < best[u]) {
+        best[u] = d;
+        via[u] = v;
+      }
+      if (best[u] < nearest) {
+        nearest = best[u];
+        next = u;
+      }
+    }
+    if (next < 0) throw new Error("a squared distance is not a number");
+    edges[2 * step] = via[next];
+    edges[2 * step + 1] = next;
+    v = next;
+  }
+  const cell = elites.map((e) => e.key.split(",").map(Number));
+  const links = new Int32Array(2 * edges.length);
+  for (let k = 0; k < edges.length; k += 2) {
+    const a = cell[edges[k]], b = cell[edges[k + 1]];
+    links.set([a[0], a[1], b[0], b[1]], 2 * k);
+  }
+  return { links, extension: mstExtension(edges, xy), elites: n };
+}
 
 // docs/app/mst-worker.js
 var scope = globalThis;
 scope.onmessage = (event) => {
-  const { id, elites, w, vertices } = event.data;
+  const { id, elites, w, vertices, d2, xy } = event.data;
   try {
-    const { links, extension, elites: n } = elitesTree(elites, w, vertices);
+    const { links, extension, elites: n } = d2 ? elitesTreeOfDistances(elites, d2, xy) : elitesTree(elites, w, vertices);
     scope.postMessage({ id, links, extension, elites: n }, [links.buffer]);
   } catch (error) {
     scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
