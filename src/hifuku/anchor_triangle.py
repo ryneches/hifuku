@@ -23,7 +23,8 @@ Part 2 - barycentric solve + TreeMetric protocol:
   BranchScoreMetric   the implementation of TreeMetric
   AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors;
                       AnchorTriangle.from_anchors builds+validates one from trees
-  gene_triangle       the triangle of one gene on its placement sample
+  anchors_on_placement_taxa
+                      the anchor distances on the placement taxa of one gene
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
 
 Part 3 - the cell:
@@ -593,22 +594,25 @@ class PlacementFloorError(ValueError):
             f"on this chart")
 
 
-def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
-                  gene_label: str | None = None,
-                  chart_label: str | None = None,
-                  columns: dict | None = None,
-                  n: int | None = None) -> AnchorTriangle:
-    """Return the triangle that places one gene on a chart.
+def anchors_on_placement_taxa(chart: AnchorTriangle, gene: HifukuTree, *,
+                              gene_label: str | None = None,
+                              chart_label: str | None = None,
+                              columns: dict | None = None,
+                              n: int | None = None) -> AnchorTriangle:
+    """Return the anchor distances of a chart on the placement taxa of a gene.
 
-    For the quartet metric, the function draws the placement sample of the
-    gene: the sample of the taxa that the gene shares with all three anchors
-    (:func:`~hifuku.metric.quartet.placement_sample`).  It measures the three
+    A chart has one anchor triangle: its three anchors.  The chart search
+    measures each anchor pair on the taxa that the pair shares, and the
+    framework stores these distances.  To place a gene, the quartet metric
+    measures the three anchors again on the placement taxa of the gene, the
+    taxa that the gene shares with all three anchors.  The function draws
+    the placement sample of the gene from these taxa
+    (:func:`~hifuku.metric.quartet.placement_sample`), measures the three
     anchor-pair distances on this sample and embeds them.  The metric of the
     result compares trees on the same sample, so the trees of the gene and
-    the triangle embed together in the plane.  The framework stores the
-    triangle of each chart from the chart search.  The triangle of each gene
-    depends only on the taxa, so it is computed when it is necessary and is
-    not stored.
+    the anchors embed together in the plane.  The sides differ slightly
+    from those of the chart search.  These distances depend only on the
+    taxa, so they are computed when they are necessary and are not stored.
 
     The function does not compute the quality of the three pairs, because a
     chart passed its pair gate when it was built.  The off-diagonal entries
@@ -621,7 +625,7 @@ def gene_triangle(chart: AnchorTriangle, gene: HifukuTree, *,
     Parameters
     ----------
     chart : AnchorTriangle
-        The triangle of the chart, with its metric.
+        The chart from the chart search, with its metric.
     gene : HifukuTree
         A tree of the gene, with ``global_leaf_indices`` set.  Only its taxa
         are read.
@@ -1062,8 +1066,9 @@ def quartet_position_spread(triangle: AnchorTriangle,
                             tree: HifukuTree) -> np.ndarray:
     """Return sigma_1 and sigma_2, the spread per quartet of the two coordinates.
 
-    ``triangle`` is the triangle of a gene (:func:`gene_triangle`), whose
-    metric compares trees on the placement sample of the gene.  To first
+    ``triangle`` holds the anchor distances on the placement taxa of a gene
+    (:func:`anchors_on_placement_taxa`), and its metric compares trees on
+    the placement sample of the gene.  To first
     order, each barycentric coordinate of ``tree`` on a sample is the sample
     mean of a fixed value per quartet,
 
@@ -1082,15 +1087,16 @@ def quartet_position_spread(triangle: AnchorTriangle,
     sigma_i over all quartets.  This function takes it over the sample, so
     sigma_i is a plug-in estimate.
 
-    The estimate is conditional on the triangle.  lambda_0 and L are treated
-    as constants, but the triangle of a gene is built on the same sample as
-    the distances.  The sampling variation of the triangle itself is not in
-    sigma_i.
+    The estimate is conditional on the anchor distances.  lambda_0 and L are
+    treated as constants, but the anchor distances are measured on the same
+    sample as the distances of the tree.  The sampling variation of the
+    anchor distances is not in sigma_i.
 
     Parameters
     ----------
     triangle : AnchorTriangle
-        The triangle of the gene, with a quartet metric that has a sample.
+        The anchor distances on the placement taxa of the gene, with a
+        quartet metric that has a sample.
     tree : HifukuTree
         The tree at which the spread is computed, with
         ``global_leaf_indices`` set.
@@ -1114,7 +1120,8 @@ def quartet_second_order_spread(triangle: AnchorTriangle,
                                 tree: HifukuTree) -> np.ndarray:
     """Return R_1 and R_2, the scale of the second-order term of each coordinate.
 
-    ``triangle`` is the triangle of a gene (:func:`gene_triangle`).  A
+    ``triangle`` holds the anchor distances on the placement taxa of a gene
+    (:func:`anchors_on_placement_taxa`).  A
     coordinate placed from a sample of N of Q quartets has a second-order
     term with root mean square (1/2) f^2 R_i, f^2 = (Q - N) / (N (Q - 1)).
     The term is (1/2) zeta^T H_i zeta, with zeta and the matrices E_j of
@@ -1132,12 +1139,13 @@ def quartet_second_order_spread(triangle: AnchorTriangle,
     The root mean square takes zeta as normal, which is the limit for a
     large sample.  C and the means in E_j are taken over the sample, so R_i
     is a plug-in estimate.  As in :func:`quartet_position_spread`, the
-    triangle is held fixed.
+    anchor distances are held fixed.
 
     Parameters
     ----------
     triangle : AnchorTriangle
-        The triangle of the gene, with a quartet metric that has a sample.
+        The anchor distances on the placement taxa of the gene, with a
+        quartet metric that has a sample.
     tree : HifukuTree
         The tree at which the scale is computed, with
         ``global_leaf_indices`` set.
@@ -1317,13 +1325,13 @@ def quartet_sample_bounds(cell: float, triangle: AnchorTriangle,
     """Return the least sample sizes of the gene of ``tree`` on a chart.
 
     The pilot sample is the first ``cap`` rows of the placement sample of
-    the gene.  The function computes the triangle of the gene on the pilot
-    (:func:`gene_triangle`), and at ``tree`` it estimates sigma_i
+    the gene.  The function measures the anchor distances on the pilot
+    (:func:`anchors_on_placement_taxa`), and at ``tree`` it estimates sigma_i
     (:func:`quartet_position_spread`) and R_i
     (:func:`quartet_second_order_spread`).  A niche is a square of side h on
     each of the two lambda axes, so the larger sigma_i sets the size for the
     cell.  The 2-D RMS error is larger by a factor of at most sqrt(2).  Both
-    estimates hold the triangle of the gene fixed.
+    estimates hold the anchor distances on the pilot fixed.
 
     Parameters
     ----------
@@ -1356,8 +1364,8 @@ def quartet_sample_bounds(cell: float, triangle: AnchorTriangle,
     for t in (tree, *anchors):
         _set_global_leaf_indices(t, taxon_table)
     pilot_n = triangle.tree_metric.n if cap is None else int(cap)
-    pilot = gene_triangle(triangle, tree, gene_label=gene_label,
-                          chart_label=chart_label, n=pilot_n)
+    pilot = anchors_on_placement_taxa(triangle, tree, gene_label=gene_label,
+                                      chart_label=chart_label, n=pilot_n)
     n_quartets = math.comb(len(pilot.tree_metric.sample.taxa), 4)
     spread = quartet_position_spread(pilot, tree)
     curvature = quartet_second_order_spread(pilot, tree)

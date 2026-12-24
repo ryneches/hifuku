@@ -104,8 +104,9 @@ class QuartetPlacement:
     Attributes
     ----------
     triangle : AnchorTriangle
-        The triangle of the gene
-        (:func:`~hifuku.anchor_triangle.gene_triangle`).  Its metric compares
+        The anchor distances on the placement taxa of the gene
+        (:func:`~hifuku.anchor_triangle.anchors_on_placement_taxa`).  Its
+        metric compares
         trees on the placement sample of the gene, of ``n`` quartets.
     table : AnchorTable
         The topology and the scaled length of each quartet of each anchor on
@@ -154,7 +155,8 @@ class QuartetPlacement:
             If the gene shares fewer than ``QUARTET_MIN_TAXA`` taxa with the
             three anchors.
         """
-        from hifuku.anchor_triangle import gene_triangle, quartet_sample_size
+        from hifuku.anchor_triangle import (anchors_on_placement_taxa,
+                                            quartet_sample_size)
         from hifuku.archive import _set_global_leaf_indices
 
         anchors = (chart.r1, chart.r2, chart.r3)
@@ -162,7 +164,7 @@ class QuartetPlacement:
             _set_global_leaf_indices(tree, taxon_table)
         if n is None:
             n = quartet_sample_size(cell, chart, gene, taxon_table, warn=warn)
-        triangle = gene_triangle(chart, gene, n=n)
+        triangle = anchors_on_placement_taxa(chart, gene, n=n)
         return cls(triangle=triangle,
                    table=triangle.tree_metric.anchor_table(anchors), n=int(n))
 
@@ -170,7 +172,7 @@ class QuartetPlacement:
         """Return ``(lambda1, lambda2, z)`` of a tree that holds the gene's taxa.
 
         The result is that of :func:`~hifuku.archive.locate_tree` with the
-        triangle of the gene, bit for bit.
+        anchor distances on the placement taxa of the gene, bit for bit.
         """
         from hifuku.anchor_triangle import barycentric
 
@@ -220,13 +222,13 @@ class CpuBackend:
         some of them.  The device backend refuses the same combination in its
         own ``prepare``, so neither engine reaches the undefined path.
 
-        For a chart with the quartet metric, this computes the triangle of
-        the gene and the terms of the three anchors on the placement sample
+        For a chart with the quartet metric, this computes the anchor
+        distances and the terms of the three anchors on the placement sample
         of the gene, of ``ctx.quartet_n`` quartets
         (:class:`QuartetPlacement`).  A gene below the placement
         floor raises ``PlacementFloorError`` here.  The archive keeps the
-        triangle of the chart, as an archive read back from a survey file
-        does.
+        chart from the chart search, as an archive read back from a survey
+        file does.
         """
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")

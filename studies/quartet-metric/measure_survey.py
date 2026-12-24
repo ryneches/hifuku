@@ -6,9 +6,10 @@ with the quartet metric.  For each survey record, it gets the exact tree
 distance of every pair of elites with the metric of the survey.  For the
 quartet metric, all the elites of a record are compared on one quartet
 sample of ``QUARTET_N`` quartets, from the taxa that they all hold
-(``hifuku.ordination.cloud_sample``).  The chart position of each elite of
-a quartet survey comes from the triangle of its gene on the sample of N_g
-quartets that placed the gene (``Framework.gene_triangle``), as in
+(``hifuku.ordination.cloud_sample``).  The position in the plane of each
+elite of a quartet survey comes from the anchor distances on the placement
+taxa of its gene, on the sample of N_g quartets that placed the gene
+(``Framework.anchors_on_placement_taxa``), as in
 ``hifuku.fidelity.measure_record``.  The script then writes these tables,
 as CSV files, into an output folder:
 
@@ -182,10 +183,13 @@ def measure(path: Path, out: Path, match: Path | None,
         head = dict(gene=rec.gene, chart=rec.chart, n=n,
                     result_digest=rec.result_digest)
         print(f"{rec.gene}: {n} elites", flush=True)
-        # A quartet survey placed each elite with the triangle of the gene on
-        # its sample of N_g quartets, so the chart positions come from that
-        # triangle and not from the stored triangle of the chart.
-        anchors = (survey.framework.gene_triangle(rec.chart, rec.gene, n=rec.quartet_n)
+        # A quartet survey placed each elite with the anchor distances on the
+        # placement taxa of its gene, on its sample of N_g quartets, so the
+        # positions in the plane come from those distances and not from the
+        # stored distances of the chart search, each on the taxa that its
+        # anchor pair shares.
+        anchors = (survey.framework.anchors_on_placement_taxa(rec.chart, rec.gene,
+                                                              n=rec.quartet_n)
                    if isinstance(survey.metric, QuartetMetric) else None)
         x, y, _logL, z = arch.points(coords="cartesian", anchors=anchors)
         lam1, lam2, _logL, _z = arch.points(coords="barycentric")

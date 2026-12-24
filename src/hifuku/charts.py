@@ -31,8 +31,8 @@ from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, QUARTET_MIN_TAXA,
 from hifuku.anchor_triangle import (
     AnchorTriangle,
     anchor_assessments,
+    anchors_on_placement_taxa,
     embed_anchor_triangle,
-    gene_triangle,
     triple_quality,
 )
 from hifuku.metric import QuartetMetric
@@ -1256,9 +1256,10 @@ def _chart_misfit(tree, triangle, metric, *, columns=None) -> float:
     a triple with no quality does.
 
     Under the quartet metric, the gene is read on its own placement sample:
-    the triangle and the three distances from the gene to the anchors are all
-    measured on the sample of the taxa that the gene shares with the three
-    anchors (:func:`~hifuku.anchor_triangle.gene_triangle`).  A gene with
+    the three anchor distances and the three distances from the gene to the
+    anchors are all measured on the sample of the taxa that the gene shares
+    with the three anchors
+    (:func:`~hifuku.anchor_triangle.anchors_on_placement_taxa`).  A gene with
     fewer than ``QUARTET_MIN_TAXA`` such taxa is not placed on the chart, and
     the misfit is NaN.  The distances come from ``metric.distance`` or
     ``QuartetMetric.distance_matrix``, which do not compute the quality.
@@ -1275,7 +1276,7 @@ def _chart_misfit(tree, triangle, metric, *, columns=None) -> float:
         # a store kept by the caller keeps the anchors' terms between genes.
         columns = {} if columns is None else columns
         try:
-            triangle = gene_triangle(triangle, tree, columns=columns)
+            triangle = anchors_on_placement_taxa(triangle, tree, columns=columns)
         except ValueError:
             return float("nan")
         D = triangle.tree_metric.distance_matrix(

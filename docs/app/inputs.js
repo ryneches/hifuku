@@ -187,8 +187,9 @@ export function quartetOf(framework) {
  * The placement of a gene on a quartet chart, as QuartetPlacement.for_gene
  * with the stored N_g: the placement taxa (the taxa the gene shares with
  * all three anchors), their sample of N_g quartets, the three anchor
- * distances on that sample (QuartetMetric.distance_matrix), the triangle
- * that they embed in (anchor_triangle.gene_triangle) and the anchor table.
+ * distances on that sample (QuartetMetric.distance_matrix), their
+ * embedding in the plane (anchor_triangle.anchors_on_placement_taxa) and
+ * the anchor table.
  * A gene with fewer placement taxa than the floor is refused, as
  * PlacementFloorError refuses it.
  * @param {any} framework

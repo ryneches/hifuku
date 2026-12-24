@@ -2,10 +2,11 @@
 quartet metric.
 
 The host backend places each walker on the placement sample of the gene.  It
-computes the triangle of the gene and the terms of the three anchors on that
+computes the anchor distances and the terms of the three anchors on that
 sample once, when it prepares the survey.  A walk step then reads the quartet
 columns of the walker only.  The position must be the position that
-``locate_tree`` gives with the triangle of the gene, bit for bit.
+``locate_tree`` gives with the anchor distances on the placement taxa of the
+gene, bit for bit.
 
 The synthetic-2d genes have eight taxa, which is below the placement floor
 ``QUARTET_MIN_TAXA`` and gives a quality floor above one for each anchor
@@ -25,7 +26,8 @@ import pytest
 import hifuku.anchor_triangle as anchor_triangle_module
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import (AnchorTriangle, QuartetCellWarning,
-                                    embed_anchor_triangle, gene_triangle,
+                                    anchors_on_placement_taxa,
+                                    embed_anchor_triangle,
                                     quartet_position_error,
                                     quartet_position_spread,
                                     quartet_sample_bounds,
@@ -139,13 +141,14 @@ def test_quartet_survey_runs_and_is_deterministic(synthetic_quartet):
 
 @needs_synthetic
 def test_survey_positions_are_those_of_locate_tree(synthetic_quartet):
-    """Each elite sits where locate_tree puts it with the gene's triangle."""
+    """Each elite sits where locate_tree puts it with the anchor distances on
+    the placement taxa of the gene."""
     tt, alns, trees, chart = synthetic_quartet
     result = run_archive(*trees, alns[0], jc69(), [trees[0]], chart, tt,
                          n_iters=400, seed=4, halt=False)
     n = quartet_sample_size(ARCHIVE_CELL, chart, trees[0], tt)
     assert result.quartet_n == n
-    triangle = gene_triangle(chart, trees[0], n=n)
+    triangle = anchors_on_placement_taxa(chart, trees[0], n=n)
     for key in result.archive.keys:
         elite = result.archive.elites[key]
         lam1, lam2, z = locate_tree(result.archive.tree_at(key), tt, triangle)
@@ -271,7 +274,7 @@ def test_auto_cell_is_the_archive_cell(sampled_chart):
 
 def pilot_spread(chart, tree):
     """sigma_1 and sigma_2 on the pilot: the first QUARTET_N rows."""
-    return quartet_position_spread(gene_triangle(chart, tree, n=QUARTET_N),
+    return quartet_position_spread(anchors_on_placement_taxa(chart, tree, n=QUARTET_N),
                                    tree)
 
 
@@ -304,7 +307,7 @@ def test_sample_floor_is_the_least_at_which_the_first_order_holds(sampled_chart)
     """At the floor the second-order share is within the tolerance."""
     table, trees, chart = sampled_chart
     q = math.comb(40, 4)
-    pilot = gene_triangle(chart, trees[3], n=QUARTET_N)
+    pilot = anchors_on_placement_taxa(chart, trees[3], n=QUARTET_N)
     spread = quartet_position_spread(pilot, trees[3])
     curvature = quartet_second_order_spread(pilot, trees[3])
     floor = quartet_sample_floor(q, spread, curvature, ARCHIVE_CELL)
@@ -411,8 +414,8 @@ def test_the_placement_sample_is_a_prefix_of_the_pilot(sampled_chart):
     rows of the pilot are the placement sample."""
     table, trees, chart = sampled_chart
     n = quartet_sample_size(ARCHIVE_CELL, chart, trees[3], table)
-    pilot = gene_triangle(chart, trees[3], n=QUARTET_N).tree_metric.sample
-    placed = gene_triangle(chart, trees[3], n=n).tree_metric.sample
+    pilot = anchors_on_placement_taxa(chart, trees[3], n=QUARTET_N).tree_metric.sample
+    placed = anchors_on_placement_taxa(chart, trees[3], n=n).tree_metric.sample
     assert len(placed) == n < len(pilot)
     assert np.array_equal(placed.quartets, pilot.quartets[:n])
     for size in (1, 7, 1000, n + 1):
@@ -428,7 +431,7 @@ def test_the_host_backend_places_on_the_first_rows(sampled_chart):
     n = quartet_sample_size(ARCHIVE_CELL, chart, trees[3], table)
     placement = QuartetPlacement.build(ctx, ARCHIVE_CELL)
     assert placement.n == n
-    pilot = gene_triangle(chart, trees[3], n=QUARTET_N).tree_metric.sample
+    pilot = anchors_on_placement_taxa(chart, trees[3], n=QUARTET_N).tree_metric.sample
     assert np.array_equal(placement.table.quartets, pilot.quartets[:n])
     import dataclasses
     fixed = QuartetPlacement.build(dataclasses.replace(ctx, quartet_n=123),
@@ -491,14 +494,14 @@ def test_a_complete_sample_has_no_position_error():
 def test_position_spread_predicts_the_spread_over_samples(sampled_chart):
     """The first-order spread matches the spread of positions over samples.
 
-    The triangle stays fixed and the sample of the distances changes with the
-    salt.  The predicted standard deviation of each coordinate is
-    sigma_i sqrt((Q - N) / (N (Q - 1))).
+    The anchor distances stay fixed and the sample of the distances of the
+    tree changes with the salt.  The predicted standard deviation of each
+    coordinate is sigma_i sqrt((Q - N) / (N (Q - 1))).
     """
     from hifuku.anchor_triangle import barycentric
     table, trees, chart = sampled_chart
     tree = trees[3]
-    gene = gene_triangle(chart, tree)
+    gene = anchors_on_placement_taxa(chart, tree)
     metric = gene.tree_metric
     n = 400
     q = math.comb(40, 4)
@@ -697,10 +700,10 @@ def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
                                    framework.taxon_table, warn=False)
         assert rec.quartet_n == want
         assert 1 < want <= framework.quartet_n
-        # The triangle on that sample puts each stored elite where the
-        # survey put it.
-        triangle = framework.gene_triangle(rec.chart, rec.gene,
-                                           n=rec.quartet_n)
+        # The anchor distances on that sample put each stored elite where
+        # the survey put it.
+        triangle = framework.anchors_on_placement_taxa(rec.chart, rec.gene,
+                                                       n=rec.quartet_n)
         for key in rec.archive.keys:
             lam1, lam2, _z = locate_tree(rec.archive.tree_at(key),
                                          framework.taxon_table, triangle)
@@ -711,8 +714,9 @@ def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
 def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
     """The chart fidelity of a quartet record compares all its elites on one
     sample, so its distances are those of quartet_distances, bit for bit.
-    The chart positions come from the triangle of the gene on its sample of
-    N_g quartets, which placed the elites.  The record measure has the exact
+    The positions in the plane come from the anchor distances on the
+    placement taxa of the gene, on its sample of N_g quartets, which placed
+    the elites.  The record measure has the exact
     limit QUARTET_FIDELITY_EXACT_MAX by default; a small limit also checks
     the sampled path."""
     import dataclasses
@@ -731,7 +735,8 @@ def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
         found = quartet_distances(trees, survey.metric)
         assert len(found.direct) == len(trees)
         D = found.D
-        triangle = survey.framework.gene_triangle(rec.chart, rec.gene, n=rec.quartet_n)
+        triangle = survey.framework.anchors_on_placement_taxa(rec.chart, rec.gene,
+                                                              n=rec.quartet_n)
         x, y, _logL, z = archive.points(coords="cartesian", anchors=triangle)
         lam1, lam2, _logL, _z = archive.points(coords="barycentric")
         want = distance_fidelity(lambda p: D[p[:, 0], p[:, 1]],
@@ -741,7 +746,8 @@ def test_the_record_fidelity_reads_quartet_distances(quartet_survey_file):
                                  exact_max=exact_max, sample=sample,
                                  result_digest=rec.result_digest)
         got = measure_record(rec, survey.metric, survey.framework, **kwargs)
-        # The triangle of the chart gives other positions.
+        # The anchor distances of the chart search, each on the taxa that its
+        # anchor pair shares, give other positions.
         chart_x, chart_y, _logL, _z = archive.points(coords="cartesian")
         assert not np.array_equal(np.column_stack([x, y]),
                                   np.column_stack([chart_x, chart_y]))

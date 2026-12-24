@@ -937,10 +937,11 @@ class Framework:
                 source=bytes(g["source"][()]) if "source" in g else None))
 
         by_label = {a.label: a.nj_tree for a in alignments}
-        # The file holds the triangle of each chart from the chart search,
-        # with the pair distances of the framework's metric.  Under the
-        # quartet metric, the triangle that places a gene is measured on that
-        # gene's sample and is not stored: see gene_triangle.
+        # The file holds the anchor distances of each chart from the chart
+        # search, each on the taxa that its anchor pair shares, with the
+        # framework's metric.  Under the quartet metric, the anchor distances
+        # that place a gene are measured on the placement taxa of that gene
+        # and are not stored: see anchors_on_placement_taxa.
         charts = []
         for key in sorted(group["charts"], key=int):
             c = group[f"charts/{key}"]
@@ -1111,15 +1112,18 @@ class Framework:
         """
         return self.charts[self.chart_index(key)]
 
-    def gene_triangle(self, chart, gene: str, *, n: int):
-        """Return the triangle that places one gene on one chart.
+    def anchors_on_placement_taxa(self, chart, gene: str, *, n: int):
+        """Return the anchor distances of one chart on the placement taxa of
+        one gene.
 
-        The framework stores the triangle of each chart from the chart
-        search.  Under the quartet metric, a gene is placed with its own
-        triangle, measured on the sample of the taxa that the gene shares
-        with the three anchors.  This triangle depends only on the taxa and
-        the sample size, so it is computed here and is not stored.  Under the
-        branch score, the function returns the triangle of the chart.
+        The framework stores the anchor distances of each chart from the
+        chart search, each measured on the taxa that its anchor pair shares.
+        Under the quartet metric, a gene is placed with the three anchor
+        distances measured again on its placement taxa, the taxa that the
+        gene shares with all three anchors, on a sample of ``n`` quartets.
+        These distances depend only on the taxa and the sample size, so they
+        are computed here and are not stored.  Under the branch score, the
+        function returns the chart from the chart search.
 
         Parameters
         ----------
@@ -1130,7 +1134,8 @@ class Framework:
         n : int
             The size of the sample.  A survey places the gene on a sample of
             N_g quartets, which its record states as ``quartet_n``.  Give
-            that value to get the triangle of the survey.  N_g is not the cap
+            that value to get the anchor distances of the survey.  N_g is
+            not the cap
             ``quartet_n`` of the framework, so the argument has no default.
             Under the branch score, the function does not use it.
 
@@ -1145,13 +1150,14 @@ class Framework:
             three anchors.  The message names the gene, the chart and the
             count.
         """
-        from hifuku.anchor_triangle import gene_triangle
+        from hifuku.anchor_triangle import anchors_on_placement_taxa
 
         found = self.chart(chart)
-        return gene_triangle(found.triangle, self.alignment(gene).nj_tree,
-                             gene_label=gene,
-                             chart_label=found.label
-                             or chart_label(found.anchors), n=n)
+        return anchors_on_placement_taxa(found.triangle,
+                                         self.alignment(gene).nj_tree,
+                                         gene_label=gene,
+                                         chart_label=found.label
+                                         or chart_label(found.anchors), n=n)
 
     def chart_index(self, key) -> int:
         """Return the position of a chart, given its label or its position.

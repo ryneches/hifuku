@@ -30,7 +30,7 @@ position error, estimated from the gene's own tree, is no larger than the cell
 side, with `QUARTET_N` as a cap. See the
 [quartet metric](../theory/quartet-metric.md#3-the-sample-and-the-sample-size-of-each-gene).
 
-::: hifuku.anchor_triangle.gene_triangle
+::: hifuku.anchor_triangle.anchors_on_placement_taxa
 
 ::: hifuku.anchor_triangle.quartet_sample_size
 

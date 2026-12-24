@@ -1,5 +1,5 @@
-"""Tests for chart search, gene assignment and per-gene triangles under the
-quartet metric.
+"""Tests for chart search, gene assignment and the anchor distances on the
+placement taxa of each gene under the quartet metric.
 
 A quartet framework computes its scale constant k_F from the anchor tree of
 every gene before the chart search, measures each anchor pair on the sample
@@ -23,7 +23,7 @@ import pytest
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import (AnchorTriangle, PlacementFloorError,
                                     anchor_assessments, anchor_distances,
-                                    gene_triangle)
+                                    anchors_on_placement_taxa)
 from hifuku.archive import _set_global_leaf_indices, locate_tree
 from hifuku.charts import (PlacementFloorWarning, _chart_misfit, assign_genes,
                            chart_table, placement_refusals)
@@ -145,21 +145,21 @@ def test_misfit_and_placement_do_not_compute_the_quality(synthetic, monkeypatch)
 
     monkeypatch.setattr(QuartetMetric, "__call__", refuse)
     monkeypatch.setattr(QuartetMetric, "assess", refuse)
-    locate_tree(trees[2], table, gene_triangle(triangle, trees[2]))
+    locate_tree(trees[2], table, anchors_on_placement_taxa(triangle, trees[2]))
     assert np.isfinite(_chart_misfit(trees[2], triangle, metric))
 
 
-def test_locate_tree_refuses_a_triangle_not_of_the_gene(synthetic):
+def test_locate_tree_refuses_anchor_distances_not_on_the_placement_taxa(synthetic):
     table, trees = synthetic
     metric = QuartetMetric.from_anchors(trees, n=2000)
     chart = chart_of(metric, trees[0], trees[1], trees[3])
-    with pytest.raises(ValueError, match="gene_triangle"):
+    with pytest.raises(ValueError, match="anchors_on_placement_taxa"):
         locate_tree(trees[2], table, chart)
     order = sorted(taxa_of(trees[0]))
     other = restricted(trees[4], set(order[3:]), table)
-    with pytest.raises(ValueError, match="gene_triangle"):
-        locate_tree(trees[2], table, gene_triangle(chart, other))
-    locate_tree(trees[2], table, gene_triangle(chart, trees[2]))
+    with pytest.raises(ValueError, match="anchors_on_placement_taxa"):
+        locate_tree(trees[2], table, anchors_on_placement_taxa(chart, other))
+    locate_tree(trees[2], table, anchors_on_placement_taxa(chart, trees[2]))
 
 
 # -- reading each tree once -------------------------------------------------------
@@ -245,15 +245,15 @@ def test_placement_sample_is_none_below_the_floor(synthetic):
     assert placement_sample(gene, trees[:3]) is not None
 
 
-# -- per-gene triangles -----------------------------------------------------------
+# -- the anchor distances on the placement taxa -----------------------------------
 
-def test_gene_triangle_measures_the_anchors_on_the_gene_sample(synthetic):
+def test_the_anchors_are_measured_on_the_placement_sample_of_the_gene(synthetic):
     table, trees = synthetic
     metric = QuartetMetric.from_anchors(trees, n=2000)
     chart = chart_of(metric, trees[0], trees[1], trees[3])
     order = sorted(taxa_of(trees[0]))
     gene = restricted(trees[2], set(order[5:]), table)
-    tri = gene_triangle(chart, gene)
+    tri = anchors_on_placement_taxa(chart, gene)
     sample = placement_sample(taxa_of(gene), (trees[0], trees[1], trees[3]),
                               n=metric.n, salt=metric.salt)
     on_sample = metric.with_sample(sample)
@@ -266,10 +266,10 @@ def test_gene_triangle_measures_the_anchors_on_the_gene_sample(synthetic):
     assert (tri.r1, tri.r2, tri.r3) == (chart.r1, chart.r2, chart.r3)
 
 
-def test_gene_triangle_of_a_branch_score_chart_is_the_chart(synthetic):
+def test_the_placement_taxa_of_a_branch_score_chart_give_the_chart(synthetic):
     _table, trees = synthetic
     chart = chart_of(BranchScoreMetric(w=0.5), trees[0], trees[1], trees[3])
-    assert gene_triangle(chart, trees[2]) is chart
+    assert anchors_on_placement_taxa(chart, trees[2]) is chart
 
 
 def test_gene_below_the_floor_is_refused_by_name(synthetic):
@@ -281,7 +281,8 @@ def test_gene_below_the_floor_is_refused_by_name(synthetic):
     order = sorted(taxa_of(trees[0]))
     gene = restricted(trees[2], set(order[:20]), table)
     with pytest.raises(PlacementFloorError) as caught:
-        gene_triangle(chart, gene, gene_label="geneX", chart_label="chartY")
+        anchors_on_placement_taxa(chart, gene, gene_label="geneX",
+                                  chart_label="chartY")
     message = str(caught.value)
     assert "geneX" in message and "chartY" in message
     assert "20 taxa" in message and str(QUARTET_MIN_TAXA) in message
@@ -289,7 +290,8 @@ def test_gene_below_the_floor_is_refused_by_name(synthetic):
 
 
 def _defects_under_a_presence_pattern(table, trees, presence):
-    """Negative eigenvalue mass of each gene's triangle and its trees.
+    """Negative eigenvalue mass of the anchor distances on the placement taxa
+    of each gene, with its trees.
 
     ``presence[g]`` is the set of taxa that gene g holds.  Genes 0, 1, 2 are
     the anchors.  Each other gene is placed with three perturbed copies of its
@@ -304,7 +306,7 @@ def _defects_under_a_presence_pattern(table, trees, presence):
         dist=np.zeros((3, 3)), qual=np.ones((3, 3)), metric=metric)
     masses = []
     for gene in pruned[3:]:
-        tri = gene_triangle(chart, gene)
+        tri = anchors_on_placement_taxa(chart, gene)
         walkers = [gene] + [perturbed(gene, rng) for _ in range(3)]
         D = placement_matrix(tri, walkers, tri.tree_metric)
         assert np.array_equal(D[:3, :3], tri.dist)
@@ -312,7 +314,7 @@ def _defects_under_a_presence_pattern(table, trees, presence):
     return masses
 
 
-def test_gene_triangle_is_euclidean_under_a_synthetic_presence_pattern():
+def test_placement_distances_are_euclidean_under_a_synthetic_presence_pattern():
     rng = np.random.default_rng(2)
     table = TaxonTable()
     base = make_tree(60, rng, table, zero_fraction=0.0)
@@ -343,7 +345,7 @@ def _gtdb_presence(n_markers: int):
 
 
 @pytest.mark.skipif(not GTDB_AR.is_dir(), reason="GTDB archaeal markers absent")
-def test_gene_triangle_is_euclidean_under_the_gtdb_presence_pattern():
+def test_placement_distances_are_euclidean_under_the_gtdb_presence_pattern():
     """The presence of six GTDB markers on 80 genomes, copied onto six genes."""
     rows = _gtdb_presence(6)
     rng = np.random.default_rng(9)
@@ -502,14 +504,15 @@ def test_quartet_framework_computes_k_before_the_search_and_stores_it(markers,
         a = metric.assess(trees[i], trees[j])
         assert chart.triangle.dist[0, 1] == a.distance
 
-    # Every placed gene gets a triangle on its own sample of N_g quartets.
+    # The anchors of each chart are measured on the placement taxa of each
+    # placed gene, on its sample of N_g quartets.
     from hifuku.anchor_triangle import quartet_sample_size
     for chart_index, genes in enumerate(result.genes):
         for gene in genes:
             n = quartet_sample_size(ARCHIVE_CELL, framework.charts[chart_index].triangle,
                                     framework.alignment(gene).nj_tree,
                                     framework.taxon_table, warn=False)
-            tri = framework.gene_triangle(chart_index, gene, n=n)
+            tri = framework.anchors_on_placement_taxa(chart_index, gene, n=n)
             assert len(tri.tree_metric.sample) == n
             assert tri.tree_metric.sample is not None
             assert np.all(np.isfinite(tri.dist))

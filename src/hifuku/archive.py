@@ -481,10 +481,10 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     metric.  The chart owns its metric so a tree cannot be placed under a metric
     inconsistent with the chart it lands on.  The distances come from
     ``metric.distance``, which does not compute the quality.  For the quartet
-    metric, give the triangle of the gene
-    (:func:`~hifuku.anchor_triangle.gene_triangle`), so that the tree, the
-    anchors and the triangle are compared on one sample.  The function
-    compares the sample of the triangle with the taxa that the tree shares
+    metric, give the anchor distances on the placement taxa of the gene
+    (:func:`~hifuku.anchor_triangle.anchors_on_placement_taxa`), so that the
+    tree and the anchors are compared on one sample.  The function
+    compares the sample of these distances with the taxa that the tree shares
     with the three anchors, and raises ValueError when they differ.
     """
     from hifuku.utils import barycentric_to_cartesian
@@ -494,15 +494,16 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     for a in anchors:
         _set_global_leaf_indices(a, taxon_table)
     if isinstance(metric, QuartetMetric):
-        # The triangle of a gene records its sample, so a triangle measured
-        # on another taxon set is found by one comparison of taxa.
+        # Anchor distances on placement taxa record their sample, so
+        # distances measured on another taxon set are found by one
+        # comparison of taxa.
         taxa = placement_taxa(tree.global_leaf_indices[:tree.n_leaves],
                               anchors)
         if metric.sample is None or metric.sample.taxa != taxa:
             raise ValueError(
-                "under the quartet metric, locate_tree needs the triangle of "
-                "the gene, measured on the taxa that the tree shares with the "
-                "three anchors; build it with gene_triangle")
+                "under the quartet metric, locate_tree needs the anchor "
+                "distances measured on the taxa that the tree shares with the "
+                "three anchors; build them with anchors_on_placement_taxa")
     s = [float(metric.distance(tree, a)) for a in anchors]
     lam, z = barycentric(s[0], s[1], s[2], triangle)
     lam1, lam2 = float(lam[0]), float(lam[1])
