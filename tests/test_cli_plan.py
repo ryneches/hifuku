@@ -218,8 +218,10 @@ def test_inspect_lists_both_charts(tmp_path, capsys):
 
 # ---- the flag form ---------------------------------------------------------
 
+@pytest.mark.milestone
 def test_four_alignments_are_accepted(tmp_path):
-    """The three-alignment guard is gone."""
+    """The three-alignment guard is gone.  The same four alignments are
+    surveyed with two charts in test_the_chart_flag_repeats_for_more_charts."""
     import shutil
     d = tmp_path / "geneD.fasta"
     shutil.copy(_SYNTH / "geneA.fasta", d)

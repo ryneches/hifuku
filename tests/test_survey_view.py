@@ -280,6 +280,7 @@ def test_the_mst_option_draws_a_spanning_tree_of_the_elites(synthetic_spec, fram
     assert view.mst_extension >= 1.0 - 1e-12
 
 
+@pytest.mark.platform_pins
 def test_the_branch_score_extension_factor_is_the_pinned_value(synthetic_spec, framework):
     """The branch-score path of show_mst keeps the factor it gave when it was
     first written."""

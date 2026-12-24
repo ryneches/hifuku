@@ -36,7 +36,8 @@ try:
 except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
     _CUDA = False
 
-pytestmark = pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
+pytestmark = [pytest.mark.skipif(not _CUDA, reason="needs a CUDA device"),
+              pytest.mark.platform_pins]
 
 #: The digests of each leg.
 GOLDEN = {

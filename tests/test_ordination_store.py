@@ -230,8 +230,10 @@ def test_an_ordination_naming_a_cloud_that_is_gone_raises(tmp_path):
         Survey.load(out).ordination_matrix("classical")
 
 
+@pytest.mark.milestone
 def test_the_digest_is_stable_for_one_survey():
-    """It covers which niches were filled, not what landed in them."""
+    """It covers which niches were filled, not what landed in them.  A digest
+    that changed between two reads would also fail the round-trip tests."""
     s = _survey()
     assert s.cloud().cloud_digest == s.cloud().cloud_digest
 

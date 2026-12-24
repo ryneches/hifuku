@@ -319,7 +319,11 @@ def repro_pair(synthetic_setup, tmp_path_factory):
                          lambda: (build(0), build(1)))
 
 
+@pytest.mark.survey_statistics
 class TestArchiveReliability:
+    """Statistical properties of the host survey surface, measured with
+    correlation thresholds on real surveys of one gene."""
+
     def test_spatially_coherent(self, repro_pair):
         # Adjacent niches track each other, so the map is a real surface (~0.71).
         a0, _ = repro_pair
@@ -359,7 +363,13 @@ def halted_result(synthetic_setup, tmp_path_factory):
     ))
 
 
+@pytest.mark.survey_statistics
 class TestArchiveConvergence:
+    """The rate halt rule with the shipped thresholds, on a real host survey
+    of up to 60 000 variations.  The halt decision, ``force_full_run`` and the
+    short-budget warning are tested on scripted streams in ``test_driver.py``;
+    these tests calibrate the rule on one data set."""
+
     def test_auto_halts_before_budget(self, halted_result):
         r = halted_result
         assert r.halted is True

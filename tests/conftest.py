@@ -40,6 +40,14 @@ OPTIONAL_GROUPS: dict[str, str] = {
     "platform_pins": "digits pinned on one platform, libm or device",
     "quartet_full": "full-size quartet surveys and builds on the NCLDV markers "
                     "(Python and web)",
+    "bench": "wall-clock and speed-ratio assertions, the smoke-size "
+             "scripts/bench.py survey level, and the browser 2 s GPU task "
+             "bound on hardware",
+    "nested": "tests implied by a default sibling on the same or a larger "
+              "input, or by the same check in a cheaper form",
+    "survey_statistics": "statistical properties of whole real surveys (halt "
+                         "calibration, coherence, CPU against GPU in "
+                         "distribution)",
 }
 
 

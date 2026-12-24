@@ -81,8 +81,14 @@ def test_the_jacobi_eigensystem_converges_in_order(name):
     assert abs(m.eigvals[-1]) < 1e-14
 
 
+#: WAG and JTT differ from LG only in their exchangeabilities, and the bound is
+#: derived for any reversible model, so their cases repeat the LG check.
+_SAME_AS_LG = ("wag", "jtt")
+
+
 @pytest.mark.parametrize("form", ["exp", "expm1"])
-@pytest.mark.parametrize("name", list(MODELS))
+@pytest.mark.parametrize("name", [
+    pytest.param(n, marks=pytest.mark.nested) if n in _SAME_AS_LG else n for n in MODELS])
 def test_each_transition_matrix_is_within_its_bound_of_the_models_exp_qt(name, form):
     """Every entry, at every branch length, within model_transition_error of
     exp(Qt) of the model as given."""

@@ -285,7 +285,10 @@ def test_selection_measures_the_trees_the_framework_builds(tmp_path,
 
 
 @pytest.mark.skipif(not (NCLDV_MARKERS / "capsid.faa").exists(), reason="NCLDV markers absent")
-@pytest.mark.parametrize("order", ["reversed", "shuffled"])
+@pytest.mark.parametrize("order", [
+    # A shuffle of the eleven files moves every position that the reversal
+    # moves, so the reversal finds no fault of its own.
+    pytest.param("reversed", marks=pytest.mark.nested), "shuffled"])
 def test_the_charts_do_not_depend_on_the_order_of_the_files(tmp_path, order):
     """One set of alignments gives the same framework and batch files in any
     order.  The selection and the assignment break ties by position, and a

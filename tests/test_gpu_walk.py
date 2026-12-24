@@ -221,7 +221,13 @@ class TestRunArchiveGpu:
 # Parity with the CPU archive at K = 1.
 
 @cuda_required
+@pytest.mark.survey_statistics
 class TestParity:
+    """Whole CPU and GPU surveys agree in coverage and elite values within
+    tolerance bands.  The components they share are tested one by one in
+    ``test_masked_sweep``, ``test_branch_score_from_scratch``,
+    ``test_pairwise_leaf_sets`` and ``test_gpu_archive``."""
+
     @pytest.fixture
     def both(self, setup, tmp_path_factory):
         """The CPU and GPU archives, surveyed once per suite run; each test
