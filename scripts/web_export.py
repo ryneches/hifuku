@@ -331,6 +331,8 @@ _PLACE = (["ONE_MINUS_W"] + _indexed("A_INV", "MBARY", count=4)
           + _indexed("RHS_OFF", "P3_", count=2)
           + ["BIN_ORIGIN", "INV_CELL", "BIN_OFFSET", "N_GRID", "SINK", "PLACE"]
           + _indexed("VERTEX_NICHE", count=3))
+#: The role of the quartet pair kernel in the kernel files.
+PAIR_ROLE = "pairs.quartet"
 #: The offsets of the packed quartet tables (placement._tables).
 _QUARTET_OFFSETS = ["DATA_LEAVES", "DATA_ANCHOR_TOP", "DATA_ANCHOR_X"]
 TASK_CONSTANTS = {
@@ -355,6 +357,10 @@ TASK_CONSTANTS = {
     "stage.quartet_placement": (_SIZES + _QUARTET_OFFSETS
                                 + ["N_QUARTETS", "RHO", "K_SCALE"]
                                 + _indexed("ANCHOR_S", count=3) + _PLACE),
+    # The quartet pair kernel (hifuku.wgsl.pairs.pairs_source).  The size of
+    # the sample is that of the elites' shared taxa, which the page knows when
+    # it has the elites.
+    PAIR_ROLE: ["N_QUARTETS"],
 }
 
 
@@ -672,6 +678,7 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
     from hifuku.wgsl.walker import SITE_BYTES
     from hifuku.wgsl.arithmetic import ARITHMETICS
     from hifuku.wgsl.likelihood import choose_arithmetic
+    from hifuku.wgsl.pairs import pairs_source
 
     from hifuku.batch import WorkSpec
 
@@ -704,7 +711,13 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
             # for each constant that the task or the run sets, which the page
             # computes.  Two tasks that gave different templates would mean a
             # constant missing from TASK_CONSTANTS, so the export refuses.
-            for role, code in roles.items():
+            # The pair kernel of a quartet framework is no part of a task's
+            # setup, so it goes to the kernel file only.
+            exported = dict(roles)
+            if handle.placement is not None:
+                exported[PAIR_ROLE] = pairs_source(handle.placement.triangle.tree_metric,
+                                                   handle.placement.n)
+            for role, code in exported.items():
                 template = kernel_template(role, code)
                 digest = _sha(template)
                 if k["templates"].setdefault(role, digest) != digest:
@@ -882,11 +895,13 @@ def quartet_fields(framework, records) -> dict:
     fit the integers that JSON readers hold exactly), the weight rho of the
     rate term and the scaled length x*.  It also holds the floor of
     placement taxa, the cell that ``"auto"`` gives, and the workgroups of
-    the column dispatch for each walker.  ``quartet_n`` holds N_g of each
+    the column dispatch for each walker, and the invocations of a workgroup
+    and the most pairs in one submit of the pair kernel.  ``quartet_n`` holds N_g of each
     gene on the chart, which a survey stores, so that the page uses the
     sample that Python uses and does not compute N_g again.
     """
-    from hifuku.constants import ARCHIVE_CELL, QUARTET_MIN_TAXA, WGSL_QUARTET_COLUMN_GROUPS
+    from hifuku.constants import (ARCHIVE_CELL, QUARTET_MIN_TAXA, QUARTET_PAIR_SUBMIT,
+                                  QUARTET_PAIR_THREADS, WGSL_QUARTET_COLUMN_GROUPS)
     return {
         "metric": "quartet",
         "quartet": {"k": float(framework.quartet_k), "n": int(framework.quartet_n),
@@ -894,7 +909,9 @@ def quartet_fields(framework, records) -> dict:
                     "rho": float(framework.quartet_rho),
                     "x_star": float(framework.quartet_x_star),
                     "min_taxa": QUARTET_MIN_TAXA, "auto_cell": float(ARCHIVE_CELL),
-                    "column_groups": WGSL_QUARTET_COLUMN_GROUPS},
+                    "column_groups": WGSL_QUARTET_COLUMN_GROUPS,
+                    "pair_threads": QUARTET_PAIR_THREADS,
+                    "pair_submit": QUARTET_PAIR_SUBMIT},
         "quartet_n": {r["gene"]: int(r["quartet_n"]) for r in records},
     }
 
@@ -1537,6 +1554,233 @@ def quartet_pass(dataset: str) -> dict:
             "bound": bounds}
 
 
+def mst_has_no_near_tie(squared, bound) -> bool:
+    """Whether every step of Prim's algorithm has a margin larger than the bounds.
+
+    ``squared`` is the matrix of ``d^2`` of n points, and ``bound`` holds the
+    bound on the difference between a device value and the float64 value of
+    each entry.  Prim's algorithm from point 0 (as
+    :func:`hifuku.fidelity.minimum_spanning_tree_of_distances` runs it) takes,
+    at each step, the shortest of the edges from the points inside the tree to
+    the points outside it.  The check holds when, at each step, every other
+    such edge is longer than the chosen edge by more than the sum of the two
+    bounds.
+
+    The check is sufficient for the same tree from device values.  Suppose
+    that the inside points are the same at a step.  The device value of the
+    chosen edge is at most its float64 value plus its bound.  The device value
+    of any other edge from the inside to the outside is greater than that, so
+    the chosen edge is still the unique shortest, with the same end points.
+    By induction, the trees are equal.  The check does not need an edge to be
+    unique in float64, so an exact tie fails it.
+
+    Parameters
+    ----------
+    squared, bound : numpy.ndarray
+        ``(n, n)`` symmetric float64.
+
+    Returns
+    -------
+    bool
+        True for fewer than three points, which have no competing edges.
+    """
+    squared = np.asarray(squared, dtype=np.float64)
+    bound = np.asarray(bound, dtype=np.float64)
+    n = squared.shape[0]
+    inside = np.zeros(n, dtype=bool)
+    inside[0] = True
+    for _step in range(n - 1):
+        into, out = np.flatnonzero(inside), np.flatnonzero(~inside)
+        d = squared[np.ix_(into, out)]
+        b = bound[np.ix_(into, out)]
+        flat = int(np.argmin(d))
+        if d.size > 1:
+            others = np.ones(d.size, dtype=bool)
+            others[flat] = False
+            if (d.ravel()[others] - b.ravel()[others]).min() <= d.ravel()[flat] + b.ravel()[flat]:
+                return False
+        inside[out[flat % len(out)]] = True
+    return True
+
+
+def _square_matrix(condensed, n: int) -> np.ndarray:
+    """The symmetric matrix, with a zero diagonal, of a condensed upper triangle."""
+    matrix = np.zeros((n, n), dtype=np.float64)
+    i, j = np.triu_indices(n, 1)
+    matrix[i, j] = matrix[j, i] = condensed
+    return matrix
+
+
+#: The sizes of the subsets of elites that the pair fixture tries, largest
+#: first, and the fewest elites that it takes.
+_PAIR_FIXTURE_SIZES = (32, 24, 16, 12, 8, 6)
+_PAIR_FIXTURE_MIN_ELITES = _PAIR_FIXTURE_SIZES[-1]
+
+
+def _subset_without_near_tie(squared, bound):
+    """The indices of a subset of points whose minimum spanning tree has no near-tie.
+
+    The subsets are every k-th point from each offset, for the sizes of
+    ``_PAIR_FIXTURE_SIZES`` from the largest.  The first subset that passes
+    :func:`mst_has_no_near_tie` is returned.  The device bound on a
+    ``d^2`` is far larger than the gaps among the many pairs of a whole
+    survey's elites, so a whole survey has a near-tie and a subset is needed.
+    Returns None when no subset passes.
+    """
+    n = squared.shape[0]
+    for size in _PAIR_FIXTURE_SIZES:
+        if size > n:
+            continue
+        stride = n // size
+        for offset in range(stride):
+            chosen = np.arange(offset, offset + stride * size, stride)
+            sub = np.ix_(chosen, chosen)
+            if mst_has_no_near_tie(squared[sub], bound[sub]):
+                return chosen
+    return None
+
+
+def _surveyed_gene(framework, batch, gene: str):
+    """``(archive, quartet_n)`` of a survey of ``gene`` on chart 0, at the quick
+    budget, or None when the gene shares too few taxa with the anchors."""
+    import dataclasses
+
+    from hifuku.anchor_triangle import PlacementFloorError
+    from hifuku.batch import WorkSpec
+    from hifuku.constants import ARCHIVE_N_ITERS_QUICK, WEBGPU_DEFAULT_LIMITS
+    from hifuku.driver import run_survey
+    from hifuku.survey_io import SurveyRun
+    from hifuku.wgsl import device
+    from hifuku.wgsl.backend import WgslBackend
+
+    batch.work = [WorkSpec(chart=0, genes=[gene])]
+    batch.params = {**batch.params, "seed": SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = next(t for t in run.tasks if t.chart == 0)
+    params = dataclasses.replace(run.params, n_iters=ARCHIVE_N_ITERS_QUICK)
+    try:
+        with device.limited(**WEBGPU_DEFAULT_LIMITS):
+            result = run_survey(WgslBackend(), run.context(task), params, monitor=False)
+    except PlacementFloorError:
+        return None
+    return result.archive, int(result.quartet_n)
+
+
+def quartet_fixtures(dataset: str) -> tuple:
+    """The fixtures of the quartet tools: ``(pairs, layers)``.
+
+    A short survey of one gene of the quartet example gives the elites.  The
+    gene is QUARTET_GENE, or else the first gene of the dataset with at least
+    ``_PAIR_FIXTURE_MIN_ELITES`` elites and a subset of them with no
+    near-tie (:func:`mst_has_no_near_tie`).  ``pairs["skipped"]`` names each
+    gene that came first and was not used, with the reason.
+
+    ``pairs`` holds, for the elites of the survey, as the minimum spanning
+    tree of a survey view draws them
+    (:meth:`hifuku.widgets.SurveyView.show_mst`):
+
+    - ``newick`` and ``keys``: the tree and the niche of each elite of a
+      subset, which is every k-th elite of the survey (the bound on a device
+      ``d^2`` is larger than the gaps among the many pairs of all the elites,
+      so a whole survey has a near-tie), and ``n_elites``: the elites of the
+      survey;
+    - ``taxa`` and ``taxa_global``: the labels and the global indices of the
+      sample's taxa, and ``sample``: its quartets as rows of global indices;
+    - ``squared``: ``d^2`` of the numba distances, float64, as the upper
+      triangle in row-major order, and ``bound``: the bound on the
+      difference of a device value from each
+      (:func:`hifuku.wgsl.pairs.pair_squared_bounds`);
+    - ``edges`` and ``extension``: the float64 tree and its extension factor;
+    - ``x``: the elites' positions on the anchor distances on the placement
+      taxa of the gene;
+    - ``no_near_tie``: the result of :func:`mst_has_no_near_tie`, always True.
+
+    ``layers`` holds a few of the elites with the place that
+    :func:`hifuku.archive.locate_tree` gives each on that placement, and one
+    tree that lacks a placement taxon, with the error of ``locate_tree``.
+    """
+    from hifuku.archive import locate_tree
+    from hifuku.fidelity import minimum_spanning_tree_of_distances, mst_extension
+    from hifuku.ordination import cloud_sample
+    from hifuku.wgsl.pairs import pair_squared_bounds
+
+    framework, _spec, batch = framework_for(dataset, "quartet")
+    genes = [QUARTET_GENE] + [g for g in framework.labels if g != QUARTET_GENE]
+    table = framework.taxon_table
+    skipped = {}
+    for gene in genes:
+        surveyed = _surveyed_gene(framework, batch, gene)
+        if surveyed is None:
+            skipped[gene] = "below the floor of placement taxa"
+            continue
+        archive, quartet_n = surveyed
+        keys = list(archive.elites)
+        if len(keys) < _PAIR_FIXTURE_MIN_ELITES:
+            skipped[gene] = f"{len(keys)} elites"
+            continue
+        trees = [archive.tree_at(key) for key in keys]
+        metric = framework.charts[0].triangle.tree_metric
+        on_sample = metric.with_sample(cloud_sample(trees, metric))
+        i, j = np.triu_indices(len(trees), 1)
+        distance = on_sample.pair_distance_function(trees)(np.column_stack([i, j]))
+        bound = pair_squared_bounds(on_sample, trees, distance ** 2)
+        n_all = len(trees)
+        chosen = _subset_without_near_tie(_square_matrix(distance ** 2, n_all),
+                                          _square_matrix(bound, n_all))
+        if chosen is None:
+            skipped[gene] = "a near-tie in every subset tried"
+            continue
+        break
+    else:
+        raise RuntimeError(f"no gene of {dataset} gave a quartet survey with "
+                           f"{_PAIR_FIXTURE_MIN_ELITES} elites and no near-tie: {skipped}")
+    keys = [keys[k] for k in chosen]
+    trees = [trees[k] for k in chosen]
+    D = _square_matrix(distance, n_all)[np.ix_(chosen, chosen)]
+    i, j = np.triu_indices(len(chosen), 1)
+    squared = D[i, j] ** 2
+    bound = _square_matrix(bound, n_all)[np.ix_(chosen, chosen)][i, j]
+    edges = minimum_spanning_tree_of_distances(D)
+    placed = framework.anchors_on_placement_taxa(0, gene, n=quartet_n)
+    x, y, _logL, _z = archive.points(coords="cartesian", anchors=placed)
+    X = np.column_stack([x, y])[chosen]
+    sample = on_sample.sample
+    pairs = {
+        "gene": gene, "chart": 0, "quartet_n": quartet_n, "skipped": skipped,
+        "n_elites": n_all,
+        "keys": [list(map(int, key)) for key in keys],
+        "newick": [archive.newick_at(key) for key in keys],
+        "taxa_global": [int(t) for t in sample.taxa],
+        "taxa": [table.label_of(t) for t in sample.taxa],
+        "sample": sample.quartets.tolist(),
+        "squared": [float(v) for v in squared], "bound": [float(v) for v in bound],
+        "edges": edges.tolist(), "extension": mst_extension(None, X, edges=edges),
+        "x": X.tolist(), "no_near_tie": True,
+    }
+    # Trees spread over the elites, and the first elite with a placement taxon
+    # cut out.
+    shown = sorted({0, len(trees) // 3, 2 * len(trees) // 3, len(trees) - 1})
+    placement = [table.label_of(t) for t in placed.tree_metric.sample.taxa]
+    cases = []
+    for k in shown:
+        lam1, lam2, z = locate_tree(trees[k], table, placed, coords="barycentric")
+        x1, y1, _z = locate_tree(trees[k], table, placed, coords="cartesian")
+        cases.append({"key": list(map(int, keys[k])), "newick": archive.newick_at(keys[k]),
+                      "lam": [lam1, lam2], "xy": [x1, y1], "z": z})
+    cut = placement[0]
+    short = trees[0].restrict([t for t in trees[0].leaf_labels if t != cut])
+    try:
+        locate_tree(short, table, placed)
+    except ValueError as error:
+        refused = str(error)
+    else:
+        raise RuntimeError("locate_tree placed a tree that lacks a placement taxon")
+    layers = {"gene": gene, "quartet_n": quartet_n, "placement_taxa": placement,
+              "cases": cases,
+              "missing": {"newick": short.as_newick(), "removed": cut, "error": refused}}
+    return pairs, layers
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--app", type=Path, default=ROOT / "docs" / "app" / "data")
@@ -1564,6 +1808,9 @@ def main(argv=None) -> None:
         _dump(args.fixtures / "quartet.json",
               {"setup": {example: e[1] for example, e in quartet.items()},
                "chart": triangle_record(chart), "pass": quartet_pass(dataset)})
+        pairs, layers = quartet_fixtures(dataset)
+        _dump(args.fixtures / "quartet_pairs.json", pairs)
+        _dump(args.fixtures / "quartet_layers.json", layers)
         _dump(args.app / "defaults.json", defaults_file(args.app))
         synthetic = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())

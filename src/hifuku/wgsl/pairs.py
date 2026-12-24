@@ -96,6 +96,51 @@ def pair_columns(metric, trees, sample) -> tuple:
     return top, central, s
 
 
+def pair_squared_bounds(metric, trees, squared) -> np.ndarray:
+    """Return a bound on the difference between the device and the numba ``d^2``.
+
+    For each pair (i, j), i < j, in the condensed order of
+    :func:`pair_squared_distances`, the bound holds for
+    ``|device - numba^2|``.  It is the sum of two terms.  The first is the
+    float32 bound of :func:`hifuku.precision.quartet_squared_distance_error`
+    at ``threads=QUARTET_PAIR_THREADS``, the depth of the device reduction.
+    The second is the float64 bound of the same function, plus gamma_3 of
+    float64 times ``d^2``, for the rounding of the square root and of the
+    product that give ``numba^2`` from the numba distance.
+
+    Parameters
+    ----------
+    metric : QuartetMetric
+        The metric, with the sample on which the distances are measured.
+    trees : sequence of HifukuTree
+        The trees.
+    squared : np.ndarray
+        float64, shape (n (n - 1) / 2,).  The squares of the numba
+        distances, in the condensed order.
+
+    Returns
+    -------
+    np.ndarray
+        float64, the same shape as ``squared``.
+    """
+    from hifuku.constants import UNIT_ROUNDOFF
+    from hifuku.precision import _gamma, quartet_squared_distance_error
+    trees = list(trees)
+    squared = np.asarray(squared, dtype=np.float64)
+    n = len(metric.sample)
+    i, j = np.triu_indices(len(trees), 1)
+    nodes = np.array([t.n_nodes for t in trees], dtype=np.int64)
+    edges = np.maximum(nodes[i], nodes[j]) - 1
+    gamma = _gamma(3, UNIT_ROUNDOFF["float64"])
+    bound = np.empty(len(squared), dtype=np.float64)
+    for p, (d2, e) in enumerate(zip(squared, edges)):
+        host = quartet_squared_distance_error(n, "float64", d2, int(e), metric.rho)
+        host += gamma * d2
+        bound[p] = host + quartet_squared_distance_error(
+            n, "float32", d2 + host, int(e), metric.rho, threads=QUARTET_PAIR_THREADS)
+    return bound
+
+
 def _device(device):
     from hifuku.wgsl.device import default_device
     return default_device() if device is None else device

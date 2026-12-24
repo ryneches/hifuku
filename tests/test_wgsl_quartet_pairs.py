@@ -21,11 +21,9 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.constants import QUARTET_PAIR_THREADS, UNIT_ROUNDOFF
 from hifuku.metric import QuartetMetric, QuartetSample
 from hifuku.metric.quartet_reference import rate_term
 from hifuku.nj import nj_tree
-from hifuku.precision import _gamma, quartet_squared_distance_error
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -87,19 +85,13 @@ def numba_squared(metric, trees):
 
 def assert_within_bound(metric, trees, got):
     """Each device value is within the bound of the numba value."""
-    n = len(metric.sample)
+    from hifuku.wgsl.pairs import pair_squared_bounds
     want = numba_squared(metric, trees)
     assert got.shape == want.shape and got.dtype == np.float64
-    i, j = np.triu_indices(len(trees), 1)
+    bound = pair_squared_bounds(metric, trees, want)
+    assert bound.shape == want.shape and (bound > 0).all()
     for p in range(len(want)):
-        edges = max(trees[i[p]].n_nodes, trees[j[p]].n_nodes) - 1
-        host = quartet_squared_distance_error(n, "float64", want[p], edges, metric.rho)
-        # The numba function returns d; its square adds the rounding of the
-        # square root and of the product, gamma_3 at float64.
-        host += _gamma(3, UNIT_ROUNDOFF["float64"]) * want[p]
-        bound = quartet_squared_distance_error(n, "float32", want[p] + host, edges,
-                                               metric.rho, threads=QUARTET_PAIR_THREADS)
-        assert abs(got[p] - want[p]) <= bound + host, (p, got[p], want[p], bound + host)
+        assert abs(got[p] - want[p]) <= bound[p], (p, got[p], want[p], bound[p])
 
 
 @pytest.mark.parametrize("n", SAMPLE_SIZES)

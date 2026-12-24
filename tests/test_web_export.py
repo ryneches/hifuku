@@ -283,6 +283,70 @@ def test_the_quartet_framework_file_round_trips_the_metric_and_the_survey_sample
     assert result.quartet_n == fields["quartet_n"][web.QUARTET_GENE]
 
 
+def test_the_pair_kernel_is_a_template_of_the_sample_size_and_its_constants_are_exported(quartet_task):
+    from hifuku.constants import QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS
+    from hifuku.wgsl.pairs import pairs_source
+    web, framework = quartet_task["web"], quartet_task["framework"]
+    metric = quartet_task["placement"].triangle.tree_metric
+    source = pairs_source(metric, 777)
+    template = web.kernel_template(web.PAIR_ROLE, source)
+    assert "{N_QUARTETS}" in template and "777u" not in template
+    assert web.fill_template(template, {"N_QUARTETS": "777u"}) == source
+    # The template is that of any sample size.
+    assert web.kernel_template(web.PAIR_ROLE, pairs_source(metric, 5)) == template
+    fields = json.loads(json.dumps(web.quartet_fields(framework, [quartet_task["record"]])))
+    assert fields["quartet"]["pair_threads"] == QUARTET_PAIR_THREADS
+    assert fields["quartet"]["pair_submit"] == QUARTET_PAIR_SUBMIT
+
+
+def test_a_near_tie_in_the_minimum_spanning_tree_is_found():
+    """Three points on a line, at squared distances 1 from the first to the
+    second and 1 + gap from the first to the third.  The two edges compete
+    at the first step of Prim's algorithm, so the tree is unambiguous only
+    when the gap exceeds the sum of their bounds."""
+    web = _exporter()
+
+    def matrix(gap):
+        return np.array([[0.0, 1.0, 1.0 + gap], [1.0, 0.0, 4.0], [1.0 + gap, 4.0, 0.0]])
+
+    def bounds(b):
+        return np.full((3, 3), b)
+
+    assert web.mst_has_no_near_tie(matrix(0.5), bounds(0.1))
+    assert not web.mst_has_no_near_tie(matrix(0.5), bounds(0.25))
+    assert not web.mst_has_no_near_tie(matrix(0.0), bounds(0.0))
+    assert web.mst_has_no_near_tie(matrix(1e-9), bounds(0.0))
+    assert web.mst_has_no_near_tie(np.zeros((2, 2)), bounds(0.1))
+
+
+def test_the_near_tie_check_runs_at_every_step_of_prim():
+    """The first step is clear, and the competing edges meet at the second
+    step only, from the points that joined."""
+    web = _exporter()
+    D = np.array([[0.0, 1.0, 9.0, 9.0],
+                  [1.0, 0.0, 4.0, 4.05],
+                  [9.0, 4.0, 0.0, 9.0],
+                  [9.0, 4.05, 9.0, 0.0]])
+    assert web.mst_has_no_near_tie(D, np.full((4, 4), 0.01))
+    assert not web.mst_has_no_near_tie(D, np.full((4, 4), 0.03))
+
+
+def test_a_subset_without_a_near_tie_is_taken_from_points_that_have_one():
+    """Sixty points on a line, spaced by 1 in d^2, with a bound of 0.7 on each
+    pair: every neighboring pair is a near-tie of the next, so the whole set
+    fails.  Every third point is 3 apart and passes."""
+    web = _exporter()
+    t = np.arange(60.0)
+    squared = np.abs(t[:, None] - t[None, :])
+    bound = np.full_like(squared, 0.7)
+    assert not web.mst_has_no_near_tie(squared, bound)
+    chosen = web._subset_without_near_tie(squared, bound)
+    assert chosen is not None and len(chosen) in web._PAIR_FIXTURE_SIZES
+    assert web.mst_has_no_near_tie(squared[np.ix_(chosen, chosen)],
+                                   bound[np.ix_(chosen, chosen)])
+    assert web._subset_without_near_tie(squared, np.full_like(squared, 1e3)) is None
+
+
 def test_kernels_of_another_metric_join_the_kernel_files():
     """A role that the kernel files lack is added, and a role that they hold
     with another template is refused."""
@@ -306,7 +370,8 @@ _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2
                "kernels-fast-split.json", "kernels-int-split.json", "defaults.json"}
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
-             "params.json", "host_math.json", "archives.json", "quartet.json"}
+             "params.json", "host_math.json", "archives.json", "quartet.json",
+             "quartet_pairs.json", "quartet_layers.json"}
 
 
 @pytest.mark.slow
@@ -362,6 +427,35 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     assert set(example["quartet_n"]) == set(example["alignments"])
     for gene, made in quartet["setup"]["ncldv_markers_quartet"].items():
         assert made["task"]["quartet_n"] == example["quartet_n"][gene] == made["triangle"]["n"]
+    # Every kernel file holds the pair kernel, and the framework file holds
+    # its constants.
+    for path in app.glob("kernels-*.json"):
+        assert "pairs.quartet" in json.loads(path.read_text())["templates"], path.name
+    assert example["quartet"]["pair_threads"] > 0 and example["quartet"]["pair_submit"] > 0
+    # The pair fixture: the distances of every pair of the elites, a bound for
+    # each, the tree, and the check that it has no near-tie, which the check
+    # repeats here from the stored values.
+    pairs = json.loads((fixtures / "quartet_pairs.json").read_text())
+    n = len(pairs["newick"])
+    assert n >= 6 and len(pairs["squared"]) == len(pairs["bound"]) == n * (n - 1) // 2
+    assert pairs["no_near_tie"] is True and np.isfinite(pairs["extension"])
+    assert len(pairs["edges"]) == n - 1 and np.array(pairs["x"]).shape == (n, 2)
+    assert np.array(pairs["sample"]).shape[1] == 4
+    assert set(pairs["sample"][0]) <= set(pairs["taxa_global"])
+    web = _exporter()
+    assert web.mst_has_no_near_tie(web._square_matrix(pairs["squared"], n),
+                                   web._square_matrix(pairs["bound"], n))
+    from hifuku.fidelity import minimum_spanning_tree_of_distances
+    assert np.array_equal(
+        minimum_spanning_tree_of_distances(
+            np.sqrt(web._square_matrix(pairs["squared"], n))), pairs["edges"])
+    # The layers fixture: places of a few elites and one tree that cannot be
+    # placed.
+    layers = json.loads((fixtures / "quartet_layers.json").read_text())
+    assert layers["gene"] == pairs["gene"] and layers["cases"]
+    assert all(len(c["lam"]) == 2 and c["newick"] for c in layers["cases"])
+    assert layers["missing"]["removed"] in layers["placement_taxa"]
+    assert layers["missing"]["error"]
     # The branch-score examples do not name a metric, as before the quartet
     # metric.
     for dataset in ("synthetic_2d", "ncldv_markers"):
