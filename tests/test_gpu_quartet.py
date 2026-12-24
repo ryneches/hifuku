@@ -162,15 +162,16 @@ def walk_candidates(s, n_walkers=16, K=6, seed=3, placement=None, chart=None):
 
 #: The digest of the elites of the CUDA survey of
 #: test_cuda_branch_score_survey_does_not_change, recorded from the code
-#: before the quartet phase existed.
+#: before the CUDA walk could place trees with the quartet metric.
 CUDA_BRANCH_SCORE_SURVEY_DIGEST = "6f7b876ab2ebd152"
 
 
 @needs_synthetic
 @pytest.mark.platform_pins
 def test_cuda_branch_score_survey_does_not_change(three_gene_anchors):
-    """A short CUDA branch-score survey gives the elites it gave before the
-    quartet phase."""
+    """A short CUDA branch-score survey of the synthetic gene A under JC69
+    gives the digest of its elites that the code gave before the CUDA walk
+    could place trees with the quartet metric."""
     from hifuku.gpu_walk import run_archive_gpu
     s = three_gene_anchors
     result = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["alns"]["A"], jc69(),
@@ -183,7 +184,8 @@ def test_cuda_branch_score_survey_does_not_change(three_gene_anchors):
 
 #: The digest of the elites of the CUDA survey of
 #: test_cuda_protein_branch_score_survey_does_not_change.  The same digest
-#: comes from the code at commit 96db0b6, before the quartet phase.
+#: comes from the code at commit 96db0b6, before the CUDA walk could place
+#: trees with the quartet metric.
 CUDA_PROTEIN_BRANCH_SCORE_SURVEY_DIGEST = "f6f0dec88bf63a44"
 
 
@@ -191,7 +193,8 @@ CUDA_PROTEIN_BRANCH_SCORE_SURVEY_DIGEST = "f6f0dec88bf63a44"
 @pytest.mark.platform_pins
 def test_cuda_protein_branch_score_survey_does_not_change():
     """A short CUDA branch-score survey of the primase marker under LG gives
-    the elites it gave before the quartet phase."""
+    the digest of its elites that the code gave before the CUDA walk could
+    place trees with the quartet metric."""
     from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.gpu_walk import run_archive_gpu
     tt = TaxonTable()

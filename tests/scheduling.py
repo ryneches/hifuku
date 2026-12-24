@@ -26,7 +26,7 @@ import os
 import pickle
 import shutil
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 try:
@@ -81,7 +81,7 @@ def _queue_sizes(count: int, workers: int) -> list[int]:
 
 
 def longest_first(nodeids: Sequence[str], seconds: dict[str, float],
-                  workers: int = 1) -> list[int]:
+                  workers: int = 1, last: Collection[int] = ()) -> list[int]:
     """Return the positions of ``nodeids`` in the order to queue them.
 
     The recorded tests come first.  Among them, each module, each class in a
@@ -89,7 +89,9 @@ def longest_first(nodeids: Sequence[str], seconds: dict[str, float],
     recorded test, so that the tests of one module or class stay next to each
     other and a module- or class-scoped fixture serves them in one setup.
     Equal durations keep the collection order.  The tests that ``seconds``
-    does not name follow, in collection order.
+    does not name follow, in collection order.  The positions in ``last``,
+    for example tests that will skip, come after all of these, in collection
+    order, whatever their recorded duration.
 
     For ``workers`` above one, the ``workers`` longest tests, each by its own
     duration, start the runs of the queue that the work-stealing scheduler
@@ -98,8 +100,11 @@ def longest_first(nodeids: Sequence[str], seconds: dict[str, float],
     thus stay in sequence within each run, and a worker builds a module
     fixture at most once.
     """
-    recorded = [i for i, nodeid in enumerate(nodeids) if nodeid in seconds]
-    absent = [i for i, nodeid in enumerate(nodeids) if nodeid not in seconds]
+    last = set(last)
+    recorded = [i for i, nodeid in enumerate(nodeids)
+                if nodeid in seconds and i not in last]
+    absent = ([i for i, nodeid in enumerate(nodeids)
+               if nodeid not in seconds and i not in last] + sorted(last))
     longest: dict[str, float] = {}
     for i in recorded:
         for group in _groups(nodeids[i]):

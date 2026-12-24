@@ -64,6 +64,24 @@ def test_group_and_datasets_runs_only_with_both_flags(inner):
     assert _outcomes(result) == {"passed": 1, "skipped": 2}
 
 
+def _collected_order(inner, *args):
+    result = inner.runpytest("-p", "no:xdist", "--collect-only", "-q", *args)
+    return [line for line in result.outlines if line.startswith("test_inner.py::")]
+
+
+def test_a_grouped_test_starts_the_queue_only_when_its_group_is_on(inner, monkeypatch):
+    """The grouped test has the largest recorded duration.  With its group
+    off, it skips, so it goes after the tests that run; with its group on, it
+    comes first."""
+    import tests.scheduling
+    monkeypatch.setattr(tests.scheduling, "read_durations", lambda: {
+        "test_inner.py::test_grouped": 100.0, "test_inner.py::test_plain": 1.0})
+    off = _collected_order(inner)
+    assert off.index("test_inner.py::test_grouped") > off.index("test_inner.py::test_plain")
+    on = _collected_order(inner, "--optional=milestone")
+    assert on[0] == "test_inner.py::test_grouped"
+
+
 def test_unknown_group_beside_all_is_a_usage_error(inner):
     result = inner.runpytest("-p", "no:xdist", "--optional=all,bogus")
     assert result.ret != 0

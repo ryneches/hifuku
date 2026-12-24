@@ -128,24 +128,31 @@ def pytest_collection_modifyitems(config, items):
     The order comes from the recorded durations in ``tests/durations.json``
     (see ``tests/scheduling.py``).  This hook runs after the others, so that
     deselection with ``-k`` or ``-m`` and the fixture grouping of pytest do not
-    change the order after it is set.
+    change the order after it is set.  The tests that this hook skips come
+    last.
     """
     on = _optional_groups(config)
     skip_data = None
     if not config.getoption("--datasets"):
         skip_data = pytest.mark.skip(
             reason="a test of the example data; run pytest --datasets")
-    for item in items:
+    skipped = set()
+    for position, item in enumerate(items):
         if skip_data is not None and item.get_closest_marker("datasets") is not None:
             item.add_marker(skip_data)
+            skipped.add(position)
         for group in OPTIONAL_GROUPS:
             if group not in on and item.get_closest_marker(group) is not None:
                 item.add_marker(pytest.mark.skip(
                     reason=f"an optional test of the group {group}; "
                            f"run pytest --optional={group}"))
+                skipped.add(position)
+    # A test that this hook skips takes no time, so it goes to the back of
+    # the queue and does not start a worker.
     from tests.scheduling import longest_first, read_durations
     workers = getattr(config, "workerinput", {}).get("workercount", 1)
-    order = longest_first([item.nodeid for item in items], read_durations(), workers)
+    order = longest_first([item.nodeid for item in items], read_durations(), workers,
+                          last=skipped)
     items[:] = [items[i] for i in order]
 
 

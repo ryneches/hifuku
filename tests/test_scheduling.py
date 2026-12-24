@@ -53,6 +53,20 @@ def test_each_worker_starts_with_one_of_the_longest_tests():
         assert run == sorted(run, reverse=True)
 
 
+def test_a_test_queued_last_does_not_start_a_worker():
+    """The longest test, named in ``last``, goes after every other test, so
+    the next longest tests start the runs of the workers."""
+    ids = [f"{A}::test_{n}" for n in range(10)]
+    seconds = {nodeid: float(n) for n, nodeid in enumerate(ids)}
+    order = longest_first(ids, seconds, workers=4, last={9})
+    assert sorted(order) == list(range(10))
+    heads, start = [], 0
+    for size in [2, 2, 3, 3]:
+        heads.append(order[start])
+        start += size
+    assert sorted(heads) == [5, 6, 7, 8]
+
+
 def test_the_longest_tests_of_different_modules_start_different_workers():
     """The second-longest test belongs to another module than the longest,
     and still starts a run of its own."""
