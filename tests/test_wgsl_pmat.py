@@ -51,23 +51,25 @@ def _bound(model, t, got, want):
     return ff + f64 + form_difference(model) + half_ulp(got) + half_ulp(want) + _FLUSH
 
 
-def _cuda_matrices(model, lengths):
-    """The CUDA engine's rebuild of the matrix of each length."""
+if _CUDA:
     from hifuku.gpu_walk import _recompute_p_mat_device
 
     @cuda.jit
-    def rebuild(edge_len, P, U, eigvals, inv_sqrt_pi, sqrt_pi, n_states):
+    def _rebuild_kernel(edge_len, P, U, eigvals, inv_sqrt_pi, sqrt_pi, n_states):
         k = cuda.grid(1)
         if k < edge_len.shape[1]:
             _recompute_p_mat_device(0, k, edge_len, P, U, eigvals,
                                     inv_sqrt_pi, sqrt_pi, n_states)
 
+
+def _cuda_matrices(model, lengths):
+    """The CUDA engine's rebuild of the matrix of each length."""
     S, B = model.n_states, len(lengths)
     P = cuda.device_array((1, B, S, S), dtype=np.float32)
-    rebuild[-(-B // 64), 64](cuda.to_device(lengths.reshape(1, B)), P,
-                             cuda.to_device(model.U), cuda.to_device(model.eigvals),
-                             cuda.to_device(model.inv_sqrt_pi),
-                             cuda.to_device(model.sqrt_pi), S)
+    _rebuild_kernel[-(-B // 64), 64](cuda.to_device(lengths.reshape(1, B)), P,
+                                     cuda.to_device(model.U), cuda.to_device(model.eigvals),
+                                     cuda.to_device(model.inv_sqrt_pi),
+                                     cuda.to_device(model.sqrt_pi), S)
     return P.copy_to_host()[0]
 
 

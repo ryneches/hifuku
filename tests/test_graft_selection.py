@@ -40,15 +40,15 @@ def chain_arrays(tree, M):
     )
 
 
-def _compare_kernel():
+if _CUDA:
     import numba
     from hifuku.chain_tree import (_select_graft_device,
                                    _select_graft_marked_device,
                                    _mark_pruned_subtree_device)
 
     @cuda.jit
-    def kernel(parent, lc, rc, order, below, n_nodes, prune_node, us,
-               out_old, out_new):
+    def _compare_kernel(parent, lc, rc, order, below, n_nodes, prune_node, us,
+                        out_old, out_new):
         m = cuda.blockIdx.x
         if cuda.threadIdx.x != 0:
             return
@@ -61,8 +61,6 @@ def _compare_kernel():
                 m, us[i], numba.int32(prune_node), parent, below,
                 numba.int32(n_nodes))
 
-    return kernel
-
 
 @cuda_required
 class TestGraftSelectionIsUnchanged:
@@ -72,7 +70,7 @@ class TestGraftSelectionIsUnchanged:
         us = cuda.to_device(np.linspace(0.0, 0.999, 64).astype(np.float32))
         old = cuda.to_device(np.zeros((M, 64), dtype=np.int32))
         new = cuda.to_device(np.zeros((M, 64), dtype=np.int32))
-        _compare_kernel()[M, 128](
+        _compare_kernel[M, 128](
             d["parent"], d["lc"], d["rc"], d["order"], d["below"],
             d["n_nodes"], prune_node, us, old, new)
         cuda.synchronize()

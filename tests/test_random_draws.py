@@ -37,24 +37,31 @@ _ALPHA = 1e-3
 pytestmark = pytest.mark.skipif(not _CUDA, reason="CUDA required")
 
 
-def _device_uniforms(n, seed=0, walkers=1, per_walker=None):
-    """``(walkers, per_walker)`` uniforms from the device generator."""
-    from numba.cuda.random import create_xoroshiro128p_states
-
-    from hifuku.chain_tree import _uniform_float
-
-    per_walker = per_walker or n
+if _CUDA:
+    from hifuku.chain_tree import _normal_float, _uniform_float
 
     @cuda.jit
-    def _k(states, out):
+    def _uniforms_kernel(states, out):
         m = cuda.grid(1)
         if m < out.shape[0]:
             for i in range(out.shape[1]):
                 out[m, i] = _uniform_float(states, m)
 
+    @cuda.jit
+    def _normals_kernel(states, out):
+        if cuda.grid(1) == 0:
+            for i in range(out.size):
+                out[i] = _normal_float(states, 0)
+
+
+def _device_uniforms(n, seed=0, walkers=1, per_walker=None):
+    """``(walkers, per_walker)`` uniforms from the device generator."""
+    from numba.cuda.random import create_xoroshiro128p_states
+
+    per_walker = per_walker or n
     states = create_xoroshiro128p_states(walkers, seed=seed)
     out = cuda.to_device(np.zeros((walkers, per_walker), dtype=np.float32))
-    _k[(walkers + 63) // 64, 64](states, out)
+    _uniforms_kernel[(walkers + 63) // 64, 64](states, out)
     return out.copy_to_host()
 
 
@@ -62,17 +69,9 @@ def _device_normals(n, seed=0):
     """``n`` standard normal draws from the device Box-Muller."""
     from numba.cuda.random import create_xoroshiro128p_states
 
-    from hifuku.chain_tree import _normal_float
-
-    @cuda.jit
-    def _k(states, out):
-        if cuda.grid(1) == 0:
-            for i in range(out.size):
-                out[i] = _normal_float(states, 0)
-
     states = create_xoroshiro128p_states(1, seed=seed)
     out = cuda.to_device(np.zeros(n, dtype=np.float32))
-    _k[1, 1](states, out)
+    _normals_kernel[1, 1](states, out)
     return out.copy_to_host()
 
 

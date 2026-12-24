@@ -23,21 +23,19 @@ from hifuku.chain_tree import _build_node_order
 from hifuku.synthetic_trees import balanced
 
 
-def _rebuild_kernel():
+if _CUDA:
     import numba
     from hifuku.chain_tree import _rebuild_node_order_dfs_device
 
     @cuda.jit
-    def kernel(lc, rc, node_order, node_order_pos, n_leaves, n_nodes,
-               dfs_nd, dfs_ph):
+    def _rebuild_kernel(lc, rc, node_order, node_order_pos, n_leaves, n_nodes,
+                        dfs_nd, dfs_ph):
         m = cuda.blockIdx.x
         if cuda.threadIdx.x != 0:
             return
         _rebuild_node_order_dfs_device(
             m, lc, rc, node_order, node_order_pos,
             numba.int32(n_leaves), numba.int32(n_nodes), dfs_nd, dfs_ph)
-
-    return kernel
 
 
 def run_rebuild(tree, M=2):
@@ -51,8 +49,8 @@ def run_rebuild(tree, M=2):
         nd=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         ph=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
     )
-    _rebuild_kernel()[M, 128](d["lc"], d["rc"], d["order"], d["pos"],
-                              n_leaves, n_nodes, d["nd"], d["ph"])
+    _rebuild_kernel[M, 128](d["lc"], d["rc"], d["order"], d["pos"],
+                            n_leaves, n_nodes, d["nd"], d["ph"])
     cuda.synchronize()
     return d["order"].copy_to_host(), d["pos"].copy_to_host()
 

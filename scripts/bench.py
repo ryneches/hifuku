@@ -63,6 +63,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import functools
 import json
 import os
 import pathlib
@@ -419,6 +420,93 @@ def _wgsl_kernels():
     return copy, fma_loop, empty
 
 
+@functools.cache
+def _cuda_kernels():
+    """The CUDA kernels of the workloads, by name.
+
+    Each kernel is made once per process, so Numba compiles it once for each
+    argument signature, however many cases launch it.
+    """
+    import numba
+    from numba import cuda, float32
+    from numba.cuda.random import xoroshiro128p_next
+
+    from hifuku.chain_tree import combine_leaf_values_device, leaf_value_device
+    from hifuku.gpu_walk import _recompute_p_mat_device
+    from hifuku.metric.device import ref_index_device
+
+    @cuda.jit
+    def copy(source, sink):
+        i = cuda.grid(1)
+        if i < sink.size:
+            sink[i] = source[i]
+
+    @cuda.jit
+    def fma_loop(sink):
+        i = cuda.grid(1)
+        if i >= sink.size:
+            return
+        a = float32(i) * float32(1e-9)
+        b = a + float32(1e-9)
+        c = b + float32(1e-9)
+        d = c + float32(1e-9)
+        for _ in range(_FMA_LOOP):
+            a = cuda.fma(a, float32(0.999), float32(1e-7))
+            b = cuda.fma(b, float32(0.999), float32(1e-7))
+            c = cuda.fma(c, float32(0.999), float32(1e-7))
+            d = cuda.fma(d, float32(0.999), float32(1e-7))
+        sink[i] = a + b + c + d
+
+    @cuda.jit
+    def empty(sink):
+        if cuda.grid(1) == 0:
+            sink[0] += 1
+
+    @cuda.jit
+    def draws(states, out):
+        m = cuda.grid(1)
+        if m < out.size:
+            acc = numba.uint64(0)
+            for _ in range(1024):
+                acc ^= xoroshiro128p_next(states, m)
+            out[m] = acc
+
+    @cuda.jit
+    def keys(leaves, order, clade, out):
+        m = cuda.grid(1)
+        if m < out.size:
+            acc = numba.uint64(0)
+            for i in range(leaves.size):
+                clade[m, i] = leaf_value_device(numba.int32(leaves[i]))
+            for i in range(order.shape[0]):
+                c = combine_leaf_values_device(clade[m, order[i, 1]],
+                                               clade[m, order[i, 2]])
+                clade[m, order[i, 0]] = c
+                acc ^= c
+            out[m] = acc
+
+    @cuda.jit
+    def search(table, queries, out):
+        m = cuda.grid(1)
+        if m < out.size:
+            acc = numba.int32(0)
+            n = queries.size
+            for q in range(n):
+                acc ^= ref_index_device(queries[(m * 7919 + q) % n], table,
+                                        numba.int32(table.size))
+            out[m] = acc
+
+    @cuda.jit
+    def rebuild(edge_len, P, U, eigvals, inv_sqrt_pi, sqrt_pi, n_states):
+        k = cuda.grid(1)
+        if k < edge_len.shape[1]:
+            _recompute_p_mat_device(0, k, edge_len, P, U, eigvals,
+                                    inv_sqrt_pi, sqrt_pi, n_states)
+
+    return {"copy": copy, "fma_loop": fma_loop, "empty": empty, "draws": draws,
+            "keys": keys, "search": search, "rebuild": rebuild}
+
+
 @workload("calibration", "copy_bandwidth", ("wgsl", "cuda"))
 def _copy_bandwidth(engine, size, repeats):
     """A copy by a compute kernel, one word per invocation, on both engines."""
@@ -440,12 +528,7 @@ def _copy_bandwidth(engine, size, repeats):
     else:
         from numba import cuda
 
-        @cuda.jit
-        def copy(source, sink):
-            i = cuda.grid(1)
-            if i < sink.size:
-                sink[i] = source[i]
-
+        copy = _cuda_kernels()["copy"]
         source = cuda.device_array(words, np.uint32)
         sink = cuda.device_array(words, np.uint32)
 
@@ -535,24 +618,9 @@ def _fma_throughput(engine, size, repeats):
             raise RuntimeError(reason)
         record = measured({**params, "dispatches": n, "checked": True}, warm, values, "host")
     else:
-        from numba import cuda, float32
+        from numba import cuda
 
-        @cuda.jit
-        def fma_loop(sink):
-            i = cuda.grid(1)
-            if i >= sink.size:
-                return
-            a = float32(i) * float32(1e-9)
-            b = a + float32(1e-9)
-            c = b + float32(1e-9)
-            d = c + float32(1e-9)
-            for _ in range(_FMA_LOOP):
-                a = cuda.fma(a, float32(0.999), float32(1e-7))
-                b = cuda.fma(b, float32(0.999), float32(1e-7))
-                c = cuda.fma(c, float32(0.999), float32(1e-7))
-                d = cuda.fma(d, float32(0.999), float32(1e-7))
-            sink[i] = a + b + c + d
-
+        fma_loop = _cuda_kernels()["fma_loop"]
         sink = cuda.device_array(n_inv, np.float32)
 
         def run_n(k):
@@ -580,11 +648,7 @@ def _submission(engine, size, repeats):
     else:
         from numba import cuda
 
-        @cuda.jit
-        def empty(sink):
-            if cuda.grid(1) == 0:
-                sink[0] += 1
-
+        empty = _cuda_kernels()["empty"]
         sink = cuda.device_array(1, np.uint32)
         record = measured({}, *time_cuda(lambda: empty[1, 32](sink), repeats), "device")
     yield record
@@ -805,54 +869,24 @@ def _primitive(name):
 
 
 def _cuda_primitive(name, walkers, tree, order, table, queries):
-    import numba
     from numba import cuda
-    from numba.cuda.random import create_xoroshiro128p_states, xoroshiro128p_next
+    from numba.cuda.random import create_xoroshiro128p_states
 
-    from hifuku.chain_tree import combine_leaf_values_device, leaf_value_device
-    from hifuku.metric.device import ref_index_device
+    kernels = _cuda_kernels()
     groups = -(-walkers // 64)
     out = cuda.device_array(walkers, dtype=np.uint64)
     if name == "draws":
-        @cuda.jit
-        def draws(states, out):
-            m = cuda.grid(1)
-            if m < out.size:
-                acc = numba.uint64(0)
-                for _ in range(1024):
-                    acc ^= xoroshiro128p_next(states, m)
-                out[m] = acc
+        draws = kernels["draws"]
         states = create_xoroshiro128p_states(walkers, seed=1)
         return lambda: draws[groups, 64](states, out)
     if name == "split_keys":
-        @cuda.jit
-        def keys(leaves, order, clade, out):
-            m = cuda.grid(1)
-            if m < out.size:
-                acc = numba.uint64(0)
-                for i in range(leaves.size):
-                    clade[m, i] = leaf_value_device(numba.int32(leaves[i]))
-                for i in range(order.shape[0]):
-                    c = combine_leaf_values_device(clade[m, order[i, 1]],
-                                                   clade[m, order[i, 2]])
-                    clade[m, order[i, 0]] = c
-                    acc ^= c
-                out[m] = acc
+        keys = kernels["keys"]
         leaves = cuda.to_device(tree.global_leaf_indices.astype(np.int32))
         d_order = cuda.to_device(order.astype(np.int32))
         clade = cuda.device_array((walkers, tree.n_nodes), dtype=np.uint64)
         return lambda: keys[groups, 64](leaves, d_order, clade, out)
 
-    @cuda.jit
-    def search(table, queries, out):
-        m = cuda.grid(1)
-        if m < out.size:
-            acc = numba.int32(0)
-            n = queries.size
-            for q in range(n):
-                acc ^= ref_index_device(queries[(m * 7919 + q) % n], table,
-                                        numba.int32(table.size))
-            out[m] = acc
+    search = kernels["search"]
     d_table, d_queries = cuda.to_device(table), cuda.to_device(queries)
     found = cuda.device_array(walkers, dtype=np.int32)
     return lambda: search[groups, 64](d_table, d_queries, found)
@@ -892,15 +926,7 @@ def _matrices(engine, count, repeats):
         else:
             from numba import cuda
 
-            from hifuku.gpu_walk import _recompute_p_mat_device
-
-            @cuda.jit
-            def rebuild(edge_len, P, U, eigvals, inv_sqrt_pi, sqrt_pi, n_states):
-                k = cuda.grid(1)
-                if k < edge_len.shape[1]:
-                    _recompute_p_mat_device(0, k, edge_len, P, U, eigvals,
-                                            inv_sqrt_pi, sqrt_pi, n_states)
-
+            rebuild = _cuda_kernels()["rebuild"]
             args = (cuda.to_device(lengths.reshape(1, count)),
                     cuda.device_array((1, count, S, S), dtype=np.float32),
                     cuda.to_device(model.U), cuda.to_device(model.eigvals),

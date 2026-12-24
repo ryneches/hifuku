@@ -91,26 +91,24 @@ def host_shared_counts(tree, glidx, tables):
     return counts
 
 
-def _sweep_kernel():
+if _CUDA:
     import numba
     from hifuku.chain_tree import fill_clade_value_device
     from hifuku.metric.device import branch_score_parts_device
 
     @cuda.jit
-    def kernel(lc, rc, edge, order, n_leaves, n_nodes, glidx, clade,
-               rh1, rl1, rh2, rl2, rh3, rl3, n_ref, out_new):
+    def _sweep_kernel(lc, rc, edge, order, n_leaves, n_nodes, glidx, clade,
+                      rh1, rl1, rh2, rl2, rh3, rl3, n_ref, out_new):
         m = cuda.blockIdx.x
         if cuda.threadIdx.x != 0:
             return
         fill_clade_value_device(m, order, numba.int32(n_leaves),
-                              numba.int32(n_nodes), glidx, clade)
+                                numba.int32(n_nodes), glidx, clade)
         _A, _B1, _B2, _B3, b1, b2, b3 = branch_score_parts_device(
             numba.int32(0), numba.int32(1), m, lc, rc, edge,
             numba.int32(n_nodes), clade,
             rh1, rl1, rh2, rl2, rh3, rl3, numba.int32(n_ref))
         out_new[m, 0] = b1; out_new[m, 1] = b2; out_new[m, 2] = b3
-
-    return kernel
 
 
 def _refs(n_nodes, seed):
@@ -138,7 +136,7 @@ class TestSharedCountsSweep:
         d = device_arrays(tree, M)
         rh = _refs(d["n_nodes"], seed)
         new = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
-        _sweep_kernel()[M, 128](
+        _sweep_kernel[M, 128](
             d["lc"], d["rc"], d["edge"], d["order"], d["n_leaves"],
             d["n_nodes"], d["glidx"], d["clade"], *rh, d["n_nodes"], new)
         cuda.synchronize()
@@ -170,7 +168,7 @@ class TestSharedCountsSweep:
         rh = [cuda.to_device(ref.ref_hashes),
               cuda.to_device(ref.ref_lengths)] * 3
         new = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
-        _sweep_kernel()[M, 128](
+        _sweep_kernel[M, 128](
             d["lc"], d["rc"], d["edge"], d["order"], d["n_leaves"],
             d["n_nodes"], d["glidx"], d["clade"], *rh,
             len(ref.ref_hashes), new)

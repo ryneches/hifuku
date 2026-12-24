@@ -191,6 +191,20 @@ try:
             n_leaves, n_nodes, dfs_nd, dfs_ph, changed,
         )
 
+    from hifuku.chain_tree import _select_graft_device, _select_prune_device
+
+    @cuda.jit
+    def _k_draw_prune(par, slc, nl, nn, u_arr, out):
+        i = cuda.grid(1)
+        if i < u_arr.size:
+            out[i] = _select_prune_device(0, u_arr[i], par, slc, nl, nn)
+
+    @cuda.jit
+    def _k_draw_graft(par, nn, pr, u_arr, out):
+        i = cuda.grid(1)
+        if i < u_arr.size:
+            out[i] = _select_graft_device(0, u_arr[i], pr, par, nn)
+
     _KERNELS_OK = True
 
 except Exception:
@@ -474,19 +488,9 @@ def _subtree_leaf_cnt(parent, n_nodes):
 
 def _draw_prunes(parent, n_nodes, us):
     """Run ``_select_prune_device`` once per uniform draw."""
-    from numba import cuda
-    import numba
-    from hifuku.chain_tree import _select_prune_device
-
-    @cuda.jit
-    def _k(par, slc, nl, nn, u_arr, out):
-        i = cuda.grid(1)
-        if i < u_arr.size:
-            out[i] = _select_prune_device(0, u_arr[i], par, slc, nl, nn)
-
     n_leaves = (n_nodes + 1) // 2
     d_out = cuda.to_device(np.zeros(us.size, dtype=np.int32))
-    _k[(us.size + 127) // 128, 128](
+    _k_draw_prune[(us.size + 127) // 128, 128](
         cuda.to_device(parent), cuda.to_device(_subtree_leaf_cnt(parent, n_nodes)),
         numba.int32(n_leaves), numba.int32(n_nodes), cuda.to_device(us), d_out)
     return d_out.copy_to_host()
@@ -494,18 +498,8 @@ def _draw_prunes(parent, n_nodes, us):
 
 def _draw_grafts(parent, n_nodes, prune, us):
     """Run ``_select_graft_device`` once per uniform draw."""
-    from numba import cuda
-    import numba
-    from hifuku.chain_tree import _select_graft_device
-
-    @cuda.jit
-    def _k(par, nn, pr, u_arr, out):
-        i = cuda.grid(1)
-        if i < u_arr.size:
-            out[i] = _select_graft_device(0, u_arr[i], pr, par, nn)
-
     d_out = cuda.to_device(np.zeros(us.size, dtype=np.int32))
-    _k[(us.size + 127) // 128, 128](
+    _k_draw_graft[(us.size + 127) // 128, 128](
         cuda.to_device(parent), numba.int32(n_nodes), numba.int32(prune),
         cuda.to_device(us), d_out)
     return d_out.copy_to_host()

@@ -64,14 +64,12 @@ def _case(n_taxa, n_walkers, subset, seed=0, zero_length=False):
     return states, ctrees, anchors, table
 
 
-def _cuda_parts(states, chart, k):
-    """A, B, shared and split counts of each walker against anchor k, by the CUDA engine."""
+if _CUDA:
     from hifuku.metric.device import masked_parts_device
-    from hifuku.wgsl.walker import walker_orders
 
     @cuda.jit
-    def parts(order, parent, left, right, edge_len, leaf_value, clade, run, keys, lengths,
-              n_ref, n_leaves, n_nodes, out_ab, out_counts):
+    def _parts_kernel(order, parent, left, right, edge_len, leaf_value, clade, run, keys,
+                      lengths, n_ref, n_leaves, n_nodes, out_ab, out_counts):
         m = cuda.grid(1)
         if m < parent.shape[0]:
             a, b, shared, n_split = masked_parts_device(
@@ -82,13 +80,18 @@ def _cuda_parts(states, chart, k):
             out_counts[m, 0] = shared
             out_counts[m, 1] = n_split
 
+
+def _cuda_parts(states, chart, k):
+    """A, B, shared and split counts of each walker against anchor k, by the CUDA engine."""
+    from hifuku.wgsl.walker import walker_orders
+
     M, n_nodes = states.shape[0], states.shape[1] // 4
     n_leaves = (n_nodes + 1) // 2
     links = np.rint(states[:, :3 * n_nodes]).astype(np.int32)
     anchor = chart.anchors[k]
     out_ab = cuda.device_array((M, 2), dtype=np.float64)
     out_counts = cuda.device_array((M, 2), dtype=np.int32)
-    parts[-(-M // 64), 64](
+    _parts_kernel[-(-M // 64), 64](
         cuda.to_device(walker_orders(states, n_leaves)),
         cuda.to_device(links[:, :n_nodes].copy()), cuda.to_device(links[:, n_nodes:2 * n_nodes].copy()),
         cuda.to_device(links[:, 2 * n_nodes:].copy()),
