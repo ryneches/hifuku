@@ -98,9 +98,8 @@ hide:
     the diagnostics. It stops the tree, and the survey stays paused.
     Resume, Continue, Restart, or a new gene, chart or data set also stops
     it. Resume and Continue clear the tree, and the next pause finds it
-    again. If some
-    elites hold taxa that others do not, the diagnostics give the number of
-    taxa that the sample leaves out. If the elites share too few taxa for
+    again. If some elites hold taxa that others do not, the diagnostics give
+    the number of taxa that the sample leaves out. If the elites share too few taxa for
     the quartet distance, the diagnostics give that reason in place of the
     tree. The GPU adds the distances in single precision. The tree is
     therefore a minimum spanning tree of the exact distances, apart from

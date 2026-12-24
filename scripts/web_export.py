@@ -903,9 +903,9 @@ def quartet_fields(framework, records) -> dict:
     rate term and the scaled length x*.  It also holds the floor of
     placement taxa, the cell that ``"auto"`` gives, and the workgroups of
     the column dispatch for each walker, and the invocations of a workgroup
-    and the most pairs in one submit of the pair kernel.  ``quartet_n`` holds N_g of each
-    gene on the chart, which a survey stores, so that the page uses the
-    sample that Python uses and does not compute N_g again.
+    and the most pairs in one submit of the pair kernel.  ``quartet_n``
+    holds N_g of each gene on the chart, which a survey stores, so that the
+    page uses the sample that Python uses and does not compute N_g again.
     """
     from hifuku.constants import (ARCHIVE_CELL, QUARTET_MIN_TAXA, QUARTET_PAIR_SUBMIT,
                                   QUARTET_PAIR_THREADS, WGSL_QUARTET_COLUMN_GROUPS)
