@@ -9,14 +9,38 @@
 
 import { inverse2x2, jacobiEigh } from "@hifuku/exact/linalg.js";
 import { branchScore, sharedTaxa } from "@hifuku/phylo/metric.js";
+import { quartetDistance } from "@hifuku/phylo/quartet.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
-/** @typedef {import("@hifuku/phylo/metric.js").MetricOptions} MetricOptions */
+/**
+ * The options of the chart's metric: those of the branch score, and, for a
+ * framework with the quartet metric, its constants (k, rho, the sample size
+ * n and the salt of the sample seed).
+ * @typedef {import("@hifuku/phylo/metric.js").MetricOptions &
+ *   {quartet?: {k: number, rho: number, n: number, salt: bigint}}} MetricOptions
+ */
 
 /**
- * The pairwise distances and B_frac of trees, as anchor_triangle.anchor_distances:
+ * The chart metric from t1 to t2, and the quality of the pair.  For the
+ * branch score, the quality is B_frac (branch_score._branch_score_dist_quality).
+ * For the quartet metric, the distance is QuartetMetric.distance on the
+ * sample of the taxa the two share, and the quality is NaN: the page does
+ * not compute the quality of the quartet metric or its floor, because it
+ * builds no quartet framework.  A quartet framework that the page opens
+ * passed its pair gate when Python built it.
+ * @param {Tree} t1 @param {Tree} t2 @param {MetricOptions} options
+ * @returns {[number, number]}
+ */
+export function treeDistance(t1, t2, options) {
+  const q = options.quartet;
+  if (q) return [quartetDistance(t1, t2, { ...q, globalIndex: options.globalIndex }), NaN];
+  return branchScore(t1, t2, options);
+}
+
+/**
+ * The pairwise distances and qualities of trees, as anchor_triangle.anchor_distances:
  * the metric of trees[i] against trees[j] for i < j, symmetric, with a zero
- * diagonal of distances and a diagonal of one of B_frac.
+ * diagonal of distances and a diagonal of one of qualities.
  * @param {Tree[]} trees @param {MetricOptions} options
  */
 export function anchorDistances(trees, options) {
@@ -25,7 +49,7 @@ export function anchorDistances(trees, options) {
   const qual = Array.from({ length: n }, () => new Array(n).fill(1));
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
-      const [s, q] = branchScore(trees[i], trees[j], options);
+      const [s, q] = treeDistance(trees[i], trees[j], options);
       dist[i][j] = dist[j][i] = s;
       qual[i][j] = qual[j][i] = q;
     }
@@ -80,13 +104,15 @@ export function triangleQuality(P, maxSweeps) {
  * A chart from its three anchor trees, as AnchorTriangle.from_anchors: their
  * distances and B_frac, then three checks in order (B_frac of each pair at
  * least bFracMin, a planar triangle, Q at least qMin), and the vertices.
+ * For the quartet metric, the qualities are NaN and the first check is not
+ * made (treeDistance).
  * @param {Tree[]} anchors  the chart's three anchor trees, in its order
  * @param {MetricOptions & {bFracMin: number, qMin: number, maxSweeps: number}} options
  */
 export function chartGeometry(anchors, options) {
   const { dist, qual } = anchorDistances(anchors, options);
   for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
-    if (qual[i][j] < options.bFracMin) {
+    if (!options.quartet && qual[i][j] < options.bFracMin) {
       throw new Error(`metric saturation: anchor pair (r${i + 1}, r${j + 1}) has B_frac ` +
                       `${qual[i][j]} < ${options.bFracMin}`);
     }
@@ -143,6 +169,10 @@ export function gridExtent(vertices, origin) {
  * @param {MetricOptions} options
  */
 export function resonantCell(vertices, tree, anchors, options) {
+  if (options.quartet) {
+    throw new Error("the resonant cell is defined for the branch score only; a quartet framework " +
+                    "takes the cell of its quartet constants");
+  }
   const altitudes = chartAltitudes(vertices);
   let binding = 0.0;
   anchors.forEach((anchor, k) => {
@@ -245,7 +275,7 @@ export function locateTree(tree, anchors, P, metric) {
                     `${unknown.length > 3 ? ", …" : ""})` };
   }
   const sq = anchors.map((a) => {
-    const s = branchScore(tree, a, metric)[0];
+    const s = treeDistance(tree, a, metric)[0];
     return s * s;
   });
   if (!sq.every(Number.isFinite)) return { error: "it shares too few taxa with an anchor for the chart to measure it" };

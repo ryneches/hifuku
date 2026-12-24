@@ -35,7 +35,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from hifuku.constants import DIGEST_SCHEME, MIN_TAXON_OCCUPANCY
+from hifuku.constants import (DIGEST_SCHEME, MIN_TAXON_OCCUPANCY, QUARTET_N,
+                              QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR)
 from hifuku.digest import framework_digest
 from hifuku.provenance import as_str as _s
 from hifuku.provenance import git_sha as _git_sha
@@ -381,6 +382,19 @@ class FrameworkSpec:
     min_occupancy : float
         The fraction of a gene's alignment a taxon must carry to enter that
         gene's tree.  A taxon carrying nothing is left out whatever this says.
+    metric : str
+        The tree metric, ``"branch_score"`` or ``"quartet"``.  ``w`` applies
+        to the branch score only.
+    quartet_rho, quartet_n, quartet_salt
+        The rate weight, the sample size and the salt of the sample seed of
+        the quartet metric.  They are read only when ``metric`` is
+        ``"quartet"``.
+    quartet_k : float or None
+        The scale constant k_F of the quartet metric.  The chart search
+        computes it from the anchor tree of every gene with
+        ``QuartetMetric.from_anchors`` and puts it here, so that
+        ``Framework.build`` uses the same value and does not compute it
+        again.  None makes ``Framework.build`` compute it.
     """
 
     alignments: dict
@@ -389,8 +403,20 @@ class FrameworkSpec:
     w: float = 0.5
     min_occupancy: float = MIN_TAXON_OCCUPANCY
     chart_labels: list = field(default_factory=list)
+    metric: str = "branch_score"
+    quartet_rho: float = QUARTET_RHO
+    quartet_n: int = QUARTET_N
+    quartet_salt: int = QUARTET_SALT
+    quartet_k: float | None = None
 
     def __post_init__(self):
+        if self.metric not in ("branch_score", "quartet"):
+            raise ValueError(f"unknown tree metric {self.metric!r}; use "
+                             f"'branch_score' or 'quartet'")
+        k = self.quartet_k
+        if k is not None and not (math.isfinite(k) and k > 0.0):
+            raise ValueError(f"the quartet scale constant must be finite and "
+                             f"greater than zero, and this one is {k!r}")
         object.__setattr__(self, "alignments", dict(self.alignments))
         object.__setattr__(self, "charts",
                            [tuple(c) for c in self.charts])
@@ -455,6 +481,12 @@ class FrameworkSpec:
             w=float(settings.get("w", 0.5)),
             min_occupancy=float(settings.get("min_occupancy",
                                              MIN_TAXON_OCCUPANCY)),
+            metric=settings.get("metric", "branch_score"),
+            quartet_rho=float(settings.get("quartet_rho", QUARTET_RHO)),
+            quartet_n=int(settings.get("quartet_n", QUARTET_N)),
+            quartet_salt=int(settings.get("quartet_salt", str(QUARTET_SALT))),
+            quartet_k=(float(settings["quartet_k"]) if "quartet_k" in settings
+                       else None),
         )
 
     def to_toml(self, path, *, extra_lines=None) -> None:
@@ -477,9 +509,21 @@ class FrameworkSpec:
         lines = ["[framework]",
                  f"model = {toml_value(self.model)}",
                  f"w = {toml_value(self.w)}",
-                 f"min_occupancy = {toml_value(self.min_occupancy)}",
-                 "",
-                 "[alignments]"]
+                 f"min_occupancy = {toml_value(self.min_occupancy)}"]
+        # A branch-score spec writes no metric line, so its file is the same
+        # as a file written before the metric choice existed.
+        if self.metric == "quartet":
+            lines += [f"metric = {toml_value(self.metric)}",
+                      f"quartet_rho = {toml_value(float(self.quartet_rho))}",
+                      f"quartet_n = {toml_value(int(self.quartet_n))}",
+                      # The salt has 64 bits, so it is written as text.
+                      f"quartet_salt = "
+                      f"{toml_value(str(int(self.quartet_salt)))}"]
+            # repr gives the shortest text that reads back to the same
+            # float, so the value round-trips bit for bit.
+            if self.quartet_k is not None:
+                lines.append(f"quartet_k = {toml_value(float(self.quartet_k))}")
+        lines += ["", "[alignments]"]
         lines += [f"{label} = {toml_value(str(path))}"
                   for label, path in self.alignments.items()]
         for anchors, label in zip(self.charts, self.chart_labels):
@@ -516,9 +560,83 @@ class Framework:
     #: run.  A framework read from a file written without it holds an empty
     #: mapping, so a reader gets zero rather than an error.
     timing: dict = field(default_factory=dict)
+    #: The tree metric of the framework: ``"branch_score"`` or ``"quartet"``.
+    #: A framework written before the choice existed is a branch-score one.
+    metric: str = "branch_score"
+    #: The quartet metric's scale constant for this framework.  It is required
+    #: when ``metric`` is ``"quartet"`` and not read otherwise.  Chart search
+    #: computes it from the anchor trees.
+    quartet_k: float | None = None
+    #: The quartet sample size, the salt of its seed, and the weight of the
+    #: rate term.  They are read only when ``metric`` is ``"quartet"``.
+    quartet_n: int = QUARTET_N
+    quartet_salt: int = QUARTET_SALT
+    quartet_rho: float = QUARTET_RHO
+    #: The scaled length x* that the quartet distance was built with.  It is
+    #: stored so that a file made under another x* is refused by name on read.
+    quartet_x_star: float = QUARTET_X_STAR
 
     def __post_init__(self):
         self._by_label = {a.label: a for a in self.alignments}
+        self.check_metric()
+
+    def check_metric(self) -> None:
+        """Refuse a metric choice that cannot define a distance.
+
+        Raises
+        ------
+        ValueError
+            The metric is not ``"branch_score"`` or ``"quartet"``, or it is
+            ``"quartet"`` and ``quartet_k`` is not a finite positive number.
+        """
+        if self.metric == "branch_score":
+            return
+        if self.metric != "quartet":
+            raise ValueError(f"unknown tree metric {self.metric!r}; use "
+                             f"'branch_score' or 'quartet'")
+        k = self.quartet_k
+        if k is None or not (math.isfinite(k) and k > 0.0):
+            raise ValueError(
+                f"a framework with the quartet metric needs a scale constant "
+                f"that is finite and greater than zero, and this one has "
+                f"{k!r}")
+        n = self.quartet_n
+        if isinstance(n, bool) or int(n) != n or n < 1:
+            raise ValueError(f"the quartet sample size must be an integer of "
+                             f"at least 1, and this one is {n!r}")
+        rho = self.quartet_rho
+        if not (math.isfinite(rho) and 0.0 <= rho <= 1.0):
+            raise ValueError(f"the quartet rate weight must be in [0, 1], and "
+                             f"this one is {rho!r}")
+        if not math.isfinite(self.quartet_x_star):
+            raise ValueError(f"the quartet scaled length must be finite, and "
+                             f"this one is {self.quartet_x_star!r}")
+
+    def tree_metric(self):
+        """The tree metric object of this framework.
+
+        Returns
+        -------
+        BranchScoreMetric or QuartetMetric
+            A branch-score metric with weight ``metric_w``, or a quartet metric
+            with the stored scale constant, rate weight, sample size and salt.
+        """
+        from hifuku.metric import BranchScoreMetric, QuartetMetric
+
+        self.check_metric()
+        if self.metric == "quartet":
+            return QuartetMetric(k=float(self.quartet_k),
+                                 rho=float(self.quartet_rho),
+                                 n=int(self.quartet_n),
+                                 salt=int(self.quartet_salt))
+        return BranchScoreMetric(w=self.metric_w)
+
+    def quartet_digest_parts(self):
+        """The tuple that the digests take for the quartet metric, or None."""
+        if self.metric != "quartet":
+            return None
+        return (self.quartet_n, self.quartet_salt, self.quartet_x_star,
+                self.quartet_k, self.quartet_rho)
 
     @classmethod
     def build(cls, spec: "FrameworkSpec", *, clock=None) -> "Framework":
@@ -531,6 +649,16 @@ class Framework:
 
         Every triangle is embedded before the framework returns, so a chart that
         will not embed reports in seconds rather than after a survey has run.
+
+        The function reads the alignments in the sorted order of their labels,
+        whatever the order of ``spec.alignments``.  That order gives each taxon
+        its global index.  Under the quartet metric, each quartet sample is a
+        function of the sorted global indices of its taxa, so the scale
+        constant k_F and every quartet distance depend on this numbering.  A
+        caller that computes k_F before the build (the chart search) must read
+        the alignments in the same sorted order.  When ``spec.quartet_k`` is
+        set, the function uses it.  Otherwise it computes k_F from the anchor
+        tree of every gene.
         """
         from hifuku.alignment import load_alignment, peek_seq_type
         from hifuku.anchor_triangle import AnchorTriangle
@@ -570,13 +698,36 @@ class Framework:
                                    corrections[label], source=sources[label])
                      for label in labels]
 
+        quartet = {}
+        tree_metric = None
+        if spec.metric == "quartet":
+            # The scale constant comes from the anchor tree of every gene,
+            # each on its own sample.  The chart search computes it before it
+            # measures a pair and puts it in the spec, so it is computed here
+            # only for a spec that does not carry it.
+            from hifuku.metric import QuartetMetric
+            if spec.quartet_k is not None:
+                tree_metric = QuartetMetric(
+                    k=float(spec.quartet_k), rho=float(spec.quartet_rho),
+                    n=int(spec.quartet_n), salt=int(spec.quartet_salt))
+            else:
+                with clock.span("prepare/scale"):
+                    tree_metric = QuartetMetric.from_anchors(
+                        [trees[label] for label in labels], labels=labels,
+                        rho=float(spec.quartet_rho), n=int(spec.quartet_n),
+                        salt=int(spec.quartet_salt))
+            quartet = dict(metric="quartet", quartet_k=tree_metric.k,
+                           quartet_rho=tree_metric.rho,
+                           quartet_n=tree_metric.n,
+                           quartet_salt=tree_metric.salt)
+
         with clock.span("prepare/charts"):
             charts = []
             for i, anchors in enumerate(spec.charts):
                 r = [trees[a] for a in anchors]
                 try:
                     triangle = AnchorTriangle.from_anchors(
-                        r[0], r[1], r[2], w=spec.w)
+                        r[0], r[1], r[2], w=spec.w, metric=tree_metric)
                 except ValueError as exc:
                     raise ValueError(
                         f"chart {i} with anchors {list(anchors)} is not a "
@@ -589,7 +740,7 @@ class Framework:
                    model=model_label, metric_w=spec.w,
                    min_occupancy=spec.min_occupancy,
                    provenance=_framework_provenance(),
-                   timing=_timing_attrs(clock))
+                   timing=_timing_attrs(clock), **quartet)
 
     def digest(self) -> str:
         """The key two frameworks are compared on.
@@ -607,7 +758,8 @@ class Framework:
                      np.stack([c.triangle.P1, c.triangle.P2, c.triangle.P3]),
                      c.triangle.dist, c.triangle.qual)
                     for c in self.charts],
-            model=self.model, metric_w=self.metric_w)
+            model=self.model, metric_w=self.metric_w, metric=self.metric,
+            quartet=self.quartet_digest_parts())
 
     def write(self, group) -> None:
         """Write this framework into one HDF5 group.
@@ -619,10 +771,19 @@ class Framework:
         """
         from hifuku.anchor_triangle import triangle_quality
 
+        self.check_metric()
         group.attrs["digest"] = self.digest()
         group.attrs["digest_scheme"] = DIGEST_SCHEME
         group.attrs["model"] = self.model
         group.attrs["metric_w"] = float(self.metric_w)
+        if self.metric == "quartet":
+            group.attrs["metric"] = "quartet"
+            group.attrs["quartet_k"] = float(self.quartet_k)
+            group.attrs["quartet_n"] = int(self.quartet_n)
+            # The salt has 64 bits, so it is stored as text.
+            group.attrs["quartet_salt"] = str(int(self.quartet_salt))
+            group.attrs["quartet_rho"] = float(self.quartet_rho)
+            group.attrs["quartet_x_star"] = float(self.quartet_x_star)
         group.attrs["min_occupancy"] = float(self.min_occupancy)
         for key, value in self.provenance.items():
             group.attrs[key] = value
@@ -710,15 +871,37 @@ class Framework:
         """
         from hifuku.anchor_triangle import AnchorTriangle
         from hifuku.archive import _set_global_leaf_indices
-        from hifuku.metric import BranchScoreMetric
+        from hifuku.metric import BranchScoreMetric, QuartetMetric
         from hifuku.nj import DistanceCorrectionStats
         from hifuku.taxa import TaxonTable
         from hifuku.tree_io import read_tree
 
         metric_w = float(group.attrs["metric_w"])
+        metric = _s(group.attrs.get("metric", "branch_score"))
+        quartet = {}
+        tree_metric = BranchScoreMetric(w=metric_w)
+        if metric == "quartet":
+            quartet = dict(
+                quartet_k=float(group.attrs["quartet_k"]),
+                quartet_n=int(group.attrs["quartet_n"]),
+                quartet_salt=int(_s(group.attrs["quartet_salt"])),
+                quartet_rho=float(group.attrs["quartet_rho"]),
+                quartet_x_star=float(group.attrs["quartet_x_star"]))
+            if quartet["quartet_x_star"] != QUARTET_X_STAR:
+                raise ValueError(
+                    f"this framework was built with the quartet scaled length "
+                    f"x* = {quartet['quartet_x_star']!r}, and this version of "
+                    f"the code uses x* = {QUARTET_X_STAR!r}; the distances "
+                    f"would differ, so the file was built with a different "
+                    f"scale constant and is not read")
+            tree_metric = QuartetMetric(
+                k=quartet["quartet_k"], rho=quartet["quartet_rho"],
+                n=quartet["quartet_n"], salt=quartet["quartet_salt"])
         provenance = {k: _s(v) for k, v in group.attrs.items()
                       if k not in ("digest", "digest_scheme", "model",
-                                   "metric_w", "min_occupancy")
+                                   "metric_w", "min_occupancy", "metric",
+                                   "quartet_k", "quartet_n", "quartet_salt",
+                                   "quartet_rho", "quartet_x_star")
                       and not k.startswith("timing/")}
         timing = {k[len("timing/"):]: (v.item() if hasattr(v, "item") else v)
                   for k, v in group.attrs.items() if k.startswith("timing/")}
@@ -754,6 +937,11 @@ class Framework:
                 source=bytes(g["source"][()]) if "source" in g else None))
 
         by_label = {a.label: a.nj_tree for a in alignments}
+        # The file holds the anchor distances of each chart from the chart
+        # search, each on the taxa that its anchor pair shares, with the
+        # framework's metric.  Under the quartet metric, the anchor distances
+        # that place a gene are measured on the placement taxa of that gene
+        # and are not stored: see anchors_on_placement_taxa.
         charts = []
         for key in sorted(group["charts"], key=int):
             c = group[f"charts/{key}"]
@@ -767,12 +955,13 @@ class Framework:
                     r1=by_label[anchors[0]], r2=by_label[anchors[1]],
                     r3=by_label[anchors[2]],
                     dist=c["dist"][:], qual=c["qual"][:],
-                    metric=BranchScoreMetric(w=metric_w))))
+                    metric=tree_metric)))
 
         framework = cls(taxon_table=tt, alignments=alignments, charts=charts,
                         model=_s(group.attrs["model"]), metric_w=metric_w,
                         min_occupancy=float(group.attrs["min_occupancy"]),
-                        provenance=provenance, timing=timing)
+                        provenance=provenance, timing=timing, metric=metric,
+                        **quartet)
         scheme = _s(group.attrs.get("digest_scheme", ""))
         stored = _s(group.attrs["digest"])
         if scheme != DIGEST_SCHEME:
@@ -807,7 +996,8 @@ class Framework:
         batch was asking for those coordinates, so this compares the inputs a
         framework is built from: the alignment files and their contents, the
         chart anchors and their order, the substitution model, the metric
-        weight and the occupancy floor.
+        weight, the occupancy floor, the tree metric and, for the quartet
+        metric, its rate weight, sample size and salt.
 
         Every one of those is recorded, so the check costs a file digest per
         alignment rather than a neighbor-joining pass.
@@ -857,10 +1047,20 @@ class Framework:
         text = alignment_source(first, paths=[str(spec.alignments[labels[0]])])
         seq_type = _read_character_matrix(None, "fasta", data=text.decode())[1]
         _model, model_label = _resolve_model(spec.model, seq_type)
-        for name, mine, theirs in (("model", self.model, model_label),
-                                   ("metric weight", self.metric_w, spec.w),
-                                   ("occupancy floor", self.min_occupancy,
-                                    spec.min_occupancy)):
+        checks = [("model", self.model, model_label),
+                  ("metric weight", self.metric_w, spec.w),
+                  ("occupancy floor", self.min_occupancy, spec.min_occupancy),
+                  ("tree metric", self.metric, spec.metric)]
+        if self.metric == spec.metric == "quartet":
+            checks += [("quartet rate weight", self.quartet_rho,
+                        spec.quartet_rho),
+                       ("quartet sample size", self.quartet_n, spec.quartet_n),
+                       ("quartet sample salt", self.quartet_salt,
+                        spec.quartet_salt)]
+            if spec.quartet_k is not None:
+                checks.append(("quartet scale constant", self.quartet_k,
+                               spec.quartet_k))
+        for name, mine, theirs in checks:
             if mine != theirs:
                 raise ValueError(
                     f"this framework was built with {name} {mine!r} and the "
@@ -911,6 +1111,53 @@ class Framework:
             This position is past the end of ``charts``.
         """
         return self.charts[self.chart_index(key)]
+
+    def anchors_on_placement_taxa(self, chart, gene: str, *, n: int):
+        """Return the anchor distances of one chart on the placement taxa of
+        one gene.
+
+        The framework stores the anchor distances of each chart from the
+        chart search, each measured on the taxa that its anchor pair shares.
+        Under the quartet metric, a gene is placed with the three anchor
+        distances measured again on its placement taxa, the taxa that the
+        gene shares with all three anchors, on a sample of ``n`` quartets.
+        These distances depend only on the taxa and the sample size, so they
+        are computed here and are not stored.  Under the branch score, the
+        function returns the chart from the chart search.
+
+        Parameters
+        ----------
+        chart : int or str
+            A position in ``charts``, or a chart label.
+        gene : str
+            An alignment label.
+        n : int
+            The size of the sample.  A survey places the gene on a sample of
+            N_g quartets, which its record states as ``quartet_n``.  Give
+            that value to get the anchor distances of the survey.  N_g is
+            not the cap
+            ``quartet_n`` of the framework, so the argument has no default.
+            Under the branch score, the function does not use it.
+
+        Returns
+        -------
+        AnchorTriangle
+
+        Raises
+        ------
+        PlacementFloorError
+            The gene shares fewer than ``QUARTET_MIN_TAXA`` taxa with the
+            three anchors.  The message names the gene, the chart and the
+            count.
+        """
+        from hifuku.anchor_triangle import anchors_on_placement_taxa
+
+        found = self.chart(chart)
+        return anchors_on_placement_taxa(found.triangle,
+                                         self.alignment(gene).nj_tree,
+                                         gene_label=gene,
+                                         chart_label=found.label
+                                         or chart_label(found.anchors), n=n)
 
     def chart_index(self, key) -> int:
         """Return the position of a chart, given its label or its position.
@@ -978,8 +1225,19 @@ def explain_mismatch(a: "Framework", b: "Framework") -> str:
         first, second = a.provenance.get(key), b.provenance.get(key)
         if first != second:
             lines.append(f"  {key}: {first} against {second}")
+    metric_lines = []
+    if a.metric != b.metric:
+        metric_lines.append(f"  tree metric: {a.metric} against {b.metric}")
+    if a.metric == b.metric == "quartet":
+        for name in ("quartet_k", "quartet_n", "quartet_salt", "quartet_rho",
+                     "quartet_x_star"):
+            first, second = getattr(a, name), getattr(b, name)
+            if first != second:
+                metric_lines.append(f"  {name}: {first!r} against {second!r}")
     head = (f"these frameworks define different coordinates: "
             f"{a.digest()[:12]} against {b.digest()[:12]}")
+    if metric_lines:
+        head += "\nThe tree metrics differ:\n" + "\n".join(metric_lines)
     if not lines:
         return (head + "\nThe two were built in the same environment, so the "
                 "difference is in the inputs: an alignment, a chart, or a "

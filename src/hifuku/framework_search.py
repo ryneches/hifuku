@@ -25,15 +25,19 @@ from __future__ import annotations
 import itertools
 import math
 import warnings
+from collections import Counter
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from hifuku.anchor_triangle import anchor_distances
-from hifuku.charts import (LooseAnchorFrameWarning, assign_genes,
-                           farthest_point_pool, framework_score, pool_table)
-from hifuku.constants import (SEARCH_CONFIDENCE, SEARCH_MAX_DISCARDS,
-                              SEARCH_QUANTILE)
+from hifuku.anchor_triangle import anchor_assessments
+from hifuku.charts import (LooseAnchorFrameWarning, PlacementFloorWarning,
+                           UnplacedGeneError, assign_genes, farthest_point_pool,
+                           framework_score, pool_table,
+                           warn_placement_refusals)
+from hifuku.constants import (QUARTET_MIN_TAXA, SEARCH_CONFIDENCE,
+                              SEARCH_MAX_DISCARDS, SEARCH_QUANTILE)
+from hifuku.metric import QuartetMetric
 
 
 def draws_for_confidence(quantile: float = SEARCH_QUANTILE,
@@ -126,14 +130,17 @@ class SearchResult:
 
 
 def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
-                tol, q_min, b_frac_min):
+                tol, q_min, b_frac_min, floor=None, cache=None):
     """Score one candidate pool, or report why it is not a candidate.
 
     Returns ``(score, chosen, anchors, genes, loose)``, or raises ValueError
     when the pool makes no usable chart or leaves a gene on none of its charts.
+    The placement floor warnings of a pool are not issued here: the search
+    issues them for the chosen pool only.
     """
     table = pool_table(indices, trees, labels, D, B, metric,
-                       genes=genes, gene_trees=gene_trees)
+                       genes=genes, gene_trees=gene_trees, floor=floor,
+                       cache=cache)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LooseAnchorFrameWarning)
         chosen = table.select(tol=tol, q_min=q_min, b_frac_min=b_frac_min)
@@ -141,7 +148,9 @@ def _score_pool(indices, trees, labels, D, B, metric, genes, gene_trees,
     # measuring one is what embeds a chart, so they are measured once.
     measured = table.misfit(chosen)
     score = framework_score(table, chosen, measured=measured)
-    anchors, placed = assign_genes(table, chosen, measured=measured)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PlacementFloorWarning)
+        anchors, placed = assign_genes(table, chosen, measured=measured)
     return (score, chosen, anchors, placed, not table.frame_holds(chosen),
             table)
 
@@ -171,7 +180,11 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     labels : sequence of str
         One label per tree.
     metric : TreeMetric
-        The metric the charts will use.
+        The metric the charts will use.  For the quartet metric, give the
+        metric of the framework, with k from the anchor tree of every gene
+        (``QuartetMetric.from_anchors``).  Each pair is measured on the sample
+        of the taxa that it shares, and passes the gate when its quality is
+        above its quality floor.
     k : int
         How many anchors the pool holds.
     genes, gene_trees : optional
@@ -217,18 +230,55 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
 
     if genes is None:
         genes, gene_trees = list(labels), list(trees)
+    elif gene_trees is None:
+        index = dict(zip(labels, trees))
+        gene_trees = [index[g] for g in genes]
+
+    if isinstance(metric, QuartetMetric):
+        # A gene with fewer taxa than the placement floor can be placed on no
+        # chart, so no pool can chart it.
+        short = [(g, int(t.n_leaves)) for g, t in zip(genes, gene_trees)
+                 if t.n_leaves < QUARTET_MIN_TAXA]
+        if short:
+            names = ", ".join(f"{g!r} ({count} taxa)" for g, count in short)
+            raise ValueError(
+                f"these genes have fewer than the {QUARTET_MIN_TAXA} taxa that "
+                f"the quartet distance needs to place a gene on a chart, so "
+                f"no anchor pool can chart them: {names}")
+
+    # The genes that the discarded pools left on no chart, counted so that a
+    # search with no usable pool can name them.
+    unplaced = Counter()
+
+    def discard(exc):
+        if isinstance(exc, UnplacedGeneError):
+            unplaced[exc.gene] += 1
+
+    def unplaced_note():
+        if not unplaced:
+            return ""
+        names = ", ".join(f"{g!r} ({count})"
+                          for g, count in unplaced.most_common())
+        return (f".  The genes left on no chart, with the number of pools "
+                f"that left each: {names}")
 
     total = math.comb(n, k)
     wanted = draws_for_confidence(quantile, confidence) if draws is None \
         else int(draws)
     exhaustive = wanted >= total
-    D, B = anchor_distances(trees, metric)
+    D, B, F = anchor_assessments(trees, metric)
 
     heuristic = tuple(sorted(int(i) for i in farthest_point_pool(D, k)))
 
+    # A chart is the same chart in every pool that holds its three anchors,
+    # so the pools share one store of misfits, and each gene is measured on
+    # each chart once in the whole search.
+    cache = {}
+
     def score(pool):
         return _score_pool(pool, trees, labels, D, B, metric, genes,
-                           gene_trees, tol, q_min, b_frac_min)
+                           gene_trees, tol, q_min, b_frac_min, floor=F,
+                           cache=cache)
 
     # A pool the rest of the pipeline cannot use is not a pool the search
     # looked at, so it is replaced rather than counted.  Drawing and scoring
@@ -242,8 +292,9 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
                 continue
             try:
                 results.append((pool, score(pool)))
-            except ValueError:
+            except ValueError as exc:
                 discarded += 1
+                discard(exc)
     else:
         rng = np.random.default_rng(seed)
         seen = set()
@@ -256,14 +307,15 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
             seen.add(pick)
             try:
                 results.append((pick, score(pick)))
-            except ValueError:
+            except ValueError as exc:
                 discarded += 1
+                discard(exc)
                 if discarded > allowed:
                     raise ValueError(
                         f"no usable anchor pool after {discarded} of "
                         f"{len(seen)} drawn were discarded, because none made "
                         f"a usable chart or each left a gene on none of its "
-                        f"charts") from None
+                        f"charts{unplaced_note()}") from None
 
     drawn = list(results)
     # The claim rests on the pools in the sample.  A draw that was discarded is
@@ -278,8 +330,9 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     by_heuristic = None
     try:
         by_heuristic = score(heuristic)
-    except ValueError:
+    except ValueError as exc:
         discarded += 1
+        discard(exc)
 
     scored = drawn + ([(heuristic, by_heuristic)] if by_heuristic else [])
     if not scored:
@@ -287,7 +340,7 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
             f"every one of the {discarded} pools tried was discarded, "
             f"because none made a usable chart that charts every gene; the "
             f"gene set may share too few taxa across its genes, or the "
-            f"quality thresholds may be too high")
+            f"quality thresholds may be too high{unplaced_note()}")
 
     if drawn:
         best_pool, best = min(drawn, key=lambda pair: pair[1][0])
@@ -298,6 +351,7 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
         best_pool, best = heuristic, by_heuristic
 
     score_value, chosen, anchors, placed, loose, table = best
+    warn_placement_refusals(table, chosen)
     return SearchResult(
         pool=np.array(best_pool, dtype=int), chosen=chosen, anchors=anchors,
         genes=placed, score=float(score_value), seed=seed,

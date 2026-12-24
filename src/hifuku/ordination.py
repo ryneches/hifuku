@@ -12,6 +12,14 @@ representation is exact, not an approximation, so a whole cloud is handled
 without subsampling.  The cost is one pass over the trees to build coordinates,
 then one distance computation.
 
+The quartet metric has no finite explicit coordinates.  The square root of
+its divergence embeds in Euclidean space
+(``docs/theory/algebra/endres2003metric-lin1991divergence-quartet-jsd.py``),
+but :func:`quartet_distances` gets the distances from a sum over pairs of
+trees on one quartet sample.  Above ``QUARTET_ORDINATION_MAX_PAIRS`` pairs,
+it computes the pairs of a subset of the trees and places the other trees by
+the rule of :func:`project_landmarks`.
+
 :func:`mds` recovers a configuration from those distances by the classical
 construction of Gower's section 3.  Ref: gower1966pcoa, verified in
 ``docs/theory/algebra/gower1966pcoa-classical-mds.py``.
@@ -29,7 +37,9 @@ from hifuku.constants import LANDMARK_NEIGHBORS
 
 
 __all__ = [
-    "split_coordinates", "distances", "mds", "ScalingReport",
+    "split_coordinates", "distances", "quartet_distances", "QuartetDistances",
+    "cloud_sample",
+    "mds", "ScalingReport",
     "Faithfulness", "faithfulness", "intrinsic_dimension",
     "project_landmarks", "ordinate",
 ]
@@ -178,6 +188,8 @@ def split_coordinates(trees, metric) -> np.ndarray:
     index = {key: col for col, key in enumerate(union)}
     n, s = len(maps), len(union)
 
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(metric, "split_coordinates")
     w = float(metric.w)
     n_taxa = trees[0].n_leaves
     rf_max = 2.0 * n_taxa - 6.0
@@ -198,20 +210,35 @@ def split_coordinates(trees, metric) -> np.ndarray:
     return X
 
 
-def distances(source, metric=None) -> np.ndarray:
-    """The full matrix of tree distances, computed through the coordinates.
+def distances(source, metric=None, *, max_pairs: int | None = None) -> np.ndarray:
+    """The full matrix of tree distances.
 
-    The result is exact.  It is the same number
-    :class:`~hifuku.metric.branch_score.BranchScoreMetric` returns for a pair, computed
-    for every pair at once.
+    For the branch score, the distances come through the coordinates of
+    :func:`split_coordinates`.  The result is exact.  It is the same number
+    :class:`~hifuku.metric.branch_score.BranchScoreMetric` returns for a pair,
+    computed for every pair at once.
+
+    For the quartet metric, there are no finite explicit coordinates, so the
+    distances come from a sum over pairs (:func:`quartet_distances`).  Every
+    tree is compared on one quartet sample.  Above ``max_pairs`` pairs, the
+    pairs between two trees outside a direct subset are approximate.  They
+    tend to be smaller than the true distances, and a UserWarning says how
+    many pairs are exact.
 
     Parameters
     ----------
     source : Survey or sequence of HifukuTree
         A survey uses its cloud, in the order :meth:`Survey.cloud` gives, and
-        its own metric.  A sequence of trees needs ``metric``.
-    metric : BranchScoreMetric, optional
-        Required when ``source`` is a sequence of trees.
+        its own metric, which comes from its framework.  A sequence of trees
+        needs ``metric``.
+    metric : BranchScoreMetric or QuartetMetric, optional
+        Required when ``source`` is a sequence of trees.  A quartet metric
+        carries its scale constant k, so a sequence of trees gets k only from
+        the caller.
+    max_pairs : int, optional
+        For the quartet metric only: the most pairs that the function
+        computes directly.  The default is
+        ``QUARTET_ORDINATION_MAX_PAIRS``.
 
     Returns
     -------
@@ -220,19 +247,242 @@ def distances(source, metric=None) -> np.ndarray:
     """
     from scipy.spatial.distance import pdist, squareform
 
+    from hifuku.metric import QuartetMetric
+
     if hasattr(source, "points"):
         # A Survey holds several runs, so the points come from one named cloud
         # and the rows of anything built on them line up with that cloud.
         trees = [point.tree for point in source.points()]
         if metric is None:
             metric = source.metric
+        if isinstance(metric, QuartetMetric):
+            from hifuku.archive import _set_global_leaf_indices
+            for tree in trees:
+                _set_global_leaf_indices(tree, source.framework.taxon_table)
     else:
         trees = list(source)
         if metric is None:
             raise ValueError(
                 "a sequence of trees needs a metric; pass one, or pass a Survey, "
                 "which carries its own")
+    if isinstance(metric, QuartetMetric):
+        return quartet_distances(trees, metric, max_pairs=max_pairs).D
     return squareform(pdist(split_coordinates(trees, metric)))
+
+
+@dataclass(frozen=True)
+class QuartetDistances:
+    """The quartet distances of a cloud of trees, and how each was found.
+
+    Attributes
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` float64 distances, symmetric, with a zero diagonal.
+    direct : numpy.ndarray
+        int64 positions of the trees of the direct subset, in ascending
+        order.  Every pair with at least one tree in this subset is the
+        distance of :meth:`~hifuku.metric.quartet.QuartetMetric.distance`,
+        bit for bit.  When the cloud is within the pair limit, this holds
+        every tree.
+    sample : QuartetSample
+        The one sample on which every tree is compared.
+    """
+
+    D: np.ndarray
+    direct: np.ndarray
+    sample: object
+
+
+def _direct_count(n: int, max_pairs: int) -> int:
+    """The largest m with m (m - 1) / 2 + (n - m) m <= max_pairs, at most n.
+
+    The left side is the number of pairs among m trees and between those m
+    trees and the other n - m.  It increases with m up to n.
+    """
+    low, high = 0, n
+    while low < high:
+        mid = (low + high + 1) // 2
+        if mid * (mid - 1) // 2 + (n - mid) * mid <= max_pairs:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def cloud_sample(trees, metric):
+    """Return the one quartet sample on which a set of trees is compared.
+
+    The sample is the fixed sample of the metric when it has one.  If not,
+    the sample is that of the taxa that every tree holds, with the sample
+    size and the salt of the metric.  Thus every distance of the set uses
+    one sample, and the distances embed together.
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        The trees, each with ``global_leaf_indices`` set.  They can hold
+        different taxa.
+    metric : QuartetMetric
+        The metric.
+
+    Returns
+    -------
+    QuartetSample
+
+    Raises
+    ------
+    ValueError
+        If a tree has no global indices, or if the trees hold fewer than
+        ``QUARTET_MIN_TAXA`` taxa in common.
+
+    Warns
+    -----
+    UserWarning
+        The trees hold different taxa.  The warning gives the number of taxa
+        that the sample does not use.
+    """
+    import warnings
+
+    from hifuku.constants import QUARTET_MIN_TAXA
+    from hifuku.metric import QuartetSample
+
+    if metric.sample is not None:
+        return metric.sample
+    trees = list(trees)
+    sets = []
+    for tree in trees:
+        if tree.global_leaf_indices is None:
+            raise ValueError("each tree needs global_leaf_indices for the "
+                             "quartet distance")
+        sets.append(frozenset(int(g) for g in
+                              tree.global_leaf_indices[:tree.n_leaves]))
+    common = frozenset.intersection(*sets) if sets else frozenset()
+    if trees and len(common) < QUARTET_MIN_TAXA:
+        raise ValueError(
+            f"the trees hold {len(common)} taxa in common, below the "
+            f"{QUARTET_MIN_TAXA} that the quartet distance needs")
+    if trees and any(s != common for s in sets):
+        left_out = len(frozenset.union(*sets) - common)
+        warnings.warn(
+            f"the trees hold different taxa; the quartet sample is drawn "
+            f"from the {len(common)} taxa all of them hold, and leaves out "
+            f"{left_out} taxa that only some of them hold", UserWarning,
+            stacklevel=3)
+    return QuartetSample(common, n=metric.n, salt=metric.salt)
+
+
+def quartet_distances(trees, metric, *,
+                      max_pairs: int | None = None) -> QuartetDistances:
+    """The quartet distances among trees on one sample.
+
+    The sample is the metric's fixed sample when it has one.  Otherwise it is
+    the sample of the taxa that every tree holds, with the metric's sample
+    size and salt, so every distance of the cloud uses one sample and the
+    distances embed together.  The function reads the quartet columns of
+    each tree once.  A pair then costs N divergences, and the pairs run in
+    parallel (:meth:`~hifuku.metric.quartet.QuartetMetric.pair_distances`).
+
+    When the cloud has at most ``max_pairs`` pairs, every pair is computed.
+    Otherwise the function takes a direct subset of m trees at evenly spaced
+    positions, the largest m for which the pairs among them and the pairs
+    between them and every other tree are at most ``max_pairs``.  It
+    computes those pairs, and embeds the subset in m dimensions by
+    :func:`mds`.  For rho = 0, the square root of the quartet divergence
+    embeds in Euclidean space, so this embedding keeps the distances of the
+    subset.  For rho > 0, the rate term is not shown to embed, and a
+    negative root of the scaling is clipped.  Each other tree is placed in
+    that embedding from its distances to the subset, by the rule of
+    :func:`project_landmarks`.  A pair of two trees outside the subset gets
+    the distance between their placed points.  That distance is approximate.
+    A placed point is a weighted mean of embedded points, so it lies inside
+    their hull, and these distances tend to be smaller than the true ones.
+    The function gives a UserWarning that names m, n and the share of exact
+    pairs.
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        The trees, each with ``global_leaf_indices`` set.  They may hold
+        different taxa.
+    metric : QuartetMetric
+        The metric, with the scale constant k of the framework.
+    max_pairs : int, optional
+        The most pairs to compute directly.  The default is
+        ``QUARTET_ORDINATION_MAX_PAIRS``.
+
+    Returns
+    -------
+    QuartetDistances
+
+    Raises
+    ------
+    ValueError
+        If a tree has no global indices, if the trees hold fewer than
+        ``QUARTET_MIN_TAXA`` taxa in common, or if ``max_pairs`` is too small
+        for a direct subset of two trees.
+
+    Warns
+    -----
+    UserWarning
+        The trees hold different taxa, and the warning states how many taxa
+        the sample leaves out.  Or the cloud has more than ``max_pairs``
+        pairs, and the warning states the size of the direct subset and the
+        share of exact pairs.
+    """
+    import warnings
+
+    from hifuku.constants import QUARTET_ORDINATION_MAX_PAIRS
+
+    trees = list(trees)
+    n = len(trees)
+    limit = QUARTET_ORDINATION_MAX_PAIRS if max_pairs is None else int(max_pairs)
+    sample = cloud_sample(trees, metric)
+    on_sample = metric.with_sample(sample)
+
+    D = np.zeros((n, n), dtype=np.float64)
+    if n * (n - 1) // 2 <= limit:
+        i, j = np.triu_indices(n, k=1)
+        d = on_sample.pair_distances(trees, np.column_stack([i, j]))
+        D[i, j] = d
+        D[j, i] = d
+        return QuartetDistances(D=D, direct=np.arange(n, dtype=np.int64),
+                                sample=sample)
+
+    m = _direct_count(n, limit)
+    if m < 2:
+        raise ValueError(
+            f"a limit of {limit} pairs is too small for a direct subset of two "
+            f"of the {n} trees")
+    direct = np.unique(np.round(np.linspace(0, n - 1, m)).astype(np.int64))
+    rest = np.setdiff1d(np.arange(n, dtype=np.int64), direct)
+    m = direct.size
+    total = n * (n - 1) // 2
+    exact = m * (m - 1) // 2 + (n - m) * m
+    warnings.warn(
+        f"the {n} trees have {total} pairs, more than the limit of {limit}; "
+        f"the distances are exact for the pairs that hold one of a subset of "
+        f"{m} trees ({100.0 * exact / total:.1f}% of the pairs), and the other "
+        f"pairs are distances between projected points, which tend to be "
+        f"smaller than the true distances", UserWarning, stacklevel=2)
+    i, j = np.triu_indices(m, k=1)
+    pairs = [np.column_stack([direct[i], direct[j]]),
+             np.column_stack([np.repeat(rest, m), np.tile(direct, rest.size)])]
+    d = on_sample.pair_distances(trees, np.concatenate(pairs))
+    inner, outer = d[:i.size], d[i.size:].reshape(rest.size, m)
+    D_direct = np.zeros((m, m), dtype=np.float64)
+    D_direct[i, j] = inner
+    D_direct[j, i] = inner
+
+    # The subset embeds in m dimensions without loss, so its own distances
+    # stay exact and the placed points share its frame.
+    Y = mds(D_direct, dim=m)
+    placed = _project_by_distance(Y, outer, None, min(LANDMARK_NEIGHBORS, m))
+    from scipy.spatial.distance import pdist, squareform
+    D[np.ix_(rest, rest)] = squareform(pdist(placed))
+    D[np.ix_(direct, direct)] = D_direct
+    D[np.ix_(rest, direct)] = outer
+    D[np.ix_(direct, rest)] = outer.T
+    return QuartetDistances(D=D, direct=direct, sample=sample)
 
 
 def mds(D, dim: int = 2, *, report: bool = False):
@@ -555,7 +805,15 @@ def project_landmarks(coords, X, landmarks, sigma=None, k=None) -> np.ndarray:
         raise ValueError(f"k is {k}; a landmark needs at least one cloud point")
     k = min(k, X.shape[0])
 
-    D = cdist(landmarks, X)
+    return _project_by_distance(coords, cdist(landmarks, X), sigma, k)
+
+
+def _project_by_distance(coords, D, sigma, k) -> np.ndarray:
+    """Place points from their distances ``D`` (m, n) to the cloud points.
+
+    This is the placement rule of :func:`project_landmarks`, which documents
+    ``sigma`` and ``k``.  ``k`` is already bounded by the cloud size.
+    """
     if sigma is None:
         sigma = float(np.median(D.min(axis=1)))
     if sigma <= 0.0:

@@ -20,14 +20,17 @@ This script derives:
      type 0, -g(x, x_A) when it shows type 1, and 0 when it shows type 2 or
      does not resolve the quartet.  The flipped quartets move the squared
      distance to an anchor by g times the difference of the counts of the two
-     anchor states, so the direction of the step is set by the anchors.
-  2. The curvature of g in x.  g(0, x_A) = 0, g is linear in x near 0, and g
-     tends to a finite limit as x grows.  g(x, x_A)/x falls with x, so a step
-     proportional to x overstates the flips on long edges.
+     anchor states, so the direction of the step is set by the anchors.  The
+     antisymmetry is proved; that g > 0 is checked on a grid, not proved.
+  2. The curvature of g in x.  g(0, x_A) = 0, and g has a finite positive slope
+     at 0 and a finite limit as x grows (checked at one x_A).  On a grid,
+     g(x, x_A)/x falls with x, so a step proportional to x overstates the
+     flips on long edges.  These are grid checks, not proofs.
   3. Length changes.  A quartet that keeps its type and changes x has delta
-     with the sign of d J/d x.  This derivative is positive at every x when the
-     anchor shows another type or does not resolve the quartet.  When the
-     anchor shows the same type, it has the sign of x - x_A.
+     with the sign of d J/d x.  This derivative is positive at every x > 0 when
+     the anchor shows another type or does not resolve the quartet.  When the
+     anchor shows the same type, it has the sign of x - x_A.  Both are proved
+     from the closed form of d J/d x.
   4. The changed set.  A quartet changes type or central length if and only if
      [n_A + n_B = 2] differs from [n_A + n_C = 2], or (n_A, n_B, n_C, n_E) =
      (1, 1, 1, 1).  Its size is the S of the sample-scaling derivation.
@@ -41,10 +44,13 @@ This script derives:
      to the three steps (fact 1 of estabrook1985comparison-quartet-chart-
      placement.py), so the estimator gives the direction as well as the size.
 
-The estimator holds the mean central length cbar of the tree-scaled length
-fixed.  An NNI changes cbar slightly, and this changes every quartet; the
-estimator leaves that part out.  Its size is not derived here.  x, x_A, x_u,
-phi, c^2, v, mu, n and N are free symbols.
+The estimator holds the denominator s of the tree-scaled length, the mean
+total quartet length, fixed.  An NNI changes s, and this changes every
+quartet; the estimator
+leaves that part out.  The left-out term is -R times the direct term, with R
+given in lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py
+section 3, and R depends on the trees.  x, x_A, x_u, phi, c^2, v, mu, n and N
+are free symbols.
 
 Ref: endres2003metric (the quartet JSD and its metric).
 Ref: lin1991divergence (Jensen-Shannon divergence, Eq. 4.1).
@@ -133,22 +139,69 @@ for xav in (0.2, 1.0, 3.0):
     vals = [num(ratio, {x: xv, xa: xav}) for xv in (0.01, 0.1, 0.5, 1.0, 2.0, 4.0, 8.0)]
     assert all(a > b for a, b in zip(vals, vals[1:]))
 print(f"2. g(0) = 0, finite positive slope at 0, finite limit (x_A = 2: "
-      f"{float(g_inf):.4f}), g/x falls with x  [OK]")
+      f"{float(g_inf):.4f}), g/x falls with x on a grid  [OK]")
 
 # ---------------------------------------------------------------------------
 # 3. Length changes.
+#
+# With the anchor Q fixed, dJ/dP_k = (1/2) log2(P_k / M_k) plus a constant that
+# cancels because the entries of dP sum to 0.  With pi' = (e^-x / 3)(2, -1, -1)
+# and log(P_k / M_k) = ln 2 - ln(1 + Q_k / P_k),
+#     dJ/dx = (e^-x / (6 ln 2)) [ln(1 + Q_1/g) + ln(1 + Q_2/g) - 2 ln(1 + Q_0/F)],
+# with F = f(x) and g = (1 - F)/2 the tree's entries, and F > g for x > 0.
+#
+#   Anchor of type 1 (F_A on 1, g_A on 0 and 2):
+#     [ln(1 + g_A/g) - ln(1 + g_A/F)] + [ln(1 + F_A/g) - ln(1 + g_A/F)].
+#     Both brackets are positive: g < F, and F_A >= g_A.  Type 2 is the same
+#     with entries 1 and 2 exchanged.  The uniform anchor is F_A = g_A = 1/3.
+#   Anchor of type 0 (F_A on 0):
+#     2 [ln(1 + g_A/g) - ln(1 + F_A/F)], positive exactly when g_A/g > F_A/F,
+#     that is when F/g > F_A/g_A.  F/g is strictly increasing in x, so this
+#     holds exactly when x > x_A.
 
-for anchor, label in ((dist(xa, 1), "other type"), (dist(xa, 2), "third type"), (UNIFORM, "unresolved")):
+Fs, gs, FA, gA = sp.symbols("F g F_A g_A", positive=True)
+P0 = [Fs, gs, gs]
+
+
+def bracket(Q):
+    return sp.log(1 + Q[1] / gs) + sp.log(1 + Q[2] / gs) - 2 * sp.log(1 + Q[0] / Fs)
+
+
+def dJdx_closed(Q):
+    return sp.exp(-x) / (6 * LN2) * bracket(Q)
+
+
+# The closed form against sympy's derivative, for each anchor state.
+for anchor in (dist(xa, 0), dist(xa, 1), dist(xa, 2), UNIFORM):
     dJ = sp.diff(jsd(dist(x, 0), anchor), x)
-    for xv, xav in itertools.product((0.05, 0.5, 2.0, 6.0), (0.05, 0.5, 2.0, 6.0)):
-        assert num(dJ, {x: xv, xa: xav}) > 0, label
-dJ_same = sp.diff(jsd(dist(x, 0), dist(xa, 0)), x)
-assert sp.simplify(dJ_same.subs(x, xa)) == 0
-for xv, xav in itertools.product((0.05, 0.5, 2.0, 6.0), (0.05, 0.5, 2.0, 6.0)):
-    if xv != xav:
-        assert (num(dJ_same, {x: xv, xa: xav}) > 0) == (xv > xav)
-print("3. length change: dJ/dx > 0 against another type or unresolved; "
-      "sign of x - x_A against the same type  [OK]")
+    closed = dJdx_closed(anchor).subs({Fs: f(x), gs: (1 - f(x)) / 2})
+    for xv, xav in itertools.product((0.05, 0.5, 2.0, 6.0), (0.1, 1.5, 4.0)):
+        pt = {x: sp.Float(xv, 40), xa: sp.Float(xav, 40)}
+        assert abs((dJ - closed).subs(pt).evalf(35)) < sp.Float(10) ** -25
+# The bracket for an anchor of type 1, split into two positive differences.
+br1 = bracket([gA, FA, gA])
+split1 = ((sp.log(1 + gA / gs) - sp.log(1 + gA / Fs))
+          + (sp.log(1 + FA / gs) - sp.log(1 + gA / Fs)))
+assert sp.simplify(br1 - split1) == 0
+br2 = bracket([gA, gA, FA])
+assert sp.simplify(br2 - split1) == 0
+# Each difference is ln of a ratio, and ln is increasing: g < F gives
+# 1 + g_A/g > 1 + g_A/F, and F_A >= g_A with g < F gives 1 + F_A/g > 1 + g_A/F.
+assert sp.simplify((1 + gA / gs) - (1 + gA / Fs) - gA * (Fs - gs) / (Fs * gs)) == 0
+assert sp.simplify((1 + FA / gs) - (1 + gA / Fs)
+                   - ((FA - gA) / gs + gA * (Fs - gs) / (Fs * gs))) == 0
+# The bracket for an anchor of type 0.
+br0 = bracket([FA, gA, gA])
+assert sp.simplify(br0 - 2 * (sp.log(1 + gA / gs) - sp.log(1 + FA / Fs))) == 0
+# g_A/g - F_A/F = (F g_A - F_A g)/(F g), which has the sign of F/g - F_A/g_A.
+assert sp.simplify(gA / gs - FA / Fs - (Fs * gA - FA * gs) / (Fs * gs)) == 0
+# F/g is strictly increasing in x, and F > g for x > 0.
+ratio_Fg = sp.simplify(f(x) / ((1 - f(x)) / 2))
+assert sp.simplify(ratio_Fg - (3 * sp.exp(x) - 2)) == 0
+assert sp.simplify(f(x) - (1 - f(x)) / 2 - (1 - sp.exp(-x))) == 0
+print("3. length change: dJ/dx = (e^-x/(6 ln 2)) [ln(1+Q1/g) + ln(1+Q2/g) - "
+      "2 ln(1+Q0/F)]; > 0 against another type or unresolved; sign of x - x_A "
+      "against the same type (F/g = 3 e^x - 2)  [OK]")
 
 # ---------------------------------------------------------------------------
 # 4. The changed set, by count vectors.

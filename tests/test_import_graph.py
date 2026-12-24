@@ -47,6 +47,7 @@ MODULES = [
     "hifuku.metric",
     "hifuku.metric.branch_score",
     "hifuku.metric.device",
+    "hifuku.metric.quartet",
     "hifuku.metric.splits",
     "hifuku.nj",
     "hifuku.ordination",

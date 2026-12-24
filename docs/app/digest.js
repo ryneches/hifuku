@@ -93,7 +93,8 @@ function pyJsonString(s) {
 /**
  * A value as Python's json.dumps(value, sort_keys=True,
  * separators=(",", ":")) writes it.  A number is a float where kind says
- * so, written as repr writes it, and otherwise an int.
+ * so, written as repr writes it, and otherwise an int.  A bigint is an int
+ * of any size.
  * @param {any} value  @param {(path: string[]) => string} kind  the kind of the number at a path
  * @param {string[]} [path]
  * @returns {string}
@@ -102,6 +103,7 @@ export function pyJson(value, kind, path = []) {
   if (value === null) return "null";
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "string") return pyJsonString(value);
+  if (typeof value === "bigint") return value.toString();
   if (typeof value === "number") {
     if (kind(path) === "float") return pyRepr(value);
     if (!Number.isSafeInteger(value)) throw new Error(`${path.join(".")} = ${value} is not an integer`);
@@ -116,17 +118,24 @@ export function pyJson(value, kind, path = []) {
  * digest.task_digest for a task that starts from nothing (ab initio): the
  * framework digest, then the JSON of the chart's anchors and the gene, each
  * (label, SHA-256), the model, the metric weight and the digested run
- * parameters.
+ * parameters.  A task of the quartet metric adds the constants of the
+ * metric: the sample size n and the salt as ints, and x_star, k and rho as
+ * floats.
  * @param {{scheme: string, framework: string, anchors: [string, string][], gene: [string, string],
- *   model: string, w: number, params: Record<string, any>, kinds: Record<string, string>}} t
+ *   model: string, w: number, params: Record<string, any>, kinds: Record<string, string>,
+ *   quartet?: {n: number, salt: bigint, x_star: number, k: number, rho: number}}} t
  */
 export async function taskDigest(t) {
   const params = Object.fromEntries(Object.keys(t.kinds).map((name) => {
     if (!(name in t.params)) throw new Error(`the run parameters have no ${name}, which the task digest needs`);
     return [name, t.params[name]];
   }));
+  /** @type {Record<string, any>} */
   const payload = { anchors: t.anchors, gene: t.gene, model: t.model, w: t.w, params };
+  if (t.quartet) payload.quartet = t.quartet;
+  const floats = new Set(["x_star", "k", "rho"]);
   const blob = pyJson(payload, (path) => (path[0] === "w" ? "float"
-    : path[0] === "params" ? t.kinds[path[1]] : "int"));
+    : path[0] === "params" ? t.kinds[path[1]]
+    : path[0] === "quartet" && floats.has(path[1]) ? "float" : "int"));
   return canonicalDigest(t.scheme, [UTF8.encode("task"), UTF8.encode(t.framework), UTF8.encode(blob)]);
 }

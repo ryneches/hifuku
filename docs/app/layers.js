@@ -5,6 +5,7 @@
 import { readNewick, splitNewick } from "@hifuku/phylo/newick.js";
 import { pyStrip } from "@hifuku/phylo/text.js";
 import { locateTree } from "./chart.js";
+import { LAYER_NOTE } from "./support.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 /** @typedef {ReturnType<typeof import("./inputs.js").prepareFramework>} Prepared */
@@ -50,7 +51,8 @@ export function layerFromText(name, text, taken) {
 /**
  * The places of a layer's trees on a chart, (lambda1, lambda2) pairs in file
  * order, NaN for a tree with no place, and the reason each such tree has
- * none, by its index.
+ * none, by its index.  On a chart of the quartet metric, no tree has a
+ * place (support.js).
  * @param {LayerSource} layer @param {Prepared} prepared
  * @returns {{points: Float64Array, missing: Map<number, string>}}
  */
@@ -61,6 +63,10 @@ export function placeLayer(layer, prepared) {
   layer.trees.forEach((t, k) => {
     if (t.tree === null) {
       missing.set(k, `it could not be read: ${t.error}`);
+      return;
+    }
+    if (prepared.metric.quartet) {
+      missing.set(k, LAYER_NOTE);
       return;
     }
     const place = locateTree(t.tree, prepared.anchors, prepared.chart.vertices, prepared.metric);

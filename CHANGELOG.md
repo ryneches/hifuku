@@ -10,6 +10,63 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- A second tree metric, the quartet Jensen-Shannon metric
+  (`hifuku.metric.QuartetMetric`), is available beside the branch score.
+  For a fixed sample of quartets, each tree gives each quartet a
+  distribution over its three types, from the central length of the quartet
+  over the mean total quartet length of the tree. The squared distance is
+  the mean Jensen-Shannon divergence of the two distributions, in bits, with
+  an optional rate term. `hifuku run` and `hifuku charts` select the metric
+  with `--metric quartet`, and a plan with `metric = "quartet"`. The branch
+  score stays the default, and its results and digests do not change.
+- A framework with the quartet metric stores the scale constant `k_F`, the
+  sample cap `QUARTET_N`, the salt and the rate weight, and its digests
+  include them. The chart search uses the quartet distance, its quality and
+  a quality floor from Cantelli's inequality. Each gene is placed on each
+  chart from one sample of the taxa that it shares with the anchors. The
+  size `N_g` of that sample comes from the spread of the gene, so that its
+  position error is at most the cell side. The survey stores `N_g` for each
+  record, and a load checks it. For a quartet framework, `cell = "auto"` is
+  `ARCHIVE_CELL`.
+- The survey file schema does not change for the quartet metric. A build
+  from before the quartet metric cannot read a survey file of a quartet
+  framework. It computes the framework digest without the quartet fields,
+  gets a different digest, and refuses the file with the message that the
+  framework does not match its own digest. That message says that the file
+  is edited or damaged, but the cause is the older build. A survey file of
+  a branch-score framework loads in both builds.
+- The CPU, CUDA and WGSL engines and the browser application run surveys
+  with the quartet metric. The tests compare the engines with tolerances
+  from `hifuku.precision`.
+- `hifuku.ordination.distances` and `quartet_distances` give the quartet
+  distances of a cloud of trees on one sample (`cloud_sample`).
+- The chart fidelity of a survey with the quartet metric is measured from
+  the distances of pairs of elites (`hifuku.fidelity.distance_fidelity`).
+  `measure_record`, `hifuku run` and `hifuku survey` use it for a quartet
+  record, by default. The position of each elite in the plane comes from
+  the anchor distances on the placement taxa of its gene, on its sample of
+  `N_g` quartets (`Framework.anchors_on_placement_taxa`), which placed the
+  elite, so `measure_record` needs the framework for a quartet record. Each quartet
+  distance is a sum over the quartet sample, so for this metric the exact
+  limit is `QUARTET_FIDELITY_EXACT_MAX` (800 elites, twice
+  `FIDELITY_SAMPLE`). The exact and the sampled pair counts are equal at
+  801 elites, so the count has no step at the limit. On the 20 CPU threads
+  of an NVIDIA GB10, at a
+  sample of 16,384 quartets, the measure takes up to about 21 s for a
+  record of 800 elites, and 22 to 27 ms for each elite of a larger record
+  (about 4 minutes for 10,000 elites). The command line prints the count of
+  distances before it measures, and a progress line after each record when
+  the measurement takes longer than `FIDELITY_PROGRESS_SECONDS`.
+  `--no-fidelity` skips it. `QuartetMetric.pair_distance_function` gives
+  the distances of listed pairs of trees in more than one call, and
+  `hifuku.fidelity.distance_pairs` gives the count of distances that the
+  measure reads. `Survey.measure_fidelity` takes a `progress` callback.
+- The theory page "The Quartet Metric" gives the definition, the scale, the
+  quality and its floor, the sample size of each gene and the precision.
+- The study `studies/quartet-metric` holds the measurements of the design,
+  and `end_to_end.py`, which surveys the ten Nucleocytoviricota core genes
+  with the quartet metric and measures that survey and a branch-score survey
+  with the same measures. Its `FINDINGS.md` gives the comparison.
 - `hifuku run` and `hifuku survey` measure how faithfully each chart shows
   the elites of its archive, print the result, and store it in the survey
   file. The measures are the trustworthiness and the continuity of the chart

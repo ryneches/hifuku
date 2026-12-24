@@ -64,11 +64,21 @@ def hifuku(*args) -> list:
     return [sys.executable, "-m", "hifuku.cli", *args]
 
 
+def shown(path: Path) -> str:
+    """A path as a message gives it: from the repository root when it is
+    inside the checkout, and in full when it is not, as for a run written
+    from a worktree into another checkout."""
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
 def named_run(study: Path, step: str, name: str) -> Path:
     """A complete run of one step of a study, by name."""
     path = study / f"results_{step}" / name
     if not path.is_dir():
-        fail(f"no complete run {path.relative_to(ROOT)}")
+        fail(f"no complete run {shown(path)}")
     return path
 
 
@@ -80,7 +90,7 @@ class Run:
         self.final = study / f"results_{step}" / self.name
         self.path = self.final.with_name(self.name + ".partial")
         if self.final.exists() or self.path.exists():
-            fail(f"{self.final.relative_to(ROOT)} exists; runs are never overwritten")
+            fail(f"{shown(self.final)} exists; runs are never overwritten")
         self.path.mkdir(parents=True)
         (self.path / "code.txt").write_text(code_record())
         (self.path / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
@@ -98,11 +108,11 @@ class Run:
                               stderr=subprocess.STDOUT, env=env)
         if done.returncode != 0:
             fail(f"{' '.join(command)} failed with status {done.returncode}; "
-                 f"see {(self.path / 'run.log').relative_to(ROOT)}")
+                 f"see {shown(self.path / 'run.log')}")
 
     def finish(self) -> str:
         """Rename the run to its final name, and return the name."""
         self.log.close()
         self.path.rename(self.final)
-        print(self.final.relative_to(ROOT))
+        print(shown(self.final))
         return self.name

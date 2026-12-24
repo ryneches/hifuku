@@ -134,6 +134,16 @@ class RunContext:
         Anchor geometry.  It carries the chart metric.
     taxon_table : TaxonTable
         The shared namespace.
+    quartet_n : int or None
+        N_g, the size of the placement sample of the gene on a chart with
+        the quartet metric
+        (:func:`~hifuku.anchor_triangle.quartet_sample_size`).  The driver
+        sets it once for each survey, after it settles the cell.  None for
+        the branch score, and for a context that a caller gives to a
+        backend directly.
+    chart_label : str or None
+        The name of the chart, for a warning or an error message.  None when
+        the caller does not name it.
     """
 
     anchors: tuple
@@ -142,6 +152,8 @@ class RunContext:
     start_trees: list
     triangle: Any
     taxon_table: Any
+    quartet_n: int | None = None
+    chart_label: str | None = None
 
 
 @runtime_checkable

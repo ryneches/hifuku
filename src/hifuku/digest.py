@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 
 import numpy as np
 
@@ -70,7 +71,38 @@ def _json(value) -> bytes:
         "utf-8")
 
 
-def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
+def _quartet_parts(metric: str, quartet) -> list:
+    """The digest parts of the tree metric, empty for the branch score.
+
+    The branch score adds nothing, so a digest made before the quartet metric
+    existed is the digest it is now.  For the quartet metric the parts are the
+    sample size, the salt, the scaled length ``x*``, the scale constant ``k``
+    and the weight of the rate term, in that order.
+
+    Raises
+    ------
+    ValueError
+        ``metric`` is not a known metric, or it is ``"quartet"`` and ``quartet``
+        is not a tuple of five values.
+    """
+    if metric == "branch_score":
+        return []
+    if metric != "quartet":
+        raise ValueError(f"unknown tree metric {metric!r}")
+    if quartet is None or len(quartet) != 5:
+        raise ValueError("the quartet metric needs its parameters: "
+                         "(n, salt, x_star, k, rho)")
+    n, salt, x_star, k, rho = quartet
+    for name, value in (("x_star", x_star), ("k", k), ("rho", rho)):
+        if not math.isfinite(value):
+            raise ValueError(f"the quartet parameter {name} must be finite, "
+                             f"not {value}")
+    return [b"quartet", str(int(n)).encode("utf-8"),
+            str(int(salt)).encode("utf-8"), _f8([x_star, k, rho])]
+
+
+def framework_digest(*, taxa, alignments, charts, model, metric_w,
+                     metric: str = "branch_score", quartet=None) -> str:
     """What the framework produced, hashed.
 
     Covers the taxon set, each alignment's identity and tree, each chart's
@@ -118,7 +150,12 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     model : str
         Substitution model label.
     metric_w : float
-        Topology weight of the tree metric.
+        Topology weight of the branch-score metric.
+    metric : str
+        ``"branch_score"`` or ``"quartet"``.
+    quartet : tuple or None
+        ``(n, salt, x_star, k, rho)`` of the quartet metric.  Required when
+        ``metric`` is ``"quartet"``, and not read otherwise.
     """
     parts = [b"taxa", "\0".join(taxa).encode("utf-8"), b"alignments"]
     for label, sha256, newick in sorted(alignments):
@@ -129,6 +166,7 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
         parts.append(f"{position}\0{chr(0).join(anchors)}".encode("utf-8"))
         parts += [_f8(P), _f8(dist), _f8(qual)]
     parts += [b"settings", model.encode("utf-8"), _f8([metric_w])]
+    parts += _quartet_parts(metric, quartet)
     return canonical_digest(*parts)
 
 
@@ -138,7 +176,8 @@ AB_INITIO = "ab initio"
 
 def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
                 params, digested, parent: str = AB_INITIO,
-                parent_seal: str = "") -> str:
+                parent_seal: str = "", metric: str = "branch_score",
+                quartet=None) -> str:
     """One gene on one chart, under one set of run parameters, hashed.
 
     The framework digest is the first part, so a task means nothing outside the
@@ -184,6 +223,12 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         a survey found: two illuminations that land on the same elites are the
         same finding however each of them got there, and that is what makes a
         duplicate recognizable.
+    metric : str
+        ``"branch_score"`` or ``"quartet"``.
+    quartet : tuple or None
+        ``(n, salt, x_star, k, rho)`` of the quartet metric, required for it.
+        Left out of the payload for the branch score, so that a branch-score
+        task keeps the digest it had before the quartet metric existed.
     """
     payload = {
         "anchors": [[label, sha] for label, sha in anchors],
@@ -196,6 +241,11 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     # digest it had before illuminations could be continued at all.
     if parent != AB_INITIO or parent_seal:
         payload["parent"] = [parent, parent_seal]
+    if _quartet_parts(metric, quartet):
+        n, salt, x_star, k, rho = quartet
+        payload["quartet"] = {"n": int(n), "salt": int(salt),
+                              "x_star": float(x_star), "k": float(k),
+                              "rho": float(rho)}
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return canonical_digest(b"task", framework_digest.encode("utf-8"),
                             blob.encode("utf-8"))

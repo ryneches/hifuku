@@ -43,6 +43,15 @@ command, and the page says that the site was built without its data.
 Three fixtures, `pass.json`, `newick.json` and `survey.json`, hold what a GPU
 computed, so the JavaScript tests compare with them within tolerances.
 
+The export also writes one framework of the quartet metric,
+`examples/ncldv_markers_quartet/`, from the NCLDV alignments. Its file holds
+the constants of the metric and the sample size N_g of each gene, which the
+page reads and does not compute. The fixture `quartet.json` holds its tasks,
+setups and the anchor distances on the placement taxa of each gene, the
+anchor distances of its chart search, and one pass of the
+gene primase on the device. The page opens and runs a quartet framework,
+but it builds frameworks with the branch score only.
+
 ## The widgets
 
 The page draws its chart, trace and tree with the three widgets in
@@ -87,6 +96,8 @@ with what Python computes:
 | `walkstate.js`, `landscape.js` | Newick and landscape rows | bit for bit |
 | `halt.js` | the QD-score rule | decisions equal; the growth exponent within 4 ulp |
 | `gpu/walk.js`, `gpu/archive.js` | one pass of 512 walkers | 99% of niches equal; fitness within 1e-4 |
+| `chart.js`, `inputs.js` on the quartet example | the chart's and each gene's anchor distances | within the bound of two float64 readings (`precision.quartet_distance_error`) |
+| `gpu/walk.js` on the quartet example | one pass of the walkers of primase | flags equal; each place within the bound of two float32 readings (`precision.quartet_lambda_error`) |
 | `driver.js` | a whole survey of the synthetic gene B | elite count within 10%, best within 1e-3 |
 
 On an NVIDIA GB10 the pass and the survey match Python exactly.

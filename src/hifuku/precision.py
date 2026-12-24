@@ -21,6 +21,7 @@ import numpy as np
 from hifuku.constants import (
     ANCHOR_SNAP_MARGIN,
     ANCHOR_SNAP_MAX_SPLITS,
+    ARITHMETIC_ERROR,
     FF_ADD_RELATIVE_ERROR,
     FF_EXPM1_FLOOR,
     FF_EXPM1_TERMS,
@@ -30,6 +31,7 @@ from hifuku.constants import (
     FF_RSQRT_NEWTON_STEPS,
     FLOAT_TYPES,
     GAIN_FIXED_BITS,
+    QUARTET_RHO,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
     _COMPENSATED_SUM_TERM,
@@ -128,6 +130,8 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     from hifuku.anchor_triangle import barycentric_from_squared
     from hifuku.archive import _set_global_leaf_indices
 
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(triangle.tree_metric, "the precision check")
     coarser(first, second)
     _set_global_leaf_indices(tree, taxon_table)
     anchors = (triangle.r1, triangle.r2, triangle.r3)
@@ -898,6 +902,8 @@ def lambda_tolerance(tree, triangle, taxon_table, first: str,
     from hifuku.anchor_triangle import barycentric_from_squared
     from hifuku.archive import _set_global_leaf_indices
 
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(triangle.tree_metric, "the precision check")
     coarser(first, second)
     _set_global_leaf_indices(tree, taxon_table)
     anchors = (triangle.r1, triangle.r2, triangle.r3)
@@ -911,6 +917,314 @@ def lambda_tolerance(tree, triangle, taxon_table, first: str,
     bound = sum(_lambda_error(readings, triangle, errors[kind], errors["float64"], kind)
                 for kind in (first, second))
     return np.asarray(lambdas[:2], dtype=np.float64), bound
+
+
+# The largest slope of the divergence of one quartet in its scaled length,
+# (2/3) log2 3, and the largest value of G(x) = (x/3) e^-x (2 log2 3 + x/ln 2),
+# at the positive root of B x^2 + (A - 2B) x - A with A = 2 log2 3, B = 1/ln 2.
+# Derived in docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-
+# rounding.py, section 3, and lin1991divergence-higham2002accuracy-quartet-
+# mean-length-sensitivity.py, section 4.
+_QUARTET_SLOPE_MAX = 2.0 / 3.0 * math.log2(3.0)
+_G_A, _G_B = 2.0 * math.log2(3.0), 1.0 / math.log(2.0)
+_G_X = (-(_G_A - 2 * _G_B) + math.sqrt((_G_A - 2 * _G_B) ** 2 + 4 * _G_A * _G_B)) / (2 * _G_B)
+_QUARTET_G_MAX = _G_X / 3.0 * math.exp(-_G_X) * (_G_A + _G_B * _G_X)
+
+
+def _quartet_arithmetic(kind):
+    """The unit roundoff and the ARITHMETIC_ERROR figures of ``kind``.
+
+    Raises
+    ------
+    ValueError
+        If ``kind`` is unrecorded or unknown, or is a precision that the
+        quartet bound does not cover.
+    """
+    coarser(kind, kind)
+    if kind not in ARITHMETIC_ERROR:
+        raise ValueError(
+            f"the quartet bound covers 'float32' and 'float64', and not "
+            f"{kind!r}.  The quartet distance has no float-float form.")
+    return UNIT_ROUNDOFF[kind], ARITHMETIC_ERROR[kind]
+
+
+def _scale_errors(unit, division, path_edges, depth):
+    """``(delta, sigma)``: the relative errors of the scaled lengths and of the
+    mean total length.  Section 1 of the derivation."""
+    total = _gamma(path_edges + 1 + depth, unit)
+    delta = ((1.0 + _gamma(path_edges, unit)) * (1.0 + division) * (1.0 + unit) ** 2
+             / ((1.0 - total) * (1.0 - division)) - 1.0)
+    sigma = (1.0 + total) * (1.0 + division) - 1.0
+    return delta, sigma
+
+
+def quartet_reduction_depth(n_quartets: int, threads: int) -> int:
+    """Return the depth of a device reduction of ``n_quartets`` terms.
+
+    Each of ``threads`` threads adds the terms t, t + T, t + 2T, ... in a
+    chain, and a tree of ceil(log2 T) levels then adds the T partial sums.
+    One term passes through at most ``ceil(N / T) - 1 + ceil(log2 T)``
+    additions.  An addition of a zero partial sum is exact, so the value is
+    also a bound when T is larger than N.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py,
+    section 1c.
+
+    Raises
+    ------
+    ValueError
+        If ``threads`` or ``n_quartets`` is less than 1.
+    """
+    if threads < 1 or n_quartets < 1:
+        raise ValueError(f"a reduction of {n_quartets} terms on {threads} threads "
+                         f"has no depth: both must be at least 1.")
+    return -(-n_quartets // threads) - 1 + (threads - 1).bit_length()
+
+
+def _quartet_depth(n_quartets, kind, sum_depth, threads):
+    """The reduction depth that the bound uses.
+
+    At float64 the default is N - 1, which holds for every order of
+    summation.  At float32 the depth sets most of the bound, so the caller
+    must give it, or the thread count from which it follows.
+    """
+    if sum_depth is not None and threads is not None:
+        raise ValueError("give sum_depth or threads, not both.")
+    if sum_depth is not None:
+        return int(sum_depth)
+    if threads is not None:
+        return quartet_reduction_depth(n_quartets, int(threads))
+    if kind == "float64":
+        return n_quartets - 1
+    raise ValueError(
+        f"a quartet bound at {kind} needs the depth of the device reduction: "
+        f"give sum_depth or threads.  The default of N - 1 would give a bound "
+        f"too large to detect a wrong scale constant.")
+
+
+def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance: float,
+                                   path_edges: int, rho: float = QUARTET_RHO,
+                                   sum_depth: int | None = None,
+                                   threads: int | None = None) -> float:
+    """Return a bound on the rounding error of one computed quartet ``d^2``.
+
+    The bound is on the distance between ``d^2`` computed at precision
+    ``kind`` and the exact ``d^2`` of the same two trees on the same sample.
+    The computation is that of :mod:`hifuku.metric.quartet_reference`: the
+    columns, the mean total length s, the scaled lengths x = k (c / s), the
+    distributions, the divergences, the two reductions over the sample, the
+    rate term and the mixture.  The bound is
+    ``(alpha v + beta) / (1 - alpha)``, with ``v = squared_distance``.
+
+    At "float64", both trees are read on the host.  At "float32", the first
+    tree is read on a device.  The device holds each edge length, k and rho
+    in float32, and computes every step in float32 with the functions of
+    ``ARITHMETIC_ERROR["float32"]``.  It evaluates each divergence term as
+    ``a log(2a / (a + b))``, and gives exactly 0 at a = 0 or a = b, where the
+    exact term is 0.  It can form each scaled length as ``(k / s) c``, which
+    has the same rounding factors as ``k (c / s)`` (section 1a of the
+    derivation).  WGSL has no log1p, so the float32 figures have
+    no source for a log1p.  A device that uses log1p needs its own sourced
+    figure, and the bound does not cover it.  The host evaluates each term as
+    ``a log1p(e)``, with ``e = (a - b) / (a + b)``.  The second tree can be
+    read on the device in the same way, or on the host in float64 and held
+    in float32 (the anchor tables).  The bound covers both.
+
+    The scale error, the reductions and the rate-term error are rigorous.
+    The evaluation of the distributions, of one divergence and of H^2 is
+    first order: the bound drops products of two rounding errors there.  The
+    bound assumes rounding to nearest for +, - and *, and every nonzero edge
+    length a normal number at precision ``kind``.
+
+    The function figures are those of ``ARITHMETIC_ERROR``.  At float64 the
+    library figure for log, 4u, comes from the table of known maximum errors
+    of the GNU C Library manual, which lists measured errors, not
+    guarantees.  At float32 the figures are those of the WGSL specification.
+    The CUDA float32 functions without fastmath are within them by the
+    accuracy tables of the CUDA guide, which are also measured, not
+    guaranteed.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py.
+    Ref: higham2002accuracy (Lemmas 3.1 and 3.3; eqs. (3.4) and (3.5));
+    endres2003metric (Definition 1); w3c2026wgsl (section 15.7.4.1);
+    glibc_manual (known maximum errors of the math functions);
+    cuda_math_accuracy (section 5.6, the accuracy tables).
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    kind : str
+        The precision of the computation, "float32" or "float64".
+    squared_distance : float
+        The exact ``d^2``, a ``d^2`` computed at precision ``kind``, or an
+        upper bound on the exact ``d^2``.
+    path_edges : int
+        The largest number of edges that one central length or one pendant
+        length of either tree adds.  The number of edges of the larger tree,
+        ``n_nodes - 1``, is such a number.
+    rho : float
+        The weight of the rate term, in [0, 1].
+    sum_depth : int or None
+        The largest number of additions through which one term passes in the
+        reduction of the N totals and in the reduction of the N divergences.
+    threads : int or None
+        The thread count of a device that adds a chain of terms in each
+        thread and then adds the partial sums by a tree.  The depth is then
+        :func:`quartet_reduction_depth`.  Give ``sum_depth`` or ``threads``,
+        not both.  At "float32" one of the two is necessary.  At "float64"
+        the default depth is N - 1, which holds for every order of summation.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If ``kind`` is unrecorded, unknown or "float-float", if the call at
+        "float32" gives neither ``sum_depth`` nor ``threads``, if it gives
+        both, or if a ``k u`` or ``alpha`` reaches 1, where the bound has no
+        meaning.
+    """
+    unit, figures = _quartet_arithmetic(kind)
+    depth = _quartet_depth(n_quartets, kind, sum_depth, threads)
+    division, root = figures["division"], figures["sqrt"]
+    e0, e1 = figures["exp"]
+    a_log, r_log = figures["log"]
+
+    delta_1, sigma_1 = _scale_errors(unit, division, path_edges, depth)
+    # The second tree can come from the host in float64, held at ``kind``.
+    host_delta, host_sigma = _scale_errors(UNIT_ROUNDOFF["float64"],
+                                           ARITHMETIC_ERROR["float64"]["division"],
+                                           path_edges, n_quartets - 1)
+    delta_2 = max(delta_1, (1.0 + host_delta) * (1.0 + unit) - 1.0)
+    sigma_2 = max(sigma_1, (1.0 + host_sigma) * (1.0 + unit) - 1.0)
+
+    # Sections 4 to 6: the distributions, one divergence, and the entries
+    # below the normal range.
+    eps_pi = _QUARTET_SLOPE_MAX * (e0 + division) + e1 * _QUARTET_G_MAX + unit
+    e_jsd = (2.0 * unit + division + a_log) / math.log(2.0) + 2.0 * r_log + 8.0 * unit
+    c_norm = r_log + division + unit
+    small = 4.0 * figures["min_normal"]
+    tau = 8.0 * small * (1.0 + math.log(1.0 / small)) / math.log(2.0)
+    shape = (e_jsd + 2.0 * eps_pi + tau
+             + _QUARTET_G_MAX * (delta_1 / (1.0 - delta_1) + delta_2 / (1.0 - delta_2)))
+    # Section 7: the rate term.
+    rate = (-math.log1p(-sigma_1) - math.log1p(-sigma_2)) / 4.0 + 2.0 * root
+    # Sections 8 and 9: the reductions, the mixture and the solved form.
+    alpha = _gamma(depth, unit) + 2.0 * division + c_norm + 7.0 * unit
+    beta = (1.0 - rho) * shape + rho * (rate + unit)
+    if alpha >= 1.0:
+        raise ValueError(
+            f"a quartet distance on {n_quartets} quartets has no rounding bound "
+            f"at {kind}, because alpha reaches 1.")
+    return (alpha * float(squared_distance) + beta) / (1.0 - alpha)
+
+
+def quartet_distance_error(n_quartets: int, kind: str, distance: float, path_edges: int,
+                           rho: float = QUARTET_RHO, sum_depth: int | None = None,
+                           threads: int | None = None) -> float:
+    """Return a bound on the rounding error of one computed quartet distance d.
+
+    The computed d is the square root of the computed ``d^2``.  With Delta
+    the bound of :func:`quartet_squared_distance_error`, the bound on d is
+    ``m + u_s (distance / (1 - u_s) + m)`` with
+    ``m = min(Delta (1 + u_s) / distance, sqrt(Delta))`` and u_s the error of
+    the square root.  The minimum holds for every distance, zero included,
+    because ``|sqrt(a) - sqrt(b)|`` is at most ``|a - b| / sqrt(b)`` and at
+    most ``sqrt(|a - b|)``.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py,
+    section 10.  Ref: higham2002accuracy (Lemma 3.1).
+
+    Parameters
+    ----------
+    n_quartets, kind, path_edges, rho, sum_depth, threads
+        As for :func:`quartet_squared_distance_error`.
+    distance : float
+        The exact d, or a d computed at precision ``kind``.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`quartet_squared_distance_error`.
+    """
+    _unit, figures = _quartet_arithmetic(kind)
+    root = figures["sqrt"]
+    d = float(distance)
+    upper = d / (1.0 - root)
+    squared = quartet_squared_distance_error(n_quartets, kind, upper * upper, path_edges,
+                                             rho, sum_depth, threads)
+    lipschitz = squared * (1.0 + root) / d if d > 0.0 else math.inf
+    m = min(lipschitz, math.sqrt(squared))
+    return m + root * (upper + m)
+
+
+def quartet_lambda_error(squared_distances, triangle, n_quartets: int, kind: str,
+                         path_edges: int, rho: float = QUARTET_RHO,
+                         sum_depth: int | None = None,
+                         placement: str = "float64",
+                         threads: int | None = None) -> float:
+    """Return a bound on how far one quartet reading puts each barycentric
+    coordinate from the exact one.
+
+    The reading computes the three squared distances from a tree to the
+    anchors of ``triangle`` at precision ``kind``, and places the tree with
+    the closed form of :func:`hifuku.anchor_triangle.barycentric_from_squared`
+    at precision ``placement``: "float64" for the host and the CUDA engine,
+    "float-float" for the WGSL engine.  The function bounds each squared
+    distance with :func:`quartet_squared_distance_error`, and moves the
+    bounds to the coordinates with the placement bound of
+    :func:`lambda_tolerance`.  Two readings differ by at most the sum of
+    their two bounds.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py
+    and docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py,
+    sections 6 and 7.  Ref: higham2002accuracy (Lemma 3.1).
+
+    Parameters
+    ----------
+    squared_distances : sequence of float
+        The three squared distances of the float64 reference reading of the
+        tree, to anchors 1, 2 and 3.
+    triangle : AnchorTriangle
+        The chart.  Only its vertices are used.
+    n_quartets, kind, path_edges, rho, sum_depth, threads
+        As for :func:`quartet_squared_distance_error`, for the reading.
+    placement : str
+        The precision of the closed form, "float64" or "float-float".
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`quartet_squared_distance_error`, or if
+        ``placement`` is not "float64" or "float-float".
+    """
+    if placement not in ("float64", "float-float"):
+        raise ValueError(f"the placement runs in 'float64' or 'float-float', and "
+                         f"not in {placement!r}.")
+    values = [float(v) for v in squared_distances]
+    reference = [quartet_squared_distance_error(n_quartets, "float64", v, path_edges, rho)
+                 for v in values]
+    # The reference value plus its bound is an upper bound on the exact d^2.
+    errors = [quartet_squared_distance_error(n_quartets, kind, v + e, path_edges, rho,
+                                             sum_depth, threads)
+              for v, e in zip(values, reference)]
+    readings = [{"s2": v} for v in values]
+    return _lambda_error(readings, triangle, errors, reference, placement)
 
 
 def _residual_squared_error(readings, triangle, errors, reference_errors, kind):

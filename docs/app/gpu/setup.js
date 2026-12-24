@@ -27,7 +27,8 @@ const PLACEMENT = [
 ];
 /** The roles whose kernels use the float-float arithmetic (web_export.ARITHMETIC_ROLES). */
 const ARITHMETIC_ROLES = new Set(["stage.moves", "stage.matrices", "stage.product",
-                                  "stage.placement", "archive.write_winners"]);
+                                  "stage.placement", "stage.quartet_placement",
+                                  "archive.write_winners"]);
 /** The empty slot of the niche map (archive._EMPTY_CELL). */
 const EMPTY_CELL = -1;
 const AUTO = "auto";
@@ -275,7 +276,8 @@ export function buildSetup(framework, rawTask, options) {
   // the walkers in groups of at most M, each walker holding one tree of its
   // group in turn, and tree i becomes candidate i.
   const walk = { M, N: nNodes, L: inputs.sizes.n_leaves, peelBlocks: task.walk.peel_blocks,
-                 workgroup, grid: (/** @type {number} */ g) => grid(g, limits.workgroups) };
+                 workgroup, grid: (/** @type {number} */ g) => grid(g, limits.workgroups),
+                 columnGroups: task.walk.column_groups ?? 0 };
   for (let lo = 0; lo < nSeeds; lo += M) {
     const count = Math.min(M, nSeeds - lo);
     const states = new Uint32Array(M * stateDim);

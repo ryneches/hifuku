@@ -149,7 +149,7 @@ _CAPS: dict = {}
 
 @contextmanager
 def limited(*, storage: int | None = None, buffer: int | None = None,
-            workgroups: int | None = None):
+            workgroups: int | None = None, workgroup_storage: int | None = None):
     """Cap the limit functions of this module inside the ``with`` block.
 
     A survey that is prepared inside the block is sized as on a device with
@@ -158,7 +158,8 @@ def limited(*, storage: int | None = None, buffer: int | None = None,
     """
     saved = dict(_CAPS)
     for key, value in (("storage", storage), ("buffer", buffer),
-                       ("workgroups", workgroups)):
+                       ("workgroups", workgroups),
+                       ("workgroup_storage", workgroup_storage)):
         if value is not None:
             _CAPS[key] = int(value)
     try:
@@ -187,6 +188,12 @@ def workgroup_limit() -> int:
     """Return the largest workgroup count that one dispatch dimension can hold."""
     return _capped("workgroups",
                    int(default_device().limits["max-compute-workgroups-per-dimension"]))
+
+
+def workgroup_storage_limit() -> int:
+    """Return the largest workgroup memory, in bytes, that one kernel can declare."""
+    return _capped("workgroup_storage",
+                   int(default_device().limits["max-compute-workgroup-storage-size"]))
 
 
 def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,

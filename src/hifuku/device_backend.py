@@ -77,6 +77,10 @@ class DeviceHandle:
     #: The node and leaf count of every tree in the survey.
     n_nodes: int
     n_leaves: int
+    #: The placement of the gene for a chart with the quartet metric
+    #: (:class:`~hifuku.cpu_backend.QuartetPlacement`), or None for the
+    #: branch score.
+    placement: Any = None
     #: Every niche the driver has been given, sorted, and the pool slot each one
     #: lives in.  The driver draws parents by niche, because a niche is a
     #: function of the run parameters and a slot is not, so ``submit_batch``
@@ -147,21 +151,23 @@ class DeviceBackend:
 
     # -- setup ------------------------------------------------------------
 
-    def _extent(self, ctx: RunContext, origin: float) -> float:
+    def _extent(self, ctx: RunContext, origin: float, triangle=None) -> float:
         """Half-width of the device allocation, from the chart or from the caller.
 
         ``"auto"`` reads it off the chart: no two trees are further apart than
         ``R = 1``, so a barycentric coordinate cannot leave ``[1 - R/h, R/h]``
         and a wider allocation holds cells no survey can occupy.  A number
         given instead is a memory bound, and a tree outside it goes to the
-        sink.
+        sink.  ``triangle`` is the triangle that places the walkers, when it
+        is not the chart of ``ctx``.
         """
         from hifuku.anchor_triangle import grid_extent
 
         extent = self.gpu_params.extent
         if extent != AUTO:
             return float(extent)
-        return float(grid_extent(ctx.triangle, origin))
+        return float(grid_extent(ctx.triangle if triangle is None else triangle,
+                                 origin))
 
     def prepare(self, ctx: RunContext, params, *,
                 n_restored: int = 0) -> DeviceHandle:
@@ -170,8 +176,17 @@ class DeviceBackend:
         ``n_restored`` is the number of elites that ``resume`` will place.  The
         engine's ``_allocate`` sizes the pool to hold these elites and the
         niches that the budget can reach.
+
+        For a chart with the quartet metric, this computes the placement of
+        the gene, as the host backend does
+        (:class:`~hifuku.cpu_backend.QuartetPlacement`), on
+        ``ctx.quartet_n`` quartets.  The anchor distances on the placement
+        taxa of the gene place the walkers, so they also set the extent of
+        the device allocation.  A gene
+        below the placement floor raises ``PlacementFloorError`` here.
         """
         from hifuku.archive import _set_global_leaf_indices
+        from hifuku.metric import QuartetMetric
         from hifuku.metric.branch_score import require_measurable_anchors
 
         r1, r2, r3 = ctx.anchors
@@ -189,7 +204,12 @@ class DeviceBackend:
         # candidate rather than for some.  The host backend refuses the same
         # combination in its own prepare, so neither engine reaches the
         # undefined path and the two agree by construction.
-        require_measurable_anchors(seed_trees[0], (r1, r2, r3))
+        placement = None
+        if isinstance(ctx.triangle.tree_metric, QuartetMetric):
+            from hifuku.cpu_backend import QuartetPlacement
+            placement = QuartetPlacement.build(ctx, params.cell)
+        else:
+            require_measurable_anchors(seed_trees[0], (r1, r2, r3))
 
         # Whether the chart can measure the gene is a property of the question,
         # so it is settled above, before anything about the machine.  The shape
@@ -209,7 +229,9 @@ class DeviceBackend:
         _warn_if_parents_go_stale(params)
 
         grid = device_grid(params.cell, params.origin,
-                           self._extent(ctx, params.origin))
+                           self._extent(ctx, params.origin,
+                                        None if placement is None
+                                        else placement.triangle))
 
         for t in (*seed_trees, r1, r2, r3):
             _set_global_leaf_indices(t, ctx.taxon_table)
@@ -233,7 +255,8 @@ class DeviceBackend:
             ctx=ctx, params=params, canon=list(canon), canon_seeds=canon_seeds,
             anchors=(r1, r2, r3), grid=grid,
             rng=np.random.default_rng(params.seed),
-            n_nodes=canon_seeds[0].n_nodes, n_leaves=canon_seeds[0].n_leaves)
+            n_nodes=canon_seeds[0].n_nodes, n_leaves=canon_seeds[0].n_leaves,
+            placement=placement)
         return self._allocate(ctx, params, common, n_restored)
 
     def seed(self, handle: DeviceHandle) -> None:
@@ -242,9 +265,11 @@ class DeviceBackend:
         The descriptor and the log-likelihood come from the host, so the seeded
         archive matches the CPU survey exactly.  That includes which trees are
         seeded: the anchors fix the chart's coordinates and are not candidates
-        on it, so neither engine places them.
+        on it, so neither engine places them.  For a chart with the quartet
+        metric, the descriptor comes from the placement of the gene, as on the
+        host.
         """
-        from hifuku.archive import EliteArchive, locate_tree
+        from hifuku.archive import EliteArchive, _set_global_leaf_indices, locate_tree
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
@@ -253,7 +278,12 @@ class DeviceBackend:
         scratch = EliteArchive(cell=params.cell, origin=params.origin)
         niches, fits, states, places = [], [], [], []
         for tree in handle.canon_seeds:
-            lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
+            if handle.placement is not None:
+                # The host backend places a seed of a quartet chart this way.
+                _set_global_leaf_indices(tree, ctx.taxon_table)
+                lam1, lam2, z = handle.placement.locate(tree)
+            else:
+                lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
             i, j = scratch.niche_of(lam1, lam2)
             ci, cj = i + n_off, j + n_off
             if not (0 <= ci < n_side and 0 <= cj < n_side):

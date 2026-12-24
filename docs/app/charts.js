@@ -30,12 +30,11 @@
 // Ref: deleeuw2009smacof; gower1966pcoa; laman1970rigidity; jacobs1997pebble.
 
 import { jacobiEigh } from "@hifuku/exact/linalg.js";
-import { branchScore } from "@hifuku/phylo/metric.js";
-import { anchorDistances, barycentricFromSquared, chartConstants, embedTriangle, triangleQuality,
-  trilaterationArrays } from "./chart.js";
+import { anchorDistances, barycentricFromSquared, chartConstants, embedTriangle, treeDistance,
+  triangleQuality, trilaterationArrays } from "./chart.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
-/** @typedef {import("@hifuku/phylo/metric.js").MetricOptions} MetricOptions */
+/** @typedef {import("./chart.js").MetricOptions} MetricOptions */
 
 /**
  * @typedef {{maxSweeps: number, smacofIters: number, smacofTol: number}} Numerics
@@ -304,7 +303,7 @@ export function chartTable(trees, labels, metric, numerics) {
   const toAnchor = trees.map(() => new Array(n));
   const distance = (/** @type {number} */ g, /** @type {number} */ a) => {
     let s = toAnchor[g][a];
-    if (s === undefined) toAnchor[g][a] = s = branchScore(trees[g], trees[a], metric)[0];
+    if (s === undefined) toAnchor[g][a] = s = treeDistance(trees[g], trees[a], metric)[0];
     return s;
   };
   triples.forEach(([a, b, c], column) => {

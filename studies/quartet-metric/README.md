@@ -12,7 +12,7 @@ chart and steer the walkers of a survey. It also measures how the steps of
 each walk move fall into refinement within a cell, mixing between nearby
 cells and exploration across the region of a gene's elites. The study is
 exploratory. Its measurements and their interpretation are in
-[`FINDINGS.md`](FINDINGS.md).
+[`FINDINGS.md`](https://github.com/ryneches/hifuku/blob/main/studies/quartet-metric/FINDINGS.md).
 
 ## Steps
 
@@ -55,6 +55,71 @@ The steps that make runs, in the order of the findings:
 10. `class_targeted.py`: the profiles of moves aimed at one class each. It
     runs in parallel over trees. Its settings are environment variables,
     listed in its header, and it records them in `settings.txt`.
+11. `scale_denominator.py`: the tree-scaled form with the mean central length
+    and with the mean total quartet length as the denominator, for several
+    scale constants, and the distance to the star tree as the internal edges
+    shrink.
+12. `quality_null.py`: the quality of the 45 pairs of anchor trees, and its
+    spread under a label-permuted null at sample sizes up to every quartet
+    of the taxa, against the spread of two models.
+13. `quality_floors.py`: three floors of the quality (a shuffle test for
+    each pair, and the Cantelli and normal floors of the shared-taxa
+    variance) on the NCLDV anchor trees at 49, 35 and 25 taxa and on GTDB
+    RNA polymerase trees at 100 and 200 taxa.
+14. `floor_binning.py`: the change of the library quality floor from the
+    grouping of scaled lengths, against the exact floor or a finer grouping,
+    and against the floors of the stored run of `quality_floors.py`.
+15. `device_columns.py`: the quartet columns on the GPU. On CUDA, the
+    parent walk and the postorder pass, with one or several columns for each
+    thread, alone, beside the peel in one kernel, and fused into the loop of
+    the peel, against a step of the branch-score walk kernel. On WGSL, a
+    column dispatch, the columns fused into the peel dispatch, and the
+    reduction that the placement dispatch would add. It checks every kernel
+    against the host columns. It needs a CUDA device and a WebGPU adapter.
+    `--quick` runs 128 taxa and N = 4096 only.
+16. `end_to_end.py`: the driver of two steps, with the records of
+    `studies/study.py`. `survey` surveys the ten core alignments of
+    [`ncldv-markers`](../ncldv-markers/README.md) (run
+    `results_core/20261211T084338Z`) with the quartet metric and the
+    settings of the survey step of [`chart-fidelity`](../chart-fidelity/README.md).
+    `measure` runs `measure_survey.py` on that survey and on a branch-score
+    survey file of `chart-fidelity`, and writes the record fidelity, the
+    measures of a mapping for the chart and the best plane, the dimension
+    count and the clusters of each. The stored runs are
+    `results_survey/20261223T223157Z` (6.5 minutes on CUDA on an NVIDIA
+    GB10), and `results_measure/20261224T052512Z`, of the branch-score survey
+    `chart-fidelity/results_survey/20261222T094751Z` (about 50 minutes on
+    that machine, most of it the exact quartet distances of the largest
+    archives). The survey ran from a separate worktree with `--results`, so
+    its `run.log` and its `plan.toml` name the alignments by a path in that
+    worktree, which was removed after the run; they are the files of this
+    repository at the commit in `code.txt`. The SHA-256 digests of the two
+    survey files that the stored measure run read are in its
+    `settings.json` and in `FINDINGS.md`.
+    `control` surveys the genes with the branch score on the charts and the
+    cell of the quartet survey, and `controls` measures each survey's
+    elites with the other metric and the control beside the quartet survey.
+    The stored runs are `results_control/20261224T002005Z` (6 minutes on
+    CUDA) and `results_controls/20261224T061518Z` (8 minutes). The control
+    also ran from a separate worktree, so its `run.log` and its `plan.toml`
+    name the alignments by a path in that removed worktree, as for the
+    survey. The measure and controls runs also ran from a separate worktree
+    with `--results`. The earlier runs `results_measure/20261223T224449Z`
+    and `results_controls/20261224T002918Z` mapped the quartet elites to
+    the plane with the stored anchor distances of the chart search, each on
+    the taxa that its anchor pair shares, not with the anchor distances on
+    the placement taxa of the gene, and their chart measures of the quartet
+    survey are superseded.
+
+```
+python studies/quartet-metric/end_to_end.py survey --device cuda
+python studies/quartet-metric/end_to_end.py measure --survey <time> \
+    --branch-score studies/chart-fidelity/results_survey/<time>/chart_fidelity.h5
+python studies/quartet-metric/end_to_end.py control --survey <time> --device cuda
+python studies/quartet-metric/end_to_end.py controls --survey <time> \
+    --control <time> \
+    --branch-score studies/chart-fidelity/results_survey/<time>/chart_fidelity.h5
+```
 
 The analysis scripts print tables from the stored runs and write nothing:
 `move_steps_split.py`, `move_mix_target.py`, `move_mix_bounded.py`,

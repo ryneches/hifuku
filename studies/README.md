@@ -145,6 +145,17 @@ radius_spr_nni.py                            shipped
 radius_spr_nni_split.py                      shipped
 class_targeted.py                            shipped
 class_targeted_split.py                      shipped
+scale_denominator.py                         shipped
+quality_null.py                              shipped
+quality_floors.py                            shipped
+floor_binning.py                             shipped
+device_columns.py                            shipped
+end_to_end.py                                shipped
+measure_survey.py                            shipped
+results_survey/<time>                        generated: python studies/quartet-metric/end_to_end.py survey --device cuda
+results_measure/<time>                       generated: python studies/quartet-metric/end_to_end.py measure --survey <time> --branch-score <survey file>
+results_control/<time>                       generated: python studies/quartet-metric/end_to_end.py control --survey <time> --device cuda
+results_controls/<time>                      generated: python studies/quartet-metric/end_to_end.py controls --survey <time> --control <time> --branch-score <survey file>
 results_compare_count_form/<time>            generated: python studies/quartet-metric/compare_count_form.py
 results_compare_forms/<time>                 generated: python studies/quartet-metric/compare_forms.py
 results_missing_taxa/<time>                  generated: python studies/quartet-metric/missing_taxa.py
@@ -155,6 +166,11 @@ results_move_steps/<time>                    generated: python studies/quartet-m
 results_elite_extent/<time>                  generated: python studies/quartet-metric/elite_extent.py
 results_radius_spr_nni/<time>                generated: python studies/quartet-metric/radius_spr_nni.py
 results_class_targeted/<time>                generated: NUMBA_THREADING_LAYER=workqueue python studies/quartet-metric/class_targeted.py
+results_scale_denominator/<time>             generated: python studies/quartet-metric/scale_denominator.py
+results_quality_null/<time>                  generated: python studies/quartet-metric/quality_null.py
+results_quality_floors/<time>                generated: python studies/quartet-metric/quality_floors.py
+results_floor_binning/<time>                 generated: python studies/quartet-metric/floor_binning.py
+results_device_columns/<time>                generated: python studies/quartet-metric/device_columns.py
 ```
 
 ### `gtdb-archaea`

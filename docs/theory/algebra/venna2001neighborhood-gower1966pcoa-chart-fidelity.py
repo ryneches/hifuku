@@ -1,9 +1,11 @@
-"""Two identities that let the fidelity of a chart be measured without the
+"""Three identities that let the fidelity of a chart be measured without the
 full distance matrix.
 
 Ref: gower1966pcoa (a Euclidean distance as the distance between coordinate
 vectors).
 Ref: venna2001neighborhood (equations 1 and 2, trustworthiness and continuity).
+Ref: endres2003metric (the square root of the Jensen-Shannon divergence is a
+metric that embeds in a Hilbert space).
 
 1. The squared distance over all pairs is a spread about the centroid.  For
    points v_1 .. v_N in a Euclidean space, with centroid vbar,
@@ -40,11 +42,27 @@ Ref: venna2001neighborhood (equations 1 and 2, trustworthiness and continuity).
    estimates S^2 without bias, so the standard error of Mhat is
    c N sqrt((1 - m/N) s^2 / m).  At m = N the variance is zero and Mhat = M.
 
+3. For a metric with no explicit coordinates (the quartet metric), the
+   squared distance over all pairs comes from the distances.  With
+   R_i = sum_j d_ij^2, the row sum of point i,
+
+       sum_{i<j} d_ij^2 = (1/2) sum_i R_i,
+
+   a sum over points.  So a simple random sample of m points estimates it
+   by (N / 2) mean_s R, without bias, as in 2.  Where the distance is
+   Euclidean, identity 1 then makes this N times the spread of the trees.
+   The quartet distance is Euclidean in this sense for every rho: the square
+   root of the divergence embeds in a Hilbert space (endres2003metric), so
+   does the square root of the rate term, and the mixed distance embeds in
+   the direct sum of the two
+   (endres2003metric-tavare1986-quartet-scale-and-rate.py, section 3).
+
 The script checks identity 1 for several point counts and dimensions, with
 every coordinate a free symbol, and checks the expectation and the variance in
 2 by enumerating every sample of m points, with every penalty a free symbol.
-The penalties, N, m and k are not fixed by the theory, so they stay symbols or
-range over several values.
+It checks 3 in the same way, with every distance a free symbol.  The
+penalties, the distances, N, m and k are not fixed by the theory, so they
+stay symbols or range over several values.
 """
 import itertools
 
@@ -102,3 +120,27 @@ n_points = 4
 p = sp.symbols(f"p0:{n_points}", real=True)
 _check("m = N gives Mhat = M",
        sp.expand((1 - c * n_points * sum(p) / n_points) - (1 - c * sum(p))))
+
+# ---------------------------------------------------------------------------
+print("3. A sample of points estimates the squared distance over all pairs")
+# For a metric with no explicit coordinates, the squared distance over all
+# pairs comes from the distances themselves.  With R_i = sum_j d_ij^2, the
+# sum over pairs is (1/2) sum_i R_i, a sum over points, so the sampled
+# estimate (N / 2) mean_s R has expectation sum_{i<j} d_ij^2.  The distances
+# are free symbols, symmetric, with a zero diagonal.
+for n_points, m in ((4, 2), (5, 2), (5, 3)):
+    d = {}
+    for i in range(n_points):
+        for j in range(i + 1, n_points):
+            d[(i, j)] = d[(j, i)] = sp.Symbol(f"d_{i}_{j}", positive=True)
+    R = [sum(d[(i, j)] ** 2 for j in range(n_points) if j != i)
+         for i in range(n_points)]
+    pairs = sum(d[(i, j)] ** 2 for i in range(n_points)
+                for j in range(i + 1, n_points))
+    _check(f"N = {n_points}: sum_(i<j) d^2 = (1/2) sum_i R_i",
+           sp.expand(pairs - sum(R) / 2))
+    samples = list(itertools.combinations(range(n_points), m))
+    estimates = [sp.Rational(n_points, 2) * sum(R[i] for i in s) / m
+                 for s in samples]
+    _check(f"N = {n_points}, m = {m}: E[(N/2) mean_s R] = sum_(i<j) d^2",
+           sp.expand(sum(estimates) / len(samples) - pairs))

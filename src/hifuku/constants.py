@@ -58,17 +58,28 @@ WGSL_RUNTIME_GROUP: int = 1
 
 #: The limits that the WebGPU specification grants every device unless a
 #: page asks for more: the largest storage buffer that one binding holds, the
-#: largest buffer, and the largest workgroup count of one dispatch dimension.
+#: largest buffer, the largest workgroup count of one dispatch dimension, and
+#: the largest workgroup memory of one kernel, in bytes.
 #: A survey exported for the browser is sized to these, so that it runs on
 #: any WebGPU device.
 WEBGPU_DEFAULT_LIMITS: dict = {"storage": 134217728, "buffer": 268435456,
-                               "workgroups": 65535}
+                               "workgroups": 65535, "workgroup_storage": 16384}
 
 # Invocations per workgroup in the WGSL likelihood kernels, one invocation per
 # site pattern.  64 is a multiple of the SIMD width of NVIDIA, Apple and AMD
 # GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The
 # product kernel's tree reduction needs a power of two.
 WGSL_WORKGROUP_SIZE: int = 64
+# The workgroups of each walker in the WGSL quartet column dispatch
+# (quartet.wgsl).  Each invocation reads one quartet column at a time, so a
+# walker has this many times WGSL_WORKGROUP_SIZE columns in progress.  Each
+# workgroup first writes the post-order row of every internal node to its
+# workgroup memory.  Measured on an NVIDIA GB10 (Vulkan), for the column and
+# placement dispatches of one step: on the NCLDV markers (61 taxa,
+# N_g = 3650, 192 walkers) 1.48 ms at 4 groups, 1.35 ms at 8 and 1.21 ms at
+# 16; on 512 GTDB taxa (N_g = 2549, 128 walkers) 1.44, 1.29 and 1.25 ms.
+# The walk step changed by less than its noise of about 1%.
+WGSL_QUARTET_COLUMN_GROUPS: int = 16
 # The compiled WGSL pipelines kept for reuse, least recently used first out.
 # A kernel whose source holds per-call sizes or offsets compiles once for each
 # distinct source, so the cache needs a bound.  A survey runs a few dozen
@@ -117,6 +128,57 @@ FF_MUL_RELATIVE_ERROR: float = (
 # sum and product, so that each satisfies the standard model with it.
 # Derived in docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
 UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
+# The error of the operations and library functions that a computation at each
+# precision uses, beyond the unit roundoff of +, - and *.  One unit in the last
+# place (ULP) of a result y is at most 2u |y|.
+#   "division": the relative error of a division.
+#   "sqrt": the relative error of a square root.
+#   "exp": (e0, e1); the computed exp(-x) has relative error at most e0 + e1 x
+#       for a normal result.
+#   "log": (a_l, r_l); the computed log(y) has error at most a_l + r_l |log y|.
+#       At float64 a computed log1p also has relative error at most r_l.  At
+#       float32 the figures have no source for log1p, because WGSL has none,
+#       so a device log1p needs its own sourced figure.
+#   "min_normal": the smallest normal number.
+# float64 is the host.  Division and sqrt are correctly rounded (IEEE 754).
+# exp, log, log1p, log2 and cosh are taken as 2 ULP (4u): the largest maximum
+# known error that the GNU C Library manual lists for these functions in
+# double precision on x86_64 and AArch64 (its table of known maximum errors of
+# the math functions).  The list holds measured errors, not guarantees, and
+# it does not list log2.  So the value is an assumption.
+# float32 is a device, with the figures of the WGSL specification for f32
+# (section 15.7.4.1): a division within 2.5 ULP, sqrt inherited from
+# 1 / inverseSqrt (inverseSqrt within 2 ULP, then the division), exp within
+# 3 + 2|x| ULP, and log within an absolute 2^-21 on [0.5, 2] and 3 ULP outside.
+# The CUDA guide (section 5.6) gives, for the float32 functions that numba
+# calls without fastmath, the largest observed distance from the correctly
+# rounded result: 0 ULP for a division and for sqrtf (IEEE 754), 2 ULP for
+# expf and 1 ULP for logf.  With the half ULP of the correct rounding, each is
+# within the WGSL figure above, so the same figures cover the CUDA engine.
+# The guide states that these are measured errors, not guarantees.  The fast
+# intrinsics (__logf: 3 ULP outside [0.5, 2] from the correctly rounded
+# result) are not covered, so a CUDA kernel of this bound must not use
+# fastmath.
+# Ref: w3c2026wgsl (section 15.7.4.1); glibc_manual (known maximum errors of
+# the math functions); cuda_math_accuracy (section 5.6, the accuracy tables);
+# higham2002accuracy (Theorem 2.2).
+ARITHMETIC_ERROR: dict = {
+    "float64": {
+        "division": UNIT_ROUNDOFF["float64"],
+        "sqrt": UNIT_ROUNDOFF["float64"],
+        "exp": (4 * UNIT_ROUNDOFF["float64"], 0.0),
+        "log": (0.0, 4 * UNIT_ROUNDOFF["float64"]),
+        "min_normal": 2.0 ** -1022,
+    },
+    "float32": {
+        "division": 5 * UNIT_ROUNDOFF["float32"],
+        "sqrt": ((1 + 5 * UNIT_ROUNDOFF["float32"])
+                 / (1 - 4 * UNIT_ROUNDOFF["float32"]) - 1),
+        "exp": (6 * UNIT_ROUNDOFF["float32"], 4 * UNIT_ROUNDOFF["float32"]),
+        "log": (2.0 ** -21, 6 * UNIT_ROUNDOFF["float32"]),
+        "min_normal": 2.0 ** -126,
+    },
+}
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand
@@ -590,6 +652,109 @@ _BRANCH_SCORE_SNAP: float = 1e-14
 ANCHOR_SNAP_MAX_SPLITS: int = 2 ** 23
 ANCHOR_SNAP_MARGIN: float = 2.0
 
+# ---- Tree metric (quartet Jensen-Shannon distance) ----
+# The largest quartet sample, and the size of the sample that the chart
+# search, the quality floor and ordination compare two trees on.  When the taxa
+# give at most this many quartets, the metric uses all of them.
+#
+# A survey places each gene on each chart from a sample of N_g quartets, the
+# smallest size at which the position error of the gene matches the cell
+# (anchor_triangle.quartet_sample_size).  N_g is estimated on a pilot of this
+# many quartets and is at most this value.  So the value is the pilot size and
+# the cap.
+#
+# The value is a declared limit of cost, not a property of a dataset.  The
+# reason is a timing: on the NVIDIA GB10, the quartet phase of a CUDA walk step
+# added up to 32% to the step at 16,384 quartets and at most 5% at 4,096
+# (studies/quartet-metric, device_columns.py).  A gene that needs more
+# quartets than the cap gets the cap, and the survey warns.
+QUARTET_N: int = 16384
+# The largest share of the first-order position error that the second-order
+# term of a quartet placement may have.  The first-order error of a coordinate
+# is sigma_i f and the root mean square of its second-order term is
+# (1/2) f^2 R_i, f^2 = (Q - N) / (N (Q - 1)), so the share rises as N falls.
+# The placement sample of a gene is at least the size at which the share is at
+# most this value (docs/theory/algebra/
+# estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+# section 3j; anchor_triangle.quartet_sample_floor).  The value is a declared
+# tolerance, not derived and not measured.
+#
+# The reason for 0.1: the floor is where the first-order error stops being a
+# good estimate, and a share of 0.1 changes that estimate very little.  The
+# deviations of the sample means are taken as normal, which is the limit for
+# a large sample.  Under that approximation the first- and second-order terms
+# are uncorrelated (section 3k).  So at a share s the whole error is the
+# first-order error times sqrt(1 + s^2), which is 1.005 at s = 0.1.  A sample
+# sized to the cell from the whole error would be larger by a factor of about
+# 1 + s^2, so by about 1% at the floor.  Above the floor the share falls as
+# 1/sqrt(N).  On the ten Nucleocytoviricota markers the floor is 10 to 46
+# quartets, and the cell of 0.02 needs 1,666 to 4,674, so the floor seldom
+# sets N_g.  It sets N_g for a cell much wider than the position error.
+QUARTET_SECOND_ORDER_TOLERANCE: float = 0.1
+# The largest quartet sample on which the host survey computes the distances
+# from a walker to the three anchors on one thread.  A larger sample uses
+# every numba thread.  The value is a declared limit of cost, not a property
+# of a dataset.  A parallel region that starts after the serial likelihood
+# waits for the threads to start again.  On the NVIDIA GB10 (20 threads),
+# after about 1 ms of serial work, one call took 1.19 ms on one thread and
+# 1.27 ms at best on 2 to 20 threads at 4,000 quartets, and 2.42 ms against
+# 2.12 ms at 8,000 quartets.  The result does not depend on the number of
+# threads.
+QUARTET_SERIAL_MAX_QUARTETS: int = 4096
+# The salt that the seed of the quartet sample mixes with the taxa.  The value
+# is arbitrary.  It is a fixed odd 64-bit integer, below 2^63 so that it is
+# also a non-negative int64.  A change to it changes every sample, and so every
+# quartet distance.
+QUARTET_SALT: int = 0x2F6A9C35D1E84B07
+# The scaled length x* where the Fisher information of the quartet
+# distribution with respect to ln x has its maximum, so where a relative change
+# of length moves the distribution most.  The tree-scaled length is
+# x = k_F c / s, with s the mean total quartet length of the tree and
+# k_F = x* r_F a constant of each framework.  r_F is the geometric mean of
+# s_A / cbar_A over the anchor trees, computed from the anchors and not stored
+# here.  So a quartet of an anchor at its mean central length cbar_A gets x
+# near x*.  Derived in docs/theory/algebra/
+# endres2003metric-tavare1986-quartet-scale-and-rate.py, section 1.
+QUARTET_X_STAR: float = 1.7737363239205020
+# The default weight of the rate term in the squared quartet distance,
+# d^2 = (1 - rho) d_shape^2 + rho H^2.  At 0 the distance compares the shapes
+# of the trees only.  The two terms have different scales, so rho is not the
+# importance of the rate.  Derived as a metric in docs/theory/algebra/
+# endres2003metric-tavare1986-quartet-scale-and-rate.py, section 3.
+QUARTET_RHO: float = 0.0
+# The least number of taxa that a gene must share with the three anchors of a
+# chart before the quartet distance places the gene on that chart.
+#
+# The value is measured, not derived.  In studies/quartet-metric (FINDINGS.md,
+# "Missing taxa must not count as distance"), quartets from the shared taxa
+# gave a Spearman correlation of 0.95 to 0.99 with the complete trees while
+# about 25 or more taxa were shared.  Below about 20 shared taxa the agreement
+# fell.
+QUARTET_MIN_TAXA: int = 25
+# The false-pass level of the quality floor of the quartet metric.  A pair of
+# trees passes the floor when its quality is above
+#     q_min = sqrt((1 - delta)/delta) sqrt(V) / E0,
+# with V the variance of d_shape^2 under a random relabeling of the taxa.
+# Cantelli's inequality limits the probability that an unrelated pair passes
+# to delta, apart from the parts that the derivation does not fix: a remainder
+# of V, and the offset b = E0 - E[d_shape^2] of the mean, which the floor sets
+# to 0 by declaration.  The
+# formula is derived in docs/theory/algebra/
+# hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py.
+# delta is declared, not derived and not measured.  The study run
+# studies/quartet-metric/results_quality_floors/20261223T160737Z compares the
+# floor with a shuffle test.
+QUARTET_QUALITY_DELTA: float = 0.01
+# The largest number of groups of scaled lengths in each tree when the quality
+# floor computes V_pair.  Up to this number of distinct lengths among the
+# resolved quartets of the sample, each distinct length is one group and the
+# floor is exact.  A tree with more distinct lengths is put into this number
+# of groups of equal count, and each group takes its mean length.  The value
+# is a declared limit of cost and memory, not a derived value: the floor keeps
+# matrices of this size squared.  The change of the floor from the groups is
+# measured in studies/quartet-metric/results_floor_binning/20261223T153234Z.
+QUARTET_FLOOR_BINS: int = 2048
+
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle
 # quality Q (near-collinear-anchor guard).
@@ -694,6 +859,18 @@ CLOUD_LABEL_MAX_CHARS: int = 48
 # cluster or between clusters.  On the ten NCLDV marker genes this misplaced 4
 # of 10 anchor trees; 10 nearest points placed every anchor among its own gene.
 LANDMARK_NEIGHBORS: int = 10
+# The most pairs of trees for which an ordination under the quartet metric
+# computes the distance directly (hifuku.ordination.quartet_distances).  Up to
+# this number, every pair is computed.  Above it, the pairs of a subset of the
+# trees, and the pairs between that subset and the other trees, are computed,
+# to this number in total, and the other trees are placed by the rule of
+# project_landmarks.  The value is a declared limit of cost, not a property of
+# a dataset: a pair costs N divergences, and on the NVIDIA GB10 with 20 numba
+# threads the pair kernel computed 12,800 pairs per second at N = 16,384 (200
+# trees of 60 taxa).  So the limit is about 5 minutes there, and the full
+# computation reaches 2,828 trees.  The 9,351 elites of the Nucleocytoviricota
+# survey, 4.4e7 pairs, would take about an hour.
+QUARTET_ORDINATION_MAX_PAIRS: int = 4_000_000
 
 # ---- Chart fidelity ----
 # The neighborhood size of the trustworthiness and continuity of a chart.  On
@@ -713,6 +890,23 @@ FIDELITY_EXACT_MAX: int = 4000
 # elites), 400 sampled elites estimated a trustworthiness of 0.8232 with a
 # standard error of 0.006.
 FIDELITY_SAMPLE: int = 400
+# The limit of FIDELITY_EXACT_MAX for the quartet metric, a declared cost limit.
+# A quartet distance costs one divergence for each quartet of the sample, so the
+# record measure reads far fewer distances for this metric than for the branch
+# score.  Up to this limit it reads every pair, n (n - 1) / 2; above it, it reads
+# FIDELITY_SAMPLE rows of n.  The two counts are equal at n = 2 FIDELITY_SAMPLE
+# + 1, one above the limit, so from the limit to the next n the count rises by
+# n, as below the limit (319,600 to 320,400 pairs), and the cost has no step at
+# the limit.  On the NVIDIA GB10 (20 CPU
+# threads), the pair kernel read 15,000 to 18,400 distances a second on a sample
+# of 16,384 quartets, the cap QUARTET_N (records of 1,251 to 2,397 elites of 49
+# taxa).  At the cap, a record of up to this many elites then takes at most
+# about 21 s, and a larger record 22 to 27 ms for each elite: about 4 minutes
+# for 10,000 elites.  The time is proportional to the sample size.
+QUARTET_FIDELITY_EXACT_MAX: int = 2 * FIDELITY_SAMPLE
+# The chart fidelity printed by the command line prints a progress line after
+# each record once it has run this long, in seconds.
+FIDELITY_PROGRESS_SECONDS: float = 30.0
 # Elites whose distances to every other elite are computed at one time.  The
 # memory of one block is about four arrays of this many rows by the elite count,
 # in float64.

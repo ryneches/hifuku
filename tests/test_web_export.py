@@ -204,15 +204,109 @@ def test_every_task_and_run_gives_one_template_of_each_kernel():
     assert sources > len(templates)
 
 
+@pytest.fixture(scope="module")
+def quartet_task():
+    """The quartet example's task of QUARTET_GENE, prepared and recorded as
+    the export prepares it, with its framework, run and roles."""
+    from hifuku.batch import WorkSpec
+    from hifuku.survey_io import SurveyRun
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    web = _exporter()
+    dataset = web.QUARTET_EXAMPLES["ncldv_markers_quartet"]
+    framework, _spec, batch = web.framework_for(dataset, "quartet")
+    batch.work = [WorkSpec(chart=0, genes=[web.QUARTET_GENE])]
+    batch.params = {**batch.params, "seed": web.SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = [t for t in run.tasks if t.chart == 0][0]
+    record, roles, handle, _backend = web.prepare_task(run, task, ARITHMETICS[0])
+    handle.archive.resident.release()
+    return {"web": web, "framework": framework, "run": run, "task": task,
+            "record": record, "roles": roles, "placement": handle.placement}
+
+
+def test_a_quartet_task_writes_the_tables_of_its_placement(quartet_task):
+    """The setup of a quartet task writes the quartet tables of the placement
+    of the gene, allocates the column buffer for N_g quartets, and runs the
+    column and quartet placement kernels."""
+    from hifuku.wgsl import placement as wp
+    s = quartet_task
+    record, placement = s["record"], s["placement"]
+    assert record["quartet_n"] == placement.n
+    assert len(placement.triangle.tree_metric.sample) == placement.n
+    inputs = record["inputs"]
+    buffers = dict(inputs["walk_buffers"])
+    assert buffers["walk_quartet_cols"] == wp.column_words(placement.n)
+    assert "walk_place_scratch" not in buffers
+    written = {op["name"]: _words(op["data"]) for op in record["setup"] if op["op"] == "write"}
+    assert np.array_equal(written["walk_place_data"], _words(inputs["place_data"]))
+    leaves = record["canon"]
+    assert len(leaves) == record["n_leaves"]
+    roles = {step["role"] for op in record["setup"] if op["op"] == "run" for step in op["steps"]}
+    assert {"stage.columns", "stage.quartet_placement"} <= roles
+    assert "stage.placement" not in roles
+
+
+def test_the_quartet_kernel_templates_give_back_their_sources(quartet_task):
+    """Each kernel of a quartet task, its two quartet kernels included, gives
+    a template that, filled with the source's own literals, gives back the
+    source."""
+    web, roles = quartet_task["web"], quartet_task["roles"]
+    assert {"stage.columns", "stage.quartet_placement"} <= set(roles)
+    for role, source in roles.items():
+        template = web.kernel_template(role, source)
+        assert web.fill_template(template, web.template_values(role, source)) == source, role
+
+
+def test_the_quartet_framework_file_round_trips_the_metric_and_the_survey_sample(quartet_task):
+    """The quartet fields of the framework file give back the constants of
+    the framework, the salt as an exact integer included, and N_g of the
+    gene is the sample size that a survey of the gene stores."""
+    import dataclasses
+    import warnings
+    from hifuku.cpu_backend import CpuBackend
+    from hifuku.driver import run_survey
+    s = quartet_task
+    web, framework, record = s["web"], s["framework"], s["record"]
+    fields = json.loads(json.dumps(web.quartet_fields(framework, [record])))
+    q = fields["quartet"]
+    assert fields["metric"] == "quartet"
+    assert int(q["salt"]) == framework.quartet_salt
+    assert (q["k"], q["n"], q["rho"], q["x_star"]) == (
+        framework.quartet_k, framework.quartet_n, framework.quartet_rho,
+        framework.quartet_x_star)
+    assert fields["quartet_n"] == {web.QUARTET_GENE: record["quartet_n"]}
+    params = dataclasses.replace(s["run"].params, n_iters=2, checkpoint_every=1,
+                                 n_walkers=1, walk_steps=1, halt=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = run_survey(CpuBackend(), s["run"].context(s["task"]), params, monitor=False)
+    assert result.quartet_n == fields["quartet_n"][web.QUARTET_GENE]
+
+
+def test_kernels_of_another_metric_join_the_kernel_files():
+    """A role that the kernel files lack is added, and a role that they hold
+    with another template is refused."""
+    web = _exporter()
+    kernels = {"v": {"templates": {"stage.peel": "a"}, "sources": {"a": "peel"}}}
+    web.add_kernels(kernels, {"v": {"templates": {"stage.peel": "a", "stage.columns": "b"},
+                                    "sources": {"a": "peel", "b": "columns"}}}, "q")
+    assert kernels["v"]["templates"] == {"stage.peel": "a", "stage.columns": "b"}
+    assert kernels["v"]["sources"]["b"] == "columns"
+    with pytest.raises(RuntimeError, match="stage.peel"):
+        web.add_kernels(kernels, {"v": {"templates": {"stage.peel": "c"},
+                                        "sources": {"c": "other"}}}, "q")
+
+
 #: The files that the application page and its tests read.  The export is
 #: not in the repository: CI writes it before it builds the site and before
 #: it runs the JavaScript tests, so it is always made from the code at hand.
 _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
-               "examples/ncldv_markers/framework.json", "kernels-fast-fma.json",
+               "examples/ncldv_markers/framework.json",
+               "examples/ncldv_markers_quartet/framework.json", "kernels-fast-fma.json",
                "kernels-fast-split.json", "kernels-int-split.json", "defaults.json"}
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
-             "params.json", "host_math.json", "archives.json"}
+             "params.json", "host_math.json", "archives.json", "quartet.json"}
 
 
 @pytest.mark.slow
@@ -260,3 +354,16 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         for gene, made in genes.items():
             assert made["task"]["gene"] == gene, (dataset, gene)
             assert not {"M", "params", "per_checkpoint", "n_checkpoints", "grid"} & set(made["task"])
+    # The quartet example names its metric, holds N_g of every gene, and
+    # its fixture holds the setup and the triangle of every gene.
+    example = json.loads((app / "examples" / "ncldv_markers_quartet" / "framework.json").read_text())
+    quartet = json.loads((fixtures / "quartet.json").read_text())
+    assert example["metric"] == "quartet"
+    assert set(example["quartet_n"]) == set(example["alignments"])
+    for gene, made in quartet["setup"]["ncldv_markers_quartet"].items():
+        assert made["task"]["quartet_n"] == example["quartet_n"][gene] == made["triangle"]["n"]
+    # The branch-score examples do not name a metric, as before the quartet
+    # metric.
+    for dataset in ("synthetic_2d", "ncldv_markers"):
+        assert "metric" not in json.loads(
+            (app / "examples" / dataset / "framework.json").read_text())

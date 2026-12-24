@@ -115,6 +115,7 @@ nav:
   - Theory:
     - theory/index.md
     - "Stopping a Survey: Settings and Trade-offs": theory/halt.md
+    - The Quartet Metric: theory/quartet-metric.md
     - Datums and Shorelines: theory/datum.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md

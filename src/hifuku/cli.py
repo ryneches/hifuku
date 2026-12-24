@@ -34,12 +34,24 @@ _OCCUPANCY_HELP = (
     "alignment, and this drops them, at the cost of the taxa it drops."
 )
 
+_METRIC_HELP = (
+    "the tree metric of the charts (default %(default)s). 'quartet' is the "
+    "quartet Jensen-Shannon distance, whose scale constant comes from the tree "
+    "of every gene; --w applies to 'branch_score' only")
+
 _FIDELITY_HELP = (
     "do not measure how faithfully each chart shows its elites. By default the "
     "measure is printed and stored in the survey file: trustworthiness and "
-    "continuity (estimated from a sample above a few thousand elites), the "
+    "continuity (estimated from a sample above 4,000 elites, or above 800 "
+    "with the quartet metric), the "
     "fraction of squared tree distance the chart keeps, the out-of-plane "
-    "residual, and the tree distance between elites within one cell side")
+    "residual, and the tree distance between elites within one cell side. "
+    "With the branch score this takes seconds. With the quartet metric each "
+    "distance is a sum over the quartet sample: on the 20 CPU threads of an "
+    "NVIDIA GB10, up to about "
+    "21 s for a record of 800 elites and about 25 ms for each elite above it "
+    "(4 minutes for 10,000 elites), at a sample of 16,384 quartets. The "
+    "estimated count of distances is printed first")
 
 
 def _report_fidelity(survey, runs) -> None:
@@ -50,8 +62,45 @@ def _report_fidelity(survey, runs) -> None:
     value estimated from a sample of elites carries its standard error.
     "in cell" is the median tree distance between elites within one cell side
     of each other, over the median over all pairs.
+
+    For the branch score, the measures come from the split coordinates of
+    the elites.  For the quartet metric, they come from the distances of
+    pairs of elites on one quartet sample (:func:`hifuku.fidelity.distance_fidelity`).
+    Each quartet distance costs one divergence for each quartet of the
+    sample, so for the quartet metric this prints the number of distances
+    before it measures, and a progress line after each record once the
+    measurement takes more than ``FIDELITY_PROGRESS_SECONDS``.
     """
-    made = survey.measure_fidelity(runs)
+    import time
+
+    from hifuku.constants import FIDELITY_PROGRESS_SECONDS
+    from hifuku.fidelity import distance_pairs
+    from hifuku.metric import QuartetMetric
+
+    progress = None
+    if isinstance(survey.metric, QuartetMetric):
+        todo = [rec for run in runs for rec in run.surveys
+                if survey.fidelity_of(run, rec) is None]
+        counts = [distance_pairs(len(rec.archive.elites)) for rec in todo]
+        total = sum(counts)
+        if total:
+            print(f"chart fidelity: {total:,} quartet distances over "
+                  f"{len(todo)} records, each on a sample of up to "
+                  f"{survey.metric.n:,} quartets", file=sys.stderr, flush=True)
+            started = time.perf_counter()
+            done_pairs = [0]
+
+            def progress(_run, rec, done, n_records):
+                done_pairs[0] += counts[done - 1]
+                elapsed = time.perf_counter() - started
+                if elapsed < FIDELITY_PROGRESS_SECONDS:
+                    return
+                left = elapsed * (total - done_pairs[0]) / max(done_pairs[0], 1)
+                print(f"  chart fidelity: {done} of {n_records} records "
+                      f"({rec.gene}), {elapsed:.0f} s, about {left:.0f} s left",
+                      file=sys.stderr, flush=True)
+
+    made = survey.measure_fidelity(runs, progress=progress)
     if not made:
         return
     print("chart fidelity, against the exact tree distances between elites:")
@@ -94,6 +143,7 @@ def _resolve_model(name, seq_type):
 def _cmd_inspect(args):
     """Execute the inspect command: print a summary of a survey file."""
     from hifuku.anchor_triangle import triangle_quality
+    from hifuku.metric import QuartetMetric
     from hifuku.survey_io import Survey
     s = Survey.load(args.file)
     fw = s.framework
@@ -116,9 +166,13 @@ def _cmd_inspect(args):
         m = tri.tree_metric
         Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
         b01, b02, b12 = tri.qual[0, 1], tri.qual[0, 2], tri.qual[1, 2]
+        weight = f"w={m.w:g}" if hasattr(m, "w") else f"metric={type(m).__name__}"
         print(f"chart {ci} {chart.label}: anchors={'/'.join(chart.anchors)}  "
-              f"w={m.w:g}  Q={Q:.4g}")
-        print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
+              f"{weight}  Q={Q:.4g}")
+        # The quality of a pair is B_frac for the branch score, and
+        # 1 - d_shape^2 / E0 for the quartet metric.
+        quality = "quartet quality" if isinstance(m, QuartetMetric) else "B_frac"
+        print(f"  anchor {quality}: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
     # One block per run rather than per chart.  Two runs may hold the same gene
     # on the same chart, and printing them under the chart would stack two
     # answers with nothing to tell them apart.
@@ -290,11 +344,15 @@ def _select_charts(args, paths, labels):
     fixes which corner is which, so alignments taken in the order they were
     given would make the charts depend on that order: two orders of one set of
     files could choose different charts, or one chart mirrored.
+
+    ``--metric quartet`` computes the scale constant k_F of the quartet metric
+    from the tree of every gene before the chart search.  The spec records the
+    metric and k_F, so ``Framework.build`` uses the same value.
     """
     from hifuku.batch import Batch, WorkSpec
     from hifuku.charts import assign_genes, chart_table
     from hifuku.framework import FrameworkSpec
-    from hifuku.metric import BranchScoreMetric
+    from hifuku.metric import BranchScoreMetric, QuartetMetric
 
     pairs = sorted(zip(labels, paths), key=lambda pair: pair[0])
     labels = [label for label, _path in pairs]
@@ -302,7 +360,13 @@ def _select_charts(args, paths, labels):
     occupancy = getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY)
     _tt, trees, _model_label = _load_pool(paths, labels, args.model,
                                           min_occupancy=occupancy)
-    metric = BranchScoreMetric(w=args.w)
+    metric_name = getattr(args, "metric", "branch_score")
+    if metric_name == "quartet":
+        metric = QuartetMetric.from_anchors(trees, labels=labels)
+        quartet = dict(metric="quartet", quartet_k=metric.k)
+    else:
+        metric = BranchScoreMetric(w=args.w)
+        quartet = {}
     selection = _selection_params_cls().resolve(
         _param_overrides(args, _selection_params_cls()))
 
@@ -326,7 +390,7 @@ def _select_charts(args, paths, labels):
     spec = FrameworkSpec(
         alignments=dict(zip(labels, (str(p) for p in paths))),
         charts=anchor_sets, model=args.model, w=args.w,
-        min_occupancy=occupancy)
+        min_occupancy=occupancy, **quartet)
     batch = Batch(
         framework=spec, label=getattr(args, "label", None) or "",
         work=[WorkSpec(chart=i, genes=names)
@@ -908,6 +972,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
     pc.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
+    pc.add_argument("--metric", default="branch_score",
+                    choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pc.add_argument("--min-occupancy", type=float,
                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
                     help=_OCCUPANCY_HELP)
@@ -927,6 +993,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "cpu", "cuda", "wgsl"], help=_DEVICE_HELP)
     pr.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
+    pr.add_argument("--metric", default="branch_score",
+                    choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pr.add_argument("--min-occupancy", type=float,
                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
                     help=_OCCUPANCY_HELP)

@@ -11,6 +11,17 @@ All measurements so far use the *Nucleocytoviricota* run
 trees have m = 49 taxa, so there are C(49, 4) = 211,876 quartets. Any count
 of quartets below holds for m = 49 only, unless the text says otherwise.
 
+The adopted scaled length is x = k_F·c/s̄, with s̄ the mean total quartet
+length (see "Tree-scaled length" below). Every measurement in this note,
+except the comparison in that section, was made under the earlier form
+x = x*·c/c̄, with c̄ the mean central length. The measurements stay as they
+were made. Where a claim depends on the denominator, the section says so.
+The largest change is to pendant edges: under the adopted form a pendant
+length enters s̄, so a slide on a pendant edge changes the x of every quartet.
+The move-step results ("Surprise: slides on pendant branches do not move the
+chart position" and every section after it) need remeasuring under the
+adopted form before the steering work uses them.
+
 ## The metric
 
 Each quartet of taxa gets a distribution over its three resolved types,
@@ -29,21 +40,55 @@ alignment length. Most quartets are then fully resolved, and quartets of the
 same type contribute 0.6% of the squared distance. That form is a topology
 metric in practice.
 
-## Tree-scaled length: one constant, derived
+## Tree-scaled length: mean total length, scale from the anchors
 
-The adopted form is x = x*·c/c̄, where c is the central length of the quartet
-and c̄ is the mean central length over the quartets held. The constant x* =
-1.7737363239205020 maximizes the Fisher information of the quartet
+The adopted form is x = k_F·c/s̄, where c is the central length of the
+quartet and s̄ is the mean total quartet length (central plus pendant) over
+the quartets held. The scale constant is k_F = x*·r_F, where r_F is the
+geometric mean of s̄_A/c̄_A over the anchor trees of the framework, each on
+its own sample. c̄_A is the mean central length of an anchor. The constant
+x* = 1.7737363239205020 maximizes the Fisher information of the quartet
 distribution with respect to ln x
-(`endres2003metric-tavare1986-quartet-scale-and-rate.py`). The choice of the
-mean for c̄ is declared, not derived.
+(`endres2003metric-tavare1986-quartet-scale-and-rate.py`). With k_F, an anchor
+quartet at its tree's mean central length sits near x*. r_F is computed from
+each framework's anchors, not derived and not fixed in the code.
 
-On 600 elites (60 per gene, N = 4096 quartets), length carries 35% of the
-squared distance. Ordination trustworthiness and continuity are 0.921 and
-0.970, against 0.867 and 0.949 for branch score. Spearman correlation with
-branch score is 0.81. Scaling x* by 1/4 or by 4 moves the length share to
-58% or 10%, and the ordination quality moves with it but stays above branch
-score.
+The study first used x = x*·c/c̄, with c̄ the mean central length. That form
+does not change when every internal edge shrinks by one factor, so a
+near-star tree reads as resolved as the original tree, and the star tree is
+a jump (`lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py`,
+item 7). With s̄, the pendant lengths hold the denominator up as the internal
+edges shrink, and every quartet goes to the uniform distribution.
+
+The rerun (`scale_denominator.py`, run `20261223T123156Z`) used 600 elites (60
+per gene, N = 4096 quartets). Over these trees, c̄/s̄ has median 0.149 and
+range 0.1155 to 0.2109, so s̄/c̄ runs from 4.7 to 8.7. The length share is the
+share of the squared distance from quartets of the same type in both trees.
+
+| Variant | k | Length share | Trustworthiness | Continuity | Spearman vs branch score |
+|---|---|---|---|---|---|
+| (a) c̄, k = x* | 1.774 | 35% | 0.9207 | 0.9697 | 0.81 |
+| (b) s̄, k = x* | 1.774 | 66% | 0.9303 | 0.9782 | 0.88 |
+| (c) s̄, k = x*·median(s̄/c̄) | 11.92 | 35% | 0.9195 | 0.9696 | 0.83 |
+| (d) s̄, k = 4·x*·median(s̄/c̄) | 47.67 | 9% | 0.8938 | 0.9565 | 0.80 |
+| (e) s̄, k = x*·median(s̄/c̄)/4 | 2.98 | 61% | 0.9263 | 0.9754 | 0.87 |
+
+Branch score gives a trustworthiness of 0.867 and a continuity of 0.949 on
+these elites. Variant (c) keeps the balance of topology and length of
+variant (a), and its ordination quality is the same within 0.002. In variant
+(b) the median x is 0.22, far below x*, and 85% of quartets have x below 0.5.
+The adopted k_F is the form of variant (c), with the median over elites
+replaced by the geometric mean over the anchors. A single constant measured
+on one dataset was rejected, because s̄/c̄ varies by a factor of almost two
+across these trees alone.
+
+The continuity check shrank the internal edges of three elites (capsid,
+pATPase, rnapol1) by t = 0.1, 0.01, 0.001 and 0. Under variant (a), the
+distance to the original tree stays 0 and the distance to the star tree stays
+at 0.447 to 0.464 for every t > 0, and both jump at t = 0. Under variant (c),
+the distance to the star tree falls smoothly, for capsid from 0.477 to
+0.357, 0.103, 0.013 and 0, and the distance to the original tree rises to
+the distance from the original tree to the star tree.
 
 ## The Poisson-count form separates genes by alignment length
 
@@ -135,13 +180,20 @@ to 77% of all quartets, and many NNIs change only quartets of this kind.
 
 ## Surprise: slides on pendant branches do not move the chart position
 
-Pendant edges never lie on the central path of a quartet, so the quartet
-metric does not see the lengths of terminal branches. More than half of the
+This section holds only for the earlier form x = x*·c/c̄. Pendant edges
+never lie on the central path of a quartet, so under that form the quartet
+metric did not see the lengths of terminal branches. More than half of the
 branch-length slides (σ = 0.01) moved the chart position by exactly zero.
 Slides on internal edges moved it by 0.01 to 0.1 of a median NNI step. Under
-this metric, slides refine a tree inside its niche and do not move it to
+that form, slides refined a tree inside its niche and did not move it to
 another niche. The rate term sees pendant lengths, because its statistic is
 the mean of the central and pendant lengths.
+
+Under the adopted form x = k_F·c/s̄, this is no longer true. A pendant
+length is part of s̄, so a slide on a pendant edge changes the x of every
+quartet by the same relative amount
+(`lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py`,
+item 2). The step of a pendant slide has not been measured under this form.
 
 ## NNI steps span a wide range
 
@@ -190,9 +242,10 @@ drawn inside each class of changed quartets.
   that an NNI changes was 120/m² to 210/m². The median share that changes
   type fell as m⁻³. An internal slide changed a median share of about
   70/m².
-- **The scale c̄ adds 5% to 12% of the step.** Every central length that a
-  move changes also moves the mean central length, and so the x of every
-  quartet.
+- **The scale c̄ adds 5% to 12% of the step (earlier form).** Every central
+  length that a move changes also moves the mean central length, and so the
+  x of every quartet. Under the adopted form, the denominator s̄ also moves
+  with every pendant length, and its share of the step is not measured.
 - **Step fidelity needs N to grow as m².** The median relative error of a
   sampled step was about constant along N ∝ m²: 0.53 at m = 49 and
   N = 1024, 0.45 at m = 100 and N = 4096, 0.31 at m = 200 and N = 16,384,
@@ -221,14 +274,18 @@ The moves of the walk were applied to NCLDV elites on their four charts
 NJ anchors. NNIs and slides used a version of each move that records the
 edge. SPR and the global scale used the library kernels. Slides had
 σ = 0.01 and the scale had width 0.2, the defaults. Steps were computed on
-a fixed sample of 2^17 quartets, in barycentric units.
+a fixed sample of 2^17 quartets, in barycentric units. All steps in this
+section were measured under the earlier form x = x*·c/c̄.
 
 - **A global scale move does not move the chart position.** All steps
-  were below 2 × 10⁻¹⁵. The tree-scaled length divides by the mean central
-  length, so a common factor on all branch lengths cancels. Only the rate
-  term would see this move.
-- **A slide on a pendant edge does not move the chart position.** All
-  pendant slides gave a step of zero, about half of all slides.
+  were below 2 × 10⁻¹⁵. The earlier form divides by the mean central
+  length, so a common factor on all branch lengths cancels. The adopted
+  form divides by the mean total length, and the factor cancels there too.
+  Only the rate term would see this move.
+- **A slide on a pendant edge did not move the chart position.** All
+  pendant slides gave a step of zero, about half of all slides. Under the
+  adopted form a pendant slide changes s̄ and so every x, and this result
+  does not hold.
 - **NNI and slide steps follow edge length and changed share.** A
   regression of log step on the log of the edge length over c̄ and the log
   of the changed share gave exponents near 1 for both moves, with R² of
@@ -356,6 +413,8 @@ controls give this:
 - **NNI with the edge chosen by its predicted step.** The predicted step
   is the share of quartets that the NNI changes, S(a, b, c, e)/Q, times the
   edge length over c̄. It needs only the subtree sizes and the edge length.
+  Under the adopted form, the scaled edge length is k_F times the edge
+  length over s̄, and the predictor needs that change.
 
 The experiment applied SPR at d = 1, 2, 3, 4, 6, 8, 12 and with no limit
 (20 per radius per tree), and up to 120 NNIs per tree, to three elites of
@@ -399,7 +458,7 @@ primase, and 0.37 to 0.40 for GTDB at m = 200 and 800. Single moves scatter
 about this line by a factor of about 3. The free slope was 0.95 to 1.27.
 
 The rule aims each variation at a class. With the predicted displacement
-k × share × x_edge / c̄ (k = 0.38):
+k × share × x_edge / c̄ (k = 0.38, measured under the earlier form):
 
 - Refine: a slide (0.20), a scale move (0.05), or an NNI whose predicted
   displacement is below h (0.35).
@@ -442,7 +501,9 @@ this rule is 0.65, so the NNI ceiling was raised to 0.70 for the test.
   long edges. The predictor draws 256 quartets from the changed set by
   their count vectors, reads the tree, the moved tree and the anchors on
   them, and maps (S/Q) times the mean change of each squared distance
-  through the chart. It holds c̄ fixed. The standard deviation of
+  through the chart. It holds c̄ fixed. Under the adopted form it would
+  hold s̄ fixed, but every move that changes the length of a quartet path,
+  pendant slides included, changes s̄. The standard deviation of
   log(measured/predicted) fell from 0.85–1.12 to 0.30–0.56 on NCLDV, and
   from about 1.2 to 0.53 and 0.88 on GTDB at m = 200 and 800. The share of
   mix NNIs that mixed rose to 0.80–1.00 on NCLDV.
@@ -524,6 +585,542 @@ direction. A rate above 1/5 asks for larger steps, and a rate below 1/5
 asks for smaller steps. `Archive.place_batch(..., outcomes=True)` already returns an
 outcome code for each candidate (1: a new niche, 2: an improved elite), so the rate costs
 nothing to report.
+
+## Three floors of the quality
+
+The quality of a pair is 1 - d_shape^2 / E0. For two unrelated trees, made
+by a random permutation of the taxon labels of one tree, the quality is
+near 0. Its spread does not fall with the number N of sampled quartets. In
+`results_quality_null/20261223T140636Z` (45 NCLDV anchor pairs, 49 taxa),
+the standard deviation of the shuffled quality was about 0.025 from
+N = 4,096 to every quartet, while a model of N independent quartets gave
+0.0016 to 0.011. The spread comes from quartets that share taxa.
+`hubert1976quadratic-hoeffding1951combinatorial-quartet-quality-floor.py`
+derives the variance of the part of d^2 that comes from pairs of taxa, as a
+sum of quadratic assignment statistics (hubert1976quadratic, Eq. (3)).
+
+`results_quality_floors/20261223T160737Z` compares three floors at a
+declared level delta = 0.01:
+
+- **shuffle**: the 99th percentile of the quality of 199 shuffles of the
+  pair, with E0 recomputed for each shuffle;
+- **Cantelli**: sqrt((1 - delta)/delta) sqrt(V) / E0, from
+  `quality_floor` of `hifuku.metric.quartet`;
+- **normal**: z_0.99 sqrt(V) / E0, an assumption of normality that the
+  derivation does not prove,
+
+with V the derived pair variance plus the variance of N independent
+quartets. That second term is the larger of its two values for the two
+orders of the trees, so the floor does not depend on the order. The parts
+that the derivation does not fix are set to zero: a remainder of V, and
+the offset b = E0 - E[d^2] of the mean. The false-pass rate is the share of
+300 further shuffles of each pair, not used to set any floor, whose quality
+exceeds the floor. The NCLDV subsets of 35
+and 25 taxa are three random subsets for each pair. The GTDB trees are
+neighbor-joining trees of six archaeal RNA polymerase markers on one random
+subset of their 967 common taxa. The cost is the median wall time for each
+pair on 8 threads.
+
+| Data | Taxa | Floor | Median floor | False-pass rate | Real pairs passing | Cost (s) |
+|---|---|---|---|---|---|---|
+| NCLDV | 49 | shuffle | 0.070 | 0.014 | 45/45 | 1.16 |
+| NCLDV | 49 | Cantelli | 0.270 | 0 | 45/45 | 0.092 |
+| NCLDV | 49 | normal | 0.063 | 0.020 | 45/45 | 0.092 |
+| NCLDV | 35 | shuffle | 0.102 | 0.014 | 135/135 | 1.26 |
+| NCLDV | 35 | Cantelli | 0.377 | 0 | 135/135 | 0.080 |
+| NCLDV | 35 | normal | 0.088 | 0.021 | 135/135 | 0.080 |
+| NCLDV | 25 | shuffle | 0.147 | 0.014 | 135/135 | 0.72 |
+| NCLDV | 25 | Cantelli | 0.544 | 0 | 135/135 | 0.044 |
+| NCLDV | 25 | normal | 0.127 | 0.021 | 135/135 | 0.044 |
+| GTDB | 100 | shuffle | 0.037 | 0.012 | 15/15 | 2.41 |
+| GTDB | 100 | Cantelli | 0.151 | 0 | 15/15 | 0.23 |
+| GTDB | 100 | normal | 0.035 | 0.013 | 15/15 | 0.23 |
+| GTDB | 200 | shuffle | 0.021 | 0.012 | 15/15 | 4.19 |
+| GTDB | 200 | Cantelli | 0.114 | 0 | 15/15 | 0.37 |
+| GTDB | 200 | normal | 0.027 | 0.003 | 15/15 | 0.37 |
+
+- **The derived variance predicts the null spread on most pairs.** The
+  ratio of the model standard deviation to the shuffled one had a median of
+  1.08, 1.09 and 1.10 on NCLDV at 49, 35 and 25 taxa (range 0.91 to 1.27),
+  and 1.17 and 1.48 on GTDB at 100 and 200 taxa. On 19 of the 315 NCLDV
+  pairs the ratio was below 1, with a least value of 0.912; there the model
+  is too small. At 200 GTDB taxa a quarter of the model variance is the
+  independent-quartet term, which has no correction for a finite
+  population.
+- **The mean offset was small.** The mean shuffled quality, an estimate of
+  b / E0, was within ±0.0075 of 0 for every pair and taxon count, and
+  within ±0.0011 on GTDB. At 25 taxa the sample is every quartet, so b = 0
+  there, and the spread of ±0.0075 is the noise of a mean of 300 shuffles.
+- **The normal floor passes about twice the declared share on NCLDV.** Its
+  rate was 0.020 to 0.021. Two causes can add to this, and the run does not
+  separate them: a lower tail of d^2 that is longer than a normal tail, and
+  the pairs on which the model variance is too small. Normality is an
+  assumption here, not a result. On GTDB the rate was 0.003 and 0.013.
+- **Cantelli passed no shuffled pair**, at floors about four times the
+  normal floors.
+- **The shuffle test gave 0.012 to 0.014.** The percentile interpolates
+  between order statistics, which puts the expected rate near 0.015. The
+  198th of 199 ordered values would give 0.01.
+- **E0 need not be recomputed for each shuffle.** With the E0 of the pair
+  reused, a shuffled quality changed by at most 0.018, and the median floor
+  by less than 0.001. At 25 taxa the sample is every quartet, so E0 does not
+  change.
+- **Every real pair passed every floor.** The least real quality was 0.61 at
+  25 taxa, against a largest Cantelli floor of 0.56. The smallest margin of
+  a real pair above its Cantelli floor was 0.078.
+- The floors grow as the taxa get fewer: the median normal floor was 0.063,
+  0.088 and 0.127 at 49, 35 and 25 taxa.
+- **The grouping of lengths hardly moves the floor.** In
+  `results_floor_binning/20261223T153234Z`, the floor with 512 groups of
+  scaled lengths for each tree differed from the exact floor, with one group
+  for each distinct length, by at most 3.9 × 10⁻⁵ of its value on NCLDV and
+  3.4 × 10⁻⁵ on GTDB. The trees had at most 1,905 distinct lengths. The
+  exact floor took 0.06 s for each pair at 49 NCLDV taxa and 0.18 s at 200
+  GTDB taxa, against 0.04 s and 0.07 s with groups. The library keeps up to
+  2,048 groups, so every pair of the table above has the exact floor. The
+  binning run compared the floor before V_quartet took the larger of its two
+  orders.
+
+## Quartet columns on the GPU
+
+`device_columns.py`, run `results_device_columns/20261223T190320Z`, on an
+NVIDIA GB10 (48 multiprocessors). The trees are neighbor-joining trees of
+seven concatenations of the nine GTDB archaeal RNA polymerase markers, pruned
+to 128, 512 and 2048 taxa. No seven single markers share 2048 taxa. A CUDA
+survey of one wave of M = 192 walkers (128 at 2048 taxa and protein, where
+192 do not fit in device memory) runs one pass from these trees, and every
+kernel then reads the walkers' trees. The mean leaf depth is 14, 26 and 36
+edges, and the largest is 29, 53 and 76. The alignments are random, with
+1000 DNA patterns or 400 protein patterns. CUDA kernels run one block of 128
+threads for each walker, with at most 128 registers, as the walk kernel
+does. A time is the best of 7 launches of all M walkers, launch to
+synchronize, in milliseconds.
+
+Two column algorithms were measured. The **parent walk** climbs from the four
+leaves of the quartet together. The climb at the node lowest in the
+post-order (a leaf, or the least `node_order_pos`) moves up first, so all
+leaves of the quartet below a node are at it when its edge is read, and the
+mask of those leaves is the value of the postorder pass. The climb stops
+where the four meet. It needs `node_order_pos`, which the walk kernel keeps
+current, and no scratch. The **postorder pass** traverses `node_order` and
+keeps the 4-bit value of each node in a per-thread column of a scratch array
+in global memory. "walk4" advances four climbs in one thread; "post8" keeps
+eight columns in the 4-bit fields of one word.
+
+Column pass and the block sum of `c + p` alone, DNA walkers. At 128 and 512
+taxa, where both runs have 192 walkers, the protein walkers give the same
+times within 0.5 ms. At 2048 taxa the protein run has 128 walkers, so its
+times do not compare.
+
+| Taxa | N | walk1 | walk4 | post1 | post8 |
+|---:|---:|---:|---:|---:|---:|
+| 128 | 4096 | 0.42 | 0.47 | 1.64 | 1.52 |
+| 128 | 16384 | 1.44 | 1.62 | 6.25 | 4.30 |
+| 512 | 4096 | 0.61 | 0.68 | 8.59 | 5.07 |
+| 512 | 16384 | 2.16 | 2.44 | 33.96 | 17.04 |
+| 2048 | 4096 | 1.57 | 1.50 | 39.42 | 11.98 |
+| 2048 | 16384 | 6.05 | 5.94 | 156.37 | 45.81 |
+
+The walk column with one column per thread against the walk step. "Step" is
+one step of the branch-score walk kernel, from the slope of its kernel time
+over passes of 2 and 6 steps. "Branch block" is the anchor-distance block of
+that kernel alone, which the quartet phase replaces. "Peel" is a copy of
+`_peel_local_logL` alone. The "walk1 phase" is the column pass, `s_T`, and the
+divergence pass against three anchors. "+ separate" is the time that the
+phase adds to the peel in one kernel; "+ fused" is the time that it adds when
+the column items extend the loop of the peel, after the patterns padded to a
+warp boundary. The net change is (+ separate − branch block) / step.
+
+| Taxa | States | M | N | Step | Branch block | Peel | walk1 phase | + separate | + fused | Net change of step |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | DNA | 192 | 4096 | 4.47 | 0.20 | 4.51 | 0.50 | 0.43 | 0.43 | +5.1% |
+| 128 | DNA | 192 | 16384 | 4.47 | 0.20 | 4.52 | 1.84 | 1.64 | 1.77 | +32.3% |
+| 128 | protein | 192 | 4096 | 16.09 | 0.20 | 11.65 | 0.54 | 0.45 | 0.41 | +1.6% |
+| 128 | protein | 192 | 16384 | 16.09 | 0.20 | 11.65 | 1.93 | 1.83 | 1.66 | +10.2% |
+| 512 | DNA | 192 | 4096 | 18.34 | 0.55 | 17.87 | 0.69 | 0.62 | 0.66 | +0.4% |
+| 512 | DNA | 192 | 16384 | 18.34 | 0.55 | 17.93 | 2.55 | 2.36 | 2.54 | +9.9% |
+| 512 | protein | 192 | 4096 | 63.35 | 0.55 | 46.75 | 0.69 | 0.69 | 0.54 | +0.2% |
+| 512 | protein | 192 | 16384 | 63.35 | 0.55 | 46.87 | 2.52 | 2.39 | 2.16 | +2.9% |
+| 2048 | DNA | 192 | 4096 | 73.80 | 2.13 | 72.47 | 1.67 | 1.26 | 1.30 | -1.2% |
+| 2048 | DNA | 192 | 16384 | 73.80 | 2.13 | 72.41 | 6.48 | 5.63 | 6.22 | +4.7% |
+| 2048 | protein | 128 | 4096 | 227.15 | 2.13 | 144.87 | 1.36 | 1.92 | 1.14 | -0.1% |
+| 2048 | protein | 128 | 16384 | 227.15 | 2.13 | 144.89 | 5.11 | 5.51 | 5.08 | +1.5% |
+
+- **The parent walk is faster than the postorder pass in every case.** Its
+  cost follows N times the depth of the leaves; the postorder pass follows N
+  times the number of nodes. Over the 12 cases, post1 took 3.7 to 32.1 times
+  as long as walk1 (3.9 to 25.8 on DNA), and post8 took 3.0 to 8.4 times as
+  long as walk1 (on DNA 3.6 and 3.0 at 128 taxa, 7.6 to 8.3 above).
+  Packing eight columns into one word cut the time of the postorder pass by
+  1.1 to 3.4 times on DNA and by up to 4.3 times on protein.
+- **Four climbs in one thread do not help.** walk4 needs 86 registers against
+  53. It was 11 to 14% slower at 128 and 512 taxa. At 2048 taxa it was 2 to
+  5% faster on DNA and 1 to 9% faster on protein.
+- **Fusing into the loop of the peel gives no gain.** For walk1 the fused and
+  separate forms differ by at most 0.8 ms, in both directions, without a
+  pattern. The fused kernels need 123 to 128 registers against 96 to 128
+  for the separate kernels, and the fused walk4 kernel lost up to 1.6 ms on
+  protein. The separate post8 kernel on protein was up to 47.1 ms slower than
+  its column pass and the peel together, at 128 registers. Occupancy is 4
+  blocks a multiprocessor for the peel in every form, set by the pinned 128
+  registers.
+- **The quartet phase costs little against the branch-score block it
+  replaces, except at few taxa and large N.** At N = 4096 the net change of
+  the step is at most about 5% (+5.1% for 128 DNA taxa). At N = 16384 it
+  is +32% for 128 DNA taxa, +10% for 128 protein taxa and 512 DNA taxa,
+  and +5% or less above that. The
+  phase is about N · depth work against the peel's n · patterns · states²,
+  so it weighs most on small trees and short alignments.
+- **A caterpillar of 2048 taxa is the worst case of the walk.** Its leaves
+  have a mean depth near 1024, and walk1 took 15.7 ms at N = 4096 and 62.9 ms
+  at N = 16384, against 14.3 and 53.9 ms for post8. The real trees of 2048
+  taxa here are about 28 times shallower. Every walker of this case holds
+  the same tiled tree, and its check compares the topology and the central
+  length of walker 0 only. The real trees were read after one walk pass
+  from the start trees (mean leaf depth 14, 26 and 36, largest 29, 53 and
+  76). Trees that become deeper over a long run of SPR moves are not
+  covered.
+- The divergence pass adds 0.1 to 0.4 ms to the column pass at every size.
+- The peel's log-likelihood in the fused and separate kernels differed from
+  the peel alone by at most 3.8 × 10⁻¹⁶ relative, on DNA only. The peel code
+  is the same, so the probable cause is that the compiler contracts
+  multiplies and adds into fma differently in the larger kernels.
+
+WGSL (Python engine through wgpu and Vulkan, workgroups of 64). The peel is
+`walker_peel.wgsl` with every node peeled, as on the first step of a pass;
+later steps peel only the changed nodes, so the peel times are an upper
+bound. "Columns" is a dispatch of 4 workgroups for each walker whose
+invocations take the column items in strides; the walk builds the post-order
+position of each internal node in workgroup memory first. "Fused" adds those
+workgroups to the peel dispatch. "Reduction" is one workgroup for each walker
+that reduces `s_T` and the divergences against three anchors, which the
+placement dispatch would add. The walker count is the largest that one 2 GB
+storage binding holds. A time is the best of 7 submissions of 4 copies of the
+dispatches, divided by 4. The time runs from the start of `Resident.run` to
+the end of the device work, so it includes the encoding of the dispatches on
+the host.
+
+| Taxa | States | M | N | Peel | Columns walk1 | Columns post8 | Reduction | Peel then columns walk1 | Fused walk1 | Peel then columns post8 | Fused post8 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | DNA | 192 | 4096 | 3.00 | 0.97 | 2.59 | 0.33 | 4.03 | 3.83 | 5.28 | 4.91 |
+| 128 | DNA | 192 | 16384 | 3.24 | 3.57 | 7.21 | 1.24 | 6.41 | 6.68 | 9.88 | 9.41 |
+| 128 | protein | 192 | 4096 | 22.81 | 1.22 | 2.58 | 0.29 | 23.52 | 23.06 | 25.09 | 22.51 |
+| 128 | protein | 192 | 16384 | 23.55 | 3.61 | 7.20 | 1.08 | 26.98 | 24.75 | 30.14 | 24.22 |
+| 512 | DNA | 192 | 4096 | 11.88 | 1.67 | 5.13 | 0.26 | 12.97 | 12.32 | 16.33 | 16.52 |
+| 512 | DNA | 192 | 16384 | 11.88 | 5.50 | 17.78 | 1.06 | 16.97 | 17.16 | 30.42 | 30.50 |
+| 512 | protein | 131 | 4096 | 77.40 | 1.15 | 3.85 | 0.28 | 78.40 | 76.81 | 81.08 | 81.62 |
+| 512 | protein | 131 | 16384 | 77.43 | 4.34 | 13.27 | 1.09 | 82.14 | 77.37 | 90.43 | 87.84 |
+| 2048 | DNA | 65 | 4096 | 16.58 | 1.66 | 5.85 | 0.36 | 17.70 | 20.88 | 22.28 | 26.50 |
+| 2048 | DNA | 65 | 16384 | 16.48 | 5.92 | 21.39 | 0.89 | 22.24 | 26.16 | 42.16 | 42.10 |
+| 2048 | protein | 32 | 4096 | 144.64 | 1.70 | 5.24 | 0.34 | 145.72 | 155.88 | 149.06 | 162.33 |
+| 2048 | protein | 32 | 16384 | 144.71 | 5.52 | 19.24 | 0.84 | 149.70 | 155.69 | 163.92 | 163.03 |
+
+- **The parent walk is again the faster algorithm**, 2 to 4 times faster
+  than post8.
+- **Fusing helps on protein at 128 and 512 taxa, and hurts at 2048 taxa.**
+  Against the peel then the column dispatch, the fused walk1 dispatch was
+  0.5 and 2.2 ms faster at 128 protein taxa (N = 4096 and 16384), and 1.6
+  and 4.8 ms faster at 512 protein taxa (4.8 ms is about 6% of the pair).
+  On DNA at 128 and 512 taxa the two forms differ by less than 0.7 ms.
+  With 2048 taxa the fused walk1 dispatch was 3 to 10 ms slower. Two
+  explanations are hypotheses that this study did not test: the column
+  workgroups fill a device that the protein peel leaves partly idle, and at
+  2048 taxa every workgroup of the fused pipeline holds the 8 KB of
+  workgroup memory that the column workgroups declare.
+- **Storage buffers**, counted by hand from the bindings of each kernel
+  (`WGSL_BUFFERS` in the script). The peel binds 6. The column dispatch
+  binds 4 (the quartet table, the states, the post-orders and the column
+  buffer). The
+  fused peel binds 8, the browser limit: the quartet table packs into the
+  peel's input buffer, and the states and the column buffer are new. The
+  reduction binds 3; inside the placement dispatch, which binds 5, the
+  anchor tables pack into its data buffer and the column buffer is a sixth.
+- At 192 walkers (128 and 512 DNA taxa) the WGSL column dispatch took 2.3
+  to 2.7 times the CUDA column pass.
+
+Every kernel was checked against `quartet_columns` on the same trees. The
+topology was equal in every column. The largest relative error of a central
+or pendant length was 4.6 × 10⁻⁷, against the float32 column bound
+γ_(n_nodes−1)(u32) + γ_(n_nodes−1)(u64) of 1.5 × 10⁻⁵ to 2.4 × 10⁻⁴.
+`s_T` was within the σ of `hifuku.precision`. The error of each d² against
+an anchor was at most 0.2% of `quartet_squared_distance_error(kind="float32")`
+on WGSL and at most 0.04% on CUDA, at the depth of the kernel's reduction
+(128 threads on CUDA, 64 on WGSL). The bound is a worst case, and the
+observed errors are at least 500 times below it, so this check catches
+gross errors only.
+
+## A quartet survey against the branch-score survey
+
+`end_to_end.py` surveyed the ten core genes of
+`studies/ncldv-markers/results_core/20261211T084338Z` with the quartet metric
+(run `results_survey/20261223T223157Z`, commit f34be10, CUDA on the NVIDIA
+GB10, 6 min 34 s). The settings are those of the branch-score survey
+`studies/chart-fidelity/results_survey/20261222T094751Z` (commit 400a80f): the
+LG model, 600,000 variations for each gene, seed 0, and the default archive
+settings and halt rule. Neither survey halted: each gene still grew at
+600,000 variations. The measure run `results_measure/20261224T052512Z`
+(commit cca855f, about 50 minutes on the NVIDIA GB10) measured both survey
+files with `measure_survey.py`. Its branch-score tables equal the
+chart-fidelity measure run `results_measure/20261222T132033Z` in every
+column the two share. Its `settings.json` holds the SHA-256 of the files
+that it read:
+
+- `results_survey/20261223T223157Z/quartet_survey.h5`:
+  `255d05b6c8f4f839fe70d82567227af727ceb9602f1366f0667c9a34a87cb8d6`
+- `chart-fidelity/results_survey/20261222T094751Z/chart_fidelity.h5`:
+  `548c7e9d5a54586a765c496d068a6956b7f87ec9d497c304c20e0c1d4174a896`
+
+The quartet survey placed each gene with the anchor distances measured
+again on its placement taxa, the taxa that it shares with all three
+anchors, on its sample of N_g quartets. The positions of the quartet elites
+in the plane come from these distances. The earlier measure run
+`results_measure/20261223T224449Z` (commit f15b566) mapped them with the
+stored anchor distances of the chart search, each measured on the taxa that
+its anchor pair shares. Those distances are 0.984 to 1.021 times the
+distances on the placement taxa. Its chart measures of the quartet survey
+are superseded. Its branch-score tables, and every quartet column that does not
+read the chart positions, equal those of the new run.
+
+Four things differ between the two surveys besides the metric, and every
+comparison below includes these differences:
+
+- **The charts.** `hifuku run` chose the charts with each metric, and no
+  chart is the same. So a gene sits on different anchors in each survey.
+- **The cell.** The branch-score cell is the resonant cell, 0.0122 to
+  0.0335. The quartet cell is `ARCHIVE_CELL`, 0.02.
+- **The elite count.** The quartet survey kept 27,697 elites, the
+  branch-score survey 8,029. Trustworthiness and continuity at k = 10 depend
+  on the number of points, so the third table compares them on subsets of
+  the quartet elites of the branch-score size. Each subset is evenly spaced
+  in the key order of the archive, and is not random.
+- **The distance scale.** The out-of-plane residual z and the median
+  distances are in the units of each metric, so they do not compare across
+  the metrics. The fraction kept, the in-cell ratio and the rank measures
+  have no unit.
+
+pATPase on its quartet chart needed N = 31,965 quartets for the cell, above
+the cap of 16,384, and was placed on 16,384 with a warning. Every record of
+both surveys holds the same 49 taxa, the taxa that the core alignments
+share. For the exact distances, the quartet elites of each record were
+compared on one sample of 16,384 of the 211,876 quartets of those 49 taxa.
+
+### Chart fidelity of each record
+
+The record measure of `hifuku.fidelity`, with the exact limit of the branch
+score (4,000 elites) for both metrics. T and C are exact up to 4,000 elites,
+and estimated from 400 sampled elites, with a standard error, above it.
+Above 4,000 elites the fraction kept is also an estimate from the sampled
+rows (marked †); the value from the full distance matrix follows it in
+parentheses.
+
+| gene | metric | chart | cell | N_g | elites | T | C | kept | z median | in cell |
+|---|---|---|---|---|---|---|---|---|---|---|
+| capsid | branch score | capsid+primase+rnapol1 | 0.0131 | - | 997 | 0.942 | 0.983 | 0.134 | 0.354 | 0.454 |
+| capsid | quartet | capsid+capsid-polinto+pATPase-polinto | 0.0200 | 7689 | 1755 | 0.959 | 0.988 | 0.340 | 0.146 | 0.230 |
+| capsid-polinto | branch score | capsid+capsid-polinto+rnapol1 | 0.0132 | - | 1615 | 0.823 | 0.965 | 0.130 | 0.291 | 0.555 |
+| capsid-polinto | quartet | capsid-polinto+dnapol+pATPase-polinto | 0.0200 | 4399 | 1471 | 0.959 | 0.987 | 0.382 | 0.157 | 0.256 |
+| dnapol | branch score | dnapol+pATPase+rnapol2 | 0.0335 | - | 409 | 0.954 | 0.979 | 0.277 | 0.237 | 0.525 |
+| dnapol | quartet | capsid-polinto+dnapol+pATPase-polinto | 0.0200 | 1812 | 1629 | 0.971 | 0.990 | 0.372 | 0.128 | 0.182 |
+| pATPase | branch score | dnapol+pATPase+rnapol2 | 0.0296 | - | 599 | 0.949 | 0.977 | 0.243 | 0.269 | 0.474 |
+| pATPase | quartet | pATPase+rnapol1+rnapol2 | 0.0200 | 16384 | 6670 | 0.923 ± 0.004 | 0.989 ± 0.001 | 0.283† (0.291) | 0.119 | 0.299 |
+| pATPase-polinto | branch score | pATPase-polinto+tf2s+vltf3 | 0.0153 | - | 753 | 0.936 | 0.979 | 0.129 | 0.322 | 0.426 |
+| pATPase-polinto | quartet | capsid-polinto+dnapol+pATPase-polinto | 0.0200 | 2397 | 2289 | 0.958 | 0.989 | 0.393 | 0.147 | 0.256 |
+| primase | branch score | capsid+primase+rnapol1 | 0.0122 | - | 1095 | 0.926 | 0.977 | 0.247 | 0.307 | 0.555 |
+| primase | quartet | primase+tf2s+vltf3 | 0.0200 | 2130 | 1251 | 0.944 | 0.983 | 0.268 | 0.142 | 0.293 |
+| rnapol1 | branch score | capsid+primase+rnapol1 | 0.0132 | - | 475 | 0.958 | 0.964 | 0.143 | 0.230 | 0.413 |
+| rnapol1 | quartet | pATPase+rnapol1+rnapol2 | 0.0200 | 7394 | 4623 | 0.942 ± 0.003 | 0.991 ± 0.001 | 0.299† (0.304) | 0.097 | 0.162 |
+| rnapol2 | branch score | dnapol+pATPase+rnapol2 | 0.0301 | - | 406 | 0.947 | 0.970 | 0.236 | 0.249 | 0.503 |
+| rnapol2 | quartet | pATPase+rnapol1+rnapol2 | 0.0200 | 5974 | 4050 | 0.931 ± 0.004 | 0.990 ± 0.001 | 0.303† (0.304) | 0.089 | 0.152 |
+| tf2s | branch score | pATPase-polinto+tf2s+vltf3 | 0.0157 | - | 928 | 0.954 | 0.984 | 0.145 | 0.340 | 0.409 |
+| tf2s | quartet | primase+tf2s+vltf3 | 0.0200 | 3240 | 2397 | 0.928 | 0.985 | 0.287 | 0.189 | 0.270 |
+| vltf3 | branch score | pATPase-polinto+tf2s+vltf3 | 0.0187 | - | 752 | 0.951 | 0.979 | 0.222 | 0.331 | 0.498 |
+| vltf3 | quartet | primase+tf2s+vltf3 | 0.0200 | 2072 | 1562 | 0.904 | 0.979 | 0.276 | 0.153 | 0.336 |
+
+### Ordination quality and the measures of a mapping
+
+From the full exact distance matrix of each record, with the measures of
+the study chart-fidelity. "chart" is the chart positions, "plane" is
+two-dimensional classical scaling of the exact distances. MST is the minimum
+spanning tree extension factor. "first dim ≥ 0.95" is the first dimension of
+classical scaling at which T and C both pass 0.95. AMI is the adjusted mutual
+information of the clusterings from the exact distances and from the chart.
+
+| gene | metric | chart T | chart C | chart r² | chart MST | plane T | plane C | plane r² | plane kept | plane MST | T·C at 2 dims | first dim ≥ 0.95 | intrinsic dim | silhouette exact | inflation | AMI |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| capsid | branch score | 0.942 | 0.983 | 0.629 | 2.026 | 0.935 | 0.963 | 0.862 | 0.526 | 3.682 | 0.900 | 3 | 1.102 | 0.369 | 0.056 | 0.624 |
+| capsid | quartet | 0.959 | 0.988 | 0.818 | 2.410 | 0.952 | 0.988 | 0.869 | 0.616 | 2.531 | 0.940 | 2 | 1.455 | 0.362 | 0.165 | 0.726 |
+| capsid-polinto | branch score | 0.823 | 0.965 | 0.308 | 3.826 | 0.880 | 0.961 | 0.826 | 0.404 | 4.138 | 0.846 | 4 | 3.464 | 0.328 | 0.034 | 0.133 |
+| capsid-polinto | quartet | 0.959 | 0.987 | 0.885 | 2.273 | 0.968 | 0.988 | 0.906 | 0.633 | 2.570 | 0.956 | 2 | 1.153 | 0.256 | 0.170 | 0.001 |
+| dnapol | branch score | 0.954 | 0.979 | 0.788 | 1.828 | 0.959 | 0.977 | 0.837 | 0.484 | 2.184 | 0.937 | 2 | 1.064 | 0.209 | 0.145 | 0.302 |
+| dnapol | quartet | 0.971 | 0.990 | 0.835 | 2.137 | 0.975 | 0.992 | 0.914 | 0.666 | 2.294 | 0.967 | 2 | 1.301 | 0.233 | 0.156 | 0.587 |
+| pATPase | branch score | 0.949 | 0.977 | 0.735 | 2.133 | 0.940 | 0.974 | 0.787 | 0.436 | 2.619 | 0.916 | 3 | 1.398 | 0.177 | 0.152 | 0.389 |
+| pATPase | quartet | 0.919 | 0.989 | 0.613 | 3.803 | 0.949 | 0.992 | 0.779 | 0.510 | 3.601 | 0.941 | 3 | 1.285 | 0.318 | 0.037 | 0.000 |
+| pATPase-polinto | branch score | 0.936 | 0.979 | 0.614 | 2.290 | 0.951 | 0.980 | 0.845 | 0.451 | 2.572 | 0.932 | 2 | 1.278 | 0.315 | 0.043 | 0.070 |
+| pATPase-polinto | quartet | 0.958 | 0.989 | 0.802 | 2.457 | 0.954 | 0.990 | 0.866 | 0.590 | 2.701 | 0.944 | 2 | 1.294 | 0.212 | 0.182 | 0.584 |
+| primase | branch score | 0.926 | 0.977 | 0.597 | 2.529 | 0.966 | 0.976 | 0.752 | 0.462 | 3.138 | 0.943 | 2 | 1.102 | 0.297 | 0.309 | 0.930 |
+| primase | quartet | 0.944 | 0.983 | 0.783 | 2.408 | 0.959 | 0.984 | 0.844 | 0.587 | 2.707 | 0.944 | 2 | 1.088 | 0.253 | 0.125 | 0.377 |
+| rnapol1 | branch score | 0.958 | 0.964 | 0.738 | 2.047 | 0.953 | 0.978 | 0.846 | 0.497 | 2.177 | 0.932 | 2 | 1.003 | 0.194 | 0.152 | 0.026 |
+| rnapol1 | quartet | 0.935 | 0.991 | 0.651 | 2.904 | 0.958 | 0.991 | 0.797 | 0.565 | 3.076 | 0.950 | 2 | 1.391 | 0.301 | 0.070 | 0.627 |
+| rnapol2 | branch score | 0.947 | 0.970 | 0.715 | 2.001 | 0.940 | 0.970 | 0.786 | 0.439 | 2.337 | 0.911 | 3 | 1.786 | 0.179 | 0.184 | 0.364 |
+| rnapol2 | quartet | 0.937 | 0.992 | 0.723 | 2.707 | 0.956 | 0.993 | 0.832 | 0.607 | 2.891 | 0.949 | 2 | 1.447 | 0.370 | -0.025 | 0.000 |
+| tf2s | branch score | 0.954 | 0.984 | 0.755 | 2.192 | 0.958 | 0.984 | 0.779 | 0.403 | 2.442 | 0.943 | 2 | 1.134 | 0.194 | 0.203 | 0.410 |
+| tf2s | quartet | 0.928 | 0.985 | 0.690 | 2.840 | 0.920 | 0.985 | 0.740 | 0.487 | 3.203 | 0.907 | 3 | 1.221 | 0.211 | 0.168 | 0.003 |
+| vltf3 | branch score | 0.951 | 0.979 | 0.789 | 2.289 | 0.950 | 0.976 | 0.815 | 0.413 | 2.716 | 0.927 | 3 | 3.086 | 0.229 | 0.208 | 0.001 |
+| vltf3 | quartet | 0.904 | 0.979 | 0.608 | 2.687 | 0.917 | 0.981 | 0.767 | 0.499 | 3.076 | 0.900 | 3 | 1.502 | 0.244 | 0.087 | 0.155 |
+
+### Trustworthiness and continuity at one elite count
+
+An evenly spaced subset of the quartet elites of each gene, of the size of
+its branch-score archive. capsid-polinto is left out: its quartet archive
+holds fewer elites than its branch-score archive.
+
+| gene | subset | branch score chart T | quartet chart T | branch score chart C | quartet chart C | branch score plane T | quartet plane T | branch score plane C | quartet plane C |
+|---|---|---|---|---|---|---|---|---|---|
+| capsid | 997 of 1755 | 0.942 | 0.957 | 0.983 | 0.985 | 0.935 | 0.948 | 0.963 | 0.984 |
+| dnapol | 409 of 1629 | 0.954 | 0.968 | 0.979 | 0.982 | 0.959 | 0.974 | 0.977 | 0.987 |
+| pATPase | 599 of 6670 | 0.949 | 0.896 | 0.977 | 0.962 | 0.940 | 0.932 | 0.974 | 0.973 |
+| pATPase-polinto | 753 of 2289 | 0.936 | 0.953 | 0.979 | 0.981 | 0.951 | 0.952 | 0.980 | 0.984 |
+| primase | 1095 of 1251 | 0.926 | 0.942 | 0.977 | 0.982 | 0.966 | 0.959 | 0.976 | 0.983 |
+| rnapol1 | 475 of 4623 | 0.958 | 0.916 | 0.964 | 0.968 | 0.953 | 0.937 | 0.978 | 0.971 |
+| rnapol2 | 406 of 4050 | 0.947 | 0.926 | 0.970 | 0.974 | 0.940 | 0.953 | 0.970 | 0.979 |
+| tf2s | 928 of 2397 | 0.954 | 0.919 | 0.984 | 0.975 | 0.958 | 0.913 | 0.984 | 0.977 |
+| vltf3 | 752 of 1562 | 0.951 | 0.897 | 0.979 | 0.970 | 0.950 | 0.912 | 0.976 | 0.973 |
+
+### What the numbers show
+
+- The fraction of squared distance kept was higher with the quartet metric
+  for all ten genes: on the chart, a median of 0.304 (0.268 to 0.393)
+  against 0.184 (0.129 to 0.277), and in the best plane, 0.589 (0.487 to
+  0.666) against 0.445 (0.403 to 0.526).
+- On all elites, chart continuity was higher with the quartet metric for
+  nine genes and lower by 0.0005 for vltf3; plane continuity was
+  higher for all ten. Chart trustworthiness was higher for five genes and
+  lower for five.
+- At one elite count, chart trustworthiness was higher with the quartet
+  metric for four of nine genes and lower for five, and chart continuity
+  higher for six. The five genes with lower trustworthiness are the three
+  genes of the quartet chart pATPase+rnapol1+rnapol2, and tf2s and vltf3 of
+  the quartet chart primase+tf2s+vltf3.
+- capsid-polinto, the gene with the lowest branch-score chart
+  trustworthiness (0.823), had 0.959 with the quartet metric, on a
+  different chart.
+- The in-cell ratio was lower with the quartet metric for all ten genes
+  (0.152 to 0.336 against 0.409 to 0.555), at a cell of 0.02 against
+  0.0122 to 0.0335. The ratio depends on the cell, so this does not separate
+  the metric from the cell.
+- Two-dimensional classical scaling passed T and C of 0.95 at two
+  dimensions for seven genes with the quartet metric and for five with the
+  branch score.
+- The minimum spanning tree extension factor of the chart was higher with
+  the quartet metric for eight genes.
+
+The two surveys differ in their charts, cells and elite counts as well as
+in their metric. This comparison does not separate those effects. The two
+controls below each remove some of them.
+
+### Controls: each survey's elites under both metrics, and the charts and cell held fixed
+
+`end_to_end.py control` surveyed the same ten genes with the branch-score
+metric (w = 0.5) on the four charts of the quartet survey, with its gene
+assignment, at a cell of 0.02, with the other settings unchanged (run
+`results_control/20261224T002005Z`, commit 965e09a, CUDA on the NVIDIA
+GB10, 6 min 18 s). The run holds the plan and the batch file that it
+wrote. `end_to_end.py controls` measured it and the two earlier survey
+files (run `results_controls/20261224T061518Z`, commit cca855f, about 8
+minutes); its `settings.json` holds the SHA-256 of each input file. The
+control survey file has the SHA-256
+`b83fcf40d2b9527c89018bd89da697a4e2f947930217eed26077d4f1f9890061`. The
+earlier controls run `results_controls/20261224T002918Z` (commit 965e09a)
+mapped the quartet elites with the stored anchor distances of the chart
+search. Of its
+tables, only the chart T and C of the quartet subsets
+(`quartet_matched/`) read those positions, and the new run supersedes
+them. Its other tables equal those of the new run.
+
+**Cross-metric measure.** The elites of a survey are a set of trees, and
+either metric can measure their distances. The measures below need only
+those distances: the best plane (two-dimensional classical scaling), the
+dimension count and the clusters. The chart measures are absent, because a
+chart belongs to the metric that made it. "own" is the metric of the
+survey, and "other" is the other metric.
+
+| elites | gene | n | plane kept own | other | plane T own | other | plane C own | other | first dim ≥ 0.95 own | other | silhouette own | other |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| branch score | capsid | 997 | 0.526 | 0.525 | 0.935 | 0.965 | 0.963 | 0.986 | 3 | 2 | 0.369 | 0.323 |
+| branch score | capsid-polinto | 1615 | 0.404 | 0.502 | 0.880 | 0.903 | 0.961 | 0.966 | 4 | 4 | 0.328 | 0.568 |
+| branch score | dnapol | 409 | 0.484 | 0.713 | 0.959 | 0.943 | 0.977 | 0.967 | 2 | 3 | 0.209 | 0.526 |
+| branch score | pATPase | 599 | 0.436 | 0.556 | 0.940 | 0.971 | 0.974 | 0.986 | 3 | 2 | 0.177 | 0.310 |
+| branch score | pATPase-polinto | 753 | 0.451 | 0.601 | 0.951 | 0.964 | 0.980 | 0.984 | 2 | 2 | 0.315 | 0.391 |
+| branch score | primase | 1095 | 0.462 | 0.640 | 0.966 | 0.957 | 0.976 | 0.982 | 2 | 2 | 0.297 | 0.472 |
+| branch score | rnapol1 | 475 | 0.497 | 0.632 | 0.953 | 0.963 | 0.978 | 0.980 | 2 | 2 | 0.194 | 0.483 |
+| branch score | rnapol2 | 406 | 0.439 | 0.594 | 0.940 | 0.951 | 0.970 | 0.973 | 3 | 2 | 0.179 | 0.475 |
+| branch score | tf2s | 928 | 0.403 | 0.517 | 0.958 | 0.934 | 0.984 | 0.984 | 2 | 3 | 0.194 | 0.321 |
+| branch score | vltf3 | 752 | 0.413 | 0.544 | 0.950 | 0.937 | 0.976 | 0.978 | 3 | 3 | 0.229 | 0.380 |
+| quartet | capsid | 1755 | 0.616 | 0.267 | 0.952 | 0.878 | 0.988 | 0.969 | 2 | 3 | 0.362 | 0.456 |
+| quartet | capsid-polinto | 1471 | 0.633 | 0.310 | 0.968 | 0.920 | 0.988 | 0.970 | 2 | 4 | 0.256 | 0.466 |
+| quartet | dnapol | 1629 | 0.666 | 0.340 | 0.975 | 0.914 | 0.992 | 0.976 | 2 | 3 | 0.233 | 0.169 |
+| quartet | pATPase | 6670 | 0.510 | 0.215 | 0.949 | 0.838 | 0.992 | 0.960 | 3 | 5 | 0.318 | 0.319 |
+| quartet | pATPase-polinto | 2289 | 0.590 | 0.258 | 0.954 | 0.831 | 0.990 | 0.963 | 2 | 4 | 0.212 | 0.227 |
+| quartet | primase | 1251 | 0.587 | 0.283 | 0.959 | 0.907 | 0.984 | 0.961 | 2 | 4 | 0.253 | 0.563 |
+| quartet | rnapol1 | 4623 | 0.565 | 0.249 | 0.958 | 0.883 | 0.991 | 0.972 | 2 | 3 | 0.301 | 0.168 |
+| quartet | rnapol2 | 4050 | 0.607 | 0.222 | 0.956 | 0.831 | 0.993 | 0.951 | 2 | 5 | 0.370 | 0.258 |
+| quartet | tf2s | 2397 | 0.487 | 0.209 | 0.920 | 0.849 | 0.985 | 0.964 | 3 | 5 | 0.211 | 0.152 |
+| quartet | vltf3 | 1562 | 0.499 | 0.317 | 0.917 | 0.891 | 0.981 | 0.954 | 3 | 3 | 0.244 | 0.154 |
+
+On the elites of the branch-score survey, the quartet distances gave a
+higher plane fraction kept for nine genes (median 0.575 against 0.445),
+higher plane continuity for nine, higher plane trustworthiness for six,
+and a pass at two dimensions for six genes against five. On the elites of
+the quartet survey, the branch-score distances gave a lower plane fraction
+kept, trustworthiness and continuity for all ten genes (median kept 0.263
+against 0.589), and no gene passed at two dimensions, against seven. The
+silhouette of the exact distances was higher under the quartet distances
+for nine genes of the branch-score elites, and for five of the quartet
+elites. So, on both sets of trees, the plane of the quartet distances kept
+more of the squared distance than the plane of the branch-score distances.
+
+**Charts and cell held fixed.** The control survey and the quartet survey
+have the same charts, gene assignment and cell, and differ in the metric.
+The elite count is still a result of the metric: on the same charts and
+cell, the branch score filled 7,148 cells and the quartet metric 27,697.
+All control records are below 4,000 elites, so their T and C are exact.
+The last four columns are the chart T and C of an evenly spaced subset of
+the quartet elites (archive key order, not random) of the control size.
+
+| gene | chart | n control | n quartet | T control | T quartet | C control | C quartet | kept control | kept quartet | in cell control | in cell quartet | subset T | subset C |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| capsid | capsid+capsid-polinto+pATPase-polinto | 757 | 1755 | 0.868 | 0.959 | 0.964 | 0.988 | 0.134 | 0.340 | 0.551 | 0.230 | 0.952 | 0.981 |
+| capsid-polinto | capsid-polinto+dnapol+pATPase-polinto | 588 | 1471 | 0.936 | 0.959 | 0.980 | 0.987 | 0.118 | 0.382 | 0.399 | 0.256 | 0.956 | 0.981 |
+| dnapol | capsid-polinto+dnapol+pATPase-polinto | 433 | 1629 | 0.949 | 0.971 | 0.975 | 0.990 | 0.153 | 0.372 | 0.489 | 0.182 | 0.969 | 0.982 |
+| pATPase | pATPase+rnapol1+rnapol2 | 1320 | 6670 | 0.883 | 0.923 ± 0.004 | 0.967 | 0.989 ± 0.001 | 0.219 | 0.291 | 0.659 | 0.299 | 0.911 | 0.976 |
+| pATPase-polinto | capsid-polinto+dnapol+pATPase-polinto | 565 | 2289 | 0.951 | 0.958 | 0.977 | 0.989 | 0.163 | 0.393 | 0.465 | 0.256 | 0.944 | 0.978 |
+| primase | primase+tf2s+vltf3 | 447 | 1251 | 0.963 | 0.944 | 0.988 | 0.983 | 0.186 | 0.268 | 0.311 | 0.293 | 0.935 | 0.973 |
+| rnapol1 | pATPase+rnapol1+rnapol2 | 812 | 4623 | 0.900 | 0.942 ± 0.003 | 0.966 | 0.991 ± 0.001 | 0.220 | 0.304 | 0.592 | 0.162 | 0.919 | 0.977 |
+| rnapol2 | pATPase+rnapol1+rnapol2 | 1055 | 4050 | 0.896 | 0.931 ± 0.004 | 0.964 | 0.990 ± 0.001 | 0.248 | 0.304 | 0.633 | 0.152 | 0.916 | 0.982 |
+| tf2s | primase+tf2s+vltf3 | 506 | 2397 | 0.962 | 0.928 | 0.975 | 0.985 | 0.172 | 0.287 | 0.427 | 0.270 | 0.916 | 0.966 |
+| vltf3 | primase+tf2s+vltf3 | 665 | 1562 | 0.963 | 0.904 | 0.983 | 0.979 | 0.243 | 0.276 | 0.426 | 0.336 | 0.895 | 0.969 |
+
+T and C are the record measure; "kept" is the chart fraction kept from the
+full distance matrix. On the same charts and cell:
+
+- The chart fraction kept was higher with the quartet metric for all ten
+  genes (median 0.304 against 0.179), and the plane fraction kept for nine
+  (median 0.589 against 0.438; primase lower).
+- The in-cell ratio was lower with the quartet metric for all ten genes.
+  At one cell, this difference is not an effect of the cell.
+- Record trustworthiness was higher with the quartet metric for seven
+  genes and lower for primase, tf2s and vltf3, the three genes of the chart
+  primase+tf2s+vltf3. Record continuity was higher for eight.
+- At the control elite count, the chart trustworthiness of the quartet
+  subset was higher for six genes and its continuity for seven.
+- Two-dimensional classical scaling passed T and C of 0.95 at two
+  dimensions for seven genes with the quartet metric and for five with the
+  branch score.
+- The minimum spanning tree extension factor of the chart was higher with
+  the quartet metric for seven genes.
+
+The controls hold the charts, the cell and the set of trees fixed, one at a
+time. They do not hold the elite count fixed, because the metric sets it.
 
 ## Open questions
 

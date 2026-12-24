@@ -14,9 +14,10 @@ import { pcg64Seeded } from "@hifuku/exact/seedsequence.js";
 import { readAlignment } from "@hifuku/phylo/alignment.js";
 import { buildModel, frameworkModel } from "@hifuku/phylo/models.js";
 import { njTree, pyCompare } from "@hifuku/phylo/nj.js";
+import { anchorTable, distanceMatrix, placementTaxa, sampleRows } from "@hifuku/phylo/quartet.js";
 import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
 import { canonicalPermutation, relabelTo } from "@hifuku/phylo/tree.js";
-import { chartGeometry, gridExtent, resonantCell } from "./chart.js";
+import { chartGeometry, embedTriangle, gridExtent, resonantCell } from "./chart.js";
 import { sha256Hex, taskDigest } from "./digest.js";
 import { pack } from "./packing.js";
 import { modelPacked } from "./model.js";
@@ -152,13 +153,71 @@ const PARSED = new WeakMap();
 /**
  * @typedef {{taxa: string[], globalIndex: Map<string, number>, anchors: Tree[],
  *            chart: {vertices: number[][], dist: number[][], qual: number[][], Q: number},
- *            metric: import("@hifuku/phylo/metric.js").MetricOptions}} PreparedFramework
+ *            metric: import("./chart.js").MetricOptions}} PreparedFramework
+ */
+
+/**
+ * The placement of a gene on a quartet chart, as cpu_backend.QuartetPlacement:
+ * N_g, the rows of the placement sample, the terms of the three anchors on
+ * it, and the anchor distances on the placement taxa with their vertices.
+ * @typedef {{n: number, rows: number[][],
+ *            table: ReturnType<typeof anchorTable>,
+ *            dist: number[], vertices: number[][]}} GenePlacement
  */
 
 /**
  * @typedef {{alignment: Alignment, startTrees: Tree[], anchors: Tree[],
- *            extent: number, cell: number}} ParsedTask
+ *            extent: number, cell: number, quartet: GenePlacement|null}} ParsedTask
  */
+
+/**
+ * The constants of the quartet metric of a framework, or undefined for the
+ * branch score.  The salt is decimal text in the framework file, because it
+ * does not fit the integers that JSON readers hold exactly.
+ * @param {any} framework
+ * @returns {{k: number, rho: number, n: number, salt: bigint}|undefined}
+ */
+export function quartetOf(framework) {
+  if (framework.metric !== "quartet") return undefined;
+  const q = framework.quartet;
+  return { k: q.k, rho: q.rho, n: q.n, salt: BigInt(q.salt) };
+}
+
+/**
+ * The placement of a gene on a quartet chart, as QuartetPlacement.for_gene
+ * with the stored N_g: the placement taxa (the taxa the gene shares with
+ * all three anchors), their sample of N_g quartets, the three anchor
+ * distances on that sample (QuartetMetric.distance_matrix), their
+ * embedding in the plane (anchor_triangle.anchors_on_placement_taxa) and
+ * the anchor table.
+ * A gene with fewer placement taxa than the floor is refused, as
+ * PlacementFloorError refuses it.
+ * @param {any} framework
+ * @param {string} gene
+ * @param {Tree} geneTree  a tree of the gene; only its taxa are read
+ * @param {Tree[]} anchors
+ * @returns {GenePlacement}
+ */
+export function genePlacement(framework, gene, geneTree, anchors) {
+  const q = /** @type {NonNullable<ReturnType<typeof quartetOf>>} */ (quartetOf(framework));
+  const n = framework.quartet_n?.[gene];
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`the framework holds no quartet sample size for gene ${gene}`);
+  }
+  const { globalIndex } = prepareFramework(framework);
+  const taxa = placementTaxa(geneTree.names.slice(0, geneTree.nLeaves), anchors, globalIndex);
+  const floor = framework.quartet.min_taxa;
+  if (taxa.length < floor) {
+    throw new Error(`gene ${gene} shares ${taxa.length} taxa with all three anchors of chart ` +
+                    `${framework.chart.label}, below the floor of ${floor} taxa that the quartet ` +
+                    "distance needs to place a gene; the gene is not placed on this chart");
+  }
+  const rows = sampleRows(taxa, n, q.salt);
+  const D = distanceMatrix(anchors, rows, q.k, q.rho, globalIndex);
+  const dist = [D[0][1], D[0][2], D[1][2]];
+  return { n, rows, table: anchorTable(anchors, rows, q.k, globalIndex), dist,
+           vertices: embedTriangle(dist[0], dist[1], dist[2]) };
+}
 
 /**
  * The neighbor-joining tree of one of the framework's genes, as the framework
@@ -206,11 +265,16 @@ export function parseTask(framework, task) {
   const alignment = readAlignment(framework.alignments[task.gene]);
   const start = geneTree(framework, task.gene);
   const requested = task.inputs.requested;
-  const cell = requested.cell === "auto"
-    ? resonantCell(chart.vertices, start, anchors, metric)
-    : requested.cell;
-  const parsed = { alignment, startTrees: [start], anchors,
-                   extent: gridExtent(chart.vertices, requested.origin), cell };
+  // For a quartet chart, the anchor distances on the placement taxa place
+  // the walkers and set the extent (WgslBackend._allocate), and "auto" is
+  // the fixed cell of the quartet constants (driver._resolve_cell).
+  const quartet = metric.quartet ? genePlacement(framework, task.gene, start, anchors) : null;
+  const auto = () => (quartet ? framework.quartet.auto_cell
+    : resonantCell(chart.vertices, start, anchors, metric));
+  const cell = requested.cell === "auto" ? auto() : requested.cell;
+  const parsed = { alignment, startTrees: [start], anchors, quartet,
+                   extent: gridExtent(quartet ? quartet.vertices : chart.vertices, requested.origin),
+                   cell };
   made.set(key, parsed);
   return parsed;
 }
@@ -232,8 +296,9 @@ export function prepareFramework(framework) {
   const taxa = frameworkTaxa(framework);
   const globalIndex = new Map(taxa.map((t, i) => [t, i]));
   const anchors = framework.chart.anchors.map((/** @type {string} */ a) => geneTree(framework, a));
+  const quartet = quartetOf(framework);
   const metric = { w: framework.metric_w, snap: c.anchor_snap, minShared: c.metric_min_shared_taxa,
-                   globalIndex };
+                   globalIndex, ...(quartet ? { quartet } : {}) };
   const chart = chartGeometry(anchors, { ...metric, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min,
                                          maxSweeps: c.jacobi_max_sweeps });
   const prepared = { taxa, globalIndex, anchors, chart, metric };
@@ -281,6 +346,39 @@ export function placementTables(walkTree, anchors, taxa) {
 }
 
 /**
+ * The quartet tables of a gene on a quartet chart, as
+ * placement.quartet_chart_data makes them and placement._tables packs them:
+ * the leaf node in walkTree of each taxon of each quartet (uint32, four rows
+ * of N), and the topology (int32) and the float32 scaled length of each
+ * quartet of each anchor (three rows of N).  The packed layout gives the
+ * DATA_* offsets of the column and quartet placement kernels.
+ * @param {Tree} walkTree  the walker's leaf order
+ * @param {GenePlacement} quartet
+ * @param {Map<string, number>} globalIndex
+ */
+export function quartetTables(walkTree, quartet, globalIndex) {
+  const N = quartet.rows.length;
+  /** @type {Map<number, number>} */
+  const leafOf = new Map();
+  for (let i = 0; i < walkTree.nLeaves; i++) {
+    leafOf.set(/** @type {number} */ (globalIndex.get(walkTree.names[i])), i);
+  }
+  const leaves = new Uint32Array(4 * N);
+  quartet.rows.forEach((row, q) => {
+    row.forEach((g, j) => {
+      const leaf = leafOf.get(g);
+      if (leaf === undefined) throw new Error(`the walker's tree does not hold global taxon ${g}`);
+      leaves[j * N + q] = leaf;
+    });
+  });
+  const top = new Int32Array(3 * N);
+  const x = new Float32Array(3 * N);
+  quartet.table.topology.forEach((t, a) => top.set(t, a * N));
+  quartet.table.x.forEach((v, a) => x.set(v, a * N));
+  return { packed: pack([["leaves", leaves], ["anchor_top", top], ["anchor_x", x]]), anchors: [] };
+}
+
+/**
  * A task of framework.json for one gene on the framework's chart, made in
  * the page as scripts/web_export.py prepare_task makes it, without the
  * fields that follow the walker count (sizedTask adds those) or the device
@@ -307,20 +405,29 @@ export function buildTask(framework, gene, requested) {
   const peelState = (2 * L - 1) + Math.max(L - 2, 1) * P;
   /** moves._out_words @param {number} k */
   const moveWords = (k) => k * (4 * (2 * L - 1) + 8) + 4;
+  // Under the quartet metric the column buffer, column_words words for each
+  // row of the placement sample, replaces the scratch of the branch-score
+  // placement (walk.walker_buffers).
+  const quartet = parsed.quartet;
+  const placeScratch = quartet ? ["walk_quartet_cols", c.column_words * quartet.rows.length]
+    : ["walk_place_scratch", 3 * N];
   const walkBuffers = [
     ["walk_states", 4 * N], ["walk_rng", 4], ["walk_parent_fit", 1],
     ["walk_moves_out", moveWords(1)], ["walk_moves_scratch", 8 * (2 * L - 1) + 3 * (L - 1)],
     ["walk_orders", (L - 1) * 3], ["walk_stacks", 2 * N], ["walk_edge_lengths", N],
     ["walk_pmat", N * S * S], ["walk_partials", partials], ["walk_peel_out", c.peel_record_words],
-    ["walk_place_out", c.place_out_words], ["walk_place_scratch", 3 * N], ["walk_canon_of", N],
+    ["walk_place_out", c.place_out_words], placeScratch, ["walk_canon_of", N],
     ["walk_prev_lengths", N], ["walk_prev_children", 2 * N], ["walk_rebuild", N],
     ["walk_peel_state", peelState], ["walk_sites", (P * c.site_bytes) / 4],
   ];
   // Transition matrices, partial likelihoods, peel state, candidate states,
-  // walker states and step history, in bytes.
+  // walker states and step history, in bytes, and under the quartet metric
+  // the quartet columns of N_g quartets.
   const walkerBytes = [4 * N * S * S, 4 * partials, 4 * peelState, 16 * N * K, 16 * N, 16 * N];
+  if (quartet) walkerBytes.push(4 * c.column_words * quartet.n);
   const stats = c.pool_stats;
   return {
+    ...(quartet ? { quartet_n: quartet.n } : {}),
     gene, chart: framework.chart.index,
     K, asks_for_a_halt: Boolean(requested.halt && !requested.force_full_run),
     n_sites: parsed.alignment.weights.reduce((a, b) => a + b, 0),
@@ -328,7 +435,9 @@ export function buildTask(framework, gene, requested) {
     pool: { n_niche: grid.n_side * grid.n_side + 1, state_dim: 4 * N,
             stats: { ...stats, words: 2 * (stats.MOVES_PAIR + c.n_move_types * c.move_counters.length) } },
     walk: { sink: grid.sink, n_side: grid.n_side, move_stride: moveWords(1),
-            peel_blocks: Math.ceil(P / c.workgroup_size) },
+            peel_blocks: Math.ceil(P / c.workgroup_size),
+            // The workgroups of one walker's column dispatch, on a quartet chart.
+            ...(quartet ? { column_groups: framework.quartet.column_groups } : {}) },
     host_rng: pcg64Seeded(requested.seed),
     inputs: { requested, rng_seed: requested.seed, walker_bytes: walkerBytes, walk_buffers: walkBuffers },
   };
@@ -362,10 +471,14 @@ export function makeTask(framework, gene, requested = framework.requested) {
     [label, framework.sha256?.[label] ?? await sha256Hex(UTF8.encode(framework.alignments[label]))]);
   const task = (async () => {
     const built = buildTask(framework, gene, requested);
+    // A quartet task's digest holds the framework's quartet constants, the
+    // cap of the sample size included (Framework.quartet_digest_parts).
+    const q = framework.metric === "quartet" ? framework.quartet : null;
     const digest = await taskDigest({
       scheme: c.digest_scheme, framework: framework.framework_digest,
       anchors: await Promise.all(framework.chart.anchors.map(hash)), gene: await hash(gene),
-      model: framework.model, w: framework.metric_w, params: requested, kinds: c.digested_params });
+      model: framework.model, w: framework.metric_w, params: requested, kinds: c.digested_params,
+      ...(q ? { quartet: { n: q.n, salt: BigInt(q.salt), x_star: q.x_star, k: q.k, rho: q.rho } } : {}) });
     return { ...built, task_digest: digest };
   })();
   made.set(key, task);
@@ -402,7 +515,9 @@ export function completeTask(framework, task) {
   const model = buildModel(exchangeabilities, freqs, framework.constants.jacobi_max_sweeps);
   const leaves = walkTree.names.slice(0, walkTree.nLeaves);
   const peel = peelPacked(leaves, parsed.alignment, model.freqs);
-  const tables = placementTables(walkTree, parsed.anchors, prepareFramework(framework).taxa);
+  const quartet = parsed.quartet;
+  const tables = quartet ? quartetTables(walkTree, quartet, prepareFramework(framework).globalIndex)
+    : placementTables(walkTree, parsed.anchors, prepareFramework(framework).taxa);
   const modelBuffer = modelPacked(model);
   const inputs = {
     ...task.inputs,
@@ -418,6 +533,11 @@ export function completeTask(framework, task) {
     // from which the kernels' constants follow (gpu/constants.js).
     layouts: { peel: peel.layout, place: tables.packed.layout, model: modelBuffer.layout },
     anchors: tables.anchors,
+    // The quartet placement of the gene: its sample size, the mean total
+    // quartet length of each anchor and the vertices of the anchor
+    // distances on the placement taxa.
+    ...(quartet ? { quartet: { n_quartets: quartet.rows.length, anchor_s: quartet.table.s,
+                               vertices: quartet.vertices } } : {}),
   };
   return { ...task, inputs, grid: deviceGrid(requested.cell, requested.origin, parsed.extent),
            completed: true };

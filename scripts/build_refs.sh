@@ -166,6 +166,10 @@ KEYS=(
   smith2020information
   floyd1962shortest
   warshall1962theorem
+  steele2014fast
+  hoeffding1951combinatorial
+  hubert1976quadratic
+  isserlis1918formula
 )
 
 declare -A DOI=(
@@ -303,6 +307,10 @@ declare -A DOI=(
   [smith2020information]="10.1093/bioinformatics/btaa614"
   [floyd1962shortest]="10.1145/367766.368168"
   [warshall1962theorem]="10.1145/321105.321107"
+  [steele2014fast]="10.1145/2660193.2660195"
+  [hoeffding1951combinatorial]="10.1214/aoms/1177729545"
+  [hubert1976quadratic]="10.1111/j.2044-8317.1976.tb00714.x"
+  [isserlis1918formula]="10.1093/biomet/12.1-2.134"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -574,6 +582,40 @@ cat >> "$OUT" <<'EOF'
   author={Samuelsen, Eivind and Glette, Kyrre},
   journal={arXiv preprint arXiv:1803.05174},
   year={2018}
+}
+
+@manual{glibc_manual,
+  author       = {{Free Software Foundation}},
+  title        = {The GNU C Library Reference Manual},
+  organization = {GNU Project},
+  edition      = {2.44},
+  year         = {2026},
+  url          = {https://sourceware.org/glibc/manual/},
+  note         = {GNU C Library documentation}
+}
+
+@manual{cuda_math_accuracy,
+  author       = {{NVIDIA Corporation}},
+  title        = {CUDA C++ Programming Guide},
+  organization = {NVIDIA Corporation},
+  edition      = {13.5},
+  year         = {2026},
+  chapter      = {5.6: Floating-Point Computation},
+  url          = {https://docs.nvidia.com/cuda/archive/13.5.0/cuda-programming-guide/05-appendices/mathematical-functions.html},
+  note         = {See the mathematical functions accuracy tables, particularly Table 65, Single-Precision Only Floating-Point Intrinsic Functions}
+}
+
+@article{hajek1960limiting,
+  author  = {Hájek, Jaroslav},
+  title   = {Limiting Distributions in Simple Random
+             Sampling from a Finite Population},
+  journal = {Publications of the Mathematical Institute
+             of the Hungarian Academy of Sciences},
+  volume  = {5},
+  number  = {3},
+  pages   = {361--374},
+  year    = {1960},
+  url     = {https://real.mtak.hu/200979/1/cut_MATKUTINT_5_3_1960_pp361_-_374.pdf}
 }
 EOF
 

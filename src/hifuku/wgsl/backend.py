@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from hifuku.backend import Capabilities, RunContext
-from hifuku.constants import ARCHIVE_WALK_K, ARCHIVE_WALK_M
+from hifuku.constants import ARCHIVE_WALK_K, ARCHIVE_WALK_M, QUARTET_N
 from hifuku.device_backend import DeviceBackend, DeviceHandle, seed_state
 from hifuku.params import AUTO, GpuParams
 from hifuku.wgsl.device import storage_limit, workgroup_limit
@@ -44,12 +44,14 @@ def _walker_bytes(ctx: RunContext, walk_steps: int) -> dict:
     A binding holds one buffer for every walker, so each of these times the
     walker count must stay within the storage limit of one binding.
     """
+    from hifuku.metric import QuartetMetric
+    from hifuku.wgsl.placement import column_words
     from hifuku.wgsl.walker import peel_state_words
     tree = ctx.start_trees[0]
     L, N = tree.n_leaves, tree.n_nodes
     S = int(ctx.model.n_states)
     P = int(ctx.alignment.patterns.shape[1])
-    return {
+    sizes = {
         "transition matrices": 4 * N * S * S,
         "partial likelihoods": 4 * max(L - 2, 1) * S * P,
         "peel state": 4 * peel_state_words(L, P),
@@ -59,6 +61,11 @@ def _walker_bytes(ctx: RunContext, walk_steps: int) -> dict:
         # its rebuild flag: four words per node, in three bindings.
         "step history": 4 * 4 * N,
     }
+    if isinstance(getattr(ctx.triangle, "tree_metric", None), QuartetMetric):
+        # The placement sample has at most the cap of quartets when the
+        # driver has not set it yet.
+        sizes["quartet columns"] = 4 * column_words(ctx.quartet_n or QUARTET_N)
+    return sizes
 
 
 def _probe(walkers: int, sizes: dict) -> None:
@@ -201,11 +208,17 @@ class WgslBackend(DeviceBackend):
                         f"restored elites, does not allocate on this device") from None
                 capacity = max(needed, capacity // 2)
         r1, r2, r3 = common["anchors"]
+        # For a quartet chart, the anchor distances on the placement taxa of
+        # the gene place the walkers and set the extent of the grid, as in
+        # prepare.
+        placement = common["placement"]
+        extent = self._extent(ctx, params.origin,
+                              None if placement is None else placement.triangle)
         try:
             walk = WgslWalk(archive, common["canon_seeds"][0], (r1, r2, r3),
                             ctx.triangle, ctx.alignment, ctx.model, params, M, K,
-                            params.cell, params.origin, self._extent(ctx, params.origin),
-                            arithmetic=archive.arithmetic)
+                            params.cell, params.origin, extent,
+                            arithmetic=archive.arithmetic, placement=placement)
         except wgpu.GPUOutOfMemoryError:
             archive.resident.release()
             raise ValueError(

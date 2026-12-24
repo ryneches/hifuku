@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import re
+from functools import lru_cache
 from importlib.resources import files
 
 import numpy as np
@@ -64,6 +66,19 @@ def library(*names: str) -> str:
     return "\n".join(_constants(name)
                      + (files("hifuku.wgsl") / f"{name}.wgsl").read_text(encoding="utf-8")
                      for name in ordered)
+
+
+@lru_cache(maxsize=None)
+def sections(name: str) -> dict:
+    """Return the sections of the WGSL file ``name``, by section name.
+
+    A line ``// @section <name>`` starts a section, which runs to the next such
+    line or to the end of the file.  The text before the first section is not
+    part of a section.
+    """
+    text = (files("hifuku.wgsl") / f"{name}.wgsl").read_text(encoding="utf-8")
+    parts = re.split(r"^// @section (\w+)\n", text, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
 
 
 def atomic_i64_source(buffer: str) -> str:

@@ -13,6 +13,8 @@ Ref: venna2001neighborhood, gower1966pcoa.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import h5py
 import numpy as np
 import pytest
@@ -111,6 +113,60 @@ def test_one_seed_gives_one_sample():
     a = chart_fidelity(V, X, z, exact_max=0, sample=60, seed=7)
     b = chart_fidelity(V, X, z, exact_max=0, sample=60, seed=7)
     assert _same(a, b)
+
+
+def _pair_function(V):
+    """Tree distances of listed pairs from the coordinates ``V``."""
+    def pair_distances(pairs):
+        return np.linalg.norm(V[pairs[:, 0]] - V[pairs[:, 1]], axis=1)
+    return pair_distances
+
+
+def _close(a, b, rel=1e-9):
+    """Two measurements agree in every field, to rounding."""
+    from dataclasses import astuple
+    for x, y in zip(astuple(a), astuple(b)):
+        if isinstance(x, float):
+            assert (np.isnan(x) and np.isnan(y)) or x == pytest.approx(y, rel=rel, abs=1e-12)
+        else:
+            assert x == y
+
+
+@pytest.mark.parametrize("exact_max", [10_000, 100])
+def test_the_distance_measures_are_the_coordinate_measures(exact_max):
+    """From the distances of pairs, every measure has the value that the
+    coordinates give, exact and from a sample of rows.  The fraction kept
+    from a sample of rows is an estimate, so it agrees only when every row
+    is read."""
+    from hifuku.fidelity import distance_fidelity
+    V, X, z = _cloud(400, seed=5)
+    places = X / 10.0
+    kwargs = dict(places=places, cell=0.05, exact_max=exact_max, sample=150, seed=4)
+    want = chart_fidelity(V, X, z, **kwargs)
+    got = distance_fidelity(_pair_function(V), X, z, **kwargs)
+    if exact_max < 400:
+        assert got.rows == 150
+        assert got.squared_distance_kept == pytest.approx(
+            want.squared_distance_kept, rel=0.2)
+        got = type(got)(**{**got.__dict__,
+                           "squared_distance_kept": want.squared_distance_kept})
+    _close(got, want)
+
+
+def test_the_sampled_spread_of_distances_has_no_bias():
+    """The mean of the sampled estimates of the fraction kept approaches the
+    exact value.  The bound is four standard errors of the mean of the
+    draws, from their own spread."""
+    from hifuku.fidelity import distance_fidelity
+    V, X, z = _cloud(300, seed=8)
+    exact = chart_fidelity(V, X, z).squared_distance_kept
+    # The estimate is a ratio with the spread of the trees as denominator, so
+    # the test compares the inverse, which is linear in the estimate.
+    draws = np.array([1.0 / distance_fidelity(_pair_function(V), X, z, exact_max=0,
+                                              sample=40, seed=s).squared_distance_kept
+                      for s in range(80)])
+    se = draws.std(ddof=1) / np.sqrt(draws.size)
+    assert abs(draws.mean() - 1.0 / exact) < 4 * se
 
 
 def test_too_few_elites_for_the_neighborhood_leave_the_measures_undefined():
@@ -332,6 +388,68 @@ def test_the_survey_command_measures_and_stores_fidelity(tmp_path, capsys):
         assert held == measure_record(rec, survey.metric)
     main(["inspect", str(out)])
     assert "fidelity: T=" in capsys.readouterr().out
+
+
+def test_the_quartet_distance_count_has_no_step_at_the_exact_limit():
+    """The exact and the sampled counts are equal at one above
+    QUARTET_FIDELITY_EXACT_MAX, so a record just above the limit costs no
+    less than one just below, and the count rises by at most the limit."""
+    from hifuku.constants import FIDELITY_SAMPLE, QUARTET_FIDELITY_EXACT_MAX
+    from hifuku.fidelity import distance_pairs
+    counts = np.array([distance_pairs(n) for n in range(1, 3 * QUARTET_FIDELITY_EXACT_MAX)])
+    assert np.all(np.diff(counts) >= 0)
+    limit = QUARTET_FIDELITY_EXACT_MAX
+    step = distance_pairs(limit + 1) - distance_pairs(limit)
+    assert 0 <= step <= limit
+    assert distance_pairs(limit + 1) == FIDELITY_SAMPLE * (limit + 1)
+
+
+_PINNED_SURVEY = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
+                  / "20261217T065140Z" / "geneB__m0-s0.h5")
+
+
+def _record_digest(survey, **kwargs):
+    """The SHA-256 of every field of the record measure of each record.
+
+    Each float is written to 12 significant digits.  The measure sums and
+    sorts in float64, and a different BLAS or CPU can change the last bits
+    of a sum, so the full repr is not stable across machines.  Twelve digits
+    keep every change of the computation that a reader can see.
+    """
+    import dataclasses
+    import hashlib
+    import math
+
+    from hifuku.fidelity import measure_record
+
+    def field(v):
+        if isinstance(v, float):
+            return "nan" if math.isnan(v) else f"{v:.12g}"
+        return repr(v)
+
+    digest = hashlib.sha256()
+    for _run, rec in survey.records():
+        f = measure_record(rec, survey.metric, **kwargs)
+        digest.update(("|".join(field(getattr(f, x.name))
+                                for x in dataclasses.fields(f)) + "\n").encode())
+    return digest.hexdigest()
+
+
+@pytest.mark.skipif(not _PINNED_SURVEY.is_file(), reason="the shipped survey file is absent")
+@pytest.mark.parametrize("kwargs, expected", [
+    ({}, "5e387ec6b19e99904dd69058b672a64e091c6284d73ceef2d5b532a04954e5c6"),
+    (dict(exact_max=30, sample=12),
+     "606b97eecc55028e43dfdd114e91f1d130cce37121523e2aeb2ae84851ae8523"),
+])
+def test_the_branch_score_record_measure_is_pinned(kwargs, expected):
+    """The record measure of a branch-score survey does not change.
+
+    The digest covers every field of every record of a shipped survey file,
+    on the exact path and on the sampled path.  A change to the measure of
+    the branch score changes the digest, so the change must be deliberate.
+    """
+    survey = Survey.load(_PINNED_SURVEY, verify=False)
+    assert _record_digest(survey, **kwargs) == expected
 
 
 @_present

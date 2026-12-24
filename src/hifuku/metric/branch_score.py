@@ -98,6 +98,25 @@ def pair_is_measurable(t1: HifukuTree, t2: HifukuTree) -> bool:
     return len(set1 & set2) >= METRIC_MIN_SHARED_TAXA
 
 
+def require_branch_score_metric(metric, where: str) -> None:
+    """Raise when ``metric`` is not a branch-score metric.
+
+    An engine or an analysis that reads the branch-score weight ``w`` from a
+    metric would run the branch score on a chart built with another metric.
+    This check stops that.  ``where`` names the caller in the message.
+
+    Raises
+    ------
+    NotImplementedError
+        ``metric`` is not a :class:`BranchScoreMetric`.
+    """
+    if not isinstance(metric, BranchScoreMetric):
+        raise NotImplementedError(
+            f"{where} supports the branch-score metric only, and this chart "
+            f"uses {type(metric).__name__}; the quartet metric is not "
+            f"evaluated here yet")
+
+
 def require_measurable_anchors(walk_tree: HifukuTree, anchors) -> None:
     """Raise when the chart cannot measure ``walk_tree`` against an anchor.
 
@@ -372,8 +391,9 @@ class TreeMetric(Protocol):
     distinguishes the two trees well; low quality = metric saturation (the
     metric has lost resolution; distinct from substitution saturation).
 
-    BranchScoreMetric below is the only implementation.  Code outside it must not
-    assume its internals.
+    Two classes implement this protocol: BranchScoreMetric below and
+    QuartetMetric in :mod:`hifuku.metric.quartet`.  Code outside an
+    implementation must not use its internals.
     """
 
     def __call__(
@@ -391,6 +411,16 @@ class TreeMetric(Protocol):
         (distance, quality) : (float, float)
             ``distance >= 0``.  ``quality`` in [0, 1], where 0 = metric
             saturation and 1 = identical trees.
+        """
+        ...
+
+    def distance(self, t1: HifukuTree, t2: HifukuTree) -> float:
+        """
+        Return the distance of a call without the quality.
+
+        A caller that does not use the quality calls this method.  An
+        implementation whose quality costs more than its distance does not
+        compute the quality here.
         """
         ...
 
@@ -442,6 +472,15 @@ class BranchScoreMetric:
         self, t1: HifukuTree, t2: HifukuTree
     ) -> tuple[float, float]:
         return _branch_score_dist_quality(t1, t2, self.w, self._reference_cache)
+
+    def distance(self, t1: HifukuTree, t2: HifukuTree) -> float:
+        """Return the distance of a call.
+
+        The quality of the branch score costs almost nothing beside the
+        distance, so this method makes the call and keeps the distance.  The
+        value is the same as the first value of the call, bit for bit.
+        """
+        return self(t1, t2)[0]
 
     @staticmethod
     def shared_taxa(t1: HifukuTree, t2: HifukuTree) -> int:

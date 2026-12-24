@@ -24,6 +24,15 @@ counts shared splits, so they are not carried.  Node indices are exact in
 float32.  This is exactly the generic float ``state`` buffer of ``gpu_archive``,
 so the placement is reused unchanged.
 
+The chart metric sets how a step finds the distances to the three anchors.
+Each state count has one kernel for each metric.  For the branch score, the
+kernel reads the masked splits of the tree against the split table of each
+anchor.  For the quartet metric, the kernel reads the quartet columns of the
+tree on the placement sample of the gene, in a phase at the same place in the
+step (:mod:`hifuku.metric.quartet_device`).  The anchor table and the anchor
+distances on the placement taxa of the gene come from the host
+(:class:`~hifuku.cpu_backend.QuartetPlacement`), as for the host survey.
+
 Ref: mouret2015mapelites (the archive, the empty-or-better placement, and the
 batched, parallel variant of Section 9.2).
 """
@@ -66,10 +75,16 @@ from hifuku.constants import (
     ARCHIVE_GPU_EXTENT,
 )
 from hifuku.metric import (
+    QuartetMetric,
     normalized_s_sq_device,
     masked_parts_device,
     masked_parts_strided_device,
     restricted_root_children_device,
+)
+from hifuku.metric.quartet_device import (
+    empty_quartet_tables,
+    quartet_squared_distances_device,
+    upload_quartet_tables,
 )
 from hifuku.walk_state import (
     bin_frame,
@@ -261,13 +276,20 @@ def niche_of_device(lam1, lam2, bin_origin, bin_offset, cell, n_grid, sink):
 # The factory runs once per state count at module load below, giving a stable
 # module-level dispatcher for each that numba compiles once.
 
-def _compile_kernels(n_states: int):
+def _compile_kernels(n_states: int, quartet: bool = False):
     """Build the walk kernel and the seed-eval kernel for a given state count.
 
     The kernels close over ``N`` to size the local arrays and peel loops at
-    compile time.
+    compile time.  They also close over ``quartet``, which selects the anchor
+    distances at compile time.  With ``quartet`` False, the kernels compute
+    the branch-score distances and do not read the quartet arguments.  With
+    ``quartet`` True, they compute the quartet distances
+    (:func:`~hifuku.metric.quartet_device.quartet_squared_distances_device`)
+    and do not read the branch-score arguments.  Both kernels take the same
+    arguments, so one launch serves both metrics.
     """
     N = int(n_states)
+    QUARTET = bool(quartet)
 
     @cuda.jit(device=True)
     def _peel_local_logL(ti, n_threads, m,
@@ -455,12 +477,18 @@ def _compile_kernels(n_states: int):
         spr_thresh, nni_thresh, slide_thresh,
         bin_origin, bin_offset, grid_cell, n_grid, sink_niche, empty_fit,
         logl_floor,
+        q_leaves, q_anchor_top, q_anchor_x, q_anchor_s, q_top, q_cen,
+        q_k, q_rho, n_quartets,
     ):
         """One unconditional K-step walk per block, seeded from an occupied niche.
 
         blockIdx.x = worker m; threadIdx.x = pattern thread ti.  Block width must
         equal _CUDA_BLOCK_SIZE.  Each step applies one move, evaluates the tree,
         and writes it to the candidate buffer at row ``m*K + step``.
+
+        The arguments from ``q_leaves`` to ``n_quartets`` are those of
+        :class:`~hifuku.metric.quartet_device.QuartetTables`.  The kernel of
+        the branch score does not read them.
 
         Each candidate row also records the move type, a validity flag and the
         fitness of the walk's parent.  The move tally reads these three fields.
@@ -494,6 +522,10 @@ def _compile_kernels(n_states: int):
         sseat = cuda.shared.array(2, numba.int32)
         # The squared distance to each of the three anchors.
         ssq = cuda.shared.array(3, numba.float64)
+        if QUARTET:
+            # The block sums of the quartet phase: s_T in row 0, and then
+            # the divergence against each anchor in rows 0 to 2.
+            sq = cuda.shared.array((3, _CUDA_BLOCK_SIZE), numba.float32)
 
         _unflatten_state_device(
             ti, n_threads, m, numba.int32(assign_key[m]), archive_state,
@@ -607,6 +639,15 @@ def _compile_kernels(n_states: int):
                     sn_changed[0] = numba.int32(-1)
             cuda.syncthreads()
 
+            if QUARTET:
+                # The move wrote the tree and node_order_pos on thread 0
+                # before the barrier above, so every thread reads the moved
+                # tree.  The function ends with a barrier.
+                quartet_squared_distances_device(
+                    ti, m, n_quartets, q_leaves, parent, node_order_pos,
+                    edge_len, q_top, q_cen, q_anchor_top, q_anchor_x,
+                    q_anchor_s, q_k, q_rho, sq, ssq)
+
             # Each anchor covers a different subset of the walking tree's taxa,
             # so each is read on its own restricted tree.  The three run one
             # after another and share one pair of scratch buffers, because a
@@ -617,7 +658,10 @@ def _compile_kernels(n_states: int):
             # independent, and each edge keys its own split and pays a binary
             # search over the reference table for it.  That loop therefore takes
             # a stride per thread and adds up across the block.
-            for k in range(3):
+            #
+            # Under the quartet metric the loop runs zero times, and the
+            # compiler removes it.
+            for k in range(0 if QUARTET else 3):
                 if ti == 0:
                     if k == 0:
                         masked_sweep_device(
@@ -790,10 +834,18 @@ def _compile_kernels(n_states: int):
         n_leaves, n_nodes, n_internal, n_patterns,
         n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
         bin_origin, bin_offset, grid_cell, n_grid, sink_niche,
+        out_place, out_sq,
+        q_leaves, q_anchor_top, q_anchor_x, q_anchor_s, q_top, q_cen,
+        q_k, q_rho, n_quartets,
     ):
         """Unflatten a niche's state and evaluate its log-likelihood and niche,
         with no move.  Isolates the unflatten and Felsenstein path against the
-        CPU oracle."""
+        CPU oracle.
+
+        Row m of ``out_place`` gets the residual and the two chart
+        coordinates, and row m of ``out_sq`` gets the squared distance to
+        each anchor.  The arguments from ``q_leaves`` to ``n_quartets`` are
+        those of :class:`~hifuku.metric.quartet_device.QuartetTables`."""
         m = numba.int32(cuda.blockIdx.x)
         ti = numba.int32(cuda.threadIdx.x)
         n_threads = numba.int32(cuda.blockDim.x)
@@ -801,6 +853,9 @@ def _compile_kernels(n_states: int):
         # This kernel applies no move, so it rebuilds every matrix and the node
         # list goes unread.
         schanged = cuda.shared.array(_N_CHANGED_EDGES, numba.int32)
+        ssq = cuda.shared.array(3, numba.float64)
+        if QUARTET:
+            sq = cuda.shared.array((3, _CUDA_BLOCK_SIZE), numba.float32)
 
         _unflatten_state_device(
             ti, n_threads, m, numba.int32(assign_key[m]), archive_state,
@@ -839,7 +894,29 @@ def _compile_kernels(n_states: int):
                 shmem[ti] += shmem[ti + s_red]
             cuda.syncthreads()
             s_red //= numba.int32(2)
-        if ti == 0:
+        if QUARTET:
+            # The traversal order is current: thread 0 rebuilt it before the
+            # barriers above.  The function ends with a barrier.
+            quartet_squared_distances_device(
+                ti, m, n_quartets, q_leaves, parent, node_order_pos, edge_len,
+                q_top, q_cen, q_anchor_top, q_anchor_x, q_anchor_s, q_k, q_rho,
+                sq, ssq)
+            if ti == 0:
+                out_fit[m] = numba.float32(shmem[0])
+                lam1, lam2, z = _barycentric_device(
+                    ssq[0], ssq[1], ssq[2], d_A_inv, d_Mbary_inv, d_rhs_off,
+                    d_P3)
+                out_niche[m] = niche_of_device(
+                    lam1, lam2, numba.float64(bin_origin),
+                    numba.int32(bin_offset), numba.float64(grid_cell),
+                    numba.int32(n_grid), numba.int32(sink_niche),
+                )
+                out_place[m, 0] = z
+                out_place[m, 1] = lam1
+                out_place[m, 2] = lam2
+                for a in range(3):
+                    out_sq[m, a] = ssq[a]
+        elif ti == 0:
             out_fit[m] = numba.float32(shmem[0])
             # One sweep per anchor, each on the taxa that anchor shares with the
             # walking tree.  The three read different restricted trees, so each
@@ -879,47 +956,132 @@ def _compile_kernels(n_states: int):
                 numba.int32(bin_offset), numba.float64(grid_cell),
                 numba.int32(n_grid), numba.int32(sink_niche),
             )
+            out_place[m, 0] = z
+            out_place[m, 1] = lam1
+            out_place[m, 2] = lam2
+            out_sq[m, 0] = s1_sq
+            out_sq[m, 1] = s2_sq
+            out_sq[m, 2] = s3_sq
 
     return walk_kernel, eval_kernel
 
 
 # Build the walk and eval kernels once per state count at import.  numba compiles
 # each on its first launch and reuses it, so a survey never rebuilds a kernel.
-# DNA has four states, amino acids twenty.
-_WALK_KERNEL_DNA, _EVAL_KERNEL_DNA = _compile_kernels(_N_DNA)
-_WALK_KERNEL_AA, _EVAL_KERNEL_AA = _compile_kernels(_N_AA)
+# DNA has four states, amino acids twenty.  Each state count has a pair for
+# the branch score and a pair for the quartet metric.
+_KERNELS = {(n, quartet): _compile_kernels(n, quartet)
+            for n in (_N_DNA, _N_AA) for quartet in (False, True)}
 
 
-def _walk_kernel_for(n_states):
-    """Return the walk kernel built for a state count (4 = DNA, 20 = AA)."""
+def _kernels_for(n_states, quartet: bool):
+    """Return the walk kernel and the eval kernel of a state count and a metric."""
     n = int(n_states)
-    if n == _N_DNA:
-        return _WALK_KERNEL_DNA
-    if n == _N_AA:
-        return _WALK_KERNEL_AA
-    raise ValueError(
-        "no walk kernel for n_states=%d; expected %d or %d" % (n, _N_DNA, _N_AA)
-    )
+    if n not in (_N_DNA, _N_AA):
+        raise ValueError(
+            "no walk kernel for n_states=%d; expected %d or %d" % (n, _N_DNA, _N_AA)
+        )
+    return _KERNELS[(n, bool(quartet))]
 
 
-def _eval_kernel_for(n_states):
-    """Return the eval kernel built for a state count (4 = DNA, 20 = AA)."""
-    n = int(n_states)
-    if n == _N_DNA:
-        return _EVAL_KERNEL_DNA
-    if n == _N_AA:
-        return _EVAL_KERNEL_AA
-    raise ValueError(
-        "no eval kernel for n_states=%d; expected %d or %d" % (n, _N_DNA, _N_AA)
-    )
+def _walk_kernel_for(n_states, quartet: bool = False):
+    """Return the walk kernel built for a state count (4 = DNA, 20 = AA).
+
+    With ``quartet`` True, the kernel places each step with the quartet
+    metric, else with the branch score.
+    """
+    return _kernels_for(n_states, quartet)[0]
+
+
+def _eval_kernel_for(n_states, quartet: bool = False):
+    """Return the eval kernel built for a state count (4 = DNA, 20 = AA).
+
+    With ``quartet`` True, the kernel places each tree with the quartet
+    metric, else with the branch score.
+    """
+    return _kernels_for(n_states, quartet)[1]
 
 
 # ---------------------------------------------------------------------------
 # Host entry points: evaluate and walk given trees on the device.
 
+@dataclass(frozen=True)
+class ChartMetric:
+    """The parts of a chart that the walk kernel and the eval kernel read.
+
+    ``triangle`` gives the placement constants: the chart for the branch
+    score, and the anchor distances on the placement taxa of the gene for
+    the quartet metric.  ``metric_w``
+    is the branch-score weight, or zero for the quartet metric.
+    ``quartet`` holds the quartet tables, or the placeholder tables for the
+    branch score.  ``placement`` is the
+    :class:`~hifuku.cpu_backend.QuartetPlacement` of the gene, or None.
+    """
+
+    is_quartet: bool
+    triangle: object
+    metric_w: float
+    quartet: object
+    placement: object
+
+
+def chart_metric(triangle, walk_tree, taxon_table, n_walkers: int,
+                 placement=None, cell: float = ARCHIVE_CELL,
+                 gene=None) -> ChartMetric:
+    """Return the parts of a chart that the kernels read.
+
+    For a chart with the branch score, this gives the chart and its weight.
+    For a chart with the quartet metric, it uses ``placement`` when it is
+    given, and otherwise computes the placement of ``gene`` on the chart at
+    ``cell`` (:meth:`~hifuku.cpu_backend.QuartetPlacement.for_gene`).  It
+    then copies the anchor table to the device, in the leaf order of
+    ``walk_tree``, with the scratch of ``n_walkers`` walkers.
+
+    Raises
+    ------
+    ValueError
+        If the chart has the quartet metric, and neither ``placement`` nor
+        ``gene`` is given.
+    """
+    if not isinstance(triangle.tree_metric, QuartetMetric):
+        return ChartMetric(is_quartet=False, triangle=triangle,
+                           metric_w=float(triangle.tree_metric.w),
+                           quartet=empty_quartet_tables(), placement=None)
+    if placement is None:
+        if gene is None:
+            raise ValueError("a quartet chart needs the placement of the gene, "
+                             "or a tree of the gene to compute it from")
+        from hifuku.cpu_backend import QuartetPlacement
+        placement = QuartetPlacement.for_gene(triangle, gene, taxon_table, cell,
+                                              warn=False)
+    return ChartMetric(is_quartet=True, triangle=placement.triangle,
+                       metric_w=0.0,
+                       quartet=upload_quartet_tables(placement, walk_tree,
+                                                     n_walkers),
+                       placement=placement)
+
+
+@dataclass(frozen=True)
+class EvalResult:
+    """The reading of each tree by the eval kernel.
+
+    ``fitness`` is float32 ``(M,)``.  ``ij`` is ``(M, 2)``, the archive niche
+    of each tree, with the smallest int64 for a tree outside the device
+    allocation.  ``place`` is float64 ``(M, 3)``: the residual z and the two
+    chart coordinates.  ``squared`` is float64 ``(M, 3)``, the squared
+    distance to each anchor.
+    """
+
+    fitness: np.ndarray
+    ij: np.ndarray
+    place: np.ndarray
+    squared: np.ndarray
+
+
 def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
                  cell: float = ARCHIVE_CELL, origin: float = 0.0,
-                 extent: float = ARCHIVE_GPU_EXTENT):
+                 extent: float = ARCHIVE_GPU_EXTENT, *, placement=None,
+                 detail: bool = False):
     """Evaluate each tree's log-likelihood and niche on the device.
 
     Flattens the trees into archive state, then runs the seed-eval kernel, which
@@ -927,6 +1089,13 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     Felsenstein path so it can be checked against the CPU oracle.  Returns
     ``(logL, ij)`` where ``ij`` is an ``(M, 2)`` array of archive niche indices;
     a tree outside the device allocation gets the sentinel ``INT_MIN`` niche.
+    With ``detail`` True, the function returns an :class:`EvalResult`.
+
+    For a chart with the quartet metric, the trees are placed on the
+    placement sample of the gene.  ``placement`` gives it
+    (:class:`~hifuku.cpu_backend.QuartetPlacement`).  When it is None, the
+    function computes it with ``trees[0]`` as the tree of the gene, at
+    ``cell``.
     """
     trees = list(trees)
     for t in (r1, r2, r3, *trees):
@@ -951,17 +1120,18 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     sdim = state_dim(n_nodes)
     n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
-    tm = triangle.tree_metric
-    metric_w = np.float64(tm.w)
+    chart = chart_metric(triangle, ctrees[0], taxon_table, M,
+                         placement=placement, cell=cell, gene=trees[0])
+    metric_w = np.float64(chart.metric_w)
 
-    eval_kernel = _eval_kernel_for(model.n_states)
+    eval_kernel = _eval_kernel_for(model.n_states, chart.is_quartet)
     d_model_U = cuda.to_device(model.U.astype(np.float64))
     d_model_eigvals = cuda.to_device(model.eigvals.astype(np.float64))
     d_model_inv_sqrt_pi = cuda.to_device(model.inv_sqrt_pi.astype(np.float64))
     d_model_sqrt_pi = cuda.to_device(model.sqrt_pi.astype(np.float64))
     d_freqs = cuda.to_device(model.freqs.astype(np.float64))
     d_weights = cuda.to_device(alignment.weights.astype(np.float64))
-    A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
+    A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(chart.triangle)
 
     hp = ct.parent.copy_to_host()
     hlc = ct.left_child.copy_to_host()
@@ -975,6 +1145,8 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     d_assign = cuda.to_device(np.arange(M, dtype=np.int32))
     d_fit = cuda.device_array(M, dtype=np.float32)
     d_niche = cuda.device_array(M, dtype=np.int32)
+    d_place = cuda.device_array((M, 3), dtype=np.float64)
+    d_sq = cuda.device_array((M, 3), dtype=np.float64)
 
     eval_kernel[M, _CUDA_BLOCK_SIZE](
         d_assign, d_state,
@@ -1000,11 +1172,16 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         np.int32(ct.n_shared1), np.int32(ct.n_shared2), np.int32(ct.n_shared3),
         np.float64(bin_origin), np.int32(bin_offset), np.float64(cell),
         np.int32(n_side), np.int32(sink),
+        d_place, d_sq, *chart.quartet.args(),
     )
     cuda.synchronize()
     flat = d_niche.copy_to_host().astype(np.int64)
     ij = np.stack([flat // n_side - n_off, flat % n_side - n_off], axis=1)
     ij[flat == sink] = np.iinfo(np.int64).min
+    if detail:
+        return EvalResult(fitness=d_fit.copy_to_host(), ij=ij,
+                          place=d_place.copy_to_host(),
+                          squared=d_sq.copy_to_host())
     return d_fit.copy_to_host(), ij
 
 
@@ -1018,7 +1195,8 @@ class WalkResult:
     ``move``, ``fitness`` and ``niche`` are ``(M, K)``: the move kind (0 SPR,
     1 NNI, 2 slide, 3 scale), the float32 fitness and the flat niche index.
     ``rng_states`` is uint64 ``(M, 2)``, each walker's generator state after the
-    walk, ``s0`` then ``s1``.
+    walk, ``s0`` then ``s1``.  ``place`` is float64 ``(M, K, 3)``: the residual
+    and the two chart coordinates of each candidate.
     """
 
     parents: np.ndarray
@@ -1027,11 +1205,12 @@ class WalkResult:
     fitness: np.ndarray
     niche: np.ndarray
     rng_states: np.ndarray
+    place: np.ndarray
 
 
 def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon_table,
              params, cell: float = ARCHIVE_CELL, origin: float = 0.0,
-             extent: float = ARCHIVE_GPU_EXTENT) -> WalkResult:
+             extent: float = ARCHIVE_GPU_EXTENT, *, placement=None) -> WalkResult:
     """Run the walk kernel for ``K`` steps from given parents and generator states.
 
     Walker ``m`` starts from ``trees[m]`` and the xoroshiro128+ state
@@ -1041,6 +1220,9 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
     function prepares them as :func:`evaluate_gpu` prepares the seed-evaluation
     kernel's, so that another engine can be checked against a walk step by
     step.  No fitness floor applies.
+
+    For a chart with the quartet metric, ``placement`` is as for
+    :func:`evaluate_gpu`.
     """
     from numba.cuda.random import xoroshiro128p_dtype
 
@@ -1074,7 +1256,9 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
     hedge = ct.edge_len.copy_to_host()
     parents = np.stack([canonical_flat(flatten_host(hp[m], hlc[m], hrc[m], hedge[m], n_nodes),
                                        n_nodes, n_leaves) for m in range(M)])
-    A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
+    chart = chart_metric(triangle, ctrees[0], taxon_table, M,
+                         placement=placement, cell=cell, gene=trees[0])
+    A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(chart.triangle)
     n_cand = M * K
     out = {"niche": cuda.device_array(n_cand, dtype=np.int32),
            "fit": cuda.device_array(n_cand, dtype=np.float32),
@@ -1083,7 +1267,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
            "move": cuda.device_array(n_cand, dtype=np.int32),
            "flag": cuda.device_array(n_cand, dtype=np.int32),
            "parent_fit": cuda.device_array(n_cand, dtype=np.float32)}
-    walk_kernel = _walk_kernel_for(model.n_states)
+    walk_kernel = _walk_kernel_for(model.n_states, chart.is_quartet)
     walk_kernel[M, _CUDA_BLOCK_SIZE](
         cuda.to_device(np.arange(M, dtype=np.int32)), cuda.to_device(parents),
         cuda.to_device(np.zeros(M, dtype=np.float32)),
@@ -1106,7 +1290,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
         cuda.to_device(A_inv), cuda.to_device(Mbary_inv),
         cuda.to_device(rhs_off), cuda.to_device(P3_arr),
         np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
-        np.float64(triangle.tree_metric.w),
+        np.float64(chart.metric_w),
         out["niche"], out["fit"], out["place"], out["state"],
         out["move"], out["flag"], out["parent_fit"],
         np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
@@ -1118,6 +1302,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
         np.float64(bin_origin), np.int32(bin_offset), np.float64(cell),
         np.int32(n_side), np.int32(sink), np.float32(EMPTY_FITNESS),
         np.float64(-np.inf),
+        *chart.quartet.args(),
     )
     cuda.synchronize()
     after = d_rng.copy_to_host()
@@ -1128,6 +1313,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
         fitness=out["fit"].copy_to_host().reshape(M, K),
         niche=out["niche"].copy_to_host().reshape(M, K),
         rng_states=np.stack([after["s0"], after["s1"]], axis=1).astype(np.uint64),
+        place=out["place"].copy_to_host().reshape(M, K, 3),
     )
 
 

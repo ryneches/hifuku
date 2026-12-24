@@ -19,7 +19,15 @@
 // invocations' parts in invocation order.
 // The bound is in docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
 // Ref: kuhner1994branch; robinson1981rf.
+//
+// hifuku.wgsl.placement assembles the kernel from the sections of this file.
+// The section branch_score holds the bindings, the branch-score parts and the
+// entry point of the branch-score placement.  The section place holds the
+// placement from the three squared distances, which the quartet placement
+// (quartet.wgsl, section placement) also calls.  It reads and writes the
+// binding `out` of the kernel that includes it.
 
+// @section branch_score
 @group(0) @binding(0) var<storage, read> data: array<u32>;
 @group(0) @binding(1) var<storage, read> states: array<f32>;
 @group(0) @binding(2) var<storage, read> orders: array<i32>;      // (walker, row, 3)
@@ -212,6 +220,19 @@ fn read_anchor(w: u32, k: u32, lid: u32) {
     storageBarrier();
 }
 
+@compute @workgroup_size(WORKGROUP)
+fn main(@builtin(local_invocation_index) lid: u32,
+        @builtin(workgroup_id) wid: vec3<u32>) {
+    ff_prelude();
+    for (var k = 0u; k < 3u; k = k + 1u) {
+        read_anchor(wid.x, k, lid);
+    }
+    if (PLACE && lid == 0u) {
+        place(wid.x);
+    }
+}
+
+// @section place
 fn read_pair(w: u32, word: u32) -> vec2<f32> {
     return vec2<f32>(bitcast<f32>(out[w * OUT_STRIDE + word]),
                      bitcast<f32>(out[w * OUT_STRIDE + word + 1u]));
@@ -273,16 +294,4 @@ fn place(w: u32) {
     out[row + 4u] = bitcast<u32>(z.x);
     out[row + 5u] = bitcast<u32>(z.y);
     out[row + 6u] = bitcast<u32>(niche);
-}
-
-@compute @workgroup_size(WORKGROUP)
-fn main(@builtin(local_invocation_index) lid: u32,
-        @builtin(workgroup_id) wid: vec3<u32>) {
-    ff_prelude();
-    for (var k = 0u; k < 3u; k = k + 1u) {
-        read_anchor(wid.x, k, lid);
-    }
-    if (PLACE && lid == 0u) {
-        place(wid.x);
-    }
 }

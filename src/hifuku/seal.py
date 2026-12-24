@@ -128,6 +128,7 @@ def record_task_digest(record, framework, framework_digest=None) -> str:
                  for a in chart.anchors],
         gene=(record.gene, framework.alignment(record.gene).alignment_sha256),
         model=framework.model, metric_w=framework.metric_w,
+        metric=framework.metric, quartet=framework.quartet_digest_parts(),
         params=ArchiveParams.from_record(record.task_params),
         digested=DIGESTED_FIELDS,
         parent=record.parent, parent_seal=record.parent_seal)
@@ -192,6 +193,11 @@ def record_facts(record) -> dict:
     if record.checkpoint_seconds is not None:
         facts["checkpoint_seconds"] = [float(v)
                                        for v in record.checkpoint_seconds]
+    # Only a quartet survey states its sample, so a branch-score record keeps
+    # the seal it had before the quartet metric.
+    quartet_n = int(getattr(record, "quartet_n", 0) or 0)
+    if quartet_n:
+        facts["quartet_n"] = quartet_n
     return plain(facts)
 
 

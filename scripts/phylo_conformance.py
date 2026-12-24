@@ -363,6 +363,141 @@ def metric_fixture() -> dict:
             "min_shared": METRIC_MIN_SHARED_TAXA, "cases": cases}
 
 
+# -- the quartet metric -------------------------------------------------------
+
+def _quartet_sample_cases(rng: random.Random) -> list:
+    """Taxon sets for the quartet sample: fewer than four taxa, sets whose
+    quartets all fit in the sample, power-of-two sizes, where the bounded
+    draw rejects no word, and sets of scattered and large global indices."""
+    from hifuku.constants import QUARTET_SALT
+    from hifuku.metric import quartet_reference as qr
+    sets = [([], 10), ([5], 10), ([3, 9], 10), ([0, 1, 7], 10), ([0, 1, 2, 3], 1),
+            ([4, 2, 9, 7, 4, 2], 5), (list(range(8)), 70), (list(range(8)), 71),
+            (list(range(9)), 125)]
+    for m in (8, 16, 32, 64, 128):
+        sets.append((rng.sample(range(4 * m), m), min(200, math.comb(m, 4) - 1)))
+    for m in (5, 6, 7, 10, 13, 25, 33, 61, 100, 257):
+        sets.append((rng.sample(range(10 * m), m), rng.choice([1, 7, 64, 300])))
+    sets.append(([2 ** 40 + 3 * k for k in range(12)], 40))
+    cases = []
+    for taxa, n in sets:
+        for salt in (QUARTET_SALT, rng.getrandbits(64)):
+            cases.append({"taxa": taxa, "n": n, "salt": str(salt),
+                          "seed": str(qr.sample_seed(taxa, salt)),
+                          "rows": qr.sample(taxa, n, salt).tolist()})
+    return cases
+
+
+def _zero_some(rng: random.Random, text: str, fraction: float) -> str:
+    """The same tree with about ``fraction`` of its lengths set to zero, so
+    that some quartets are unresolved."""
+    import re
+    return re.sub(r":[0-9.e+-]+", lambda m: ":0.0" if rng.random() < fraction else m[0], text)
+
+
+def quartet_fixture() -> dict:
+    """The quartet metric of hifuku.metric.quartet, with its sample rule from
+    hifuku.metric.quartet_reference: the sample of each taxon set of
+    _quartet_sample_cases; the columns of trees with and without zero-length
+    edges; the scaled lengths and the mean total length of anchor tables;
+    and the distances of pairs of trees on the sample of the taxa they share,
+    at two weights of the rate term.  Each distance has the bound of two
+    float64 readings, from precision.quartet_distance_error."""
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.constants import QUARTET_SALT
+    from hifuku.metric.quartet import QuartetMetric, QuartetSample, quartet_columns
+    from hifuku.precision import quartet_distance_error
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    rng = random.Random(2032)
+    samples = _quartet_sample_cases(rng)
+    pool = [f"q{k}" for k in range(64)]
+    tt = TaxonTable()
+
+    def tree_of(text):
+        tree = read_tree(text, tt, from_string=True)
+        _set_global_leaf_indices(tree, tt)
+        return tree
+
+    texts = [_random_binary(rng, rng.sample(pool, m)) for m in (4, 5, 9, 16, 30, 64)]
+    texts += [_zero_some(rng, _random_binary(rng, rng.sample(pool, m)), 0.3) for m in (12, 40)]
+    texts.append(_random_binary(rng, rng.sample(pool, 20), lengths=lambda: 0.0))
+    columns = []
+    for text in texts:
+        tree = tree_of(text)
+        taxa = [int(g) for g in tree.global_leaf_indices[:tree.n_leaves]]
+        rows = QuartetSample(taxa, n=300).quartets
+        top, central, pendant = quartet_columns(tree, rows)
+        columns.append({"tree": text, "rows": rows.tolist(), "topology": top.tolist(),
+                        "central": central.tolist(), "pendant": pendant.tolist()})
+
+    anchor_texts = [_random_binary(rng, rng.sample(pool, m)) for m in (50, 55, 60)]
+    anchors = [tree_of(text) for text in anchor_texts]
+    k = QuartetMetric.from_anchors(anchors, n=2000).k
+    gene = set(rng.sample(pool, 45))
+    common = sorted(gene.intersection(*(set(a.names[:a.n_leaves]) for a in anchors)))
+    placement = QuartetSample([tt.index_of(name) for name in common], n=500)
+    table = QuartetMetric(k=k, sample=placement).anchor_table(anchors)
+    tables = {"anchors": anchor_texts, "k": k, "rows": table.quartets.tolist(),
+              "topology": table.topology.tolist(), "x": table.x.tolist(), "s": table.s.tolist()}
+
+    distances = []
+    for case in range(24):
+        kind = case % 4
+        if kind == 0:     # one taxon set
+            names = rng.sample(pool, rng.randrange(8, 40))
+            a, b = _random_binary(rng, names), _random_binary(rng, rng.sample(names, len(names)))
+        elif kind == 1:   # overlapping sets
+            common_names = rng.sample(pool, rng.randrange(10, 40))
+            rest = [name for name in pool if name not in common_names]
+            a = _random_binary(rng, common_names + rest[:5])
+            b = _random_binary(rng, common_names + rest[5:12])
+        elif kind == 2:   # one topology, other lengths, some zero
+            a = _random_binary(rng, rng.sample(pool, rng.randrange(8, 40)))
+            b = _zero_some(rng, _relength(rng, a), 0.2)
+        else:             # a tree against itself
+            a = b = _random_binary(rng, rng.sample(pool, rng.randrange(6, 30)))
+        t1, t2 = tree_of(a), tree_of(b)
+        for rho in (0.0, 0.3):
+            metric = QuartetMetric(k=k, rho=rho, n=rng.choice([50, 400, 3000]))
+            d = metric.distance(t1, t2)
+            n = len(metric._sample_for(t1, t2))
+            edges = max(t1.n_nodes, t2.n_nodes) - 1
+            first = quartet_distance_error(n, "float64", d, edges, rho)
+            bound = first + quartet_distance_error(n, "float64", d + first, edges, rho)
+            distances.append({"a": a, "b": b, "k": k, "rho": rho, "n": metric.n,
+                              "salt": str(QUARTET_SALT), "n_quartets": n, "d": d,
+                              "bound": bound})
+    return {"taxa": list(tt.labels), "samples": samples, "columns": columns,
+            "table": tables, "distances": distances, "bounded": _bounded_cases()}
+
+
+def _bounded_cases() -> list:
+    """quartet_reference.bounded on stub word sources: for each bound m, the
+    words just below and at the rejection limit m floor(2^64 / m), the
+    largest word, and words in between.  Each case gives the words in order,
+    the value bounded returns and the number of words it reads."""
+    from hifuku.metric.quartet_reference import bounded
+    top = (1 << 64) - 1
+    cases = []
+    for m in (1, 2, 3, 5, 7, 8, 49, 64, 1000, 2**31 - 1):
+        limit = m * ((1 << 64) // m)
+        heads = [[limit - 1], [limit, limit - 1], [top, limit, 12345], [0], [limit // 2]]
+        for words in heads:
+            if any(w > top for w in words):
+                continue
+            source = iter(words)
+            read = []
+
+            def next_word():
+                read.append(next(source))
+                return read[-1]
+
+            cases.append({"m": m, "words": [str(w) for w in words],
+                          "value": bounded(next_word, m), "read": len(read)})
+    return cases
+
+
 # -- tree space ---------------------------------------------------------------
 
 def treespace_fixture() -> dict:
@@ -435,6 +570,7 @@ FIXTURES = {
     "fasta.json": fasta_fixture,
     "nj.json": nj_fixture,
     "metric.json": metric_fixture,
+    "quartet.json": quartet_fixture,
     "treespace.json": treespace_fixture,
     "models.json": models_fixture,
 }

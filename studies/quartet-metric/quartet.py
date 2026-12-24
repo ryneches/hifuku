@@ -147,14 +147,21 @@ def quartet_columns(tree, quartets_global: np.ndarray, n_chunks: int | None = No
 # The relationships below are derived in docs/theory/algebra:
 #   tavare1986-quartet-resolution.py               the mapping f
 #   endres2003metric-lin1991divergence-quartet-jsd.py  the distance, its
-#                                                  limits, the metric property
-#                                                  and the unrelated baseline
+#                                                  limits and the metric property
+#   endres2003metric-lin1991divergence-quartet-quality-baseline.py
+#                                                  the unrelated baseline
 
 def resolution(x: np.ndarray) -> np.ndarray:
     """Return f(x) = 1 - (2/3) exp(-x), the probability of the asserted type.
 
-    ``x`` is the expected substitution count on the central path: the central
-    length times the alignment length.
+    ``x`` is a scaled central length.  The function does not set the scale.
+    The callers of this study use two forms: the count form x = c L, the
+    central length times the alignment length (:func:`pair_parts` and
+    ``evaluate.tree_distributions``), and the tree-scaled form x = k c / D,
+    with D a mean length of the tree (``evaluate.scaled_distributions``).
+    The package uses the tree-scaled form, x = k_F c / s_T, with s_T the
+    mean total quartet length of the tree.  The tree-scaled length counts no
+    substitutions.
     """
     return 1.0 - (2.0 / 3.0) * np.exp(-np.asarray(x, dtype=np.float64))
 

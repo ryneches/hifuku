@@ -6,11 +6,21 @@ types (tavare1986-quartet-resolution.py):
     pi(x, tau)[tau] = f(x),  pi(x, tau)[other two] = (1 - f(x)) / 2,
     f(x) = 1 - (2/3) exp(-x),
 
-with tau the type the tree asserts and x = c * L the expected substitution count
-on the central path.  For two trees and a fixed sample of N quartets,
+with tau the type the tree asserts and x >= 0 a scaled length of the central
+path.  The metric uses x = k c / s
+(endres2003metric-tavare1986-quartet-scale-and-rate.py), but nothing here
+depends on how x is set: every result holds for any non-negative x.  For two
+trees and a fixed sample of N quartets,
 
     JSD_q = H((P + Q) / 2) - (H(P) + H(Q)) / 2,   in bits     (lin1991divergence 4.1)
     d^2   = (1/N) * sum_q JSD_q.
+
+d is a metric on the quartet distributions of the sample.  On trees it is a
+pseudometric: two different trees with the same distributions on every sampled
+quartet, for example two trees that differ by a global rescaling or only in
+quartets outside the sample, are at distance 0.  The embedding of result 6 needs one
+index set for all trees compared, so it holds for the trees of one sample and
+not across samples.
 
 This script derives:
 
@@ -25,17 +35,25 @@ This script derives:
      multiple of |x1 v1 - x2 v2|^2 with unit vectors v at 120 degrees, one for
      each type.  Near the star, one quartet is three rays in a plane.
   5. d is a metric on the quartet distributions of a fixed sample, by the proof
-     of endres2003metric applied to the concatenated components.
-  6. The expected JSD_q when the second tree's type is unrelated to the first,
-     which is the baseline for the quality score.
-  7. d on a fixed sample embeds isometrically in Hilbert space, so any number
+     of endres2003metric applied to the concatenated components.  Lemma 2 of
+     endres2003metric holds on non-negative reals, zero included (Section III:
+     "IR+ includes 0"), so no normalization of the concatenated vector is
+     needed.
+  6. d on a fixed sample embeds isometrically in Hilbert space, so any number
      of trees has a Euclidean configuration with these distances.
 
+These are properties of the exact mean.  A float32 mean differs from it by
+rounding, so a configuration computed from float32 distances is Euclidean only
+to within that rounding.  The expected JSD_q for trees of unrelated topology is
+derived in endres2003metric-lin1991divergence-quartet-quality-baseline.py.
+
 Ref: fuglede2004jensenshannon (the kernel K on non-negative reals is negative
-     definite; sqrt(JSD) embeds isometrically in Hilbert space).
-Ref: lin1991divergence (Jensen-Shannon divergence, Eq. 4.1; bounded by 1 bit,
-     Section IV).
-Ref: endres2003metric (D^2 = 2 JSD; Lemma 2 and Theorem 1, the triangle
+     definite and 1-homogeneous; sqrt(JSD) embeds isometrically in Hilbert
+     space).
+Ref: lin1991divergence (Jensen-Shannon divergence, Eq. 4.1; logarithm base 2
+     throughout; Eqs. 3.13 and 3.14, L <= 2 with L = 2 H((p1 + p2)/2) - H(p1)
+     - H(p2), so the divergence with weights 1/2 is at most 1 bit).
+Ref: endres2003metric (Eq. 1, D^2 = 2 JSD; Lemma 2 and Theorem 1, the triangle
      inequality by components and Minkowski; Eq. 7, the chi-square limit).
 Ref: estabrook1985comparison (classes s, d, r1, r2, u, p. 197).
 """
@@ -201,40 +219,25 @@ for a, b, r in itertools.product(grid, repeat=3):
 print(f"   Lemma 2 holds on all {len(grid) ** 3} grid triples  [OK]")
 
 # ---------------------------------------------------------------------------
-# 6. The baseline for unrelated trees.
-#
-# Hold both central lengths, and let the second tree's type be uniform and
-# independent of the first.  Then one type in three agrees.
-
-# At finite lengths every entry is positive, so the positive form applies.
-E_unrelated = (jsd_pos(dist(x1, 0), dist(x2, 0))
-               + 2 * jsd_pos(dist(x1, 0), dist(x2, 1))) / 3
-assert sp.simplify(E_unrelated.subs({x1: 0, x2: 0})) == 0
-assert sp.simplify(sp.expand_log(
-    E_unrelated.subs(x2, 0) - jsd_pos(dist(x1, 0), uniform), force=True)) == 0
-big = sp.Symbol("big", positive=True)
-lim = sp.limit(E_unrelated.subs({x1: big, x2: big}), big, sp.oo)
-assert sp.simplify(lim - sp.Rational(2, 3)) == 0
-print("6. E[JSD_q | unrelated] = (JSD_same + 2 JSD_diff) / 3: 0 for two "
-      "unresolved quartets, JSD(pi(x1), uniform) against one unresolved "
-      "quartet, 2/3 for long central paths  [OK]")
-
-# ---------------------------------------------------------------------------
-# 7. Hilbert space embedding.
+# 6. Hilbert space embedding.
 #
 # fuglede2004jensenshannon work with K(x, y) = (x/2) ln(2x/(x+y))
 # + (y/2) ln(2y/(x+y)) on non-negative reals.  Their theorem: K is negative
-# definite and 1-homogeneous, and (R+, sqrt(K)) embeds isometrically in a
-# Hilbert space.  K is half the L of endres2003metric, so by section 5
+# definite and 1-homogeneous, its measure mu has no atom at 0, and so
+# (R+, sqrt(K)) embeds isometrically in L2(mu) + L2(mu) by an explicit map
+# phi.  K is half the L of endres2003metric, so by section 5
 #
 #     d^2 = (1 / (N ln 2)) * sum over all 3N entries of K.
 #
-# A sum of negative definite kernels with positive weights is negative
-# definite: for weights c with sum(c) = 0, each term of
-# sum_ij c_i c_j sum_k K_k(i, j) is at most zero.  By Schoenberg's theorem, a
-# metric whose square is a negative definite kernel embeds isometrically in a
-# Hilbert space.  The embedding of the sum is the direct sum of the embeddings
-# of the entries.
+# The map that sends a tree to the direct sum, over the 3N entries, of
+# phi(entry) / sqrt(N ln 2) is then an isometric embedding of d: the squared
+# norm of a direct sum is the sum of the squared norms of its parts, and each
+# part is K of one entry.  The index set of the direct sum must be the same
+# for every tree, so the embedding holds on one fixed sample.  The checks are
+# that K = L/2, that K is 1-homogeneous, that the quadratic form of a sum of
+# kernels is the sum of their quadratic forms, so the sum is again negative
+# definite, and that the squared distance of a direct sum is the sum of the
+# squared distances of its parts.
 
 def Kfun(a, b):
     return a / 2 * sp.log(2 * a / (a + b)) + b / 2 * sp.log(2 * b / (a + b))
@@ -251,6 +254,12 @@ K2 = sp.Matrix(3, 3, lambda i, j: sp.Symbol(f"m{min(i, j)}{max(i, j)}"))
 cv = sp.Matrix(c_)
 form_sum = (cv.T * (K1 + K2) * cv)[0]
 assert sp.expand(form_sum - (cv.T * K1 * cv)[0] - (cv.T * K2 * cv)[0]) == 0
+ua = sp.Matrix(sp.symbols("ua0:2", real=True))
+va = sp.Matrix(sp.symbols("va0:2", real=True))
+ub = sp.Matrix(sp.symbols("ub0:3", real=True))
+vb = sp.Matrix(sp.symbols("vb0:3", real=True))
+joined = sp.Matrix.vstack(ua, ub) - sp.Matrix.vstack(va, vb)
+assert sp.expand(joined.dot(joined) - (ua - va).dot(ua - va) - (ub - vb).dot(ub - vb)) == 0
 
 # A check of the transcription, not a proof: on exact rational points, the
 # double-centered matrix of K is positive semi-definite.
@@ -261,6 +270,6 @@ n_k = len(pts_k)
 Jk = sp.eye(n_k) - sp.ones(n_k, n_k) / n_k
 Bk = (-Jk * Km * Jk / 2).evalf(30)
 assert min(float(e) for e in Bk.eigenvals(multiple=True)) > -1e-20
-print("7. K = L / 2 is 1-homogeneous; d^2 is a positive sum of K over a fixed "
-      "index set, so it is negative definite and d embeds in Hilbert space "
-      "(fuglede2004jensenshannon, Schoenberg)  [OK]")
+print("6. K = L / 2 is 1-homogeneous; d^2 is a positive sum of K over a fixed "
+      "index set, so d embeds in Hilbert space by the direct sum of the "
+      "embeddings of fuglede2004jensenshannon  [OK]")

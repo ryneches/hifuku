@@ -53,7 +53,11 @@ from hifuku.framework import (
 #: as ``halted`` and asks for a halt with the parameter ``halt``.  Version 15
 #: named these ``converged`` and ``converge``.  Each elite has its chart
 #: coordinates, ``lam``, where placement put it within its niche, and its seal
-#: covers them; version 16 had none.
+#: covers them; version 16 had none.  A record of a quartet survey also holds
+#: ``quartet_n``, the size of the quartet sample that placed its gene, and its
+#: seal covers it.  A branch-score record does not hold it, so the attribute
+#: needs no new version: a record without it reads as zero, and a quartet
+#: record without it fails the check on load.
 _SCHEMA_VERSION = 17
 
 #: The last commit of hifuku that reads each earlier version, as
@@ -459,6 +463,11 @@ class SurveyRecord:
     #: The seal: the parent's seal, the inputs and the end state, hashed.
     #: Empty for a record that was never sealed.  See :mod:`hifuku.seal`.
     seal: str = ""
+    #: N_g, the size of the quartet sample that placed the gene on the chart
+    #: (:func:`~hifuku.anchor_triangle.quartet_sample_size`).  Zero for the
+    #: branch score.  The seal covers it, and :meth:`Survey.load` computes it
+    #: again and refuses a record whose value is different.
+    quartet_n: int = 0
     #: The schema the record was written in.
     schema_version: int = _SCHEMA_VERSION
 
@@ -623,6 +632,11 @@ class Survey:
         #: :meth:`measure_fidelity`.  A measurement is derived from its record
         #: and is outside the seal, so a file that holds none is complete.
         self.fidelity = dict(fidelity or {})   # {(str, int, str): ChartFidelity}
+        #: N_g of each quartet record as computed again from its inputs,
+        #: keyed by ``(framework digest, chart, gene, cell)``.  The checks of
+        #: :meth:`verify`, :meth:`save` and :meth:`append_run` read it, so each
+        #: value is computed once for each survey object.
+        self._quartet_sizes = {}
 
     # -- the framework, reached through the survey --------------------------
 
@@ -731,12 +745,20 @@ class Survey:
         each record started from.  It does not show that an end state follows
         from its inputs.  See :func:`hifuku.replay.replay_record` for that.
 
+        For each record of a quartet survey, the method also computes N_g
+        again from the gene, its tree, the anchors, the cell and the cap
+        (:func:`_quartet_sample_problems`), and lists a record whose stored
+        ``quartet_n`` is different.  This takes about 0.03 s for each chart
+        and gene on the NVIDIA GB10.  The survey keeps each value, so a
+        second check of the same survey object does not compute it again.
+
         Returns
         -------
         list of str
             Empty when every record is sealed and every digest holds.
         """
-        problems = _digest_problems(self.runs, self.framework)
+        problems = _digest_problems(self.runs, self.framework,
+                                    self._quartet_sizes)
         problems += [f"run {b.run}: the record of {b.gene!r} on chart "
                      f"{b.chart} has a broken link to {b.parent}: {b.reason}"
                      for b in self.check_lineage() if b.reason != "unsealed"]
@@ -905,12 +927,12 @@ class Survey:
         """The cloud-wide tree metric of this survey.
 
         Built from the NJ tree of every alignment in the pool, so analysis over
-        the whole cloud uses one normalization.  A chart carries its own
-        ``BranchScoreMetric``, whose weight ``w`` comes from
-        that chart alone, so this is not the metric of any one chart.
+        the whole cloud uses one normalization.  This is the metric that the
+        framework stores: a ``BranchScoreMetric`` with the framework's weight
+        ``w``, or a ``QuartetMetric``.  A chart holds the same metric, so a
+        reading under this one is a reading under the chart's.
         """
-        from hifuku.anchor_triangle import BranchScoreMetric
-        return BranchScoreMetric(w=self.metric_w)
+        return self.framework.tree_metric()
 
     def archive(self, gene, chart=0, run=None):
         """EliteArchive for a surveyed gene on a chart.
@@ -1087,7 +1109,7 @@ class Survey:
                                   z=elite.z, run_id=run_id))
         return pts
 
-    def measure_fidelity(self, runs=None, **kwargs) -> list:
+    def measure_fidelity(self, runs=None, *, progress=None, **kwargs) -> list:
         """Measure the chart fidelity of every record that lacks it.
 
         A record lacks it when no measurement is held for it, or when the held
@@ -1098,6 +1120,11 @@ class Survey:
         ----------
         runs : iterable of Run, optional
             The runs to measure.  Default: every run of the survey.
+        progress : callable, optional
+            Called after each record is measured, with the arguments
+            ``(run, record, done, total)``: the record, the number of
+            records measured so far, and the number that this call
+            measures.
         **kwargs
             Passed to :func:`hifuku.fidelity.measure_record`.
 
@@ -1109,14 +1136,15 @@ class Survey:
         """
         from hifuku.fidelity import measure_record
 
+        todo = [(run, rec) for run in (self.runs if runs is None else runs)
+                for rec in run.surveys if self.fidelity_of(run, rec) is None]
         made = []
-        for run in (self.runs if runs is None else runs):
-            for rec in run.surveys:
-                if self.fidelity_of(run, rec) is not None:
-                    continue
-                measured = measure_record(rec, self.metric, **kwargs)
-                self.fidelity[(run.run_id, rec.chart, rec.gene)] = measured
-                made.append(((run, rec), measured))
+        for run, rec in todo:
+            measured = measure_record(rec, self.metric, self.framework, **kwargs)
+            self.fidelity[(run.run_id, rec.chart, rec.gene)] = measured
+            made.append(((run, rec), measured))
+            if progress is not None:
+                progress(run, rec, len(made), len(todo))
         return made
 
     def fidelity_of(self, run, rec):
@@ -1246,8 +1274,9 @@ class Survey:
         file that already holds this framework.
 
         Every record must be sealed and must match its seal, and every run must
-        match its id.  A survey read with ``verify=False`` that does not match
-        is therefore refused here.
+        match its id.  The quartet sample of each quartet record must be the
+        one that its inputs give, as for :meth:`verify`.  A survey read with
+        ``verify=False`` that does not match is therefore refused here.
 
         A survey with no label of its own takes the output file's stem, and any
         run with no label takes the survey's.  Naming happens here because this
@@ -1265,7 +1294,8 @@ class Survey:
             raise FileExistsError(
                 f"{path} exists.  A survey file is never overwritten; write to "
                 f"a new path, or add a run with append_run")
-        _refuse_unverified(self.runs, self.framework)
+        _refuse_unverified(self.runs, self.framework,
+                           sizes=self._quartet_sizes)
         self.label = self.label or Path(path).stem
         for run in self.runs:
             run.label = run.label or self.label
@@ -1306,7 +1336,8 @@ class Survey:
         months stays cheap to add a gene to.
 
         Every record of the run must be sealed and must match its seal, and the
-        run must match its id.
+        run must match its id.  The quartet sample of each quartet record must
+        be the one that its inputs give, as for :meth:`verify`.
         """
         with h5py.File(path, "r") as f:
             stored = _s(f["framework"].attrs["digest"])
@@ -1315,7 +1346,7 @@ class Survey:
                     "this run was made in a different framework:\n"
                     + explain_mismatch(Framework.read(f["framework"]),
                                        self.framework))
-        _refuse_unverified([run], self.framework)
+        _refuse_unverified([run], self.framework, sizes=self._quartet_sizes)
         with h5py.File(path, "r+") as f:
             runs = f["runs"]
             if run.group_name in runs:
@@ -1373,7 +1404,10 @@ class Survey:
         normal state of a project file rather than an error.
 
         Every record is checked against its seal and every run against its
-        id.
+        id.  For each record of a quartet survey, N_g is computed again and
+        compared with the stored ``quartet_n``, as for :meth:`verify`.  This
+        takes about 0.03 s for each chart and gene on the NVIDIA GB10, and
+        the survey keeps the values for later checks.
 
         Parameters
         ----------
@@ -1388,7 +1422,8 @@ class Survey:
             ``_SCHEMA_VERSION``.  The message names the last commit that
             reads it.
         ProvenanceError
-            A record or a run does not match its digests.
+            A record or a run does not match its digests, or a quartet record
+            states a quartet sample that its inputs do not give.
         """
         with h5py.File(path, "r") as f:
             _refuse_version(int(f.attrs.get("schema_version", 0)), str(path))
@@ -1406,7 +1441,8 @@ class Survey:
                      provenance=provenance, fidelity=fidelity)
         survey.ordinations = _read_ordinations(path)
         if verify:
-            _refuse_unverified(survey.runs, framework, where=str(path))
+            _refuse_unverified(survey.runs, framework, where=str(path),
+                               sizes=survey._quartet_sizes)
         return survey
 
 
@@ -1542,6 +1578,7 @@ class SurveyRun:
     def context(self, task: SurveyTask):
         """The :class:`~hifuku.backend.RunContext` for one work unit."""
         from hifuku.backend import RunContext
+        from hifuku.framework import chart_label
         chart = self.framework.charts[task.chart]
         r = [self.framework.alignment(a).nj_tree for a in chart.anchors]
         return RunContext(anchors=(r[0], r[1], r[2]),
@@ -1550,7 +1587,9 @@ class SurveyRun:
                           start_trees=[self.framework.alignment(
                               task.gene).nj_tree],
                           triangle=chart.triangle,
-                          taxon_table=self.framework.taxon_table)
+                          taxon_table=self.framework.taxon_table,
+                          chart_label=chart.label
+                          or chart_label(chart.anchors))
 
     def _model(self):
         """The substitution model object the framework's label names.
@@ -1607,6 +1646,7 @@ class SurveyRun:
             parent=task.parent, parent_seal=task.parent_seal,
             snapshot=result.snapshot,
             precision=dict(self.backend.caps.precision),
+            quartet_n=int(result.quartet_n),
             task_params=params_dict(self.asked), params=params_dict(shape),
             gpu_params=params_dict(getattr(self.backend, "gpu_params", None)),
             engine=str(self.backend.caps.name),
@@ -1678,12 +1718,17 @@ def _batch_paths(batch) -> dict:
     return {label: str(path) for label, path in spec.alignments.items()}
 
 
-def _digest_problems(runs, framework) -> list:
-    """Every run that does not match its id and record that does not match its seal."""
+def _digest_problems(runs, framework, sizes: dict | None = None) -> list:
+    """Every run that does not match its id and record that does not match its seal.
+
+    ``sizes`` is the store of :func:`_quartet_sample_problems`.  A caller
+    that checks the same survey again gives the same store.
+    """
     from hifuku.seal import record_problems
 
     digest = framework.digest()
     problems = []
+    sizes = {} if sizes is None else sizes
     for run in runs:
         if run.run_id != run.expected_id():
             problems.append(f"run {run.group_name}: its id does not match its "
@@ -1691,8 +1736,60 @@ def _digest_problems(runs, framework) -> list:
         for rec in run.surveys:
             problems += [f"run {run.group_name}: {p}"
                          for p in _missing_problems(rec)
-                         + record_problems(rec, framework, digest)]
+                         + record_problems(rec, framework, digest)
+                         + _quartet_sample_problems(rec, framework, sizes,
+                                                    digest)]
     return problems
+
+
+def _quartet_sample_problems(rec, framework, sizes: dict,
+                             digest: str | None = None) -> list:
+    """A record whose quartet sample is not the one its inputs give.
+
+    The function computes N_g again
+    (:func:`~hifuku.anchor_triangle.quartet_sample_size`) from the gene, its
+    neighbor-joining tree, the anchors and the metric of the chart, the cell
+    of the record and the cap, which is the sample size of the metric.  A
+    record of the branch score must state zero.  ``sizes`` keeps each value
+    by framework digest, chart, gene and cell, so that each value is
+    computed once.  ``digest`` is the framework digest, computed here when
+    it is not given.
+    """
+    from hifuku.anchor_triangle import PlacementFloorError, quartet_sample_size
+    from hifuku.metric import QuartetMetric
+
+    where = f"the record of {rec.gene!r} on chart {rec.chart}"
+    triangle = framework.charts[rec.chart].triangle
+    metric = triangle.tree_metric
+    if not isinstance(metric, QuartetMetric):
+        if rec.quartet_n:
+            return [f"{where} states a quartet sample of {rec.quartet_n} "
+                    f"quartets, and its chart does not use the quartet metric"]
+        return []
+    if digest is None:
+        digest = framework.digest()
+    key = (digest, rec.chart, rec.gene, float(rec.cell))
+    if key not in sizes:
+        try:
+            sizes[key] = quartet_sample_size(
+                rec.cell, triangle, framework.alignment(rec.gene).nj_tree,
+                framework.taxon_table, warn=False)
+        except PlacementFloorError as exc:
+            sizes[key] = exc
+    found = sizes[key]
+    if isinstance(found, PlacementFloorError):
+        return [f"{where} cannot be placed on its chart: {found}"]
+    if not rec.quartet_n:
+        return [f"{where} does not state its quartet sample, and its gene, "
+                f"its tree, the anchors, the scale constant, the cell "
+                f"{float(rec.cell):.6g} and the cap {int(metric.n)} give "
+                f"N = {int(found)}"]
+    if int(rec.quartet_n) != int(found):
+        return [f"{where} states a quartet sample of N = {rec.quartet_n} "
+                f"quartets, and its gene, its tree, the anchors, the scale "
+                f"constant, the cell {float(rec.cell):.6g} and the cap "
+                f"{int(metric.n)} give N = {int(found)}"]
+    return []
 
 
 #: What a record holds of each checkpoint besides its history.
@@ -1728,11 +1825,14 @@ def _refuse_version(version: int, where: str) -> None:
         raise ValueError(message)
 
 
-def _refuse_unverified(runs, framework, *, where="") -> None:
-    """Raise ``ProvenanceError`` for any problem :func:`_digest_problems` finds."""
+def _refuse_unverified(runs, framework, *, where="", sizes=None) -> None:
+    """Raise ``ProvenanceError`` for any problem :func:`_digest_problems` finds.
+
+    ``sizes`` is the store of N_g values that :func:`_digest_problems` takes.
+    """
     from hifuku.seal import ProvenanceError
 
-    problems = _digest_problems(runs, framework)
+    problems = _digest_problems(runs, framework, sizes)
     if problems:
         raise ProvenanceError(
             (f"{where}: " if where else "")
@@ -1789,6 +1889,10 @@ def _write_run(runs, run) -> None:
         s.attrs["start_state"] = rec.start_state
         s.attrs["state_digest"] = rec.state_digest
         s.attrs["seal"] = rec.seal
+        # Only a quartet survey states its sample, so a branch-score record
+        # keeps the attributes it had before the quartet metric.
+        if rec.quartet_n:
+            s.attrs["quartet_n"] = int(rec.quartet_n)
         for quantity, kind in rec.precision.items():
             s.attrs[f"precision/{quantity}"] = kind
         s.create_dataset("niche_ij",
@@ -2014,6 +2118,7 @@ def _read_run(g, framework) -> Run:
             start_state=_s(s.attrs["start_state"]),
             state_digest=_s(s.attrs["state_digest"]),
             seal=_s(s.attrs["seal"]),
+            quartet_n=int(s.attrs.get("quartet_n", 0)),
             schema_version=_SCHEMA_VERSION,
             precision={name[len("precision/"):]: _s(value)
                        for name, value in s.attrs.items()

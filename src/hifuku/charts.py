@@ -26,19 +26,48 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, SMACOF_BATCH,
-                              _SMACOF_ITERS, _SMACOF_TOL)
+from hifuku.constants import (FRAMEWORK_SCORE_QUANTILE, QUARTET_MIN_TAXA,
+                              SMACOF_BATCH, _SMACOF_ITERS, _SMACOF_TOL)
 from hifuku.anchor_triangle import (
     AnchorTriangle,
-    anchor_distances,
+    anchor_assessments,
+    anchors_on_placement_taxa,
     embed_anchor_triangle,
     triple_quality,
 )
+from hifuku.metric import QuartetMetric
+from hifuku.metric.quartet import placement_taxa
 
 __all__ = ["ChartTable", "chart_table", "pool_table", "assign_genes",
-           "framework_score", "farthest_point_pool", "smacof", "smacof_many",
-           "rigid_in_plane", "independent_edge_count",
-           "LooseAnchorFrameWarning"]
+           "placement_refusals", "warn_placement_refusals", "framework_score",
+           "farthest_point_pool", "smacof", "smacof_many", "rigid_in_plane",
+           "independent_edge_count", "LooseAnchorFrameWarning",
+           "PlacementFloorWarning", "UnplacedGeneError"]
+
+
+class UnplacedGeneError(ValueError):
+    """A gene fits none of the chosen charts.
+
+    Attributes
+    ----------
+    gene : str
+        The label of the gene.
+    """
+
+    def __init__(self, gene, message: str | None = None):
+        self.gene = gene
+        super().__init__(message if message is not None else
+                         f"gene {gene!r} does not fit any of the chosen charts")
+
+
+class PlacementFloorWarning(UserWarning):
+    """A gene shares too few taxa with the anchors of a chart to be placed.
+
+    The quartet metric places a gene on a chart from the taxa that the gene
+    shares with all three anchors.  When these taxa are fewer than
+    ``QUARTET_MIN_TAXA``, the gene is not placed on that chart.  The message
+    names the gene, the chart and the number of shared taxa.
+    """
 
 
 class LooseAnchorFrameWarning(RuntimeWarning):
@@ -526,8 +555,9 @@ class ChartTable:
     D : numpy.ndarray
         ``(N, N)`` pairwise anchor distance.
     B : numpy.ndarray
-        ``(N, N)`` per-pair ``B_frac``, the length-overlap quality.  A value
-        near zero means the metric can no longer tell that pair apart.
+        ``(N, N)`` per-pair quality of the metric: ``B_frac``, the
+        length-overlap quality, for the branch score.  A value near zero
+        means the metric can no longer tell that pair apart.
     triples : numpy.ndarray
         ``(T, 3)`` int, canonical with ``a < b < c``.
     Q : numpy.ndarray
@@ -549,6 +579,12 @@ class ChartTable:
         the triangle combined.  Small is good.  NaN where the triple is not a
         chart.  See :func:`_chart_misfit`.  None when no misfit has been
         measured, which is what :meth:`misfit` measures on demand.
+    floor : numpy.ndarray or None
+        ``(N, N)`` per-pair quality floor of the metric, from
+        :func:`~hifuku.anchor_triangle.anchor_assessments`, or None for a
+        metric without a floor of its own.  When it is set, a pair passes the
+        gate when ``B`` is above ``floor``.  When it is None, the gate is the
+        fixed threshold ``b_frac_min`` of :meth:`select`.
 
     Notes
     -----
@@ -570,6 +606,15 @@ class ChartTable:
     gene_trees: list = field(default_factory=list)
     metric: object = None
     fit: np.ndarray = None
+    floor: np.ndarray = None
+    #: The misfit of each gene on each chart, kept between calls.  A search
+    #: gives every pool table one store, because a chart is the same chart in
+    #: every pool that holds its three anchors.  The keys hold the identity of
+    #: the trees and the metric, and the values keep those objects alive.
+    #: The store holds one float for each gene and chart, and no quartet
+    #: terms, so its size does not grow with the sample size.
+    #: Left out of equality and of the repr: it is a saving, not data.
+    cache: dict = field(default_factory=dict, compare=False, repr=False)
 
     def misfit(self, rows) -> np.ndarray:
         """How poorly each of these charts serves each gene.
@@ -605,9 +650,26 @@ class ChartTable:
             a, b, c = self.triples[row]
             triangle = _triangle_for(self.anchor_trees, self.D, self.B,
                                      a, b, c, self.metric)
+            # The misfit depends on the three anchors, their distances, the
+            # gene tree and the metric, and not on the pool.
+            chart_key = ("misfit", id(self.metric),
+                         id(triangle.r1), id(triangle.r2), id(triangle.r3),
+                         float(self.D[a, b]), float(self.D[a, c]),
+                         float(self.D[b, c]))
+            # The quartet terms are kept for this chart only, so the anchors
+            # are read once for the genes of the chart and the store does not
+            # grow with the number of charts.
+            columns = {}
             for gene_row, tree in enumerate(self.gene_trees):
-                out[gene_row, column] = _chart_misfit(tree, triangle,
-                                                      self.metric)
+                key = chart_key + (id(tree),)
+                found = self.cache.get(key)
+                if found is None:
+                    value = _chart_misfit(tree, triangle, self.metric,
+                                          columns=columns)
+                    self.cache[key] = (value, (self.metric, triangle, tree))
+                else:
+                    value = found[0]
+                out[gene_row, column] = value
         return out
 
     def as_tensor(self) -> np.ndarray:
@@ -793,7 +855,10 @@ class ChartTable:
             threshold the survey itself enforces.
         b_frac_min : float
             Discard a triple with a pair whose length overlap falls below this.
-            Defaults to the threshold the survey itself enforces.
+            Defaults to the threshold the survey itself enforces.  Not used
+            when the table has a :attr:`floor`: a triple is then discarded
+            when the quality of one of its pairs is not above the floor of
+            that pair.
 
         Returns
         -------
@@ -814,15 +879,22 @@ class ChartTable:
 
         keeps_quality = np.isfinite(self.Q) & (self.Q >= q_min)
         rows = np.arange(self.triples.shape[0])
-        keeps_overlap = np.array([
-            min(self.B[a, b], self.B[a, c], self.B[b, c]) >= b_frac_min
-            for a, b, c in self.triples])
+        if self.floor is None:
+            keeps_overlap = np.array([
+                min(self.B[a, b], self.B[a, c], self.B[b, c]) >= b_frac_min
+                for a, b, c in self.triples])
+            gate = f"every pair overlapping at least {b_frac_min}"
+        else:
+            passes = self.B > self.floor
+            keeps_overlap = np.array([
+                bool(passes[a, b] and passes[a, c] and passes[b, c])
+                for a, b, c in self.triples], dtype=bool)
+            gate = "every pair above its quality floor"
         usable = rows[keeps_quality & keeps_overlap]
         if usable.size == 0:
             raise ValueError(
                 "no triple of these anchors makes a usable chart: none has "
-                f"triangle quality at least {q_min} with every pair overlapping "
-                f"at least {b_frac_min}")
+                f"triangle quality at least {q_min} with {gate}")
 
         n = len(self.labels)
         chosen: list[int] = []
@@ -895,7 +967,10 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None,
     labels : sequence of str
         One label per anchor.
     metric : TreeMetric
-        The metric the charts will use.
+        The metric the charts will use.  For a ``QuartetMetric``, give the
+        metric of the framework, with no fixed sample: each anchor pair is
+        then measured on the sample of the taxa that the pair shares, and the
+        table keeps the quality floor of each pair.
     genes : sequence of str, optional
         Gene labels to fit.  Defaults to the anchor labels, which is the usual
         case: each alignment supplies both an anchor and a gene to survey.
@@ -924,14 +999,14 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None,
     genes, gene_trees = _genes_and_trees(labels, trees, genes, gene_trees,
                                          labels, trees)
 
-    D, B = anchor_distances(trees, metric)
+    D, B, F = anchor_assessments(trees, metric)
     triples = np.array(list(itertools.combinations(range(len(trees)), 3)),
                        dtype=int)
     Q = np.array([triple_quality(D, a, b, c) for a, b, c in triples])
 
     table = ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
                        genes=genes, anchor_trees=trees, gene_trees=gene_trees,
-                       metric=metric)
+                       metric=metric, floor=F)
     if measure_fit:
         table = replace(table,
                         fit=table.misfit(np.arange(triples.shape[0])))
@@ -1028,7 +1103,8 @@ def framework_score(table: ChartTable, chosen, *, measured=None) -> float:
     unplaced = np.all(np.isnan(measured), axis=1)
     if unplaced.any():
         first = table.genes[int(np.argmax(unplaced))]
-        raise ValueError(
+        raise UnplacedGeneError(
+            first,
             f"gene {first!r} fits none of the {rows.size} chosen charts, so "
             f"this set of charts is not a framework for these genes")
     per_gene = np.nanmin(measured, axis=1)
@@ -1055,7 +1131,8 @@ def _genes_and_trees(default_labels, default_trees, genes, gene_trees,
 
 
 def pool_table(indices, trees, labels, D, B, metric, genes=None,
-               gene_trees=None, measure_fit=False) -> ChartTable:
+               gene_trees=None, measure_fit=False, floor=None,
+               cache=None) -> ChartTable:
     """Measure the charts one candidate pool admits, out of a measured graph.
 
     The distance between two gene trees does not depend on which pool they fall
@@ -1082,6 +1159,15 @@ def pool_table(indices, trees, labels, D, B, metric, genes=None,
         The tree of each gene.  Looked up in ``labels`` when not given.
     measure_fit : bool
         Measure every gene against every triple now.  See :func:`chart_table`.
+    floor : numpy.ndarray, optional
+        The whole-set quality floor graph from
+        :func:`~hifuku.anchor_triangle.anchor_assessments`, for a metric
+        that has one.  None for a metric without a floor.
+    cache : dict, optional
+        The store of measured values that the table keeps (see
+        :attr:`ChartTable.cache`).  A search gives one store to every pool
+        table, so that a misfit measured in one pool is not measured again
+        in another.  None gives the table a store of its own.
 
     Returns
     -------
@@ -1101,13 +1187,16 @@ def pool_table(indices, trees, labels, D, B, metric, genes=None,
 
     sub_D = np.asarray(D, dtype=np.float64)[np.ix_(rows, rows)].copy()
     sub_B = np.asarray(B, dtype=np.float64)[np.ix_(rows, rows)].copy()
+    sub_F = None if floor is None else \
+        np.asarray(floor, dtype=np.float64)[np.ix_(rows, rows)].copy()
     triples = np.array(list(itertools.combinations(range(rows.size), 3)),
                        dtype=int)
     Q = np.array([triple_quality(sub_D, a, b, c) for a, b, c in triples])
 
     table = ChartTable(labels=pool_labels, D=sub_D, B=sub_B, triples=triples,
                        Q=Q, genes=genes, anchor_trees=pool_trees,
-                       gene_trees=gene_trees, metric=metric)
+                       gene_trees=gene_trees, metric=metric, floor=sub_F,
+                       cache={} if cache is None else cache)
     if measure_fit:
         table = replace(table,
                         fit=table.misfit(np.arange(triples.shape[0])))
@@ -1127,7 +1216,7 @@ def _triangle_for(trees, D, B, a, b, c, metric) -> AnchorTriangle:
     )
 
 
-def _chart_misfit(tree, triangle, metric) -> float:
+def _chart_misfit(tree, triangle, metric, *, columns=None) -> float:
     """How poorly one chart serves one gene, or NaN if it cannot serve it.
 
     Two things make a chart a poor frame for a gene, and the measure holds both
@@ -1166,12 +1255,36 @@ def _chart_misfit(tree, triangle, metric) -> float:
     loses rank.  Such a triple is not a chart, and NaN says so in the same way
     a triple with no quality does.
 
+    Under the quartet metric, the gene is read on its own placement sample:
+    the three anchor distances and the three distances from the gene to the
+    anchors are all measured on the sample of the taxa that the gene shares
+    with the three anchors
+    (:func:`~hifuku.anchor_triangle.anchors_on_placement_taxa`).  A gene with
+    fewer than ``QUARTET_MIN_TAXA`` such taxa is not placed on the chart, and
+    the misfit is NaN.  The distances come from ``metric.distance`` or
+    ``QuartetMetric.distance_matrix``, which do not compute the quality.
+    ``columns`` is the store of quartet terms that ``distance_matrix`` takes.
+    With no store, the function reads each of the four trees once.
+
     Ref: spilker1996gdop.  Verified in
     docs/theory/algebra/spilker1996gdop-chart-anisotropy.py.
     """
     from hifuku.anchor_triangle import barycentric, triangle_quality
 
-    s = [float(metric(tree, r)[0]) for r in (triangle.r1, triangle.r2, triangle.r3)]
+    if isinstance(metric, QuartetMetric):
+        # Each of the four trees is read once on the placement sample, and
+        # a store kept by the caller keeps the anchors' terms between genes.
+        columns = {} if columns is None else columns
+        try:
+            triangle = anchors_on_placement_taxa(triangle, tree, columns=columns)
+        except ValueError:
+            return float("nan")
+        D = triangle.tree_metric.distance_matrix(
+            (tree, triangle.r1, triangle.r2, triangle.r3), columns)
+        s = [float(D[0, 1]), float(D[0, 2]), float(D[0, 3])]
+    else:
+        s = [float(metric.distance(tree, r))
+             for r in (triangle.r1, triangle.r2, triangle.r3)]
     try:
         _lam, z = barycentric(s[0], s[1], s[2], triangle)
     except np.linalg.LinAlgError:
@@ -1182,8 +1295,65 @@ def _chart_misfit(tree, triangle, metric) -> float:
     return float(math.hypot(abs(float(z)), anisotropy))
 
 
+def placement_refusals(table: ChartTable, triples) -> list:
+    """The genes that the quartet metric cannot place on each of these charts.
+
+    A gene is placed on a chart from the taxa that it shares with all three
+    anchors.  A gene with fewer than ``QUARTET_MIN_TAXA`` such taxa is not
+    placed on that chart.  The function counts the shared taxa only, and
+    measures no distance.
+
+    Parameters
+    ----------
+    table : ChartTable
+        A table that holds its trees.
+    triples : array-like of int
+        Row indices into ``table.triples``.
+
+    Returns
+    -------
+    list of (str, str, int)
+        ``(gene, chart, count)`` for each refused gene and chart, with the
+        chart named by its anchors as ``a+b+c``.  The list is empty for a
+        metric other than the quartet metric, and for a table that holds no
+        trees.
+    """
+    if not isinstance(table.metric, QuartetMetric) or not table.anchor_trees:
+        return []
+    from hifuku.framework import chart_label
+
+    out = []
+    for row in np.atleast_1d(np.asarray(triples, dtype=int)):
+        a, b, c = table.triples[row]
+        anchors = [table.anchor_trees[i] for i in (a, b, c)]
+        name = chart_label([table.labels[i] for i in (a, b, c)])
+        for gene, tree in zip(table.genes, table.gene_trees):
+            count = len(placement_taxa(
+                tree.global_leaf_indices[:tree.n_leaves], anchors))
+            if count < QUARTET_MIN_TAXA:
+                out.append((gene, name, count))
+    return out
+
+
+def warn_placement_refusals(table: ChartTable, triples) -> None:
+    """Issue one PlacementFloorWarning for each gene and chart of
+    :func:`placement_refusals`."""
+    for gene, chart, count in placement_refusals(table, triples):
+        warnings.warn(
+            f"gene {gene!r} shares {count} taxa with all three anchors of "
+            f"chart {chart!r}, below the floor of {QUARTET_MIN_TAXA} taxa that "
+            f"the quartet distance needs to place a gene; the gene is not "
+            f"placed on this chart",
+            PlacementFloorWarning, stacklevel=3)
+
+
 def assign_genes(table: ChartTable, triples, *, measured=None) -> list:
     """Put every gene on the chart it sits flattest on.
+
+    Under the quartet metric, a gene is not placed on a chart where it shares
+    fewer than ``QUARTET_MIN_TAXA`` taxa with all three anchors.  The
+    function issues a :class:`PlacementFloorWarning` for each such gene and
+    chart, which names the gene, the chart and the number of shared taxa.
 
     Parameters
     ----------
@@ -1215,12 +1385,12 @@ def assign_genes(table: ChartTable, triples, *, measured=None) -> list:
 
     if measured is None:
         measured = table.misfit(rows)
+    warn_placement_refusals(table, rows)
     placed: dict[int, list] = {int(row): [] for row in rows}
     for gene_index, gene in enumerate(table.genes):
         candidates = measured[gene_index]
         if np.all(np.isnan(candidates)):
-            raise ValueError(
-                f"gene {gene!r} does not fit any of the chosen charts")
+            raise UnplacedGeneError(gene)
         placed[int(rows[int(np.nanargmin(candidates))])].append(gene)
 
     chosen = [(row, names) for row, names in placed.items() if names]

@@ -21,6 +21,11 @@ and peels only the internal nodes whose children, child matrices or child
 partials changed, keeping the partials of the rest from the step before.  The
 candidates are the same, bit for bit, as when every step does everything.
 
+On a chart with the quartet metric, a column dispatch (``quartet.wgsl``) runs
+before the placement at every step.  It reads the quartet columns of every
+walker on the whole sample of the gene, so it does not depend on the nodes
+that the incremental peel skips.
+
 This module needs the extra ``hifuku[wgsl]``.
 """
 from __future__ import annotations
@@ -31,7 +36,7 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import WGSL_WORKGROUP_SIZE
+from hifuku.constants import WGSL_QUARTET_COLUMN_GROUPS, WGSL_WORKGROUP_SIZE
 from hifuku.walk_state import EMPTY_FITNESS
 from hifuku.wgsl.archive import WgslArchive, _places_of, parent_threshold
 from hifuku.wgsl.arithmetic import Arithmetic
@@ -81,12 +86,21 @@ _KERNELS = {
 _POOL_BUFFERS = ("pool", "pool_state", "cand", "cand_state")
 
 
-def walker_buffers(n_leaves: int, n_nodes: int, n_states: int, n_patterns: int) -> dict:
+def walker_buffers(n_leaves: int, n_nodes: int, n_states: int, n_patterns: int,
+                   n_quartets: int = 0) -> dict:
     """The walk's buffers, in the order they are made, as
     ``{name: (dtype, elements per walker)}``.  Every walk buffer holds the
-    same number of elements for each walker."""
+    same number of elements for each walker.
+
+    With ``n_quartets`` above zero, the walk places its walkers with the
+    quartet metric on a sample of that many quartets.  The quartet column
+    buffer then replaces the scratch of the branch-score placement."""
     from hifuku.wgsl import moves, placement, walker
     L, N, S = n_leaves, n_nodes, n_states
+    if n_quartets > 0:
+        place_scratch = ("walk_quartet_cols", (np.uint32, placement.column_words(n_quartets)))
+    else:
+        place_scratch = ("walk_place_scratch", (np.uint32, 3 * N))
     return {
         "walk_states": (np.float32, 4 * N),
         "walk_rng": (np.uint32, 4),
@@ -100,7 +114,7 @@ def walker_buffers(n_leaves: int, n_nodes: int, n_states: int, n_patterns: int) 
         "walk_partials": (np.float32, max(L - 2, 1) * S * n_patterns),
         "walk_peel_out": (np.uint32, _PEEL_STRIDE),
         "walk_place_out": (np.uint32, placement._OUT_STRIDE),
-        "walk_place_scratch": (np.uint32, 3 * N),
+        place_scratch[0]: place_scratch[1],
         "walk_canon_of": (np.int32, N),
         "walk_prev_lengths": (np.float32, N),
         "walk_prev_children": (np.int32, 2 * N),
@@ -135,20 +149,30 @@ class WgslWalk:
     node at every step, as the reference that the incremental walk must equal
     bit for bit.
 
+    For a chart with the quartet metric, ``placement`` is the
+    :class:`~hifuku.cpu_backend.QuartetPlacement` of the gene, and its
+    triangle places the walkers.  At each step a column dispatch reads the
+    quartet columns of every walker on the whole sample, after the
+    traversal kernel has written the post-order of the moved tree, and the
+    placement dispatch reduces them (:mod:`hifuku.wgsl.placement`).
+
     Raises
     ------
     ValueError
         If the pool is too small for a pass or holds states of another tree
-        size, if the walkers exceed one dispatch dimension, or if a walker
-        buffer passes the storage limit of one binding.
+        size, if the walkers exceed one dispatch dimension, if a walker
+        buffer passes the storage limit of one binding, or, for a quartet
+        chart, if ``placement`` is None or the post-order rows of the tree
+        do not fit the workgroup memory.
     """
 
     def __init__(self, archive: WgslArchive, walk_tree, anchors, triangle, alignment,
                  model, params, n_walkers: int, walk_steps: int, cell: float,
                  origin: float, extent: float, arithmetic: Arithmetic | None = None,
-                 incremental: bool = True):
+                 incremental: bool = True, placement=None):
         from hifuku.pruning import _leaf_rows
-        from hifuku.wgsl import moves, placement, pmat, walker
+        from hifuku.wgsl import moves, pmat, walker
+        from hifuku.wgsl import placement as place_kernels
         from hifuku.wgsl.device import storage_limit, workgroup_limit
 
         self.M, self.K = int(n_walkers), int(walk_steps)
@@ -178,19 +202,23 @@ class WgslWalk:
             raise ValueError(f"{self.M} walkers need more workgroups than one dispatch "
                              f"dimension holds ({workgroup_limit()})")
 
-        chart = placement.chart_data(walk_tree, anchors, triangle, cell, origin, extent)
+        chart = place_kernels.chart_data(walk_tree, anchors, triangle, cell, origin,
+                                         extent, placement=placement)
         self.sink = int(chart.chart["sink"])
         self.n_side = int(chart.chart["n_side"])
-        tables = placement._tables(chart)
+        self.n_quartets = 0 if chart.quartet is None else chart.quartet.n
+        if self.n_quartets:
+            place_kernels.require_column_fit(L)
+        tables = place_kernels._tables(chart)
         codes = alignment.patterns[_leaf_rows(walk_tree, alignment, model)]
         n_patterns = codes.shape[1]
         peel_inputs = walker._inputs(codes, alignment.weights, model.freqs)
         model_words = pmat._model_buffer(model)
         self._move_stride = moves._out_words(L, 1)
-        place_stride = placement._OUT_STRIDE
+        place_stride = place_kernels._OUT_STRIDE
 
         sizes = {name: (dtype, self.M * count) for name, (dtype, count)
-                 in walker_buffers(L, N, S, n_patterns).items()}
+                 in walker_buffers(L, N, S, n_patterns, self.n_quartets).items()}
         limit = storage_limit()
         for name, (dtype, count) in sizes.items():
             if count * np.dtype(dtype).itemsize > limit:
@@ -212,8 +240,10 @@ class WgslWalk:
                                            masked=self.incremental),
             "peel": walker.peel_source(L, N, n_patterns, S),
             "product": walker.product_source(L, n_patterns, S, arithmetic),
-            "placement": placement.placement_source(chart, tables, L, arithmetic),
+            "placement": place_kernels.placement_source(chart, tables, L, arithmetic),
         }
+        if self.n_quartets:
+            self._stage["columns"] = place_kernels.columns_source(chart, tables, L, self.M)
         # The peel runs one workgroup per walker and block of patterns.
         self._peel_blocks = walker.peel_blocks(n_patterns)
         consts = {"N_LEAVES": L, "N_NODES": N, "N4": 4 * N,
@@ -312,6 +342,23 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
             flags = [self._glue_step("rebuild_flags", M * N, flag),
                      self._glue_step("dirty", M * (L - 1), flag)]
             matrices += ("walk_rebuild",)
+        if self.n_quartets:
+            # The column dispatch reads every column of the whole sample at
+            # each step, from the post-order that the traversal kernel wrote
+            # for the tree after the move.
+            placement = [
+                Step(self._stage["columns"],
+                     self.resident.grid(M * WGSL_QUARTET_COLUMN_GROUPS),
+                     ("walk_place_data", "walk_states", "walk_orders", "walk_quartet_cols"),
+                     name="quartet columns"),
+                Step(self._stage["placement"], M,
+                     ("walk_place_data", "walk_quartet_cols", "walk_place_out"),
+                     name="placement", arithmetic=a)]
+        else:
+            placement = [
+                Step(self._stage["placement"], M,
+                     ("walk_place_data", "walk_states", "walk_orders", "walk_place_out",
+                      "walk_place_scratch"), name="placement", arithmetic=a)]
         return [
             Step(self._stage["orders"], per_walker,
                  ("walk_states", "walk_orders", "walk_stacks"), name="orders"),
@@ -325,9 +372,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
             Step(self._stage["product"], M,
                  ("walk_peel_inputs", "walk_sites", "walk_peel_out"),
                  name="product", arithmetic=a),
-            Step(self._stage["placement"], M,
-                 ("walk_place_data", "walk_states", "walk_orders", "walk_place_out",
-                  "walk_place_scratch"), name="placement", arithmetic=a),
+            *placement,
             self._glue_step("canon", M * N, (count,)),
             self._glue_step("write_state", M * N, (count, stride, row)),
             self._glue_step("write_scalars", M, (count, stride, row, floor_on, floor_bits)),

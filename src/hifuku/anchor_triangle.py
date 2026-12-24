@@ -13,6 +13,7 @@ branch score (Kuhner and Felsenstein 1994) with the Robinson-Foulds count
 Code here talks to distance and quality scalars, not to metric internals.
 
 Part 1 - anchor geometry:
+  anchor_assessments         pairwise distance, quality and quality floor
   compute_anchor_distances   3x3 pairwise (distance, quality) matrices
   embed_anchor_triangle      law-of-cosines triangle embedding
   triangle_quality           Q = lambda_min / lambda_max of anchor covariance
@@ -22,7 +23,21 @@ Part 2 - barycentric solve + TreeMetric protocol:
   BranchScoreMetric   the implementation of TreeMetric
   AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors;
                       AnchorTriangle.from_anchors builds+validates one from trees
+  anchors_on_placement_taxa
+                      the anchor distances on the placement taxa of one gene
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
+
+Part 3 - the cell:
+  resonant_cell             the cell of the branch score; ARCHIVE_CELL for
+                            the quartet metric
+  quartet_sample_size       N_g, the placement sample of a gene on a chart,
+                            with a warning above the cap
+  quartet_sample_bounds     the sizes for the cell and for the first order
+  quartet_position_spread   the spread per quartet of each coordinate
+  quartet_second_order_spread  the scale of the second-order term
+  quartet_position_error    the error of a coordinate placed from a sample
+  quartet_sample_for_cell   the sample size whose position error is a cell
+  quartet_sample_floor      the sample size at which the first order holds
 
 Ref: kuhner1994branch (branch score distance; B_frac quality score).
 Ref: spilker1996gdop (GDOP; geometric dilution of precision).
@@ -32,19 +47,72 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
 from hifuku.tree_io import HifukuTree
 from hifuku.constants import (
-    B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W,
-    _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
+    B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W, QUARTET_MIN_TAXA,
+    QUARTET_SECOND_ORDER_TOLERANCE, _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
 )
-from hifuku.metric import BranchScoreMetric, TreeMetric
+from hifuku.metric import BranchScoreMetric, QuartetMetric, TreeMetric
+from hifuku.metric.quartet import placement_sample, placement_taxa
 
 
 # ---------------------------------------------------------------------------
 # Part 1 - Pairwise anchor distances
+
+def anchor_assessments(
+    trees,
+    metric: TreeMetric,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """
+    Pairwise distances, quality scores and quality floors over anchor trees.
+
+    A metric with an ``assess`` method, such as ``QuartetMetric``, sets its
+    own quality floor for each pair.  For such a metric, the function calls
+    ``assess`` once for each pair and keeps the distance, the quality and the
+    floor.  A pair passes the gate of the metric when its quality is above
+    its floor.  A metric without ``assess``, such as ``BranchScoreMetric``,
+    has no floor of its own: the function calls the metric once for each
+    pair, and the caller gates the pairs with a fixed threshold
+    (``B_FRAC_THRESHOLD``).
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        Anchor trees on one global taxon namespace, with
+        ``global_leaf_indices`` set.
+    metric : TreeMetric
+        The metric of the charts.
+
+    Returns
+    -------
+    (dist, qual, floor)
+        ``dist`` and ``qual`` are as :func:`anchor_distances` gives them.
+        ``floor`` is the (N, N) symmetric matrix of quality floors, with a
+        zero diagonal, or None when the metric has no floor.
+    """
+    anchors = list(trees)
+    n = len(anchors)
+    dist_matrix = np.zeros((n, n), dtype=np.float64)
+    qual = np.ones((n, n), dtype=np.float64)  # diagonal = 1 (self-quality)
+    assess = getattr(metric, "assess", None)
+    floor = None if assess is None else np.zeros((n, n), dtype=np.float64)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if assess is None:
+                s, q = metric(anchors[i], anchors[j])
+            else:
+                s, q, f = assess(anchors[i], anchors[j])
+                floor[i, j] = floor[j, i] = f
+            dist_matrix[i, j] = dist_matrix[j, i] = s
+            qual[i, j] = qual[j, i] = q
+
+    return dist_matrix, qual, floor
+
 
 def anchor_distances(
     trees,
@@ -70,21 +138,12 @@ def anchor_distances(
     -------
     (dist, qual) : two (N, N) float64 arrays
         ``dist[i,j]`` = the metric distance between anchor i and anchor j.
-        ``qual[i,j]`` = B_frac quality score in [0, 1]; 1 = identical trees,
-        0 = metric saturation.  Both are symmetric.  ``dist`` has a zero
-        diagonal and ``qual`` has a diagonal of 1, the self-quality.
+        ``qual[i,j]`` = the quality score of the metric in [0, 1] (B_frac for
+        the branch score); 1 = identical trees, 0 = metric saturation.  Both
+        are symmetric.  ``dist`` has a zero diagonal and ``qual`` has a
+        diagonal of 1, the self-quality.
     """
-    anchors = list(trees)
-    n = len(anchors)
-    dist_matrix = np.zeros((n, n), dtype=np.float64)
-    qual = np.ones((n, n), dtype=np.float64)  # diagonal = 1 (self-quality)
-
-    for i in range(n):
-        for j in range(i + 1, n):
-            s, q = metric(anchors[i], anchors[j])
-            dist_matrix[i, j] = dist_matrix[j, i] = s
-            qual[i, j] = qual[j, i] = q
-
+    dist_matrix, qual, _floor = anchor_assessments(trees, metric)
     return dist_matrix, qual
 
 
@@ -373,6 +432,7 @@ class AnchorTriangle:
         r3: HifukuTree,
         *,
         w: float = METRIC_W,
+        metric: TreeMetric | None = None,
         b_frac_threshold: float = B_FRAC_THRESHOLD,
         anchor_q_min: float = ANCHOR_Q_MIN,
     ) -> "AnchorTriangle":
@@ -380,8 +440,9 @@ class AnchorTriangle:
         Build a validated chart from three anchor trees.
 
         This is the entry point that turns three anchor trees into a chart.  It
-        does the work the plain constructor does not: it builds the chart's
-        metric with topology weight ``w``, measures the three pairwise distances,
+        does the work the plain constructor does not: it takes the chart's
+        metric (a branch-score metric with topology weight ``w`` when
+        ``metric`` is None), measures the three pairwise distances,
         checks that the anchors form a usable chart (any failure raises), solves
         the triangle embedding, and returns a fully populated instance.  The
         plain constructor is the low-level counterpart: it takes the already
@@ -392,11 +453,15 @@ class AnchorTriangle:
 
         Three checks run in order (any failure raises ValueError and stops):
 
-        1. **Metric saturation** - the B_frac quality score for each of the
-           three anchor pairs must be >= b_frac_threshold.  Near-zero B_frac
-           means the branch-score metric has lost resolution for that pair
-           (metric saturation; distinct from substitution saturation, which is
-           a property of the sequence model).
+        1. **Metric saturation** - for the branch score, the B_frac quality
+           score for each of the three anchor pairs must be >=
+           b_frac_threshold.  Near-zero B_frac means the branch-score metric
+           has lost resolution for that pair (metric saturation; distinct from
+           substitution saturation, which is a property of the sequence
+           model).  For a metric with its own quality floor (the quartet
+           metric, see :func:`anchor_assessments`), the quality of each pair
+           must be above the floor of that pair, and ``b_frac_threshold`` is
+           not used.
 
         2. **Chartability** (triangle inequality / Euclidean-embeddability) -
            the three distances must form a valid planar triangle.  Equivalently,
@@ -417,10 +482,14 @@ class AnchorTriangle:
         w : float
             Topology weight in [0, 1] for the chart's metric (default METRIC_W).
             The metric is normalized per pair of trees, so every chart built
-            with one ``w`` shares one metric.
+            with one ``w`` shares one metric.  Not used when ``metric`` is
+            given.
+        metric : TreeMetric, optional
+            The chart's metric, for example the ``QuartetMetric`` of a
+            framework.  None gives ``BranchScoreMetric(w=w)``.
         b_frac_threshold : float
             Minimum B_frac quality score per anchor pair (default
-            B_FRAC_THRESHOLD).
+            B_FRAC_THRESHOLD), for a metric without its own quality floor.
         anchor_q_min : float
             Minimum triangle quality Q (default ANCHOR_Q_MIN).
 
@@ -437,14 +506,29 @@ class AnchorTriangle:
             quality.  The error message names the failing pair/triple and the
             relevant diagnostic values.
         """
-        metric = BranchScoreMetric(w=w)
-        dist_matrix, qual = compute_anchor_distances(r1, r2, r3, metric)
+        if metric is None:
+            metric = BranchScoreMetric(w=w)
+        if hasattr(metric, "assess"):
+            dist_matrix, qual, floor = anchor_assessments((r1, r2, r3), metric)
+        else:
+            dist_matrix, qual = compute_anchor_distances(r1, r2, r3, metric)
+            floor = None
 
         # 1. Metric saturation check.
         pair_names = [("r1", "r2"), ("r1", "r3"), ("r2", "r3")]
         pair_indices = [(0, 1), (0, 2), (1, 2)]
         for (i, j), (na, nb) in zip(pair_indices, pair_names):
             q = qual[i, j]
+            if floor is not None:
+                if not q > floor[i, j]:
+                    raise ValueError(
+                        f"Metric saturation: anchor pair ({na}, {nb}) has "
+                        f"quality {q:.4f}, which is not above its quality "
+                        f"floor {floor[i, j]:.4f}.  The metric cannot tell "
+                        f"this pair from two unrelated trees on the same "
+                        f"taxa.  Distance d = {dist_matrix[i, j]:.4f}."
+                    )
+                continue
             if q < b_frac_threshold:
                 raise ValueError(
                     f"Metric saturation: anchor pair ({na}, {nb}) has B_frac = "
@@ -482,6 +566,116 @@ class AnchorTriangle:
             qual=qual,
             metric=metric,
         )
+
+
+class PlacementFloorError(ValueError):
+    """A gene shares too few taxa with the anchors of a chart to be placed.
+
+    Attributes
+    ----------
+    gene, chart : str or None
+        The names of the gene and the chart, when the caller gave them.
+    count : int
+        The number of placement taxa: the taxa that the gene shares with all
+        three anchors.
+    floor : int
+        The least number of placement taxa, ``QUARTET_MIN_TAXA``.
+    """
+
+    def __init__(self, gene, chart, count: int, floor: int):
+        self.gene, self.chart = gene, chart
+        self.count, self.floor = int(count), int(floor)
+        gene_name = "the gene" if gene is None else f"gene {gene!r}"
+        chart_name = "the chart" if chart is None else f"chart {chart!r}"
+        super().__init__(
+            f"{gene_name} shares {self.count} taxa with all three anchors of "
+            f"{chart_name}, below the floor of {self.floor} taxa that the "
+            f"quartet distance needs to place a gene; the gene is not placed "
+            f"on this chart")
+
+
+def anchors_on_placement_taxa(chart: AnchorTriangle, gene: HifukuTree, *,
+                              gene_label: str | None = None,
+                              chart_label: str | None = None,
+                              columns: dict | None = None,
+                              n: int | None = None) -> AnchorTriangle:
+    """Return the anchor distances of a chart on the placement taxa of a gene.
+
+    A chart has one anchor triangle: its three anchors.  The chart search
+    measures each anchor pair on the taxa that the pair shares, and the
+    framework stores these distances.  To place a gene, the quartet metric
+    measures the three anchors again on the placement taxa of the gene, the
+    taxa that the gene shares with all three anchors.  The function draws
+    the placement sample of the gene from these taxa
+    (:func:`~hifuku.metric.quartet.placement_sample`), measures the three
+    anchor-pair distances on this sample and embeds them.  The metric of the
+    result compares trees on the same sample, so the trees of the gene and
+    the anchors embed together in the plane.  The sides differ slightly
+    from those of the chart search.  These distances depend only on the
+    taxa, so they are computed when they are necessary and are not stored.
+
+    The function does not compute the quality of the three pairs, because a
+    chart passed its pair gate when it was built.  The off-diagonal entries
+    of ``qual`` in the result are NaN.
+
+    For the branch score, every distance is measured on the taxa of its own
+    pair and there is no placement sample, so the function returns the chart
+    itself.
+
+    Parameters
+    ----------
+    chart : AnchorTriangle
+        The chart from the chart search, with its metric.
+    gene : HifukuTree
+        A tree of the gene, with ``global_leaf_indices`` set.  Only its taxa
+        are read.
+    gene_label, chart_label : str, optional
+        The names of the gene and the chart in an error message.
+    columns : dict, optional
+        A store of the quartet terms of each tree on each sample, as
+        ``QuartetMetric.distance_matrix`` takes it.  A caller that places
+        many genes on the same anchors keeps one store, so that each anchor
+        is read once on each sample.
+    n : int, optional
+        The size of the placement sample.  The default is the sample size
+        ``n`` of the metric, which is the cap ``QUARTET_N`` of a framework.
+        A survey gives the size of :func:`quartet_sample_size`.
+
+    Returns
+    -------
+    AnchorTriangle
+
+    Raises
+    ------
+    PlacementFloorError
+        If the gene has fewer than ``QUARTET_MIN_TAXA`` placement taxa.
+    ValueError
+        If the three distances on the sample do not embed in the plane.
+    """
+    metric = chart.tree_metric
+    if not isinstance(metric, QuartetMetric):
+        return chart
+    anchors = (chart.r1, chart.r2, chart.r3)
+    gene_taxa = gene.global_leaf_indices[:gene.n_leaves]
+    # The floor is read from this module at each call, not from the default
+    # of placement_sample, which is fixed when that function is defined.  A
+    # test can then lower the module constant for genes with few taxa.
+    size = metric.n if n is None else int(n)
+    sample = placement_sample(gene_taxa, anchors, n=size, salt=metric.salt,
+                              min_taxa=QUARTET_MIN_TAXA)
+    if sample is None:
+        count = len(placement_taxa(gene_taxa, anchors))
+        raise PlacementFloorError(gene_label, chart_label, count,
+                                  QUARTET_MIN_TAXA)
+    on_sample = metric.with_sample(sample)
+    D = on_sample.distance_matrix((chart.r1, chart.r2, chart.r3), columns)
+    d12, d13, d23 = float(D[0, 1]), float(D[0, 2]), float(D[1, 2])
+    P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)
+    dist = np.array([[0.0, d12, d13], [d12, 0.0, d23], [d13, d23, 0.0]])
+    qual = np.full((3, 3), np.nan)
+    np.fill_diagonal(qual, 1.0)
+    return AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=chart.r1, r2=chart.r2,
+                          r3=chart.r3, dist=dist, qual=qual, metric=on_sample)
 
 
 def barycentric(
@@ -825,10 +1019,23 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
 
     Derived in docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py,
     steps 6 through 9.
+
+    The derivation above is for the branch score.  For a chart with the
+    quartet metric, no single move sets a resonant cell, so the function
+    returns ``ARCHIVE_CELL`` and does not read ``resonance`` or
+    ``taxa_override``.  The sample of each gene is then sized to the cell
+    (:func:`quartet_sample_size`).
     """
     from hifuku.archive import _set_global_leaf_indices
+    from hifuku.constants import ARCHIVE_CELL
 
     metric = triangle.tree_metric
+    if isinstance(metric, QuartetMetric):
+        # No single move sets a resonant cell for the quartet metric.  The
+        # sample of each gene is sized to the fixed cell instead.
+        return ARCHIVE_CELL
+    from hifuku.metric.branch_score import require_branch_score_metric
+    require_branch_score_metric(metric, "the cell size from the cell resonance")
     anchors = (triangle.r1, triangle.r2, triangle.r3)
     for t in (tree, *anchors):
         _set_global_leaf_indices(t, taxon_table)
@@ -849,3 +1056,386 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
             "no anchor of this chart can measure this tree, so the cell the "
             "metric asks for is undefined; the chart cannot survey the gene")
     return float(resonance) * float(metric.w) / binding
+
+
+class QuartetCellWarning(UserWarning):
+    """A gene needs a quartet sample larger than the cap to match the cell."""
+
+
+def quartet_position_spread(triangle: AnchorTriangle,
+                            tree: HifukuTree) -> np.ndarray:
+    """Return sigma_1 and sigma_2, the spread per quartet of the two coordinates.
+
+    ``triangle`` holds the anchor distances on the placement taxa of a gene
+    (:func:`anchors_on_placement_taxa`), and its metric compares trees on
+    the placement sample of the gene.  To first
+    order, each barycentric coordinate of ``tree`` on a sample is the sample
+    mean of a fixed value per quartet,
+
+        w_q = lambda_0 - L (y_2q - y_1q, y_3q - y_1q),   L = M A^-1,
+
+    with y_jq the value of
+    :meth:`~hifuku.metric.quartet.QuartetMetric.squared_distance_terms` and M
+    and A the matrices of :func:`trilateration_arrays`.  sigma_i is the
+    standard deviation of w_iq.
+
+    What is derived and what is not (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3): the affine map L is exact.  The value y_jq per quartet is
+    first order in the deviation of each tree's mean total quartet length s
+    on the sample from its mean over all quartets.  The derivation takes
+    sigma_i over all quartets.  This function takes it over the sample, so
+    sigma_i is a plug-in estimate.
+
+    The estimate is conditional on the anchor distances.  lambda_0 and L are
+    treated as constants, but the anchor distances are measured on the same
+    sample as the distances of the tree.  The sampling variation of the
+    anchor distances is not in sigma_i.
+
+    Parameters
+    ----------
+    triangle : AnchorTriangle
+        The anchor distances on the placement taxa of the gene, with a
+        quartet metric that has a sample.
+    tree : HifukuTree
+        The tree at which the spread is computed, with
+        ``global_leaf_indices`` set.
+
+    Returns
+    -------
+    numpy.ndarray
+        float64, shape (2,).
+    """
+    metric = triangle.tree_metric
+    y = metric.squared_distance_terms(tree, (triangle.r1, triangle.r2,
+                                             triangle.r3))
+    A_inv, Mbary_inv, _rhs_off, _p3 = trilateration_arrays(triangle)
+    L = Mbary_inv.reshape(2, 2) @ A_inv.reshape(2, 2)
+    D = np.stack([y[1] - y[0], y[2] - y[0]], axis=1)
+    w = -(D @ L.T)
+    return w.std(axis=0)
+
+
+def quartet_second_order_spread(triangle: AnchorTriangle,
+                                tree: HifukuTree) -> np.ndarray:
+    """Return R_1 and R_2, the scale of the second-order term of each coordinate.
+
+    ``triangle`` holds the anchor distances on the placement taxa of a gene
+    (:func:`anchors_on_placement_taxa`).  A
+    coordinate placed from a sample of N of Q quartets has a second-order
+    term with root mean square (1/2) f^2 R_i, f^2 = (Q - N) / (N (Q - 1)).
+    The term is (1/2) zeta^T H_i zeta, with zeta and the matrices E_j of
+    :meth:`~hifuku.metric.quartet.QuartetMetric.second_order_terms` and
+
+        H_i = -sum_k L_ik (E_(k+1) - E_1),   L = M A^-1,
+        R_i^2 = (tr H_i C)^2 + 2 tr(H_i C H_i C),
+
+    with C the covariance of the values per quartet of zeta (docs/theory/
+    algebra/estabrook1985comparison-horvitz1952generalization-quartet-sample-
+    scaling.py, sections 3h to 3j).  The root mean square includes the
+    mean of the term, which moves the expected position.
+
+    What is derived and what is not: the expansion to second order is exact.
+    The root mean square takes zeta as normal, which is the limit for a
+    large sample.  C and the means in E_j are taken over the sample, so R_i
+    is a plug-in estimate.  As in :func:`quartet_position_spread`, the
+    anchor distances are held fixed.
+
+    Parameters
+    ----------
+    triangle : AnchorTriangle
+        The anchor distances on the placement taxa of the gene, with a
+        quartet metric that has a sample.
+    tree : HifukuTree
+        The tree at which the scale is computed, with
+        ``global_leaf_indices`` set.
+
+    Returns
+    -------
+    numpy.ndarray
+        float64, shape (2,).
+    """
+    metric = triangle.tree_metric
+    terms = metric.second_order_terms(tree, (triangle.r1, triangle.r2,
+                                             triangle.r3))
+    A_inv, Mbary_inv, _rhs_off, _p3 = trilateration_arrays(triangle)
+    L = Mbary_inv.reshape(2, 2) @ A_inv.reshape(2, 2)
+    C = np.cov(terms.values, bias=True)
+    E = terms.forms
+    out = np.empty(2, dtype=np.float64)
+    for i in range(2):
+        H = -(L[i, 0] * (E[1] - E[0]) + L[i, 1] * (E[2] - E[0]))
+        HC = H @ C
+        out[i] = math.sqrt(float(np.trace(HC)) ** 2
+                           + 2.0 * float(np.trace(HC @ HC)))
+    return out
+
+
+def quartet_position_error(n_sample: int, n_quartets: int,
+                           spread: float) -> float:
+    """Return the standard deviation of a coordinate placed from a sample.
+
+    A sample of N of the Q quartets of the placement taxa, drawn without
+    replacement, gives a coordinate with standard deviation
+
+        sigma sqrt((Q - N) / (N (Q - 1))),
+
+    which is sigma / sqrt(N) when Q is large and zero when the sample holds
+    every quartet (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    sections 1 and 3e).
+
+    Parameters
+    ----------
+    n_sample : int
+        N, the number of quartets in the sample.
+    n_quartets : int
+        Q, the number of quartets of the placement taxa.
+    spread : float
+        sigma, from :func:`quartet_position_spread`.
+
+    Returns
+    -------
+    float
+    """
+    n, q = int(n_sample), int(n_quartets)
+    if n >= q or q <= 1:
+        return 0.0
+    return float(spread) * math.sqrt((q - n) / (n * (q - 1)))
+
+
+def quartet_sample_for_cell(cell: float, n_quartets: int, spread: float) -> int:
+    """Return the least sample size N whose coordinate error is at most ``cell``.
+
+    The function computes N = Q B / (B + Q - 1) with B = (sigma / cell)^2,
+    rounded up, from section 3e of the derivation of
+    :func:`quartet_position_error`.  Then it evaluates
+    :func:`quartet_position_error` at N and at N - 1, and moves N until the
+    error at N is at most ``cell`` and the error at N - 1 is larger.  Thus
+    rounding in the closed form does not change the result.  N is in
+    [1, Q].  A spread of zero gives 1, and a cell of zero or less gives Q.
+    """
+    q = int(n_quartets)
+    spread, cell = float(spread), float(cell)
+    if q <= 1:
+        return max(q, 0)
+    if spread == 0.0:
+        return 1
+    if cell <= 0.0:
+        return q
+    b = (spread / cell) ** 2
+    n = min(q, max(1, math.ceil(q * b / (b + q - 1))))
+    while n < q and quartet_position_error(n, q, spread) > cell:
+        n += 1
+    while n > 1 and quartet_position_error(n - 1, q, spread) <= cell:
+        n -= 1
+    return n
+
+
+def quartet_sample_floor(n_quartets: int, spread, curvature, cell: float,
+                         tolerance: float = QUARTET_SECOND_ORDER_TOLERANCE) -> int:
+    """Return the least sample size N at which the first-order error holds.
+
+    For each coordinate, the second-order term has root mean square
+    (1/2) f^2 R_i and the first-order error is sigma_i f, with
+    f^2 = (Q - N) / (N (Q - 1)).  The share f R_i / (2 sigma_i) rises as N
+    falls (docs/theory/algebra/
+    estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+    section 3j).  The function returns the least N at which the share is at
+    most ``tolerance`` for both coordinates.  For a coordinate, that is the
+    N of :func:`quartet_sample_for_cell` with sigma = R_i and a cell of
+    2 tolerance sigma_i.  The result is the larger N of the two coordinates.
+
+    When sigma_i = 0 and R_i > 0, the share has no meaning, and a bound on
+    the share would ask for every quartet.  For that coordinate the function
+    bounds the second-order term against the cell instead:
+    (1/2) f^2 R_i <= tolerance h.  That is the N of
+    :func:`quartet_sample_for_cell` with sigma = 1 and a cell of
+    sqrt(2 tolerance h / R_i).  When R_i = 0, the coordinate gives N = 1.
+
+    The root mean square takes the deviations of the sample means as normal.
+    That is the limit for a large sample.  At a sample of tens of quartets it
+    is an approximation.
+
+    Parameters
+    ----------
+    n_quartets : int
+        Q, the number of quartets of the placement taxa.
+    spread : array_like
+        sigma_1 and sigma_2, from :func:`quartet_position_spread`.
+    curvature : array_like
+        R_1 and R_2, from :func:`quartet_second_order_spread`.
+    cell : float
+        h, the niche side.  Only a coordinate with sigma_i = 0 reads it.
+    tolerance : float
+        The largest share of the second-order term.
+
+    Returns
+    -------
+    int
+    """
+    sizes = []
+    for s, r in zip(spread, curvature):
+        s, r = float(s), float(r)
+        if s > 0.0 or r == 0.0:
+            sizes.append(quartet_sample_for_cell(2.0 * float(tolerance) * s,
+                                                 n_quartets, r))
+        else:
+            bound = math.sqrt(2.0 * float(tolerance) * float(cell) / r)
+            sizes.append(quartet_sample_for_cell(bound, n_quartets, 1.0))
+    return max(sizes)
+
+
+class QuartetSampleBounds(NamedTuple):
+    """The two least sample sizes of one gene on one chart.
+
+    Attributes
+    ----------
+    n_quartets : int
+        Q, the number of quartets of the placement taxa.
+    cell_n : int
+        The least N at which the error of each coordinate is at most the
+        cell (:func:`quartet_sample_for_cell` of the larger sigma_i).
+    floor_n : int
+        The least N at which the first-order error holds
+        (:func:`quartet_sample_floor`).
+    spread : numpy.ndarray
+        sigma_1 and sigma_2 on the pilot sample.
+    curvature : numpy.ndarray
+        R_1 and R_2 on the pilot sample.
+    """
+
+    n_quartets: int
+    cell_n: int
+    floor_n: int
+    spread: np.ndarray
+    curvature: np.ndarray
+
+    @property
+    def needed(self) -> int:
+        """The larger of the two sizes: the sample the gene needs."""
+        return max(self.cell_n, self.floor_n)
+
+
+def quartet_sample_bounds(cell: float, triangle: AnchorTriangle,
+                          tree: HifukuTree, taxon_table, *,
+                          cap: int | None = None,
+                          gene_label: str | None = None,
+                          chart_label: str | None = None) -> QuartetSampleBounds:
+    """Return the least sample sizes of the gene of ``tree`` on a chart.
+
+    The pilot sample is the first ``cap`` rows of the placement sample of
+    the gene.  The function measures the anchor distances on the pilot
+    (:func:`anchors_on_placement_taxa`), and at ``tree`` it estimates sigma_i
+    (:func:`quartet_position_spread`) and R_i
+    (:func:`quartet_second_order_spread`).  A niche is a square of side h on
+    each of the two lambda axes, so the larger sigma_i sets the size for the
+    cell.  The 2-D RMS error is larger by a factor of at most sqrt(2).  Both
+    estimates hold the anchor distances on the pilot fixed.
+
+    Parameters
+    ----------
+    cell : float
+        The niche side.
+    triangle : AnchorTriangle
+        The chart, with a quartet metric.
+    tree : HifukuTree
+        A tree of the gene, normally its neighbor-joining tree.
+    taxon_table : TaxonTable
+        The namespace of the tree and the anchors.
+    cap : int, optional
+        The size of the pilot.  The default is the sample size ``n`` of the
+        metric of the chart.
+    gene_label, chart_label : str, optional
+        The names of the gene and the chart in an error message.
+
+    Returns
+    -------
+    QuartetSampleBounds
+
+    Raises
+    ------
+    PlacementFloorError
+        If the gene has fewer than ``QUARTET_MIN_TAXA`` placement taxa.
+    """
+    from hifuku.archive import _set_global_leaf_indices
+
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
+    for t in (tree, *anchors):
+        _set_global_leaf_indices(t, taxon_table)
+    pilot_n = triangle.tree_metric.n if cap is None else int(cap)
+    pilot = anchors_on_placement_taxa(triangle, tree, gene_label=gene_label,
+                                      chart_label=chart_label, n=pilot_n)
+    n_quartets = math.comb(len(pilot.tree_metric.sample.taxa), 4)
+    spread = quartet_position_spread(pilot, tree)
+    curvature = quartet_second_order_spread(pilot, tree)
+    return QuartetSampleBounds(
+        n_quartets=n_quartets,
+        cell_n=quartet_sample_for_cell(cell, n_quartets, float(np.max(spread))),
+        floor_n=quartet_sample_floor(n_quartets, spread, curvature, cell),
+        spread=spread, curvature=curvature)
+
+
+def quartet_sample_size(cell: float, triangle: AnchorTriangle,
+                        tree: HifukuTree, taxon_table, *,
+                        cap: int | None = None,
+                        gene_label: str | None = None,
+                        chart_label: str | None = None,
+                        warn: bool = True) -> int:
+    """Return N_g, the size of the placement sample of a gene on a chart.
+
+    N_g is the smallest sample size at which the error of each coordinate,
+    with the finite-population correction, is at most the cell side.  N_g is
+    also at least the size at which the first-order error holds, which is
+    the size at which the second-order term is at most a share
+    ``QUARTET_SECOND_ORDER_TOLERANCE`` of the first-order error.  Both sizes
+    come from :func:`quartet_sample_bounds`, on the pilot sample of ``cap``
+    rows at ``tree``.  N_g is at most ``cap``, and it is Q, every quartet,
+    when Q is at most the size that the gene needs.
+
+    When Q is more than ``cap``, the placement sample is the first N_g rows
+    of the pilot, because samples of one taxon set with different sizes are
+    prefixes of each other.  When Q is at most ``cap``, the pilot holds
+    every quartet, and a placement sample of fewer than Q rows is the draw
+    of :class:`~hifuku.metric.quartet.QuartetSample` with n = N_g.
+
+    N_g is a deterministic function of the taxa of the gene, its tree, the
+    anchors, the scale constant, the cell and the cap.
+
+    When the gene needs more than ``cap`` quartets, N_g is ``cap`` and, if
+    ``warn`` is True, the function gives a :class:`QuartetCellWarning` that
+    names the gene, the chart and the N that the gene needs.
+
+    Parameters
+    ----------
+    cell, triangle, tree, taxon_table, cap, gene_label, chart_label
+        As for :func:`quartet_sample_bounds`.
+    warn : bool
+        False gives no warning, for a caller that computes N_g again.
+
+    Returns
+    -------
+    int
+
+    Raises
+    ------
+    PlacementFloorError
+        If the gene has fewer than ``QUARTET_MIN_TAXA`` placement taxa.
+    """
+    import warnings
+
+    cap = triangle.tree_metric.n if cap is None else int(cap)
+    bounds = quartet_sample_bounds(cell, triangle, tree, taxon_table, cap=cap,
+                                   gene_label=gene_label,
+                                   chart_label=chart_label)
+    needed = bounds.needed
+    if needed > cap and warn:
+        gene_name = "the gene" if gene_label is None else f"gene {gene_label!r}"
+        chart_name = ("the chart" if chart_label is None
+                      else f"chart {chart_label!r}")
+        warnings.warn(
+            f"{gene_name} on {chart_name} needs a quartet sample of "
+            f"N = {needed} quartets to match the cell {float(cell):.4g}, "
+            f"which is more than the cap of {cap}.  The survey uses {cap} "
+            f"quartets", QuartetCellWarning, stacklevel=2)
+    return min(needed, cap)

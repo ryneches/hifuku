@@ -262,7 +262,7 @@ class CudaBackend(DeviceBackend):
         survey work.
         """
         from hifuku.anchor_triangle import trilateration_arrays
-        from hifuku.gpu_walk import _walk_kernel_for
+        from hifuku.gpu_walk import _walk_kernel_for, chart_metric
         from hifuku.walk_state import state_dim
 
         r1, r2, r3 = common["anchors"]
@@ -294,8 +294,12 @@ class CudaBackend(DeviceBackend):
 
         sdim = state_dim(chains.n_nodes)
 
-        A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
-        tm = triangle.tree_metric
+        # The anchor table of a quartet chart goes to the device with the
+        # chart data.  The walkers are placed with the anchor distances on
+        # the placement taxa of the gene.
+        chart = chart_metric(triangle, canon_seeds[0], ctx.taxon_table, M,
+                             placement=common["placement"], cell=params.cell)
+        A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(chart.triangle)
         device_arrays = {
             "model_U": cuda.to_device(model.U.astype(np.float64)),
             "model_eigvals": cuda.to_device(model.eigvals.astype(np.float64)),
@@ -307,7 +311,8 @@ class CudaBackend(DeviceBackend):
             "Mbary_inv": cuda.to_device(Mbary_inv),
             "rhs_off": cuda.to_device(rhs_off),
             "P3": cuda.to_device(P3_arr),
-            "metric_w": np.float64(tm.w),
+            "metric_w": np.float64(chart.metric_w),
+            "quartet": chart.quartet.args(),
         }
 
         n_cand = M * K
@@ -349,7 +354,7 @@ class CudaBackend(DeviceBackend):
             **common, chains=chains,
             archive_dev=new_device_archive(n_niche, capacity, sdim),
             device_arrays=device_arrays,
-            walk_kernel=_walk_kernel_for(model.n_states),
+            walk_kernel=_walk_kernel_for(model.n_states, chart.is_quartet),
             candidates=candidates,
         )
 
@@ -416,6 +421,7 @@ class CudaBackend(DeviceBackend):
                     np.float64(params.cell), np.int32(n_side),
                     np.int32(sink), np.float32(EMPTY_FITNESS),
                     np.float64(logl_floor),
+                    *da["quartet"],
                 )
                 place_candidates(handle.archive_dev, cand["niche"],
                                  cand["fit"], cand["state"], cand["place"],

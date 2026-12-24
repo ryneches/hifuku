@@ -28,6 +28,18 @@ coordinates of two trees (:func:`hifuku.ordination.split_coordinates`).  Every
 elite of one archive holds the taxa of its gene, so the measures are computed
 from those coordinates, and the full distance matrix is never formed.
 
+The quartet metric has no finite explicit coordinates.  For it,
+:func:`distance_fidelity` gives the same measures from the tree distances of
+pairs of elites, all on one quartet sample.  Each measure needs only
+distances: the ranks of the distances, the sum of the squared distances
+over the pairs, and the distances of the pairs within one cell side.  The
+out-of-plane residual is the residual that the survey stored for each elite,
+from its three distances to the anchors and the anchor distances on the
+placement taxa of its gene, as for the
+branch score.  Up to ``FIDELITY_EXACT_MAX`` elites, it gets the distance of
+every pair.  Above it, it gets the distances from each sampled elite to
+every elite.
+
 The fraction kept is the ratio of the spreads of the chart positions and of the
 coordinates about their centroids, which costs one pass over the elites.  The
 two neighborhood measures are means over elites of a per-elite penalty, and
@@ -35,7 +47,8 @@ one elite's penalty needs the ranks of every other elite from it.  Up to
 ``FIDELITY_EXACT_MAX`` elites they are computed from every elite, in blocks of
 rows.  Above it they are estimated from a simple random sample of
 ``FIDELITY_SAMPLE`` elites, without bias, and the result records the standard
-error.  Both identities are verified in
+error.  These identities, and the estimate of the squared distance over all
+pairs from a sample of rows of distances, are verified in
 ``docs/theory/algebra/venna2001neighborhood-gower1966pcoa-chart-fidelity.py``.
 
 The pairs within one cell side are found with a k-d tree on the chart
@@ -59,9 +72,11 @@ from hifuku.constants import (
     FIDELITY_EXACT_MAX,
     FIDELITY_NEIGHBORS,
     FIDELITY_SAMPLE,
+    QUARTET_FIDELITY_EXACT_MAX,
 )
 
-__all__ = ["ChartFidelity", "chart_fidelity", "measure_record",
+__all__ = ["ChartFidelity", "chart_fidelity", "distance_fidelity", "distance_pairs",
+           "measure_record",
            "minimum_spanning_tree", "mst_extension"]
 
 
@@ -169,24 +184,46 @@ def _squared_distances(P: np.ndarray, norms: np.ndarray, rows: np.ndarray):
     return sq
 
 
-def _penalties(V, X, rows, k):
+def _coordinate_rows(V):
+    """The function ``(start, block) -> squared tree distances`` of the rows
+    ``block`` to every point, from the coordinates ``V``.  ``start`` is the
+    position of the block in the row list; this function does not use it."""
+    Vc = V - V.mean(axis=0)
+    v_norms = np.einsum("ij,ij->i", Vc, Vc)
+
+    def rows_sq(start, block):
+        return _squared_distances(Vc, v_norms, block)
+
+    return rows_sq
+
+
+def _coordinate_pairs(V):
+    """The function ``pairs -> tree distances`` from the coordinates ``V``."""
+    def pair_distances(pairs):
+        diff = V[pairs[:, 0]] - V[pairs[:, 1]]
+        return np.sqrt(np.einsum("ij,ij->i", diff, diff))
+
+    return pair_distances
+
+
+def _penalties(rows_sq, X, rows, k):
     """Per-elite penalties of trustworthiness and continuity for ``rows``.
 
     The trustworthiness penalty of elite i sums r(i, j) - k over the elites j
     that are among its k nearest on the chart and not in tree space, with r the
     rank in tree space.  The continuity penalty sums the chart rank minus k
     over the elites that are among its k nearest in tree space and not on the
-    chart.  Venna and Kaski, equations 1 and 2.
+    chart.  Venna and Kaski, equations 1 and 2.  ``rows_sq(start, block)``
+    gives the squared tree distances from the rows ``block``, which start at
+    position ``start`` of ``rows``, to every elite.
     """
-    Vc = V - V.mean(axis=0)
     Xc = X - X.mean(axis=0)
-    v_norms = np.einsum("ij,ij->i", Vc, Vc)
     x_norms = np.einsum("ij,ij->i", Xc, Xc)
     trust = np.empty(rows.size)
     cont = np.empty(rows.size)
     for start in range(0, rows.size, FIDELITY_BLOCK_ROWS):
         block = rows[start:start + FIDELITY_BLOCK_ROWS]
-        rank_true = _row_ranks(_squared_distances(Vc, v_norms, block), block)
+        rank_true = _row_ranks(rows_sq(start, block), block)
         rank_map = _row_ranks(_squared_distances(Xc, x_norms, block), block)
         near_true = (rank_true >= 1) & (rank_true <= k)
         near_map = (rank_map >= 1) & (rank_map <= k)
@@ -198,38 +235,36 @@ def _penalties(V, X, rows, k):
     return trust, cont
 
 
-def _within_cell(V, places, cell):
+def _within_cell(pair_distances, n, places, cell, block_pairs=FIDELITY_BLOCK_ROWS):
     """The pair count and the median and 90th percentile of the tree distance
-    between points whose places are at most ``cell`` apart."""
+    between points whose places are at most ``cell`` apart.
+    ``pair_distances(pairs)`` gives the tree distances of listed pairs, which
+    it receives in blocks of ``block_pairs``."""
     from scipy.spatial import cKDTree
 
     nan = float("nan")
-    if places is None or cell is None or not cell > 0.0 or V.shape[0] < 2:
+    if places is None or cell is None or not cell > 0.0 or n < 2:
         return 0, nan, nan
     pairs = cKDTree(places).query_pairs(r=float(cell), output_type="ndarray")
     if pairs.shape[0] == 0:
         return 0, nan, nan
     d = np.empty(pairs.shape[0])
-    for start in range(0, pairs.shape[0], FIDELITY_BLOCK_ROWS):
-        block = pairs[start:start + FIDELITY_BLOCK_ROWS]
-        diff = V[block[:, 0]] - V[block[:, 1]]
-        d[start:start + block.shape[0]] = np.sqrt(np.einsum("ij,ij->i", diff, diff))
+    for start in range(0, pairs.shape[0], block_pairs):
+        block = pairs[start:start + block_pairs]
+        d[start:start + block.shape[0]] = pair_distances(block)
     return int(pairs.shape[0]), float(np.median(d)), float(np.quantile(d, 0.9))
 
 
-def _pair_median(V, rows):
+def _pair_median(rows_sq, n, rows):
     """The median tree distance over all pairs when ``rows`` is every point,
     or else over the pairs of a sampled point and any other point."""
-    n = V.shape[0]
     if n < 2:
         return float("nan")
-    Vc = V - V.mean(axis=0)
-    norms = np.einsum("ij,ij->i", Vc, Vc)
     every = rows.size == n
     parts = []
     for start in range(0, rows.size, FIDELITY_BLOCK_ROWS):
         block = rows[start:start + FIDELITY_BLOCK_ROWS]
-        sq = _squared_distances(Vc, norms, block)
+        sq = rows_sq(start, block)
         # Each pair once when every point is a row; else every other point.
         keep = (np.arange(n)[None, :] > block[:, None]) if every \
             else (np.arange(n)[None, :] != block[:, None])
@@ -275,33 +310,197 @@ def chart_fidelity(V, X, z, *, places=None, cell=None,
     ChartFidelity
     """
     V = np.asarray(V, dtype=np.float64)
+    n = V.shape[0]
+    X, z, places = _checked(n, "coordinate rows", X, z, places)
+    tree_spread = _spread(V)
+    rows = _rows(n, exact_max, sample, seed)
+    return _fidelity(_coordinate_rows(V), _coordinate_pairs(V), tree_spread,
+                     X, z, places, cell, k, rows, result_digest)
+
+
+def distance_fidelity(pair_distances, X, z, *, places=None, cell=None,
+                      k: int = FIDELITY_NEIGHBORS,
+                      exact_max: int = FIDELITY_EXACT_MAX,
+                      sample: int = FIDELITY_SAMPLE, seed: int = 0,
+                      result_digest: str = "") -> ChartFidelity:
+    """Measure the fidelity of chart positions against tree distances.
+
+    This function gives the measures of :func:`chart_fidelity` for a metric
+    that has no finite explicit coordinates, for example the quartet metric.
+    It reads the tree distances of listed pairs from ``pair_distances``.
+
+    Up to ``exact_max`` elites, the function gets the distance of every
+    pair once.  Above it, the function gets the distances from each elite of
+    a simple random sample of ``sample`` elites to every elite.  The sample
+    is the sample that :func:`chart_fidelity` takes for the same ``n``,
+    ``exact_max``, ``sample`` and ``seed``.  The two neighborhood measures
+    and the median distance then have the same estimates as in
+    :func:`chart_fidelity`.
+
+    The fraction of squared distance kept is the spread of the chart
+    positions about their centroid over the spread of the trees.  The
+    spread of the trees is ``sum_{i<j} d_ij^2 / n``, the identity of a
+    Euclidean distance.  For the quartet metric, the square root of the
+    divergence embeds in a Hilbert space, and so does the square root of the
+    rate term H^2.  The mixed distance embeds in the direct sum of the two
+    spaces (docs/theory/algebra/endres2003metric-tavare1986-quartet-scale-and-rate.py,
+    section 3).  So the identity applies for every rho.
+    Above ``exact_max`` elites, ``sum_{i<j} d_ij^2`` is half the sum over
+    the elites of the squared distances from each elite.  The function
+    estimates it from the sampled elites, without bias, and the ratio is
+    then an estimate.
+
+    The tree distances between elites within one cell side are always
+    exact.
+
+    Ref: venna2001neighborhood (trustworthiness and continuity).
+    Ref: gower1966pcoa (a Euclidean distance as a distance between
+    coordinates).
+    Ref: endres2003metric (the square root of the Jensen-Shannon divergence
+    embeds in a Hilbert space).
+
+    Parameters
+    ----------
+    pair_distances : callable
+        A function of an int64 array with shape (P, 2), where each row holds
+        two positions of elites.  It returns the P tree distances as float64,
+        and it must give 0 for a pair of one elite with itself.  For the
+        quartet metric, use
+        :meth:`hifuku.metric.quartet.QuartetMetric.pair_distance_function`
+        on a metric with one fixed sample for all the elites.
+    X : numpy.ndarray
+        ``(n, 2)`` chart positions, in Cartesian chart coordinates.
+    z : numpy.ndarray
+        ``(n,)`` out-of-plane residuals.
+    places : numpy.ndarray, optional
+        ``(n, 2)`` barycentric places ``(l1, l2)``, the units of the cell
+        side.  With ``cell``, the function measures the tree distance within
+        one cell.
+    cell : float, optional
+        The niche side of the archive.
+    k : int
+        Neighborhood size.
+    exact_max : int
+        Above this number of elites, the function estimates the measures
+        from a sample.
+    sample : int
+        The sample size of the estimate.
+    seed : int
+        Seed of the sample, so that you can make a measurement again.
+    result_digest : str
+        Stored with the result.
+
+    Returns
+    -------
+    ChartFidelity
+    """
+    X = np.asarray(X, dtype=np.float64)
+    n = X.shape[0]
+    X, z, places = _checked(n, "chart positions", X, z, places)
+    rows = _rows(n, exact_max, sample, seed)
+    if rows.size == n:
+        i, j = np.triu_indices(n, 1)
+        d = np.asarray(pair_distances(np.column_stack([i, j])), dtype=np.float64)
+        D = np.zeros((n, n))
+        D[i, j] = d
+        D[j, i] = d
+        sq = D * D
+        tree_spread = float(np.sum(d * d)) / n if n else 0.0
+
+        def pairs_exact(pairs):
+            return D[pairs[:, 0], pairs[:, 1]]
+
+        pair_d = pairs_exact
+    else:
+        sq = np.empty((rows.size, n))
+        others = np.arange(n, dtype=np.int64)
+        for start in range(0, rows.size, FIDELITY_BLOCK_ROWS):
+            block = rows[start:start + FIDELITY_BLOCK_ROWS]
+            pairs = np.column_stack([np.repeat(block, n), np.tile(others, block.size)])
+            d = np.asarray(pair_distances(pairs), dtype=np.float64)
+            sq[start:start + block.size] = (d * d).reshape(block.size, n)
+        sq[np.arange(rows.size), rows] = 0.0
+        # sum_{i<j} d^2 = (1/2) sum_i R_i, with R_i the row sum of elite i; the
+        # sample mean of R estimates the mean over all elites without bias.
+        tree_spread = 0.5 * float(sq.sum(axis=1).mean())
+        pair_d = pair_distances
+
+    def rows_sq(start, block):
+        return sq[start:start + block.size] if rows.size < n else sq[block]
+
+    return _fidelity(rows_sq, pair_d, tree_spread, X, z, places, cell, k, rows,
+                     result_digest)
+
+
+def _checked(n, what, X, z, places):
+    """``X``, ``z`` and ``places`` as float64, after a check that each has
+    ``n`` rows."""
     X = np.asarray(X, dtype=np.float64)
     z = np.asarray(z, dtype=np.float64)
-    n = V.shape[0]
     if X.shape[0] != n or z.shape[0] != n:
         raise ValueError(
-            f"{n} coordinate rows, {X.shape[0]} chart positions and "
+            f"{n} {what}, {X.shape[0]} chart positions and "
             f"{z.shape[0]} residuals; they must agree")
-
     if places is not None:
         places = np.asarray(places, dtype=np.float64)
         if places.shape[0] != n:
-            raise ValueError(f"{n} coordinate rows and {places.shape[0]} places; they must agree")
+            raise ValueError(f"{n} {what} and {places.shape[0]} places; they must agree")
+    return X, z, places
 
-    tree_spread = _spread(V)
+
+def distance_pairs(n: int, exact_max: int = QUARTET_FIDELITY_EXACT_MAX,
+                   sample: int = FIDELITY_SAMPLE) -> int:
+    """Return the number of tree distances that :func:`distance_fidelity`
+    reads for ``n`` elites, apart from the pairs within one cell side.
+
+    Up to ``exact_max`` elites this is every pair, ``n (n - 1) / 2``.
+    Above it, it is ``sample * n``: the distances from each sampled elite to
+    every elite.  The defaults are those of :func:`measure_record` for the
+    quartet metric.
+
+    Parameters
+    ----------
+    n : int
+        The number of elites.
+    exact_max, sample : int
+        As for :func:`distance_fidelity`.
+
+    Returns
+    -------
+    int
+    """
+    if n <= exact_max or sample >= n:
+        return n * (n - 1) // 2
+    return sample * n
+
+
+def _rows(n, exact_max, sample, seed):
+    """Every elite up to ``exact_max`` elites; above it, a simple random
+    sample of ``sample`` elites, sorted, from ``seed``."""
+    if n <= exact_max or sample >= n:
+        return np.arange(n)
+    rng = np.random.default_rng(seed)
+    return np.sort(rng.choice(n, size=sample, replace=False))
+
+
+def _fidelity(rows_sq, pair_distances, tree_spread, X, z, places, cell, k, rows,
+              result_digest):
+    """The measures of one archive from functions of its tree distances.
+
+    ``rows_sq(start, block)`` gives the squared tree distances from the rows
+    ``block`` to every elite, ``pair_distances(pairs)`` the tree distances
+    of listed pairs, and ``tree_spread`` the spread of the trees about their
+    centroid.
+    """
+    n = X.shape[0]
     kept = _spread(X) / tree_spread if tree_spread > 0.0 else float("nan")
     z_median = float(np.median(z)) if n else float("nan")
     z_p90 = float(np.quantile(z, 0.9)) if n else float("nan")
-
-    if n <= exact_max or sample >= n:
-        rows = np.arange(n)
-    else:
-        rng = np.random.default_rng(seed)
-        rows = np.sort(rng.choice(n, size=sample, replace=False))
-    cell_pairs, cell_median, cell_p90 = _within_cell(V, places, cell)
+    cell_pairs, cell_median, cell_p90 = _within_cell(pair_distances, n, places, cell)
     spread = dict(squared_distance_kept=kept, z_median=z_median, z_p90=z_p90,
                   cell_pairs=cell_pairs, cell_median=cell_median, cell_p90=cell_p90,
-                  distance_median=_pair_median(V, rows), result_digest=result_digest)
+                  distance_median=_pair_median(rows_sq, n, rows),
+                  result_digest=result_digest)
 
     if not 1 <= k < n / 2:
         nan = float("nan")
@@ -309,7 +508,7 @@ def chart_fidelity(V, X, z, *, places=None, cell=None,
                              continuity=nan, trustworthiness_se=nan,
                              continuity_se=nan, **spread)
 
-    trust_p, cont_p = _penalties(V, X, rows, k)
+    trust_p, cont_p = _penalties(rows_sq, X, rows, k)
 
     # M = 1 - c sum_i p_i, estimated by 1 - c n mean(p) over the sample.
     c = 2.0 / (n * k * (2 * n - 3 * k - 1))
@@ -329,26 +528,57 @@ def chart_fidelity(V, X, z, *, places=None, cell=None,
                          continuity_se=cont_se, **spread)
 
 
-def measure_record(record, metric, **kwargs) -> ChartFidelity:
+def measure_record(record, metric, framework=None, **kwargs) -> ChartFidelity:
     """Measure the fidelity of one survey record's archive.
 
     Parameters
     ----------
     record : hifuku.survey_io.SurveyRecord
-        The record.  Its archive must hold its anchors, so that the chart
-        positions can be read in Cartesian coordinates.
-    metric : hifuku.metric.BranchScoreMetric
+        The record.  For the branch score, its archive must hold its
+        anchors, so that the chart positions can be read in Cartesian
+        coordinates.
+    metric : hifuku.metric.BranchScoreMetric or hifuku.metric.QuartetMetric
         The metric of the survey, :attr:`hifuku.survey_io.Survey.metric`.
+        For the branch score, the function reads the split coordinates of
+        the elites (:func:`chart_fidelity`).  For the quartet metric, the
+        function compares all the elites on one quartet sample
+        (:func:`hifuku.ordination.cloud_sample`), and reads their
+        distances (:func:`distance_fidelity`).
+    framework : hifuku.framework.Framework, optional
+        The framework of the survey, :attr:`hifuku.survey_io.Survey.framework`.
+        The quartet metric needs it.  The survey placed each elite with the
+        anchor distances on the placement taxa of its gene, on a sample of
+        N_g quartets, not with the stored anchor distances of the chart
+        search, which are on the taxa that each anchor pair shares.  The
+        function gets the distances on the placement taxa from
+        :meth:`hifuku.framework.Framework.anchors_on_placement_taxa` with
+        ``n=record.quartet_n``, and maps the coordinates of each elite to
+        the plane through them, so that the distances in the plane are on
+        the scale of the distances that placed the elites.  The branch
+        score does not use it.
     **kwargs
-        Passed to :func:`chart_fidelity`.  ``seed`` defaults to the record's
-        survey seed.
+        Passed to :func:`chart_fidelity` or :func:`distance_fidelity`.
+        ``seed`` defaults to the record's survey seed.  For the quartet
+        metric, ``exact_max`` defaults to ``QUARTET_FIDELITY_EXACT_MAX``,
+        because each quartet distance is a sum over the quartet sample.
 
     Returns
     -------
     ChartFidelity
-    """
-    from hifuku.ordination import split_coordinates
 
+    Raises
+    ------
+    ValueError
+        The metric is the quartet metric, and ``framework`` is None.
+    """
+    from hifuku.metric import QuartetMetric
+    from hifuku.ordination import cloud_sample, split_coordinates
+
+    quartet = isinstance(metric, QuartetMetric)
+    if quartet and framework is None:
+        raise ValueError("the chart fidelity of a quartet record needs the framework "
+                         "of the survey, for the anchor distances on the "
+                         "placement taxa of the gene")
     archive = record.archive
     trees = [archive.tree_at(key) for key in archive.elites]
     if not trees:
@@ -358,9 +588,20 @@ def measure_record(record, metric, **kwargs) -> ChartFidelity:
                              trustworthiness_se=nan, continuity_se=nan,
                              squared_distance_kept=nan, z_median=nan,
                              z_p90=nan, result_digest=record.result_digest)
-    x, y, _logL, z = archive.points(coords="cartesian")
+    anchors = (framework.anchors_on_placement_taxa(record.chart, record.gene,
+                                                   n=record.quartet_n)
+               if quartet else None)
+    x, y, _logL, z = archive.points(coords="cartesian", anchors=anchors)
     lam1, lam2, _logL, _z = archive.points(coords="barycentric")
     kwargs.setdefault("seed", int(record.seed))
+    if quartet:
+        kwargs.setdefault("exact_max", QUARTET_FIDELITY_EXACT_MAX)
+        on_sample = metric.with_sample(cloud_sample(trees, metric))
+        return distance_fidelity(on_sample.pair_distance_function(trees),
+                                 np.column_stack([x, y]), z,
+                                 places=np.column_stack([lam1, lam2]),
+                                 cell=archive.cell,
+                                 result_digest=record.result_digest, **kwargs)
     return chart_fidelity(split_coordinates(trees, metric),
                           np.column_stack([x, y]), z,
                           places=np.column_stack([lam1, lam2]), cell=archive.cell,

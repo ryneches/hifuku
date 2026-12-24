@@ -198,6 +198,8 @@ class Batch:
                         gene=(gene,
                               framework.alignment(gene).alignment_sha256),
                         model=framework.model, metric_w=framework.metric_w,
+                        metric=framework.metric,
+                        quartet=framework.quartet_digest_parts(),
                         params=params, digested=DIGESTED_FIELDS,
                         parent=parent, parent_seal=parent_seal)))
         return out
