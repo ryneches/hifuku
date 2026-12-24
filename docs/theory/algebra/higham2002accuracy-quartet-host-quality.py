@@ -78,8 +78,11 @@ Assumptions
   and every nonzero edge length a normal number.
 - numpy's exp is within the figure (e0, e1) of the library exp.  This is an
   assumption, not a sourced value.
-- The terms of section 3 that are products of two rounding errors are
-  dropped, as in the rounding script.
+- Sections 3 and 5 add relative errors where a rigorous bound would
+  compound them, so the terms that are products of two rounding errors are
+  dropped there, as in the rounding script.  These parts, alpha_S and
+  alpha_E included, are first order.  Sections 1, 2, 4 and 6 compound
+  their factors.
 
 Ref: higham2002accuracy (model (2.4); Lemma 3.1; Lemma 3.3; eqs. (3.4), (3.5)
      and (4.4)).
@@ -141,8 +144,9 @@ assert sp.simplify(e_A - ((1 + rl) * lamA + al + rl * lA)) == 0
 #     in any order is within gamma_(n-1) sum |terms| of the exact sum.  The
 #     correctly rounded sum of math.fsum is within u |sum| <= u sum |terms|,
 #     and u <= gamma_1 <= gamma_(n-1) for n >= 2, with gamma_1 - u =
-#     u^2 / (1 - u).  At n = 1 both are exact.  sum |l^_A| <= n (M + ebar), with M >= (1/n) sum l_A.  The
-#     division by n adds u_d |L^ / n|.  So the computed mean is within
+#     u^2 / (1 - u).  At n = 1 both are exact.  sum |l^_A| <= n (M + ebar),
+#     with M >= (1/n) sum l_A.  The division by n adds u_d |L^ / n|.  So the
+#     computed mean is within
 #         eps_m = (1 + u_d)(ebar + gamma_(n-1)(M + ebar)) + u_d M
 #     of the exact mean m = (1/n) sum l_A = ln(k_F / x*).
 assert sp.simplify(gamma(1) - u - u ** 2 / (1 - u)) == 0
@@ -169,10 +173,28 @@ rho = (1 + u) ** 2 * (1 + e0 + e1 * (M + eps_m)) * sp.exp(eps_m) - 1
 #     with M, because eps_m is linear in M with a positive slope, and ebar
 #     increases with M.  So a larger exact m would need a larger rho, and
 #     m - ln(k^ / x*) + ln(1 - rho(m)) increases with m while the slope of
-#     rho is below 1 - rho.  Two readings then differ by at most
+#     rho is below 1 - rho.  The slope is
+#         d rho / dm = (1 + u)^2 exp(eps_m) (e1 (1 + eps_m') +
+#                      (1 + e0 + e1 (m + eps_m)) eps_m'),
+#         eps_m' = (1 + u_d)(r_l + gamma_(n-1)(1 + r_l)) + u_d,
+#     which increases with m.  Every exact s_A is at most the largest finite
+#     number Omega and every exact cbar_A is at least mu / N_A, with mu the
+#     smallest normal number, so m <= m_max = ln(Omega N / mu).  The
+#     condition is then slope(m_max) < 1 - rho(m_max), which the function
+#     checks.  It holds at both precisions while n u is small: the slope is
+#     a few multiples of (n + 10) u, and m_max eps_m' stays far below 1
+#     (m_max is about 1.4e3 at float64 and 1.8e2 at float32).
+#     Two readings then differ by at most
 #     2 rho / (1 - rho) of one reading, as in (b).
 assert sp.simplify(sp.diff(eps_m, M) - ((1 + ud) * gamma(n - 1) + ud)) == 0
 assert sp.simplify(sp.diff(mean_e, M) - rl) == 0
+eps_m_slope = (1 + ud) * (rl + gamma(n - 1) * (1 + rl)) + ud
+assert sp.simplify(sp.diff(eps_m.subs(ebar, mean_e), M) - eps_m_slope) == 0
+rho_m = rho.subs(ebar, mean_e)
+slope = ((1 + u) ** 2 * sp.exp(eps_m.subs(ebar, mean_e))
+         * (e1 * (1 + eps_m_slope)
+            + (1 + e0 + e1 * (M + eps_m.subs(ebar, mean_e))) * eps_m_slope))
+assert sp.simplify(sp.diff(rho_m, M) - slope) == 0
 print("1c-g. checked: |ln(1+th)| <= -ln(1-sig); the log, the sum and the "
       "division give eps_m; exp(-eps) >= 2 - exp(eps); k_F has relative error "
       "rho, two readings 2 rho/(1 - rho)  [OK]")
@@ -216,7 +238,8 @@ assert sp.simplify(err_B - (Aq + (cn + u + ud) * B)) == 0
 #     (D1 - 1) + (D2 - 1) additions, with D1, D2 <= N the numbers of distinct
 #     lengths, so through at most 2N roundings: gamma_(2N).  The product
 #     N1 N2 adds u and the division u_d.  So
-#         |Delta E0| <= alpha_E E0 + A,  alpha_E = c_n + 2u + 2u_d + gamma_(2N).
+#         |Delta E0| <= alpha_E E0 + A,
+#         alpha_E = c_n + 2u + 2u_d + gamma_(2N).
 #     The sum over pairs of values equals the sum over pairs of quartets, so
 #     the bound does not depend on which lengths tie.
 E0 = sp.Symbol("E0", positive=True)
@@ -308,8 +331,10 @@ assert sp.expand((y_ + dy) * (m2 + dm2) - y_ * m2
 #     distinct values.  With J within e_J = A + c_n:
 #         B within e_B = e_J + u + u_d,
 #         (J^2) within 2 J e_J + e_J^2 <= 2 e_J + e_J^2, plus 3u + u_d for
-#         the squares, the sum and the division: e_S = 2 e_J + e_J^2 + 3u + u_d,
-#         f within e_f = e_B + (gamma_D2 + u_d) f, s within e_S + (gamma_D2 + u_d) s.
+#         the squares, the sum and the division:
+#         e_S = 2 e_J + e_J^2 + 3u + u_d,
+#         f within e_f = e_B + (gamma_D2 + u_d) f,
+#         s within e_S + (gamma_D2 + u_d) s.
 #     v = s - f^2 moves by at most e_s + (2f + e_f) e_f + u (f^2 + s), from
 #     the identity below and the square and the subtraction.  The clamp at 0
 #     is 1-Lipschitz.  (1/N^2) sum_i w_i v_i adds (gamma_D1 + u_d) times

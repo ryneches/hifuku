@@ -265,23 +265,56 @@ def test_the_quality_bound_covers_two_summation_orders():
     assert abs(q_a - q_b) <= 0.5 * bound
 
 
+def _reordered_floor(p, bins):
+    """The floor of the seeded pair with its sums in other orders.
+
+    The groups, H and M are those of the floor.  The trace is formed as
+    Delta' (M1 Delta) and added by math.fsum, the sum of V_quartet and the
+    rows of E0 run backward, and E0 adds its values in reversed order.  The
+    Cantelli step takes one square root of (1 - delta)/delta V / E0^2.  So
+    the rounding changes, and each quartet keeps its group, which is the
+    condition of the bound.
+    """
+    from hifuku.constants import QUARTET_QUALITY_DELTA
+    from hifuku.metric import quartet as qm
+    f = qm._floor_parts(p["quartets"], p["n_taxa"], p["top1"], p["x1"], p["top2"], p["x2"])
+    scale_1, scale_2 = f.scales()
+    m_1, g_1 = qm._pair_gram(f.pair_index, f.n_pairs, f.top1, f.x1, scale_1, bins, f.values1)
+    m_2, g_2 = qm._pair_gram(f.pair_index, f.n_pairs, f.top2, f.x2, scale_2, bins, f.values2)
+    contrast = qm._group_contrast(g_1, g_2)
+    trace = math.fsum(((contrast.T @ (m_1 @ contrast)) * m_2).ravel())
+    v_pair = 9.0 / 8.0 * trace / (f.m * (f.m - 3))
+
+    def v_quartet(w_rows, d_rows, w_cols, d_cols):
+        first, second = qm._row_moments_kernel(d_rows[0], d_rows[1], d_cols[0], d_cols[1],
+                                               w_cols.astype(float))
+        return _sequential_sum(w_rows * np.maximum(second - first * first, 0.0)) / (f.n * f.n)
+
+    v_q = max(v_quartet(f.w1, f.d1, f.w2, f.d2), v_quartet(f.w2, f.d2, f.w1, f.d1))
+    u1, w1 = np.unique(p["x1"], return_counts=True)
+    u2, w2 = np.unique(p["x2"], return_counts=True)
+    o1, b1 = qm._baseline_distribution(u1[::-1].copy())
+    o2, b2 = qm._baseline_distribution(u2[::-1].copy())
+    base = qm._baseline_kernel(o1, b1, w1[::-1].astype(float), o2, b2,
+                               w2[::-1].astype(float)) / float(f.n * f.n)
+    ratio = (1.0 - QUARTET_QUALITY_DELTA) / QUARTET_QUALITY_DELTA
+    return math.sqrt(ratio * (v_pair + v_q) / (base * base))
+
+
 @pytest.mark.parametrize("bins", [2048, 8])
 def test_the_floor_bound_covers_two_summation_orders(bins):
-    """A permutation of the sample changes the order of the sums of the floor
-    and leaves each quartet in its group, which is the condition of the bound.
-    At 8 groups the floor groups the lengths by quantiles."""
+    """At 2048 groups each distinct length is one group; at 8 the floor
+    groups the lengths by quantiles."""
     from hifuku.metric import quartet as qm
     from hifuku.precision import quartet_floor_error
     p = _seeded_pair()
-    perm = np.random.default_rng(912).permutation(p["quartets"].shape[0])
     base = qm.unrelated_baseline(p["x1"], p["x2"])
     args = (p["quartets"], p["n_taxa"], p["top1"], p["x1"], p["top2"], p["x2"])
-    moved = tuple(a[perm] for a in (p["quartets"],)) + (p["n_taxa"],) + tuple(
-        a[perm] for a in (p["top1"], p["x1"], p["top2"], p["x2"]))
     floor_a = qm.quality_floor(*args, base, bins=bins)
-    floor_b = qm.quality_floor(*moved, base, bins=bins)
+    floor_b = _reordered_floor(p, bins)
     bound = quartet_floor_error(*args, base, "float64", p["edges"], 0.0, bins)
     assert 0.0 < bound < 1e-3 * floor_a
+    assert floor_a != floor_b
     assert abs(floor_a - floor_b) <= 0.5 * bound
 
 

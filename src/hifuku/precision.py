@@ -1385,7 +1385,17 @@ def quartet_scale_constant_error(anchor_sizes: list[tuple[int, int]], kind: str,
     ``math.fsum`` or by plain additions.
 
     The bound depends on the magnitude of the logs, so it reads ln(k / x*).
-    Each ln(s_A / cbar_A) is at least 0, and their mean is ln(k_F / x*).
+    Each ln(s_A / cbar_A) is at least 0, and their mean m is ln(k_F / x*).
+    The bound uses M = max(ln(k / x*), 0) + 1 as an upper bound on the exact
+    m.  This step needs two conditions, and the function checks both:
+    -ln(1 - rho(M)) <= 1, and the slope of rho in m is below 1 - rho up to
+    m_max = ln(Omega N / mu).  Omega is the largest finite number at
+    ``kind``, mu the smallest normal number and N the largest N_A.  The
+    exact m is at most m_max, because each exact s_A is at most Omega and
+    each exact cbar_A is at least mu / N_A.  Both conditions hold at float32
+    and at float64 while n u is small.  The slope is then a few multiples of
+    (n + 10) u, and m_max times the slope of the log mean error stays far
+    below 1.
 
     Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
     section 1.  Ref: higham2002accuracy (Lemma 3.1; eqs. (3.4) and (4.4)).
@@ -1409,8 +1419,8 @@ def quartet_scale_constant_error(anchor_sizes: list[tuple[int, int]], kind: str,
     ------
     ValueError
         If there is no anchor, if ``k`` is not positive and finite, for the
-        reasons of :func:`quartet_mean_total_length_error`, or if the bound
-        is too large to bound the exact log mean (section 1g).
+        reasons of :func:`quartet_mean_total_length_error`, or if a
+        condition of section 1g fails.
     """
     from hifuku.constants import QUARTET_X_STAR
 
@@ -1430,13 +1440,30 @@ def quartet_scale_constant_error(anchor_sizes: list[tuple[int, int]], kind: str,
         total, central = _mean_length_errors(n_quartets, edges, kind)
         lambdas.append(-math.log1p(-total) - math.log1p(-division) - math.log1p(-central))
     n = len(sizes)
-    # Sections 1d to 1g: the logs, their sum, the mean, exp and the product.
-    upper = max(math.log(k / QUARTET_X_STAR), 0.0) + 1.0
-    mean_error = a_log + r_log * upper + (1.0 + r_log) * math.fsum(lambdas) / n
-    eps_m = ((1.0 + division) * (mean_error + _gamma(n - 1, unit) * (upper + mean_error))
-             + division * upper)
-    rho = (1.0 + unit) ** 2 * (1.0 + e0 + e1 * (upper + eps_m)) * math.exp(eps_m) - 1.0
-    if rho >= 1.0 or -math.log1p(-rho) > 1.0:
+    lambda_mean = math.fsum(lambdas) / n
+    g = _gamma(n - 1, unit)
+    eps_slope = (1.0 + division) * (r_log + g * (1.0 + r_log)) + division
+
+    def bound_at(m):
+        """``(rho, d rho / dm)`` at an upper bound m on the exact log mean.
+        Sections 1d to 1g: the logs, their sum, the mean, exp and the
+        product."""
+        mean_error = a_log + r_log * m + (1.0 + r_log) * lambda_mean
+        eps_m = (1.0 + division) * (mean_error + g * (m + mean_error)) + division * m
+        scale = (1.0 + unit) ** 2 * math.exp(eps_m)
+        rho = scale * (1.0 + e0 + e1 * (m + eps_m)) - 1.0
+        slope = scale * (e1 * (1.0 + eps_slope) + (1.0 + e0 + e1 * (m + eps_m)) * eps_slope)
+        return rho, slope
+
+    # Section 1g: every exact s_A is at most the largest finite number and
+    # every exact cbar_A at least mu / N_A, so the exact log mean is at most
+    # m_max.  rho must stay a valid bound up to m_max.
+    finite = np.finfo(np.float32 if kind == "float32" else np.float64).max
+    m_max = (math.log(float(finite)) + math.log(max(a for a, _b in sizes))
+             - math.log(figures["min_normal"]))
+    rho_max, slope_max = bound_at(m_max)
+    rho, _slope = bound_at(max(math.log(k / QUARTET_X_STAR), 0.0) + 1.0)
+    if rho >= 1.0 or -math.log1p(-rho) > 1.0 or rho_max >= 1.0 or slope_max >= 1.0 - rho_max:
         raise ValueError(f"the scale constant of {n} anchors has no rounding bound "
                          f"at {kind}: the bound {rho} is too large.")
     return _two_readings(rho)
@@ -1498,9 +1525,11 @@ def quartet_quality_error(n_quartets: int, kind: str, shape: float, baseline: fl
     When E0 = 0, both readings give q = 1, because E0 is 0 only when every
     scaled length is 0.  The function then returns 0.
 
-    The scale error, the reductions and the steps of the quality are
-    rigorous.  The divergences are first order, as in
-    :func:`quartet_squared_distance_error`, whose assumptions hold here.
+    The scale error and the steps from S and E0 to the quality are
+    rigorous.  The divergences and the reductions of S and E0 are first
+    order: alpha_S and alpha_E add their relative errors and do not compound
+    them.  The assumptions of :func:`quartet_squared_distance_error` hold
+    here.
 
     Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
     sections 2 to 4.  Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)).
@@ -1596,6 +1625,9 @@ def _pair_variance_errors(kind, deltas, contrast, v_pair, gram_1, gram_2, n_pair
 def _quartet_variance_error(kind, delta, w_rows, d_rows, w_cols, d_cols, n):
     """The bound on (1/N^2) sum_q v_q of one order of the trees for one
     reading.  Section 5e of the derivation."""
+    # The bound calls the floor's own private helpers, so that the
+    # computation it bounds cannot drift away from the computation the
+    # floor does.
     from hifuku.metric.quartet import _row_moments_kernel
 
     unit, figures = _quartet_arithmetic(kind)
@@ -1642,9 +1674,10 @@ def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: flo
     When E0 = 0, both readings give an infinite floor, and the function
     returns 0.
 
-    The scale error, the sums, the matrix products and the Cantelli step are
-    rigorous.  The divergences and V_quartet are first order, as in
-    :func:`quartet_squared_distance_error`, whose assumptions hold here.
+    The scale error and the Cantelli step are rigorous.  The divergences,
+    E0, the matrix products and V_quartet are first order: some of their
+    relative errors are added and not compounded.  The assumptions of
+    :func:`quartet_squared_distance_error` hold here.
     numpy's exp is assumed to be within the figure of the library exp.
 
     Derived in docs/theory/algebra/higham2002accuracy-quartet-host-quality.py,
@@ -1679,6 +1712,10 @@ def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: flo
         For the reasons of :func:`quartet_quality_error`.
     """
     from hifuku.constants import QUARTET_FLOOR_BINS, QUARTET_QUALITY_DELTA
+    # The bound calls the floor's own private helpers (_floor_parts,
+    # _pair_gram, _group_contrast, _pair_variance, _quartet_variance), so that
+    # the computation it bounds cannot drift away from the computation the
+    # floor does.
     from hifuku.metric import quartet as qm
 
     if float(baseline) == 0.0:
