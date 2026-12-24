@@ -2013,7 +2013,7 @@ function rateTerm(s1, s2) {
   const diff = Math.sqrt(s1) - Math.sqrt(s2);
   return Math.min(1, diff * diff / total);
 }
-function termsDistance(a, b, rho) {
+function shapeTerm(a, b) {
   const n = a.x.length;
   let acc = 0;
   for (let q = 0; q < n; q++) {
@@ -2023,7 +2023,10 @@ function termsDistance(a, b, rho) {
     for (let t = 0; t < 3; t++) total += pairTerm(entry(a.topology[q], o1, t), entry(b.topology[q], o2, t));
     acc += Math.max(0, total / TWO_LN2);
   }
-  const shape = acc / n;
+  return acc / n;
+}
+function termsDistance(a, b, rho) {
+  const shape = shapeTerm(a, b);
   return Math.sqrt((1 - rho) * shape + rho * rateTerm(a.s, b.s));
 }
 function quartetDistance(t1, t2, { k, rho, n, salt, globalIndex }) {
@@ -2033,6 +2036,7 @@ function quartetDistance(t1, t2, { k, rho, n, salt, globalIndex }) {
   if (rows.length === 0) return NaN;
   return termsDistance(treeTerms(t1, rows, k, globalIndex), treeTerms(t2, rows, k, globalIndex), rho);
 }
+var DIVERGENCES = new Float64Array(2);
 
 // docs/app/chart.js
 function treeDistance(t1, t2, options) {

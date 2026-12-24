@@ -1,13 +1,18 @@
 // The quartet framework build in the page against `hifuku charts --metric
-// quartet`: the scale constant k_F of the anchor trees.  Python's values, with
-// the bound on two float64 readings of each, are the fixture
+// quartet`: the scale constant k_F of the anchor trees, and the distance, the
+// quality and the quality floor of each pair of anchors.  Python's values,
+// with the bound on two float64 readings of each, are the fixture
 // quartet_build.json, which web_export.py writes.  The anchor trees are the
 // neighbor-joining trees of the alignments of the example, as the page builds
 // them.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { meanTotalLength, quartetColumns, sampleRows, scaleConstant } from "@hifuku/phylo/quartet.js";
+import {
+  assessPair, lengthGroups, meanTotalLength, placementTaxa, quartetColumns, sampleRows,
+  scaleConstant, treeTerms,
+} from "@hifuku/phylo/quartet.js";
 import { geneTree } from "../../docs/app/inputs.js";
+import { sha256Hex } from "../../docs/app/digest.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -55,5 +60,91 @@ describe("the scale constant", { timeout: 600000 }, () => {
 
   test("is refused without an anchor", () => {
     expect(() => scaleConstant([], options)).toThrow("the scale constant needs at least one anchor tree");
+  });
+});
+
+describe("the pair assessment", { timeout: 600000 }, () => {
+  const C = fw.constants;
+  // The page's own k_F, which is within k_bound of Python's; the bounds of
+  // the pair cover a second reading with such a k_F.
+  const k = scaleConstant(trees, options);
+  const pairOptions = {
+    k, rho: Q.rho, n: Q.n, salt: SALT, delta: C.quartet_quality_delta,
+    bins: C.quartet_floor_bins, globalIndex,
+  };
+
+  test("puts each quartet of each tree in Python's length group", async () => {
+    for (const p of F.pairs) {
+      const [i, j] = p.pair;
+      const shared = placementTaxa(trees[i].names.slice(0, trees[i].nLeaves), [trees[j]], globalIndex);
+      expect(shared, `the shared taxa of ${p.labels}`).toEqual(p.taxa_global);
+      const rows = sampleRows(shared, Q.n, SALT);
+      expect(rows.length).toBe(p.n);
+      for (const [side, t] of [i, j].entries()) {
+        const { topology, x } = treeTerms(trees[t], rows, k, globalIndex);
+        const labels = lengthGroups(topology, x, C.quartet_floor_bins);
+        const digest = await sha256Hex(new Uint8Array(Int32Array.from(labels).buffer));
+        expect(digest, `the length groups of ${p.labels[side]} in the pair ${p.labels}`)
+          .toBe(p.groups_digest[side]);
+        expect(new Set(labels.filter((g) => g >= 0)).size).toBe(p.groups[side]);
+      }
+    }
+  });
+
+  test("of each pair is Python's distance, quality and floor within their bounds", () => {
+    for (const p of F.pairs) {
+      const [i, j] = p.pair;
+      const got = assessPair(trees[i], trees[j], pairOptions);
+      const name = `the pair ${p.labels}`;
+      expect(got.taxa, name).toEqual(p.taxa_global);
+      expect(Math.abs(got.dist - p.dist), name).toBeLessThanOrEqual(p.dist_bound);
+      expect(Math.abs(got.qual - p.qual), name).toBeLessThanOrEqual(p.qual_bound);
+      if (p.floor === null) {
+        expect(got.floor, name).toBe(Infinity);
+      } else {
+        expect(Math.abs(got.floor - p.floor), name).toBeLessThanOrEqual(p.floor_bound);
+      }
+      expect(got.qual > got.floor, name).toBe(p.passes);
+    }
+  });
+
+  /**
+   * A copy of a tree that holds only its first `keep` taxa under their own
+   * names; the other leaves take names that no anchor holds.
+   * @param {any} tree @param {number} keep @param {Map<string, number>} index
+   */
+  const keepTaxa = (tree, keep, index) => {
+    const names = tree.names.map((/** @type {string} */ name, /** @type {number} */ v) => {
+      if (v >= tree.nLeaves || v < keep) return name;
+      const other = `not shared ${v}`;
+      if (!index.has(other)) index.set(other, index.size);
+      return other;
+    });
+    return { ...tree, names };
+  };
+
+  test("is (NaN, 0, Infinity) for a pair that shares fewer than four taxa", () => {
+    const index = new Map(globalIndex);
+    const got = assessPair(trees[0], keepTaxa(trees[1], 3, index), { ...pairOptions, globalIndex: index });
+    expect(got.taxa.length).toBe(3);
+    expect(got.dist).toBeNaN();
+    expect(got.qual).toBe(0);
+    expect(got.floor).toBe(Infinity);
+  });
+
+  test("measures a pair below the floor of shared taxa, as QuartetMetric.assess does", () => {
+    const index = new Map(globalIndex);
+    const keep = C.quartet_min_taxa - 1;
+    const got = assessPair(trees[0], keepTaxa(trees[1], keep, index), { ...pairOptions, globalIndex: index });
+    expect(got.taxa.length).toBeLessThan(C.quartet_min_taxa);
+    expect(Number.isFinite(got.dist)).toBe(true);
+    expect(got.qual).toBeGreaterThanOrEqual(0);
+    expect(got.qual).toBeLessThanOrEqual(1);
+    expect(got.floor).toBeGreaterThan(0);
+  });
+
+  test("refuses a false-pass level outside (0, 1)", () => {
+    expect(() => assessPair(trees[0], trees[1], { ...pairOptions, delta: 1 }))
+      .toThrow("delta must be in (0, 1), not 1");
   });
 });
