@@ -12,6 +12,8 @@ steps (hifuku.metric.quartet_reference):
 
   - c_q and p_q: sums of the lengths of at most k_e edges, each length held at
     the working precision.  A float32 device rounds each float64 length once.
+    A device can also take c_q and s from a float64 host, each rounded once
+    (section 1d).
   - s = (1/N) sum_q (c_q + p_q), a reduction in which no term passes through
     more than D additions, then one division.
   - x_q = k (c_q / s), with k held at the working precision.  The order
@@ -181,6 +183,45 @@ for n_terms, threads in ((64, 8), (100, 16), (1024, 32), (37, 4)):
     assert depth_of_chain_then_tree(n_terms, threads) == expected
 print("1c. a chain per thread then a tree of T partial sums: D = ceil(N/T) - 1 "
       "+ log2 T, counted on small cases  [OK]")
+
+# (d) Checked: columns from a host, held at the working precision.  A host
+#     with unit roundoff w and division error w_d computes c_q and s, and the
+#     device rounds each once (factor 1 + e, |e| <= u) and forms x = (k / s) c
+#     as in (a).  The host c_q is off by a factor in [1 - g_c, 1 + g_c], with
+#     g_c = gamma_w(k_e), and the host s by a factor in [1 - g_s, 1 + g_s],
+#     with 1 + g_s = (1 + gamma_w(k_e + N))(1 + w_d): k_e + 1 + (N - 1)
+#     additions at most, then the division by N.  Hypotheses: k_e >= 2,
+#     g_c <= u and g_s <= u.  Then each held value is off by a factor within
+#     those of (a), for any D >= 0:
+#         (1 + g_c)(1 + u) <= (1 + u)^2 <= 1 + gamma_u(k_e),
+#         (1 - g_c)(1 - u) >= (1 - u)^2 >= 1 - gamma_u(k_e),
+#         (1 + g_s)(1 + u) <= (1 + u)^2 <= 1 + gamma_u(k_e + 1 + D),
+#         (1 - g_s)(1 - u) >= (1 - u)^2 >= 1 - gamma_u(k_e + 1 + D),
+#     where 1 - g_s <= (1 - gamma_w(k_e + N))(1 - w_d) because
+#     (1 + a)(1 + b) + (1 - a)(1 - b) = 2 + 2ab >= 2.  The other factors of
+#     x^ / x are those of (a).  So delta of (a) bounds the scaled lengths of
+#     held columns, and the float32 bound covers a device that reads them.
+#     gamma_u(n) increases with n, so the checks at k_e = 2 and
+#     k_e + 1 + D = 3 hold for all larger values.  Each gap below is a
+#     closed form that is positive for 0 < u < 1/3, where gamma_u(3) is
+#     defined.
+upper_2 = (1 + gamma(2)) - (1 + u) ** 2
+lower_2 = (1 - u) ** 2 - (1 - gamma(2))
+upper_3 = (1 + gamma(3)) - (1 + u) ** 2
+lower_3 = (1 - u) ** 2 - (1 - gamma(3))
+assert sp.simplify(upper_2 - u ** 2 * (3 + 2 * u) / (1 - 2 * u)) == 0
+assert sp.simplify(lower_2 - u ** 2 * (5 - 2 * u) / (1 - 2 * u)) == 0
+assert sp.simplify(upper_3 - u * (1 + 5 * u + 3 * u ** 2) / (1 - 3 * u)) == 0
+assert sp.simplify(lower_3 - u * (1 + 7 * u - 3 * u ** 2) / (1 - 3 * u)) == 0
+# 1 + 7u - 3u^2 > 0 on (0, 1/3): it is 1 at u = 0 and increasing there.
+assert sp.diff(1 + 7 * u - 3 * u ** 2, u).subs(u, sp.Rational(1, 3)) > 0
+a_, b_ = sp.symbols("a b", positive=True)
+assert sp.expand((1 + a_) * (1 + b_) + (1 - a_) * (1 - b_) - 2 - 2 * a_ * b_) == 0
+n_ = sp.Symbol("n", positive=True)
+assert sp.simplify(sp.diff(gamma(n_), n_) - u / (1 - n_ * u) ** 2) == 0
+print("1d. columns rounded once from a host with gamma_w(k_e) <= u and "
+      "g_s <= u: each held c and s is within the factors of (a) for k_e >= 2, "
+      "so delta holds  [OK]")
 
 # ---------------------------------------------------------------------------
 # 2. From the scale error to the divergence.

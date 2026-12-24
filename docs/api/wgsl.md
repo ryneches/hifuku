@@ -237,6 +237,32 @@ the placement.
 
 ::: hifuku.precision.z_squared_tolerance
 
+## Quartet pair distances
+
+The minimum spanning tree of a survey's elites needs the distance of every
+pair of elites. Under the quartet metric, each pair costs one divergence for
+each quartet of the sample. `pair_squared_distances` computes these sums on a
+WebGPU device, with one workgroup for each pair. The host reads the quartet
+columns of each tree once, and the device forms the scaled lengths and adds
+the divergences in float32, in a fixed order. The host adds the rate term in
+float64. The result is the condensed upper triangle of the squared
+distances, in the order of `scipy.spatial.distance.squareform`.
+
+The columns of many trees do not fit one storage binding. The trees therefore
+go in blocks of `block_size` trees, and the kernel binds two blocks at a time.
+One submit holds at most `QUARTET_PAIR_SUBMIT` pairs, so no single dispatch
+runs for long. The host reports the progress and checks for a stop between
+submits. Each value is within the sum of the float32 bound and the float64
+bound of `quartet_squared_distance_error` of the numba distance, squared.
+
+::: hifuku.wgsl.pairs.pair_squared_distances
+
+::: hifuku.wgsl.pairs.pair_columns
+
+::: hifuku.wgsl.pairs.block_size
+
+::: hifuku.wgsl.pairs.PairsStopped
+
 ## Walker moves
 
 `walk_moves` applies the CUDA walk's moves to walker states on a WebGPU

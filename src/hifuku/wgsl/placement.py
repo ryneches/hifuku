@@ -340,7 +340,16 @@ def quartet_constants(quartet: QuartetData) -> str:
 
     Each constant is rounded to float32 once, as on the CUDA engine.
     """
-    return (f"const K_SCALE: f32 = {wgsl_f32(quartet.k)};\n"
+    return divergence_constants(quartet.k)
+
+
+def divergence_constants(k: float) -> str:
+    """The WGSL constants of the divergence for the scale constant ``k``.
+
+    ``k`` must be a float32 value.  The other constants are rounded to
+    float32 once, as on the CUDA engine.
+    """
+    return (f"const K_SCALE: f32 = {wgsl_f32(k)};\n"
             f"const THIRD: f32 = {wgsl_f32(float(np.float32(1.0 / 3.0)))};\n"
             f"const INV_TWO_LN2: f32 = "
             f"{wgsl_f32(float(np.float32(1.0 / (2.0 * math.log(2.0)))))};\n")

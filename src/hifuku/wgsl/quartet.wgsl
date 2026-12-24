@@ -13,6 +13,10 @@
 //   anchor, and places the walker with the squared distances
 //   d^2 = (1 - rho) d_shape^2 + rho H^2.
 //
+// The pair dispatch (section pairs, assembled by hifuku/wgsl/pairs.py) adds
+// the divergences of two trees of a set to each other, for each listed pair,
+// from columns that the host reads.
+//
 // The anchors do not change during a survey, so the host computes the
 // topology and the scaled length of each quartet of each anchor once
 // (QuartetMetric.anchor_table).  A packed data buffer holds them, with the
@@ -85,6 +89,73 @@ fn length_scale(s: f32) -> f32 {
 // e^-x / 3, the probability of each type that is not the type of the tree.
 fn other_probability(x: f32) -> f32 {
     return exp(-x) / 3.0;
+}
+
+// @section pairs
+// The shape term d_shape^2 of the quartet distance of each listed pair of
+// trees, one workgroup per pair.  The including kernel puts the section
+// divergence before this section, and defines N_QUARTETS and WORKGROUP (u32).
+// WORKGROUP is a power of two.
+//
+// The trees come in two blocks, A and B.  The buffer of a block holds two
+// planes of N_QUARTETS words for each tree: cols[(2 t + f) N_QUARTETS + q],
+// with f = 0 for the topology (i32, -1 when c_q = 0) and f = 1 for c_q (f32).
+// Its s buffer holds the float32 mean total quartet length s_T of each tree.
+// Pair g is (pairs[g].x in block A, pairs[g].y in block B), and its shape
+// term goes to out[g].  The workgroups form a grid of any shape; a workgroup
+// past the end of the list returns.
+//
+// The scaled lengths x_q = (k / s_T) c_q and the probabilities e^-x / 3 are
+// computed here, in the order of the placement section.  The sum over the
+// sample has the fixed order of the placement section, so its reduction
+// depth is hifuku.precision.quartet_reduction_depth of N_QUARTETS and
+// WORKGROUP.
+
+@group(0) @binding(0) var<storage, read> cols_a: array<u32>;
+@group(0) @binding(1) var<storage, read> cols_b: array<u32>;
+@group(0) @binding(2) var<storage, read> s_a: array<f32>;
+@group(0) @binding(3) var<storage, read> s_b: array<f32>;
+@group(0) @binding(4) var<storage, read> pairs: array<vec2<u32>>;
+@group(0) @binding(5) var<storage, read_write> out: array<f32>;
+
+var<workgroup> partial_jsd: array<f32, WORKGROUP>;
+
+// The sum of each invocation's `value` over the workgroup, by the tree of
+// total_of of the placement section.  Invocation 0 gets the sum.
+fn pair_total_of(lid: u32, value: f32) -> f32 {
+    partial_jsd[lid] = value;
+    workgroupBarrier();
+    for (var s = WORKGROUP / 2u; s > 0u; s = s >> 1u) {
+        if (lid < s) { partial_jsd[lid] = partial_jsd[lid] + partial_jsd[lid + s]; }
+        workgroupBarrier();
+    }
+    return partial_jsd[0];
+}
+
+@compute @workgroup_size(WORKGROUP)
+fn main(@builtin(local_invocation_index) lid: u32,
+        @builtin(workgroup_id) wid: vec3<u32>,
+        @builtin(num_workgroups) groups: vec3<u32>) {
+    let g = wid.x + wid.y * groups.x;
+    // Every invocation of a workgroup takes the same branch, so the barriers
+    // of pair_total_of are in uniform control flow.
+    if (g >= arrayLength(&pairs)) { return; }
+    let pair = pairs[g];
+    let a = 2u * pair.x * N_QUARTETS;
+    let b = 2u * pair.y * N_QUARTETS;
+    let scale_a = length_scale(s_a[pair.x]);
+    let scale_b = length_scale(s_b[pair.y]);
+    var acc = 0.0;
+    for (var q = lid; q < N_QUARTETS; q = q + WORKGROUP) {
+        let o1 = other_probability(scale_a * bitcast<f32>(cols_a[a + N_QUARTETS + q]));
+        let o2 = other_probability(scale_b * bitcast<f32>(cols_b[b + N_QUARTETS + q]));
+        acc = acc + quartet_jsd(bitcast<i32>(cols_a[a + q]), o1,
+                                bitcast<i32>(cols_b[b + q]), o2);
+    }
+    let total = pair_total_of(lid, acc);
+    if (lid == 0u) {
+        out[g] = total / f32(N_QUARTETS);
+    }
 }
 
 // @section columns
