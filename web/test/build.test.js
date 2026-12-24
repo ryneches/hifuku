@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { sampleRows } from "@hifuku/phylo/quartet.js";
 import { buildFramework, chartChoices, formatG4, stemOf, withChart } from "../../docs/app/build.js";
 import { frameworkTaxa, genePlacement, geneTree, makeTask } from "../../docs/app/inputs.js";
+import { optional } from "./optional.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -19,14 +20,26 @@ const UTF8 = new TextEncoder();
 const filesOf = (fw) => Object.entries(fw.alignments).map(([label, text]) =>
   ({ name: `${label}.fasta`, bytes: UTF8.encode(/** @type {string} */ (text)) }));
 
+/**
+ * A build made at the first call and shared by the later calls.  A describe
+ * body runs when vitest collects the file, so a build started there is paid
+ * for even when every test that reads it skips.
+ * @param {() => Promise<any>} build
+ * @returns {() => Promise<any>}
+ */
+function once(build) {
+  /** @type {Promise<any> | undefined} */
+  let made;
+  return () => (made ??= build());
+}
+
 for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
   const want = F.datasets[dataset].built;
   const example = read(`../../docs/app/data/examples/${dataset}/framework.json`);
 
   describe(`${dataset}: the page builds the framework that hifuku charts and framework build make`,
     { timeout: 600000 }, () => {
-      /** @type {Promise<any>} */
-      const built = buildFramework(filesOf(example), DEFAULTS);
+      const built = once(() => buildFramework(filesOf(example), DEFAULTS));
 
       test("the settings are hifuku charts's defaults", () => {
         expect(DEFAULTS.settings).toEqual(want.settings);
@@ -34,7 +47,7 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       });
 
       test("the taxa, the model and the charts with their genes", async () => {
-        const fw = await built;
+        const fw = await built();
         expect(frameworkTaxa(fw)).toEqual(want.taxa);
         expect(fw.model).toBe(want.model);
         expect(fw.charts.map((/** @type {any} */ c) => ({ anchors: c.anchors, label: c.label, genes: c.genes })))
@@ -43,14 +56,14 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       });
 
       test("the framework digest, which is also the example's", async () => {
-        expect((await built).framework_digest).toBe(want.framework_digest);
+        expect((await built()).framework_digest).toBe(want.framework_digest);
         // The example is built from the same files with the same settings, so
         // a reader who drops them gets the example's framework.
-        expect((await built).framework_digest).toBe(example.framework_digest);
+        expect((await built()).framework_digest).toBe(example.framework_digest);
       });
 
       test("each gene's chart list starts with the chart it is assigned, then goes by misfit", async () => {
-        const fw = await built;
+        const fw = await built();
         for (const chart of want.charts) {
           for (const gene of chart.genes) {
             const choices = chartChoices(fw, gene);
@@ -64,7 +77,7 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       });
 
       test("a chart the selection chose is shown as it is", async () => {
-        const fw = await built;
+        const fw = await built();
         for (const chart of fw.charts) {
           const shown = await withChart(fw, [...chart.anchors].reverse());
           expect(shown.chart).toBe(chart);
@@ -74,7 +87,7 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
 
       if (want.extra) {
         test("another chart is added after the chosen ones, as a recipe that names it adds it", async () => {
-          const fw = await built;
+          const fw = await built();
           const shown = await withChart(fw, want.extra.anchors);
           expect(shown.chart.anchors).toEqual(want.extra.anchors);
           expect(shown.chart.index).toBe(fw.charts.length);
@@ -88,7 +101,7 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       }
 
       test("the digest of every task, on every chart", async () => {
-        const fw = await built;
+        const fw = await built();
         for (const t of want.tasks) {
           const task = await makeTask({ ...fw, chart: fw.charts[t.chart] }, t.gene);
           expect(task.task_digest, `chart ${t.chart}, ${t.gene}`).toBe(t.task_digest);
@@ -108,12 +121,11 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
     const exported = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
     /** @type {string[]} */
     const lines = [];
-    /** @type {Promise<any>} */
-    const built = buildFramework(filesOf(example), DEFAULTS,
-                                 { metric: "quartet", progress: (text) => lines.push(text) });
+    const built = once(() => buildFramework(filesOf(example), DEFAULTS,
+                                            { metric: "quartet", progress: (text) => lines.push(text) }));
 
     test("the charts and the gene assignment are Python's", async () => {
-      const fw = await built;
+      const fw = await built();
       expect(fw.metric).toBe("quartet");
       expect(fw.charts.map((/** @type {any} */ c) => c.anchors)).toEqual(Q.triples.anchors);
       expect(fw.charts.map((/** @type {any} */ c) => c.genes)).toEqual(Q.triples.genes);
@@ -124,7 +136,7 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
     });
 
     test("k is Python's k_F within its bound, and the other quartet constants are the exported ones", async () => {
-      const fw = await built;
+      const fw = await built();
       expect(Math.abs(fw.quartet.k - Q.k.value)).toBeLessThanOrEqual(Q.k.k_bound * Q.k.value);
       const { k: _k, ...rest } = fw.quartet;
       const { k: _want, ...wanted } = exported.quartet;
@@ -133,14 +145,15 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
     });
 
     test("the digest covers the quartet fields and differs from the branch-score build's", async () => {
-      const fw = await built;
+      const fw = await built();
       expect(fw.framework_digest).toMatch(/^[0-9a-f]{64}$/);
-      expect(fw.framework_digest).not.toBe((await buildFramework(filesOf(example), DEFAULTS)).framework_digest);
+      // The page's branch-score build gives the example's digest (the test of
+      // the framework digest above), so this line compares with it as well.
       expect(fw.framework_digest).not.toBe(example.framework_digest);
     });
 
     test("the build reports its progress over the anchor pairs and the misfits", async () => {
-      await built;
+      await built();
       const n = Object.keys(example.alignments).length;
       const pairs = (n * (n - 1)) / 2;
       const triples = (n * (n - 1) * (n - 2)) / 6;
@@ -149,7 +162,7 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
     });
 
     test("each gene's placement on its chart has the fixture's N_g", async () => {
-      const fw = await built;
+      const fw = await built();
       const { salt } = fw.quartet;
       for (const chart of fw.charts) {
         const shown = await withChart(fw, chart.anchors);
@@ -163,7 +176,7 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
     });
 
     test("each gene's chart list starts with its chart, and every chart passes the floor of each pair", async () => {
-      const fw = await built;
+      const fw = await built();
       const { table } = fw.pool;
       const index = (/** @type {string} */ label) => table.labels.indexOf(label);
       for (const chart of fw.charts) {
@@ -180,7 +193,7 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
     });
 
     test("a gene that needs more than the cap of quartets is named with Python's warning", async () => {
-      const fw = await built;
+      const fw = await built();
       const cap = fw.quartet.n;
       const label = (/** @type {string} */ gene) =>
         /** @type {any} */ (fw.charts.find((/** @type {any} */ c) => c.genes.includes(gene))).label;
@@ -193,7 +206,11 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
       expect(fw.pool.warnings).toEqual(want);
     });
 
-    test("a gene that no chosen chart places is left out with its reason, and the rest make the framework",
+    // A second NCLDV quartet build.  The test of the charts above shows that
+    // no gene of the example fails, and the chart table test of
+    // quartet-build.test.js shows the drop of a gene below the floor.
+    test.skipIf(!optional("quartet_full"))(
+      "a gene that no chosen chart places is left out with its reason, and the rest make the framework",
       async () => {
         // A copy of tf2s that shares fewer than QUARTET_MIN_TAXA taxa with
         // any other gene: every sequence after the first few takes a name
@@ -206,7 +223,7 @@ describe("ncldv_markers: the page builds the quartet framework that hifuku chart
                                                 DEFAULTS, { metric: "quartet" });
         expect(withSparse.pool.failed).toEqual([{ label: "sparse", reason: "it does not fit any of the chosen charts" }]);
         expect(Object.keys(withSparse.alignments)).not.toContain("sparse");
-        expect(withSparse.framework_digest).toBe((await built).framework_digest);
+        expect(withSparse.framework_digest).toBe((await built()).framework_digest);
       });
   });
 

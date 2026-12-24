@@ -4,7 +4,9 @@ import { openDevice, chooseArithmetic, isSoftware } from "../../docs/app/gpu/dev
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
-import { makeTasks } from "../../docs/app/inputs.js";
+import { completeTask, makeTasks } from "../../docs/app/inputs.js";
+import { chooseWalkers } from "../../docs/app/gpu/setup.js";
+import { optional } from "./optional.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -47,21 +49,41 @@ test("a synthetic survey agrees with Python's WGSL survey", async () => {
 // printed.
 const HARDWARE_MARGIN_SECONDS = 1.0;
 
-test("no submission of any NCLDV gene comes near the browser's limit", { timeout: 600000 }, async () => {
-  // The cost of a pass grows with the walker count and the pattern count,
-  // which differ from gene to gene, so every gene's first batch is timed.
-  const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
-  for (const gene of Object.keys(fw.alignments)) {
-    const { task, device, b, software } = await setup("ncldv_markers",
-      (tasks) => tasks.find((x) => x.gene === gene));
-    const keys = await b.readKeys(0);
-    await b.submitBatch(keys, b.task.per_checkpoint, -Infinity);
-    if (software) {
-      console.log(`${task.gene}: ${b.lastSubmitSeconds.toFixed(2)} s on a software adapter`);
-    } else {
-      expect(b.lastSubmitSeconds, task.gene).toBeLessThan(HARDWARE_MARGIN_SECONDS);
-    }
-    b.release();
-    device.destroy();
+/**
+ * Times the first batch of an NCLDV gene against the browser's limit.
+ * @param {(tasks: any[]) => any} pick
+ */
+async function firstBatch(pick) {
+  const { task, device, b, software } = await setup("ncldv_markers", pick);
+  const keys = await b.readKeys(0);
+  await b.submitBatch(keys, b.task.per_checkpoint, -Infinity);
+  if (software) {
+    console.log(`${task.gene}: ${b.lastSubmitSeconds.toFixed(2)} s on a software adapter`);
+  } else {
+    expect(b.lastSubmitSeconds, task.gene).toBeLessThan(HARDWARE_MARGIN_SECONDS);
   }
-});
+  b.release();
+  device.destroy();
+}
+
+// The cost of a pass grows with the walker count and the pattern count,
+// which differ from gene to gene.  The gene with the largest product of the
+// two bounds the others.  The walker count is the bound that Backend.open
+// starts from, before the limits of a device and the walker probe lower it.
+test("the NCLDV gene with the most work in a pass does not come near the browser's limit",
+  { timeout: 600000 }, async () => {
+    const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+    const limits = { storage: Infinity, workgroups: Infinity };
+    const work = (/** @type {any} */ t) =>
+      chooseWalkers(fw, t, limits) * t.inputs.sizes.n_patterns;
+    await firstBatch((tasks) => tasks.map((t) => completeTask(fw, t))
+      .reduce((most, t) => (work(t) > work(most) ? t : most)));
+  });
+
+test.skipIf(!optional("bench"))("no submission of any NCLDV gene comes near the browser's limit",
+  { timeout: 600000 }, async () => {
+    const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+    for (const gene of Object.keys(fw.alignments)) {
+      await firstBatch((tasks) => tasks.find((x) => x.gene === gene));
+    }
+  });
