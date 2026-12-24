@@ -128,6 +128,22 @@ def test_the_device_pairs_cross_blocks_of_four(trees, n):
     assert np.array_equal(got, pair_squared_distances(metric, trees))
 
 
+def test_the_submits_of_one_block_give_the_same_values(trees, monkeypatch):
+    """One block holds every tree, and a cap of five pairs per submit splits
+    its pairs into several submits.  The values are those of one submit,
+    bit for bit."""
+    import hifuku.wgsl.pairs as pairs
+    from hifuku.wgsl.device import profiling
+    metric = metric_on(trees, SAMPLE_SIZES[1])
+    assert pairs.block_size(SAMPLE_SIZES[1]) >= len(trees)
+    whole = pairs.pair_squared_distances(metric, trees)
+    monkeypatch.setattr(pairs, "QUARTET_PAIR_SUBMIT", 5)
+    with profiling() as records:
+        chunked = pairs.pair_squared_distances(metric, trees)
+    assert len(records) == -(-len(whole) // 5)
+    assert np.array_equal(chunked, whole)
+
+
 def test_fewer_than_two_trees_give_no_pairs_and_no_dispatch(trees):
     from hifuku.wgsl.device import profiling
     from hifuku.wgsl.pairs import pair_squared_distances

@@ -173,21 +173,37 @@ def _capped(key: str, own: int) -> int:
     return min(own, _CAPS[key]) if key in _CAPS else own
 
 
-def storage_limit() -> int:
-    """Return the largest storage buffer, in bytes, that one binding can hold."""
-    return _capped("storage",
-                   int(default_device().limits["max-storage-buffer-binding-size"]))
+def _device_limit(device, name: str) -> int:
+    """The limit ``name`` of ``device``, or of the default device for None."""
+    return int((default_device() if device is None else device).limits[name])
 
 
-def buffer_limit() -> int:
-    """Return the largest buffer, in bytes, that the device creates."""
-    return _capped("buffer", int(default_device().limits["max-buffer-size"]))
+def storage_limit(device=None) -> int:
+    """Return the largest storage buffer, in bytes, that one binding can hold.
+
+    The limit is that of ``device``, or of :func:`default_device` when
+    ``device`` is None.
+    """
+    return _capped("storage", _device_limit(device, "max-storage-buffer-binding-size"))
 
 
-def workgroup_limit() -> int:
-    """Return the largest workgroup count that one dispatch dimension can hold."""
+def buffer_limit(device=None) -> int:
+    """Return the largest buffer, in bytes, that the device creates.
+
+    The limit is that of ``device``, or of :func:`default_device` when
+    ``device`` is None.
+    """
+    return _capped("buffer", _device_limit(device, "max-buffer-size"))
+
+
+def workgroup_limit(device=None) -> int:
+    """Return the largest workgroup count that one dispatch dimension can hold.
+
+    The limit is that of ``device``, or of :func:`default_device` when
+    ``device`` is None.
+    """
     return _capped("workgroups",
-                   int(default_device().limits["max-compute-workgroups-per-dimension"]))
+                   _device_limit(device, "max-compute-workgroups-per-dimension"))
 
 
 def workgroup_storage_limit() -> int:

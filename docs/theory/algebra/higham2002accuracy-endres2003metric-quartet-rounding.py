@@ -213,15 +213,44 @@ assert sp.simplify(upper_2 - u ** 2 * (3 + 2 * u) / (1 - 2 * u)) == 0
 assert sp.simplify(lower_2 - u ** 2 * (5 - 2 * u) / (1 - 2 * u)) == 0
 assert sp.simplify(upper_3 - u * (1 + 5 * u + 3 * u ** 2) / (1 - 3 * u)) == 0
 assert sp.simplify(lower_3 - u * (1 + 7 * u - 3 * u ** 2) / (1 - 3 * u)) == 0
-# 1 + 7u - 3u^2 > 0 on (0, 1/3): it is 1 at u = 0 and increasing there.
+# 1 + 7u - 3u^2 > 0 on (0, 1/3): it is 1 at u = 0, and its derivative
+# 7 - 6u is decreasing, so the derivative is smallest at u = 1/3.  A
+# positive derivative there makes it positive on the whole interval, so the
+# polynomial increases from 1.
 assert sp.diff(1 + 7 * u - 3 * u ** 2, u).subs(u, sp.Rational(1, 3)) > 0
+assert sp.diff(1 + 7 * u - 3 * u ** 2, u, 2) < 0
 a_, b_ = sp.symbols("a b", positive=True)
 assert sp.expand((1 + a_) * (1 + b_) + (1 - a_) * (1 - b_) - 2 - 2 * a_ * b_) == 0
 n_ = sp.Symbol("n", positive=True)
 assert sp.simplify(sp.diff(gamma(n_), n_) - u / (1 - n_ * u) ** 2) == 0
-print("1d. columns rounded once from a host with gamma_w(k_e) <= u and "
-      "g_s <= u: each held c and s is within the factors of (a) for k_e >= 2, "
-      "so delta holds  [OK]")
+#
+#     The hypotheses follow from one condition on the sizes.  Let
+#     m = k_e + N and t = m w.  If 2 (t + w_d) <= u, with u <= 1, then
+#     2t <= 1, and:
+#         gamma_w(m) = t / (1 - t) <= 2t, because the gap is
+#             t (1 - 2t) / (1 - t) >= 0;
+#         g_s = gamma_w(m) + w_d (1 + gamma_w(m)) <= 2t + w_d (1 + 2t)
+#             <= 2t + 2 w_d <= u, because the gap of the last step is
+#             w_d (1 - 2t) >= 0;
+#         g_c = gamma_w(k_e) <= gamma_w(m) <= g_s <= u.
+#     When w_d = w, the condition is 2 (k_e + N + 1) w <= u, so
+#     k_e + N + 1 <= u / (2 w).  hifuku.precision states it for the float64
+#     host and a float32 device.
+w_, wd_, t_ = sp.symbols("w w_d t", positive=True)
+gamma_w = t_ / (1 - t_)
+assert sp.simplify(2 * t_ - gamma_w - t_ * (1 - 2 * t_) / (1 - t_)) == 0
+g_s = (1 + gamma_w) * (1 + wd_) - 1
+assert sp.simplify(g_s - (gamma_w + wd_ * (1 + gamma_w))) == 0
+assert sp.expand((2 * t_ + 2 * wd_) - (2 * t_ + wd_ * (1 + 2 * t_))
+                 - wd_ * (1 - 2 * t_)) == 0
+# With t = (k_e + N) w and w_d = w, the condition 2 (t + w_d) <= u is
+# 2 w (k_e + N + 1) <= u.  2 w > 0, so it is k_e + N + 1 <= u / (2 w).
+condition = 2 * ((ke + N) * w_ + w_)
+assert sp.expand(condition - 2 * w_ * (ke + N + 1)) == 0
+assert sp.simplify(condition / (2 * w_) - (ke + N + 1)) == 0
+print("1d. columns rounded once from a host, when 2 (k_e + N) w + 2 w_d <= u: "
+      "gamma_w(k_e) <= u and g_s <= u, and each held c and s is within the "
+      "factors of (a) for k_e >= 2, so delta holds  [OK]")
 
 # ---------------------------------------------------------------------------
 # 2. From the scale error to the divergence.

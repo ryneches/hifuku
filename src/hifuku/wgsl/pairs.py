@@ -101,10 +101,10 @@ def _device(device):
     return default_device() if device is None else device
 
 
-def _limit(device, key: str, name: str) -> int:
-    """A limit of ``device``, with the caps of :func:`hifuku.wgsl.device.limited`."""
-    from hifuku.wgsl.device import _capped
-    return _capped(key, int(device.limits[name]))
+def _binding_limit(device) -> int:
+    """The largest buffer, in bytes, that one binding of ``device`` can hold."""
+    from hifuku.wgsl.device import buffer_limit, storage_limit
+    return min(storage_limit(device), buffer_limit(device))
 
 
 def block_size(n_quartets: int, device=None) -> int:
@@ -117,9 +117,7 @@ def block_size(n_quartets: int, device=None) -> int:
     ValueError
         If the columns of one tree do not fit one binding.
     """
-    device = _device(device)
-    limit = min(_limit(device, "storage", "max-storage-buffer-binding-size"),
-                _limit(device, "buffer", "max-buffer-size"))
+    limit = _binding_limit(_device(device))
     per_tree = 4 * _COLUMN_WORDS * int(n_quartets)
     if per_tree > limit:
         raise ValueError(f"the quartet columns of one tree take {per_tree} bytes, "
@@ -218,7 +216,8 @@ def pair_squared_distances(metric, trees, *, device=None, progress=None,
         the columns of one tree do not fit one storage binding.
     """
     from hifuku.ordination import cloud_sample
-    from hifuku.wgsl.device import KernelRecord, _wgpu, compute_pipeline, record
+    from hifuku.wgsl.device import (KernelRecord, _wgpu, compute_pipeline, record,
+                                    workgroup_limit)
     trees = list(trees)
     n = len(trees)
     total = n * (n - 1) // 2
@@ -239,10 +238,10 @@ def pair_squared_distances(metric, trees, *, device=None, progress=None,
     pipeline, compiled = compute_pipeline(device, pairs_source(metric, N))
     compile_s = time.perf_counter() - start
     layout = pipeline.get_bind_group_layout(0)
-    binding = _limit(device, "storage", "max-storage-buffer-binding-size")
-    groups_max = _limit(device, "workgroups", "max-compute-workgroups-per-dimension")
-    # A pair takes 8 bytes of the pair list and 4 of the output.
-    per_submit = max(1, min(QUARTET_PAIR_SUBMIT, binding // 8))
+    groups_max = workgroup_limit(device)
+    # A pair takes 8 bytes of the pair list and 4 of the output, and each of
+    # the two is one buffer in one binding.
+    per_submit = max(1, min(QUARTET_PAIR_SUBMIT, _binding_limit(device) // 8))
     m = block_size(N, device)
 
     shape = np.empty(total, dtype=np.float64)
