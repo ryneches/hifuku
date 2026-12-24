@@ -219,18 +219,32 @@ def synthetic(monkeypatch):
 # -- the branch-score walk ------------------------------------------------------
 
 #: The digest of the elites of the WGSL survey of
-#: test_wgsl_branch_score_survey_does_not_change, recorded from the code
-#: before the WGSL quartet path existed.
-WGSL_BRANCH_SCORE_SURVEY_DIGEST = "2fa26698bb379077"
+#: test_wgsl_branch_score_survey_does_not_change, by adapter, recorded from
+#: the code before the WGSL quartet path existed.  The log-likelihoods come
+#: from the device in float32, and WGSL lets exp, log and division round
+#: differently on each device, so each digest holds for its adapter only.
+#: The keys are the text of :func:`hifuku.wgsl.device.adapter_summary`.
+#: The llvmpipe key is the Mesa 25.2 driver of Ubuntu 24.04 on aarch64, the
+#: device of the Linux CI runner.
+WGSL_BRANCH_SCORE_SURVEY_DIGEST = {
+    "NVIDIA GB10 (Vulkan, IntegratedGPU)": "2fa26698bb379077",
+    "llvmpipe (LLVM 20.1.2, 128 bits) (Vulkan, CPU)": "bdb657e89c6a8308",
+}
 
 
 @needs_synthetic
 def test_wgsl_branch_score_survey_does_not_change(ctx):
     """A short WGSL branch-score survey gives the elites it gave before the
-    quartet path."""
+    quartet path, on an adapter with a recorded digest."""
+    from hifuku.wgsl.device import adapter_summary
     result = wgsl_survey(ctx)
     assert result.archive.n_filled > 10
-    assert elite_digest(result.archive) == WGSL_BRANCH_SCORE_SURVEY_DIGEST
+    got = elite_digest(result.archive)
+    adapter = adapter_summary()
+    if adapter not in WGSL_BRANCH_SCORE_SURVEY_DIGEST:
+        pytest.skip(f"no digest is recorded for the adapter {adapter!r}; "
+                    f"it gives {got!r}")
+    assert got == WGSL_BRANCH_SCORE_SURVEY_DIGEST[adapter]
 
 
 def test_chart_data_needs_the_placement_of_the_gene_for_a_quartet_chart(three_gene_anchors):
@@ -421,12 +435,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
 @needs_markers
 def test_a_tree_and_its_rescaled_copy_are_at_distance_zero(markers):
     """The device reads a tree T, and 2T, 0.25T and 2.5T, against the anchor
-    table that the device reads from T itself.  T against its own terms is
-    at distance exactly 0.  For 2T and 0.25T every float32 length scales
-    exactly, but WGSL allows a division error of 2.5 ULP, so a device need
-    not give k / (2s) == (k / s) / 2.  Those distances, and that of 2.5T,
-    whose lengths round, are within the float32 bound of 0 for two device
-    readings."""
+    table that the device reads from T itself.  The exact distance of each
+    copy is 0.  For 2T and 0.25T every float32 length scales exactly, but
+    WGSL allows a division error of 2.5 ULP, so a device need not give
+    k / (2s) == (k / s) / 2.  Each distance, including that of T and that of
+    2.5T, whose lengths round, is within the float32 bound of 0 for two
+    device readings."""
     from hifuku.wgsl.placement import (quartet_chart_data, walker_columns,
                                        walker_placement)
     s = markers
@@ -444,12 +458,16 @@ def test_a_tree_and_its_rescaled_copy_are_at_distance_zero(markers):
                       s=np.full(3, float(mean)))
     device_table = QuartetPlacement(triangle=placement.triangle, table=own, n=n)
     got = walker_placement(states, quartet_chart_data(ctrees[0], device_table))
-    assert np.all(got.s2[0] == 0.0)
-    # The float32 bound covers a second tree read on the device.
+    # The float32 bound covers a second tree read on the device.  It also
+    # covers T against its own terms: the table holds x from one kernel, the
+    # placement dispatch computes x and the divergences in another, and WGSL
+    # lets a compiler round division and exp differently in each (Mesa
+    # llvmpipe gives a nonzero distance).  Only where the two kernels agree
+    # in every bit is that distance exactly 0.
     e = placement_edges(placement, gene)
     bound = quartet_squared_distance_error(n, "float32", 0.0, e,
                                            threads=WGSL_WORKGROUP_SIZE)
-    assert np.all(got.s2[1:] <= bound)
+    assert np.all(got.s2 <= bound)
     # Against the host table, the exact distance of each copy to anchor 3,
     # which is T, is 0, so each device reading is within the float32 bound
     # of 0.
@@ -494,12 +512,19 @@ def test_wgsl_quartet_survey_is_deterministic(synthetic):
 @needs_markers
 def test_wgsl_quartet_survey_on_the_markers(markers):
     """A short survey of the primase marker places each elite within the
-    bound of the host reading of its tree."""
+    bound of the host reading of its tree.  The walker count is 64, or as
+    many as one storage binding of the device holds: 64 walkers on this
+    protein gene need more than the 128 MiB that Mesa llvmpipe grants."""
     from hifuku.anchor_triangle import quartet_sample_size
+    from hifuku.wgsl.backend import _walker_bytes
+    from hifuku.wgsl.device import storage_limit
     s = markers
     ctx = quartet_context(s["tt"], s["alns"], s["trees"], s["chart"], 2)
-    result = wgsl_survey(ctx, n_iters=8192, seed=4, n_walkers=64,
-                         checkpoint_every=2048)
+    walk_steps = 4
+    per_walker = max(_walker_bytes(ctx, walk_steps).values())
+    n_walkers = min(64, storage_limit() // per_walker)
+    result = wgsl_survey(ctx, n_iters=8192, seed=4, n_walkers=n_walkers,
+                         walk_steps=walk_steps, checkpoint_every=2048)
     n = quartet_sample_size(ARCHIVE_CELL, s["chart"], s["trees"][2], s["tt"], warn=False)
     assert result.quartet_n == n == s["placement"].n
     archive = result.archive
