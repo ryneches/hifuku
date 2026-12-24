@@ -142,6 +142,7 @@ def _resolve_model(name, seq_type):
 def _cmd_inspect(args):
     """Execute the inspect command: print a summary of a survey file."""
     from hifuku.anchor_triangle import triangle_quality
+    from hifuku.metric import QuartetMetric
     from hifuku.survey_io import Survey
     s = Survey.load(args.file)
     fw = s.framework
@@ -167,7 +168,10 @@ def _cmd_inspect(args):
         weight = f"w={m.w:g}" if hasattr(m, "w") else f"metric={type(m).__name__}"
         print(f"chart {ci} {chart.label}: anchors={'/'.join(chart.anchors)}  "
               f"{weight}  Q={Q:.4g}")
-        print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
+        # The quality of a pair is B_frac for the branch score, and
+        # 1 - d_shape^2 / E0 for the quartet metric.
+        quality = "quartet quality" if isinstance(m, QuartetMetric) else "B_frac"
+        print(f"  anchor {quality}: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
     # One block per run rather than per chart.  Two runs may hold the same gene
     # on the same chart, and printing them under the chart would stack two
     # answers with nothing to tell them apart.

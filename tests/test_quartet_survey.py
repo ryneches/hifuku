@@ -674,6 +674,16 @@ def quartet_survey_file(tmp_path_factory):
 
 
 @needs_markers
+def test_inspect_names_the_pair_quality_of_the_quartet_metric(quartet_survey_file,
+                                                              capsys):
+    from hifuku.cli import main
+    main(["inspect", str(quartet_survey_file)])
+    text = capsys.readouterr().out
+    assert "anchor quartet quality:" in text
+    assert "B_frac" not in text
+
+
+@needs_markers
 def test_the_survey_stores_the_sample_of_each_gene(quartet_survey_file):
     from hifuku.survey_io import Survey
     survey = Survey.load(quartet_survey_file)
