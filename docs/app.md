@@ -29,7 +29,9 @@ hide:
     and **Open alignments…** are also in the **⋮** menu. Your files stay on
     your computer. The page builds frameworks with the branch score only. To
     survey with the quartet metric, build the framework with Hifuku in
-    Python (`--metric quartet`).
+    Python (`--metric quartet`). The example of the quartet metric is a
+    framework that Hifuku built in Python from the ten Nucleocytoviricota
+    marker genes. The page opens it as it is, with its one chart.
 
     ### Choose a gene and a chart
 

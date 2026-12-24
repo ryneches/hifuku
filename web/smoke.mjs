@@ -2,7 +2,9 @@
 // machine's GPU.  It serves a built site, opens the page, and works through
 // the checks of the manual checklist: a survey runs to its end, a hover
 // shows a trace, a click draws a tree, the survey downloads as JSON, a new
-// gene clears the last run, and Stop stops a run.
+// gene clears the last run, and Stop stops a run.  On the quartet example,
+// a paused survey draws its minimum spanning tree, downloads as schema 5,
+// and places a dropped Newick file.
 //
 //   mkdocs build -d /tmp/hifuku-site && cd web && npm run smoke -- /tmp/hifuku-site
 //
@@ -96,7 +98,8 @@ try {
   }, n, { timeout: 120000 });
   /** The examples' names, which begin the readout once one is loaded. @type {Record<string, string>} */
   const EXAMPLE_NAMES = { synthetic_2d: "Three simulated genes (8 taxa)",
-    ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)" };
+    ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
+    ncldv_markers_quartet: "Ten Nucleocytoviricota marker genes, quartet metric (49 taxa)" };
   /** The readout once data is loaded and shown on a chart. @param {string} name */
   const loaded = (name) => `${name}: chart selection chose`;
   /**
@@ -806,6 +809,72 @@ try {
     && JSON.stringify(frameTitles) === JSON.stringify(["Anchors, hidden", "Anchors, shown",
       "Anchors, shown with names", "Anchors, shown with names and the triangle"]),
   "a click on an anchor shows its neighbor-joining tree, and the anchors' button cycles the frame");
+
+  // The quartet example opens as its file holds it.  A survey that pauses
+  // gets the minimum spanning tree of its elites' quartet distances, which
+  // the GPU finds; the download is schema 5 with the metric; and a dropped
+  // tree is placed with the placement of the gene shown.
+  /** What the page logs of the quartet columns and pair distances. @type {string[]} */
+  const quartetLogs = [];
+  page.on("console", (m) => { if (/^quartet (columns|pair distances):/.test(m.text())) quartetLogs.push(m.text()); });
+  await openExample(page, "ncldv_markers_quartet", false);
+  await readout.filter({ hasText: "the framework as hifuku built it in Python" }).waitFor({ timeout: 120000 });
+  const quartetShown = await page.evaluate(() => {
+    const [genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
+    return { genes: genes.options.length, charts: Array.from(charts.options, (o) => o.textContent) };
+  });
+  console.log(`     quartet example: ${quartetShown.genes} genes, charts ${quartetShown.charts.join(" | ")}`);
+  check(quartetShown.genes === 10 && quartetShown.charts.length === 1 && /\(recommended\)$/.test(quartetShown.charts[0])
+    && /builds frameworks with the branch score only/.test((await readout.textContent()) ?? ""),
+  "the quartet example opens as its file holds it, with its genes, its one chart and the note that the page builds with the branch score only");
+  await primary.click();
+  await reached(2);
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 300000 });
+  const quartetMst = await page.waitForFunction(() => {
+    const dd = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "MST extension")?.nextElementSibling;
+    const text = dd?.textContent ?? "";
+    return /^[0-9.]+, [\d,]+ elites/.test(text) || /^none: (?!stopped)/.test(text) ? text : null;
+  }, null, { timeout: 600000 }).then((h) => h.jsonValue()).catch(() => "no tree in time");
+  const quartetLinks = await page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    return m.viewOf(document.querySelector(".hifuku-app canvas.simplex")).links.length / 4;
+  });
+  for (const line of quartetLogs) console.log(`     ${line}`);
+  console.log(`     diagnostics: MST extension ${quartetMst}; ${quartetLinks} links`);
+  const quartetElites = Number(/, ([\d,]+) elites/.exec(String(quartetMst))?.[1].replace(/,/g, "") ?? NaN);
+  check(Number.isFinite(Number.parseFloat(String(quartetMst))) && quartetElites >= 2 && quartetLinks === quartetElites - 1,
+    "at a pause, the quartet survey's minimum spanning tree draws, with a finite extension factor");
+  const [quartetFile] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download JSON" }).click()]);
+  const quartetSurvey = JSON.parse(await readFile(await quartetFile.path(), "utf8"));
+  console.log(`     quartet download: schema ${quartetSurvey.schema_version}, metric ${quartetSurvey.metric}, ` +
+              `gene ${quartetSurvey.gene}, quartet_n ${quartetSurvey.quartet_n}, ${quartetSurvey.elites.length} elites`);
+  check(quartetSurvey.schema_version === 5 && quartetSurvey.metric === "quartet" && Number.isInteger(quartetSurvey.quartet_n)
+    && quartetSurvey.placement_anchors?.dist.length === 3 && quartetSurvey.elites.length > 0,
+  "the quartet survey downloads as schema 5 JSON with the metric and the placement");
+  const quartetTrees = `${quartetSurvey.elites[0].newick}\n((Q1:0.1,Q2:0.1):0.1,(Q3:0.1,Q4:0.1):0.1);\n`;
+  await page.evaluate((text) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], "quartet.nwk"));
+    const area = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app .canvas"));
+    for (const type of ["dragover", "drop"]) {
+      area.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }
+  }, quartetTrees);
+  await readout.filter({ hasText: "quartet.nwk" }).waitFor({ timeout: 10000 });
+  const quartetPlaced = await page.evaluate(async () => {
+    const { viewOf } = await import("./widgets/simplex/simplex.js");
+    const view = /** @type {any} */ (viewOf(document.querySelector("canvas.simplex")));
+    const layer = view.layers.find((/** @type {any} */ l) => l.id === "quartet.nwk");
+    return layer ? Array.from(layer.points) : [];
+  });
+  const quartetReadout = (await readout.textContent()) ?? "";
+  console.log(`     quartet layer: ${JSON.stringify(quartetPlaced)}; ${quartetReadout}`);
+  check(quartetPlaced.length === 4 && Number.isFinite(quartetPlaced[0]) && Number.isFinite(quartetPlaced[1])
+    && Number.isNaN(quartetPlaced[2]) && /2 trees, of which 1 has no place.*lacks/.test(quartetReadout),
+  "a dropped Newick file gets places on the quartet chart, and a tree that lacks placement taxa has none, with why");
 
   check(workerFailures.length === 0,
     `every framework was built in the worker${workerFailures.length ? ": " + workerFailures.join(" | ") : ""}`);
