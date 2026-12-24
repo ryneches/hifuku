@@ -1,0 +1,134 @@
+"""The limit on the CPU threads that one hifuku process uses.
+
+Two libraries start CPU threads in a hifuku process.  The BLAS library of
+NumPy and SciPy (usually OpenBLAS) and the Numba thread pool each start one
+thread for each CPU.  This is correct for one process on a workstation.  It is
+not correct when many processes share the CPUs, for example several jobs on
+one node of a cluster, or the workers of a parallel test run.  Then each
+process starts one thread for each CPU, and the threads compete for the same
+CPUs.
+
+:func:`set_threads` sets one limit for the two libraries.  The environment
+variable ``HIFUKU_THREADS`` sets the limit when hifuku is imported, and the
+option ``--threads`` of each ``hifuku`` command sets it for that command.
+Without a limit, hifuku does not change the thread counts of the libraries.
+Both libraries then use each CPU that the process can run on.
+"""
+from __future__ import annotations
+
+import os
+import warnings
+
+from hifuku.constants import THREADS_VARIABLE
+
+__all__ = ["available_cpus", "get_threads", "set_threads"]
+
+
+def available_cpus() -> int:
+    """Return the number of CPUs that this process can run on.
+
+    On Linux, the count is the CPU affinity of the process.  A scheduler such
+    as Slurm, or the ``taskset`` command, sets the affinity.  On a system
+    without an affinity call, the count is ``os.cpu_count()``.
+
+    Returns
+    -------
+    int
+        The number of CPUs, at least 1.
+    """
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:
+        return max(1, os.cpu_count() or 1)
+
+
+def set_threads(n: int | None) -> int:
+    """Set the limit on the CPU threads of BLAS and of Numba.
+
+    The function sets the BLAS thread count with threadpoolctl, and keeps it
+    for the life of the process.  It loads the BLAS libraries of NumPy and of
+    SciPy before it sets the count.  The function sets the Numba thread count
+    with ``numba.set_num_threads``.
+
+    The Numba count applies to the thread that calls this function, and to
+    the threads that this thread starts after the call.  hifuku calls this
+    function from the main thread.  A caller that runs surveys on other
+    threads must call it before it starts them.
+
+    Parameters
+    ----------
+    n : int or None
+        The number of threads.  None sets the number of CPUs that the
+        process can run on (:func:`available_cpus`).  The Numba thread pool
+        has a fixed size, ``numba.config.NUMBA_NUM_THREADS``.  A larger value
+        is reduced to that size.
+
+    Returns
+    -------
+    int
+        The thread count now in force.
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is less than 1.
+
+    Warns
+    -----
+    UserWarning
+        If ``n`` is larger than the Numba thread pool.
+    """
+    import numba
+    import numpy  # noqa: F401  (loads the BLAS of NumPy)
+    import scipy.linalg  # noqa: F401  (loads the BLAS of SciPy)
+    from threadpoolctl import threadpool_limits
+
+    most = numba.config.NUMBA_NUM_THREADS
+    if n is None:
+        n = min(available_cpus(), most)
+    elif n < 1:
+        raise ValueError(f"the thread count must be at least 1, not {n}")
+    elif n > most:
+        warnings.warn(
+            f"{n} threads asked for, but the Numba thread pool has {most}; "
+            f"hifuku uses {most}", stacklevel=2)
+        n = most
+    threadpool_limits(limits=n, user_api="blas")
+    numba.set_num_threads(n)
+    return n
+
+
+def get_threads() -> int:
+    """Return the CPU thread count in force for the calling thread.
+
+    Returns
+    -------
+    int
+        The Numba thread count of the calling thread.  After a call of
+        :func:`set_threads`, it is also the BLAS thread count.
+    """
+    import numba
+    return numba.get_num_threads()
+
+
+def apply_environment() -> None:
+    """Set the thread limit from ``HIFUKU_THREADS``, if it is set.
+
+    An empty value is the same as no value.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a whole number, or is less than 1.
+    """
+    value = os.environ.get(THREADS_VARIABLE, "").strip()
+    if not value:
+        return
+    try:
+        n = int(value)
+    except ValueError:
+        raise ValueError(f"{THREADS_VARIABLE} must be a whole number of "
+                         f"threads, not {value!r}") from None
+    if n < 1:
+        raise ValueError(f"{THREADS_VARIABLE} must be at least 1, not {n}")
+    set_threads(n)

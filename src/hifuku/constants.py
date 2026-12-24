@@ -960,3 +960,9 @@ FIDELITY_BLOCK_ROWS: int = 256
 # outcomes: the variations made, and beta at each checkpoint.  A survey carried
 # on with another budget or tau then asks the same question.
 DIGEST_SCHEME: str = "hifuku-digest-4"
+
+# ---- CPU threads ----
+# The environment variable that sets the CPU thread limit at import.  Its
+# value is a whole number of threads, at least 1.  hifuku.set_threads and the
+# --threads option of the command line set the same limit.
+THREADS_VARIABLE: str = "HIFUKU_THREADS"

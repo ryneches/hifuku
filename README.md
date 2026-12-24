@@ -247,7 +247,11 @@ survey.points()  # the elite trees
 ```
 
 `hifuku --help` lists all commands, and `hifuku run --help` lists the survey
-parameters.
+parameters. Each command takes `--threads N`, which limits the CPU threads
+that it uses. Give `--threads 1` when many hifuku processes share the CPUs,
+for example in a cluster job. The
+[Machine and Engines](https://hifuku.vort.org/api/system/#cpu-threads) page
+tells how to run hifuku under a scheduler.
 
 ## Documentation
 

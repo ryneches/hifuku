@@ -19,6 +19,7 @@ dependencies:
   - numba
   - h5py
   - polars
+  - threadpoolctl>=3
   - wgpu-py>=0.33
   - pip
   - pip:

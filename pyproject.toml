@@ -34,6 +34,8 @@ dependencies = [
     "numba",
     "h5py",
     "polars",
+    # Limits the BLAS threads (hifuku.set_threads).
+    "threadpoolctl>=3",
     # A Mac has no CUDA, so the WGSL engine (on Metal) is its only GPU engine.
     # Elsewhere it is the optional extra "wgsl" below.
     "wgpu>=0.33; sys_platform == 'darwin'",

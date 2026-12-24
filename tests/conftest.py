@@ -52,8 +52,28 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """Refuse an unknown group name before any test is collected."""
+    """Refuse an unknown group name before any test is collected, and limit
+    the CPU threads of the process that runs the tests."""
     _optional_groups(config)
+    _limit_threads(config)
+
+
+def _limit_threads(config) -> None:
+    """Run the tests of each process on one CPU thread.
+
+    Each xdist worker runs on one thread, because the workers share the CPUs
+    and more threads only compete for them.  A serial run also runs on one
+    thread, unless HIFUKU_THREADS sets the count.  The xdist controller runs
+    no tests and keeps its count.
+    """
+    import os
+
+    from hifuku import set_threads
+    from hifuku.constants import THREADS_VARIABLE
+    worker = hasattr(config, "workerinput")
+    serial = not worker and not config.getoption("numprocesses", None)
+    if worker or (serial and not os.environ.get(THREADS_VARIABLE, "").strip()):
+        set_threads(1)
 
 
 def _optional_groups(config) -> set[str]:
