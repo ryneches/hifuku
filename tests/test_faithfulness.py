@@ -93,7 +93,7 @@ def test_an_exact_embedding_returns_the_ideal_mean_rank():
 
 def test_a_faithful_projection_scores_higher_than_a_random_one():
     """At 200 points the measures of MDS (0.89, 0.97) lie far above those of
-    noise (0.52, 0.53); more points do not change the order."""
+    noise (0.52, 0.53).  More points do not change the order."""
     X, _ = _swiss_roll(200, seed=6)
     D = squareform(pdist(X))
     good = faithfulness(D, mds(D, dim=2), k=15)

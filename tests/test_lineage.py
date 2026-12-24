@@ -261,7 +261,7 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
 
     @pytest.fixture
     def three_ways(self, tmp_path_factory):
-        """The three surveys, run once per suite run; each test gets its own
+        """The three surveys, run once per suite run.  Each test gets its own
         copy."""
         return shared_object(tmp_path_factory, "test_lineage-host-three_ways",
                              lambda: self._three_ways(tmp_path_factory))

@@ -94,8 +94,8 @@ def test_each_module_imports_first():
 def test_it_imports_first(module):
     """No module requires another to have been imported before it, each in
     an interpreter of its own.  test_each_module_imports_first checks the
-    same imports in one interpreter; this form also isolates each import from
-    the side effects of the imports before it."""
+    same imports in one interpreter.  This form also isolates each import
+    from the side effects of the imports before it."""
     done = subprocess.run(
         [sys.executable, "-c", f"import {module}"],
         capture_output=True, text=True, timeout=300)

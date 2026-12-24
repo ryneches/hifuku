@@ -255,8 +255,8 @@ class TestLogLGate:
 
     @pytest.fixture
     def ungated(self, synthetic_setup, tmp_path_factory):
-        """The ungated baseline that both gate tests compare against, surveyed
-        once per suite run; each test gets its own copy."""
+        """The ungated baseline that both gate tests compare against.  It is
+        surveyed once per suite run, and each test gets its own copy."""
         return shared_object(tmp_path_factory, "test_archive-ungated",
                              lambda: self._run(synthetic_setup, logl_margin=None))
 
@@ -372,9 +372,9 @@ def halted_result(synthetic_setup, tmp_path_factory):
 @pytest.mark.survey_statistics
 class TestArchiveConvergence:
     """The rate halt rule with the shipped thresholds, on a real host survey
-    of up to 60 000 variations.  The halt decision, ``force_full_run`` and the
-    short-budget warning are tested on scripted streams in ``test_driver.py``;
-    these tests calibrate the rule on one data set."""
+    of up to 60 000 variations.  ``test_driver.py`` tests the halt decision,
+    ``force_full_run`` and the short-budget warning on scripted streams.
+    These tests calibrate the rule on one data set."""
 
     def test_auto_halts_before_budget(self, halted_result):
         r = halted_result

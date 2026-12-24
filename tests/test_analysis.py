@@ -14,7 +14,7 @@ def run_dir(tmp_path_factory, tmp_path):
 
     The three files are copies of one survey: the load tests read only the
     file names, and the chain test reads one file.  The surveys run once per
-    suite run; each test gets its own copy."""
+    suite run.  Each test gets its own copy."""
     import shutil
 
     from hifuku.framework import Framework
