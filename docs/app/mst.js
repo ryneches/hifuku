@@ -86,6 +86,9 @@ export function elitesTreeOfDistances(elites, d2, xy) {
     for (let u = 0; u < n; u++) {
       if (inside[u]) continue;
       const d = v < u ? d2[v * n - (v * (v + 1)) / 2 + u - v - 1] : d2[u * n - (u * (u + 1)) / 2 + v - u - 1];
+      if (Number.isNaN(d)) {
+        throw new Error(`the squared distance of elites ${Math.min(u, v)} and ${Math.max(u, v)} is not a number`);
+      }
       if (d < best[u]) {
         best[u] = d;
         via[u] = v;
@@ -95,7 +98,7 @@ export function elitesTreeOfDistances(elites, d2, xy) {
         next = u;
       }
     }
-    if (next < 0) throw new Error("a squared distance is not a number");
+    if (next < 0) throw new Error("no squared distance is finite");
     edges[2 * step] = via[next];
     edges[2 * step + 1] = next;
     v = next;

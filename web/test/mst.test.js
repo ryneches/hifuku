@@ -129,5 +129,17 @@ describe("the tree from the squared distances of the quartet pairs", () => {
     console.log(`device tree: ${gotEdges.length - Q.edges.filter((/** @type {number[]} */ e) =>
       gotEdges.some((g) => g[0] === e[0] && g[1] === e[1])).length} edges differ; length off by ${Math.abs(a.length - b.length)} of ${allowed}`);
     expect(Math.abs(a.length - b.length)).toBeLessThanOrEqual(allowed);
+    // The fixture's elites have no near-tie, so the float32 tree has the float64 tree's edges.
+    /** @param {number[][]} e */
+    const asSet = (e) => new Set(e.map(([i, j]) => (i < j ? `${i},${j}` : `${j},${i}`)));
+    expect(asSet(gotEdges)).toEqual(asSet(Q.edges));
+  });
+
+  test("a squared distance that is not a number is refused, with the pair it belongs to", () => {
+    const d2 = Float64Array.from(Q.squared);
+    // The pair (2, 5) of the condensed order.
+    d2[2 * n - 3 + 5 - 2 - 1] = NaN;
+    expect(() => elitesTreeOfDistances(elites, d2, xy))
+      .toThrow("the squared distance of elites 2 and 5 is not a number");
   });
 });
