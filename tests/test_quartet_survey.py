@@ -16,9 +16,12 @@ survey machinery, not the chart.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import itertools
 import math
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -647,43 +650,54 @@ def test_charts_with_the_quartet_metric_records_it(tmp_path):
     assert spec.quartet_k == QuartetMetric.from_anchors(trees).k
 
 
-@needs_markers
-def test_run_with_the_quartet_metric_writes_a_quartet_survey(tmp_path, capsys):
+def _quartet_survey_folder(tmp_path_factory) -> Path:
+    """The folder of a short quartet survey of three marker genes, made once
+    per suite run by ``hifuku run`` with the chart fidelity.  It holds the
+    survey file ``s.h5`` and the text that the command printed, in
+    ``stdout.txt`` and ``stderr.txt``.  A test must not write into it."""
     from hifuku.cli import main
+
+    def build(folder):
+        out, err = io.StringIO(), io.StringIO()
+        with warnings.catch_warnings(), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            warnings.simplefilter("ignore")
+            main(["run", *_ncldv_paths()[:3], str(folder / "s.h5"), "--model", "lg",
+                  "--metric", "quartet", "--device", "cpu", "--n-iters", "40",
+                  "--no-halt"])
+        (folder / "stdout.txt").write_text(out.getvalue())
+        (folder / "stderr.txt").write_text(err.getvalue())
+
+    return shared_folder(tmp_path_factory, "test_quartet_survey-quartet_survey_file", build)
+
+
+@pytest.fixture
+def quartet_survey_file(tmp_path_factory, tmp_path):
+    """The survey file of :func:`_quartet_survey_folder`; each test gets its
+    own copy of the file."""
+    shared = _quartet_survey_folder(tmp_path_factory)
+    return copy_of(shared / "s.h5", tmp_path / "s.h5")
+
+
+@needs_markers
+def test_run_with_the_quartet_metric_writes_a_quartet_survey(tmp_path_factory,
+                                                             quartet_survey_file):
+    """The run command prints the chart fidelity and the cost of the quartet
+    distances, and writes a quartet survey that holds the fidelity of each
+    record."""
     from hifuku.survey_io import Survey
-    out = tmp_path / "s.h5"
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        main(["run", *_ncldv_paths()[:3], str(out), "--model", "lg",
-              "--metric", "quartet", "--device", "cpu", "--n-iters", "60",
-              "--no-halt"])
-    printed = capsys.readouterr()
-    assert "chart fidelity, against the exact tree distances" in printed.out
+    shared = _quartet_survey_folder(tmp_path_factory)
+    printed_out = (shared / "stdout.txt").read_text()
+    printed_err = (shared / "stderr.txt").read_text()
+    assert "chart fidelity, against the exact tree distances" in printed_out
     # The cost is printed before the measurement.
-    assert "quartet distances over" in printed.err
-    survey = Survey.load(out)
+    assert "quartet distances over" in printed_err
+    survey = Survey.load(quartet_survey_file)
     assert survey.framework.metric == "quartet"
     records = [(run, rec) for run, rec in survey.records()]
     assert records and all(rec.archive.n_filled > 0 for _run, rec in records)
     assert all(rec.archive.cell == ARCHIVE_CELL for _run, rec in records)
     assert all(survey.fidelity_of(run, rec) is not None for run, rec in records)
-
-
-@pytest.fixture
-def quartet_survey_file(tmp_path_factory, tmp_path):
-    """A short quartet survey of three marker genes, written to a file once
-    per suite run; each test gets its own copy of the file."""
-    from hifuku.cli import main
-
-    def build(folder):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            main(["run", *_ncldv_paths()[:3], str(folder / "s.h5"), "--model", "lg",
-                  "--metric", "quartet", "--device", "cpu", "--n-iters", "40",
-                  "--no-halt", "--no-fidelity"])
-
-    shared = shared_folder(tmp_path_factory, "test_quartet_survey-quartet_survey_file", build)
-    return copy_of(shared / "s.h5", tmp_path / "s.h5")
 
 
 @needs_markers
@@ -893,17 +907,12 @@ def test_the_seal_covers_the_sample_of_a_quartet_record():
 
 
 @needs_markers
-def test_ordination_of_a_quartet_survey_takes_k_from_its_framework(tmp_path):
-    from hifuku.cli import main
+def test_ordination_of_a_quartet_survey_takes_k_from_its_framework(quartet_survey_file):
     from hifuku.ordination import distances
     from hifuku.survey_io import Survey
-    out = tmp_path / "s.h5"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        main(["run", *_ncldv_paths()[:3], str(out), "--model", "lg",
-              "--metric", "quartet", "--device", "cpu", "--n-iters", "40",
-              "--no-halt", "--no-fidelity"])
-        survey = Survey.load(out)
+        survey = Survey.load(quartet_survey_file)
         D = distances(survey)
     n = len(survey.points())
     assert D.shape == (n, n)

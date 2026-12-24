@@ -45,6 +45,7 @@ from hifuku.substitution import lg
 from hifuku.taxa import TaxonTable
 
 from tests.fixture_inputs import NCLDV_MARKERS as _MARKERS  # noqa: E402
+from tests.scheduling import shared_object  # noqa: E402
 #: Three markers with no taxon common to all three, every pair still sharing
 #: enough taxa for the distance to be defined.
 ANCHORS = ("pATPase-polinto", "rnapol1", "tf2s")
@@ -102,25 +103,39 @@ class TestTheAnchorsReallyDiffer:
         assert other - gene, "the anchor is a subset, so nothing is exercised"
 
 
+@pytest.fixture
+def host_survey(chart, tmp_path_factory):
+    """One host survey of the gene, run once per suite run, as the elite
+    count, the best log-likelihood and the leaf count of each elite.
+
+    The archive is seeded with the one start tree, so an archive of two or
+    more elites also holds trees that the walk placed.  512 iterations give
+    such an archive; more iterations add elites, not branches."""
+    def build():
+        from hifuku.cpu_backend import CpuBackend
+        from hifuku.driver import run_survey
+        backend = CpuBackend()
+        archive = run_survey(backend, _context(chart),
+                             _params(backend, n_iters=512, checkpoint_every=128)).archive
+        return {"n_filled": archive.n_filled, "best_logL": archive.best_logL(),
+                "n_leaves": {key: elite.tree.n_leaves
+                             for key, elite in archive.elites.items()}}
+    return shared_object(tmp_path_factory, "test_pairwise_leaf_sets-host_survey", build)
+
+
 class TestTheHostEngine:
 
-    def test_it_surveys_the_gene(self, chart):
-        from hifuku.cpu_backend import CpuBackend
-        from hifuku.driver import run_survey
-        backend = CpuBackend()
-        result = run_survey(backend, _context(chart), _params(backend))
-        assert result.archive.n_filled >= 1
-        assert np.isfinite(result.archive.best_logL())
+    def test_it_surveys_the_gene(self, host_survey):
+        assert host_survey["n_filled"] >= 1
+        assert np.isfinite(host_survey["best_logL"])
 
-    def test_every_elite_covers_the_gene(self, chart):
-        """A tree over fewer taxa would win on likelihood without deserving it."""
-        from hifuku.cpu_backend import CpuBackend
-        from hifuku.driver import run_survey
-        backend = CpuBackend()
-        result = run_survey(backend, _context(chart), _params(backend))
+    def test_every_elite_covers_the_gene(self, chart, host_survey):
+        """A tree over fewer taxa would win on likelihood without deserving it.
+        The elites hold the seed and trees from walk steps."""
+        assert host_survey["n_filled"] >= 2
         want = len(chart["gene_tree"].leaf_labels)
-        for key, elite in result.archive.elites.items():
-            assert elite.tree.n_leaves == want, key
+        for key, n_leaves in host_survey["n_leaves"].items():
+            assert n_leaves == want, key
 
 
 @cuda_required
