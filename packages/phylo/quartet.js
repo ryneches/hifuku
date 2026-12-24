@@ -82,7 +82,7 @@ export function sampleSeed(taxa, salt) {
  * C(m, 4), the number of quartets of m taxa.
  * @param {number} m
  */
-function quartetCount(m) {
+export function quartetCount(m) {
   const b = BigInt(m);
   return (b * (b - 1n) * (b - 2n) * (b - 3n)) / 24n;
 }
@@ -451,14 +451,21 @@ export function rateTerm(s1, s2) {
 function shapeTerm(a, b) {
   const n = a.x.length;
   let acc = 0.0;
-  for (let q = 0; q < n; q++) {
-    const o1 = Math.exp(-a.x[q]) / 3.0;
-    const o2 = Math.exp(-b.x[q]) / 3.0;
-    let total = 0.0;
-    for (let t = 0; t < 3; t++) total += pairTerm(entry(a.topology[q], o1, t), entry(b.topology[q], o2, t));
-    acc += Math.max(0.0, total / TWO_LN2);
-  }
+  for (let q = 0; q < n; q++) acc += quartetDivergence(a.topology[q], a.x[q], b.topology[q], b.x[q]);
   return acc / n;
+}
+
+/**
+ * The divergence in bits of one quartet between two trees, as
+ * quartet._divergences_kernel.
+ * @param {number} top1 @param {number} x1 @param {number} top2 @param {number} x2
+ */
+function quartetDivergence(top1, x1, top2, x2) {
+  const o1 = Math.exp(-x1) / 3.0;
+  const o2 = Math.exp(-x2) / 3.0;
+  let total = 0.0;
+  for (let t = 0; t < 3; t++) total += pairTerm(entry(top1, o1, t), entry(top2, o2, t));
+  return Math.max(0.0, total / TWO_LN2);
 }
 
 /**
@@ -541,6 +548,243 @@ export function anchorTable(anchors, rows, k, globalIndex) {
 export function anchorDistances(tree, table, k, rho, globalIndex) {
   const terms = treeTerms(tree, table.rows, k, globalIndex);
   return table.s.map((s, a) => termsDistance(terms, { topology: table.topology[a], x: table.x[a], s }, rho));
+}
+
+// -- the terms of the sample size of a placement ----------------------------------
+//
+// The functions follow QuartetMetric.squared_distance_terms and
+// second_order_terms and the helpers that they call, operation by
+// operation (docs/theory/algebra/
+// estabrook1985comparison-horvitz1952generalization-quartet-sample-scaling.py,
+// sections 3b to 3h).  Each mean over the sample is a serial sum in sample
+// order, where numpy sums in pairs, so a mean can differ from Python's in the
+// last bits.
+
+/**
+ * (1/N) sum_q v_q, with the sum in sample order.
+ * @param {ArrayLike<number>} v
+ */
+function serialMean(v) {
+  let total = 0.0;
+  for (let q = 0; q < v.length; q++) total += v[q];
+  return total / v.length;
+}
+
+/**
+ * The columns of a tree on a sample, as the parts of
+ * QuartetMetric.squared_distance_terms read them: the topology and the
+ * scaled length x of each quartet, the total length t_q = c_q + p_q, its mean
+ * s, and t_q / s - 1, which is zero when s = 0.
+ * @param {Tree} tree @param {number[][]} rows @param {number} k @param {Map<string, number>} globalIndex
+ */
+function sampleParts(tree, rows, k, globalIndex) {
+  const { topology, central, pendant } = quartetColumns(tree, rows, globalIndex);
+  const n = rows.length;
+  const total = new Float64Array(n);
+  for (let q = 0; q < n; q++) total[q] = central[q] + pendant[q];
+  const s = meanTotalLength(central, pendant);
+  const relative = new Float64Array(n);
+  if (s > 0.0) for (let q = 0; q < n; q++) relative[q] = total[q] / s - 1.0;
+  return { topology, x: scaledLengths(central, pendant, k), total, s, relative };
+}
+
+/**
+ * The distribution of one quartet over its three types, and its derivative
+ * in x, as quartet._type_probabilities: the type of the tree gets
+ * 1 - 2 e^-x / 3 with derivative 2 e^-x / 3, each other type gets e^-x / 3
+ * with derivative -e^-x / 3, and an unresolved quartet gets 1/3 for each
+ * type with derivative 0.
+ * @param {number} topology @param {number} x
+ * @returns {{p: number[], dp: number[]}}
+ */
+function typeProbabilities(topology, x) {
+  if (topology < 0) return { p: [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0], dp: [0.0, 0.0, 0.0] };
+  const other = Math.exp(-x) / 3.0;
+  const p = [other, other, other];
+  const dp = [-other, -other, -other];
+  p[topology] = 1.0 - 2.0 * other;
+  dp[topology] = 2.0 * other;
+  return { p, dp };
+}
+
+/**
+ * dJ_q/dx1 of one quartet in bits, as quartet._divergence_slope:
+ * sum_t (d pi_1t/dx1) (1/2) log2(pi_1t / m_t), with m the mean of the two
+ * distributions.  A type with probability zero adds zero.
+ * @param {number} top1 @param {number} x1 @param {number} top2 @param {number} x2
+ */
+function divergenceSlope(top1, x1, top2, x2) {
+  const { p, dp } = typeProbabilities(top1, x1);
+  const { p: q } = typeProbabilities(top2, x2);
+  let total = 0.0;
+  for (let t = 0; t < 3; t++) {
+    const m = 0.5 * (p[t] + q[t]);
+    total += p[t] > 0.0 ? (dp[t] * Math.log2(p[t] / m)) / 2.0 : 0.0;
+  }
+  return total;
+}
+
+/**
+ * The derivatives of H^2(a, b) = (sqrt(a) - sqrt(b))^2 / (a + b) in a and in
+ * b, as quartet._rate_slopes; zeros when a or b is zero.
+ * @param {number} a @param {number} b
+ * @returns {[number, number]}
+ */
+function rateSlopes(a, b) {
+  if (a <= 0.0 || b <= 0.0) return [0.0, 0.0];
+  const root = Math.sqrt(a * b) * (a + b) ** 2;
+  return [(-b * (b - a)) / root, (-a * (a - b)) / root];
+}
+
+/**
+ * The second derivatives of H^2(a, b), as quartet._rate_curvatures:
+ * (d2H^2/da^2, d2H^2/da db, d2H^2/db^2); zeros when a or b is zero.
+ * @param {number} a @param {number} b
+ * @returns {[number, number, number]}
+ */
+function rateCurvatures(a, b) {
+  if (a <= 0.0 || b <= 0.0) return [0.0, 0.0, 0.0];
+  const cube = (a + b) ** 3;
+  const hAA = (-Math.sqrt(b) * (3.0 * a * a - 6.0 * a * b - b * b)) / (2.0 * a ** 1.5 * cube);
+  const hAB = (a * a - 6.0 * a * b + b * b) / (2.0 * Math.sqrt(a * b) * cube);
+  const hBB = (Math.sqrt(a) * (a * a + 6.0 * a * b - 3.0 * b * b)) / (2.0 * b ** 1.5 * cube);
+  return [hAA, hAB, hBB];
+}
+
+/**
+ * The first and second derivatives of J_q in l = ln x for each quartet of a
+ * sample, in bits, as quartet._divergence_curvatures: g1 = dJ/dl1,
+ * g2 = dJ/dl2, h11 = d2J/dl1^2, h22 = d2J/dl2^2 and h12 = d2J/dl1 dl2.  A
+ * type with probability zero adds zero.
+ * @param {Int8Array} top1 @param {Float64Array} x1 @param {Int8Array} top2 @param {Float64Array} x2
+ */
+function divergenceCurvatures(top1, x1, top2, x2) {
+  const n = x1.length;
+  const g1 = new Float64Array(n);
+  const g2 = new Float64Array(n);
+  const h11 = new Float64Array(n);
+  const h22 = new Float64Array(n);
+  const h12 = new Float64Array(n);
+  const ln2 = Math.log(2.0);
+  for (let i = 0; i < n; i++) {
+    const { p, dp } = typeProbabilities(top1[i], x1[i]);
+    const { p: q, dp: dq } = typeProbabilities(top2[i], x2[i]);
+    const a = x1[i];
+    const b = x2[i];
+    for (let t = 0; t < 3; t++) {
+      const m = 0.5 * (p[t] + q[t]);
+      const dpL = a * dp[t];
+      const dqL = b * dq[t];
+      const ddpL = a * (1.0 - a) * dp[t];
+      const ddqL = b * (1.0 - b) * dq[t];
+      const slopeP = p[t] > 0.0 ? Math.log2(p[t] / m) / 2.0 : 0.0;
+      const slopeQ = q[t] > 0.0 ? Math.log2(q[t] / m) / 2.0 : 0.0;
+      const bendP = p[t] > 0.0 ? (1.0 / p[t] - 0.5 / m) / (2.0 * ln2) : 0.0;
+      const bendQ = q[t] > 0.0 ? (1.0 / q[t] - 0.5 / m) / (2.0 * ln2) : 0.0;
+      const cross = m > 0.0 ? -0.25 / (ln2 * m) : 0.0;
+      g1[i] += slopeP * dpL;
+      g2[i] += slopeQ * dqL;
+      h11[i] += bendP * dpL ** 2 + slopeP * ddpL;
+      h22[i] += bendQ * dqL ** 2 + slopeQ * ddqL;
+      h12[i] += cross * dpL * dqL;
+    }
+  }
+  return { g1, g2, h11, h22, h12 };
+}
+
+/**
+ * The first-order value y_jq per quartet of the squared distance from a tree
+ * to each anchor on a sample, as QuartetMetric.squared_distance_terms.  With
+ * T the tree, A anchor j, t_q = c_q + p_q and S the mean of t_q,
+ *
+ *     Y_jq = J_jq - beta_T (tT_q / S_T - 1) - beta_A (tA_q / S_A - 1),
+ *     y_jq = (1 - rho) Y_jq + rho (h_a (tT_q - S_T) + h_b (tA_q - S_A)),
+ *
+ * with beta the mean of x_q dJ_q/dx_q for the tree or the anchor and h_a and
+ * h_b the derivatives of the rate term.  S and beta are taken over the
+ * sample, so the result is a plug-in estimate.
+ * @param {Tree} tree @param {Tree[]} anchors @param {number[][]} rows
+ * @param {number} k @param {number} rho @param {Map<string, number>} globalIndex
+ * @returns {Float64Array[]}  entry j holds y_jq for each quartet q
+ * @throws {Error} if the sample is empty
+ */
+export function squaredDistanceTerms(tree, anchors, rows, k, rho, globalIndex) {
+  if (rows.length === 0) throw new Error("the first-order terms need a sample with at least one quartet");
+  const n = rows.length;
+  const T = sampleParts(tree, rows, k, globalIndex);
+  return anchors.map((anchor) => {
+    const A = sampleParts(anchor, rows, k, globalIndex);
+    const slopeT = new Float64Array(n);
+    const slopeA = new Float64Array(n);
+    for (let q = 0; q < n; q++) {
+      slopeT[q] = T.x[q] * divergenceSlope(T.topology[q], T.x[q], A.topology[q], A.x[q]);
+      slopeA[q] = A.x[q] * divergenceSlope(A.topology[q], A.x[q], T.topology[q], T.x[q]);
+    }
+    const betaT = serialMean(slopeT);
+    const betaA = serialMean(slopeA);
+    const y = new Float64Array(n);
+    for (let q = 0; q < n; q++) {
+      const divergence = quartetDivergence(T.topology[q], T.x[q], A.topology[q], A.x[q]);
+      y[q] = divergence - betaT * T.relative[q] - betaA * A.relative[q];
+    }
+    if (rho > 0.0) {
+      const [hA, hB] = rateSlopes(T.s, A.s);
+      for (let q = 0; q < n; q++) {
+        y[q] = (1.0 - rho) * y[q] + rho * (hA * (T.total[q] - T.s) + hB * (A.total[q] - A.s));
+      }
+    }
+    return y;
+  });
+}
+
+/**
+ * The second-order terms of the squared distance from a tree to each anchor
+ * on a sample, as QuartetMetric.second_order_terms.  For n anchors, row r of
+ * values holds the value per quartet whose sample mean has deviation zeta_r,
+ * in the order u_T, u_A of each anchor, dg_T of each anchor, dg_A of each
+ * anchor.  forms[j] is the symmetric matrix E_j, and the second-order term
+ * of the squared distance to anchor j is (1/2) zeta^T E_j zeta.  With
+ * w = 1 - rho,
+ *
+ *     E[u_T, u_T] = w (a_TT + beta_T) + rho S_T^2 H2_aa,
+ *     E[u_A, u_A] = w (a_AA + beta_A) + rho S_A^2 H2_bb,
+ *     E[u_T, u_A] = w a_TA + rho S_T S_A H2_ab,
+ *     E[u_T, dg_T] = E[u_A, dg_A] = -w,
+ *
+ * and zero elsewhere.  The means are taken over the sample.
+ * @param {Tree} tree @param {Tree[]} anchors @param {number[][]} rows
+ * @param {number} k @param {number} rho @param {Map<string, number>} globalIndex
+ * @returns {{values: Float64Array[], forms: number[][][]}}
+ * @throws {Error} if the sample is empty
+ */
+export function secondOrderTerms(tree, anchors, rows, k, rho, globalIndex) {
+  if (rows.length === 0) throw new Error("the second-order terms need a sample with at least one quartet");
+  const n = anchors.length;
+  const size = 1 + 3 * n;
+  const T = sampleParts(tree, rows, k, globalIndex);
+  /** @type {Float64Array[]} */
+  const values = Array.from({ length: size }, () => new Float64Array(rows.length));
+  const forms = Array.from({ length: n }, () => Array.from({ length: size }, () => new Array(size).fill(0.0)));
+  values[0] = T.relative;
+  const w = 1.0 - rho;
+  anchors.forEach((anchor, j) => {
+    const A = sampleParts(anchor, rows, k, globalIndex);
+    const { g1, g2, h11, h22, h12 } = divergenceCurvatures(T.topology, T.x, A.topology, A.x);
+    const uA = 1 + j;
+    const dgT = 1 + n + j;
+    const dgA = 1 + 2 * n + j;
+    values[uA] = A.relative;
+    values[dgT] = g1;
+    values[dgA] = g2;
+    const [rAA, rAB, rBB] = rateCurvatures(T.s, A.s);
+    const form = forms[j];
+    form[0][0] = w * (serialMean(h11) + serialMean(g1)) + rho * T.s * T.s * rAA;
+    form[uA][uA] = w * (serialMean(h22) + serialMean(g2)) + rho * A.s * A.s * rBB;
+    form[0][uA] = form[uA][0] = w * serialMean(h12) + rho * T.s * A.s * rAB;
+    form[0][dgT] = form[dgT][0] = -w;
+    form[uA][dgA] = form[dgA][uA] = -w;
+  });
+  return { values, forms };
 }
 
 // -- the quality baseline and the quality floor ----------------------------------

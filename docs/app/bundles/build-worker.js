@@ -2024,14 +2024,15 @@ function rateTerm(s1, s2) {
 function shapeTerm(a, b) {
   const n = a.x.length;
   let acc = 0;
-  for (let q = 0; q < n; q++) {
-    const o1 = Math.exp(-a.x[q]) / 3;
-    const o2 = Math.exp(-b.x[q]) / 3;
-    let total = 0;
-    for (let t = 0; t < 3; t++) total += pairTerm(entry(a.topology[q], o1, t), entry(b.topology[q], o2, t));
-    acc += Math.max(0, total / TWO_LN2);
-  }
+  for (let q = 0; q < n; q++) acc += quartetDivergence(a.topology[q], a.x[q], b.topology[q], b.x[q]);
   return acc / n;
+}
+function quartetDivergence(top1, x1, top2, x2) {
+  const o1 = Math.exp(-x1) / 3;
+  const o2 = Math.exp(-x2) / 3;
+  let total = 0;
+  for (let t = 0; t < 3; t++) total += pairTerm(entry(top1, o1, t), entry(top2, o2, t));
+  return Math.max(0, total / TWO_LN2);
 }
 function termsDistance(a, b, rho) {
   const shape = shapeTerm(a, b);

@@ -1,8 +1,9 @@
 // The quartet framework build in the page against `hifuku charts --metric
 // quartet`: the scale constant k_F of the anchor trees, the distance, the
 // quality and the quality floor of each pair of anchors, and the chart
-// table, the chosen charts and the gene assignment.  Python's values,
-// with the bound on two float64 readings of each, are the fixture
+// table, the chosen charts, the gene assignment and the placement sample
+// size N_g of each gene on its chart.  Python's values, with the bound on
+// two float64 readings of each where one exists, are the fixture
 // quartet_build.json, which web_export.py writes.  The anchor trees are the
 // neighbor-joining trees of the alignments of the example, as the page builds
 // them.
@@ -13,6 +14,7 @@ import {
   scaleConstant, treeTerms,
 } from "@hifuku/phylo/quartet.js";
 import { assignGenes, chartTable, selectCharts, unplaced } from "../../docs/app/charts.js";
+import { quartetSampleSize } from "../../docs/app/chart.js";
 import { geneTree } from "../../docs/app/inputs.js";
 import { sha256Hex } from "../../docs/app/digest.js";
 
@@ -228,5 +230,93 @@ describe("the chart table", { timeout: 600000 }, () => {
     expect(unplaced(small, all)).toEqual(["sparse"]);
     // assign_genes raises UnplacedGeneError with this message.
     expect(() => assignGenes(small, all)).toThrow("gene 'sparse' does not fit any of the chosen charts");
+  });
+});
+
+describe("the placement sample size", { timeout: 600000 }, () => {
+  const C = fw.constants;
+  const sizeOptions = {
+    cap: Q.n, salt: SALT, k: scaleConstant(trees, options), rho: Q.rho, globalIndex,
+    tolerance: C.quartet_second_order_tolerance, minTaxa: C.quartet_min_taxa,
+  };
+  /** The anchor trees of a row of the chart table. @param {number} row */
+  const anchorsOf = (row) => F.triples.triples[row].map((/** @type {number} */ i) => trees[i]);
+  /** The tree of a gene. @param {string} gene */
+  const treeOf = (gene) => trees[F.labels.indexOf(gene)];
+
+  // N_g has no rounding bound: the fixture records the smallest relative
+  // change of a spread that would change one N_g, and N_g must be Python's.
+  test("of each gene on its chart is Python's N_g, from the same two sizes", () => {
+    const genes = Object.keys(F.quartet_n);
+    expect(genes.length).toBeGreaterThan(0);
+    for (const gene of genes) {
+      const want = F.quartet_n[gene];
+      const got = quartetSampleSize(Q.auto_cell, anchorsOf(want.chart), treeOf(gene), sizeOptions);
+      const name = `gene ${gene} on row ${want.chart}`;
+      expect(got.nQuartets, name).toBe(want.n_quartets);
+      expect(got.n, name).toBe(want.n);
+      // The fixture gives no bound on the two sizes, so they must give the same N_g.
+      expect(Math.min(Math.max(got.firstOrder, got.secondOrder), Q.n), name).toBe(want.n);
+    }
+  });
+
+  test("is the cap, or every quartet, when the cell asks for every quartet", () => {
+    const gene = Object.keys(F.quartet_n)[0];
+    const want = F.quartet_n[gene];
+    const anchors = anchorsOf(want.chart);
+    // A cell this small is met only by the sample of every quartet, where
+    // the finite-population correction makes the error zero.
+    const cell = 1e-12;
+    const tiny = quartetSampleSize(cell, anchors, treeOf(gene), sizeOptions);
+    expect(tiny.nQuartets).toBeGreaterThan(Q.n);
+    expect(tiny.firstOrder).toBe(tiny.nQuartets);
+    expect(tiny.n).toBe(Q.n);
+    // When the placement taxa have fewer quartets than the cap, the pilot
+    // holds every quartet, and N_g is Q.  The gene keeps its first leaves,
+    // as many as give QUARTET_MIN_TAXA placement taxa, and the other leaves
+    // take names that no anchor holds.
+    const tree = treeOf(gene);
+    const index = new Map(globalIndex);
+    for (let v = 0; v < tree.nLeaves; v++) index.set(`not shared ${v}`, index.size);
+    /** @param {number} keep */
+    const keepLeaves = (keep) => tree.names.map((/** @type {string} */ name, /** @type {number} */ v) =>
+      (v >= tree.nLeaves || v < keep ? name : `not shared ${v}`));
+    let keep = 0;
+    while (placementTaxa(keepLeaves(keep).slice(0, tree.nLeaves), anchors, index).length < C.quartet_min_taxa) keep++;
+    const small = { ...tree, names: keepLeaves(keep) };
+    const taxa = placementTaxa(small.names.slice(0, tree.nLeaves), anchors, index);
+    const all = quartetSampleSize(cell, anchors, small, { ...sizeOptions, globalIndex: index });
+    expect(all.nQuartets).toBe(sampleRows(taxa, Q.n, SALT).length);
+    expect(all.nQuartets).toBeLessThan(Q.n);
+    expect(all.n).toBe(all.nQuartets);
+  });
+
+  test("gives a placement sample that is a prefix of the pilot when Q is more than the cap", () => {
+    const gene = Object.keys(F.quartet_n)[0];
+    const want = F.quartet_n[gene];
+    const taxa = placementTaxa(treeOf(gene).names.slice(0, treeOf(gene).nLeaves), anchorsOf(want.chart),
+                               globalIndex);
+    expect(want.n_quartets).toBeGreaterThan(Q.n);
+    expect(sampleRows(taxa, want.n, SALT)).toEqual(sampleRows(taxa, Q.n, SALT).slice(0, want.n));
+  });
+
+  test("is refused below the floor of placement taxa", () => {
+    const gene = Object.keys(F.quartet_n)[0];
+    const index = new Map(globalIndex);
+    const names = treeOf(gene).names.map((/** @type {string} */ name, /** @type {number} */ v) => {
+      if (v >= treeOf(gene).nLeaves || v < C.quartet_min_taxa - 1) return name;
+      const other = `not shared ${v}`;
+      index.set(other, index.size);
+      return other;
+    });
+    const sparse = { ...treeOf(gene), names };
+    const anchors = anchorsOf(F.quartet_n[gene].chart);
+    const count = placementTaxa(names.slice(0, sparse.nLeaves), anchors, index).length;
+    expect(count).toBeLessThan(C.quartet_min_taxa);
+    // The message of PlacementFloorError, with no gene or chart label.
+    expect(() => quartetSampleSize(Q.auto_cell, anchors, sparse, { ...sizeOptions, globalIndex: index }))
+      .toThrow(`the gene shares ${count} taxa with all three anchors of the chart, below the floor of ` +
+               `${C.quartet_min_taxa} taxa that the quartet distance needs to place a gene; the gene is ` +
+               "not placed on this chart");
   });
 });
