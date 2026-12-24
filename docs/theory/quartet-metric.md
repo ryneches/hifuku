@@ -269,9 +269,13 @@ $\tfrac{1}{2} \zeta^\top H_i \zeta$ in the deviations $\zeta$ of four kinds of
 sample mean: the total quartet length over its mean, of the tree and of each
 anchor, and the slope of each divergence in $\ln x$. With $C$ the covariance
 of those values over all quartets and the finite-population factor
-$\eta^2 = (Q - N)/(N(Q - 1))$, the deviations have covariance $\eta^2 C$, and,
-when they are taken as normal, the second-order term has a root mean square
-of $\tfrac{1}{2} \eta^2 R_i$, with
+$\eta^2 = (Q - N)/(N(Q - 1))$, the deviations have covariance $\eta^2 C$.
+As $N$ and $Q - N$ grow, the sample means of a sample without replacement
+have a limiting normal distribution, if and only if each kind of value meets
+the Lindeberg condition (Hájek 1960). When the deviations are taken as
+normal, their odd moments are zero and their fourth moments are sums of
+products of covariances (Isserlis 1918). The second-order term then has a
+root mean square of $\tfrac{1}{2} \eta^2 R_i$, with
 
 $$
 R_i^2 = (\operatorname{tr} H_i C)^2 + 2 \operatorname{tr}(H_i C H_i C).
@@ -281,6 +285,8 @@ Against the first-order error $\sigma_i \eta$, its share is
 $\eta R_i / (2 \sigma_i)$, which grows as $N$ falls. $N_g$ is therefore also
 at least the size at which this share is at most $\varepsilon$, with
 $\varepsilon$ = `QUARTET_SECOND_ORDER_TOLERANCE`, a declared tolerance. The
+odd moments are zero, so the first- and second-order terms are uncorrelated,
+and at a share $s$ the whole error is $\sigma_i \eta \sqrt{1 + s^2}$. The
 normal form of the deviations is the limit for a large sample, and is an
 approximation at a small one.
 
@@ -338,6 +344,10 @@ $H^2$ is bounded to first order in the rounding errors.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1214/aoms/1177729545)
     - Horvitz, D. G., & Thompson, D. J. (1952). A generalization of sampling without replacement from a finite universe. *Journal of the American Statistical Association*, **47**(260), 663-685. The variance of a sample mean without replacement.
     - [:material-lock: DOI](https://doi.org/10.1080/01621459.1952.10483446)
+    - Hájek, J. (1960). Limiting distributions in simple random sampling from a finite population. *Publications of the Mathematical Institute of the Hungarian Academy of Sciences*, **5**(3), 361-374. The limiting normal distribution of a sample mean without replacement.
+    - [:material-lock-open-variant: PDF](https://real.mtak.hu/200979/1/cut_MATKUTINT_5_3_1960_pp361_-_374.pdf)
+    - Isserlis, L. (1918). On a formula for the product-moment coefficient of any order of a normal frequency distribution in any number of variables. *Biometrika*, **12**(1-2), 134-139. The product moments of a normal distribution.
+    - [:material-lock: DOI](https://doi.org/10.1093/biomet/12.1-2.134)
     - Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*, second edition. SIAM. The model of rounding and the bounds of sums and products.
     - [:material-lock: DOI](https://doi.org/10.1137/1.9780898718027) · [:material-note-text-outline: Higham 2002](literature/higham2002.md)
     - Free Software Foundation (2026). *The GNU C Library Reference Manual*, edition 2.44; NVIDIA Corporation (2026). *CUDA C++ Programming Guide*, 13.5; Baker, A., Derin, M. O., & Neto, D. *WebGPU Shading Language*, W3C Candidate Recommendation Draft. The errors of the library functions at each precision.

@@ -76,7 +76,9 @@ order m^2 at most, and rule 3 with a cell tied to the step needs N of order
 m^4 at most, which is a fixed share of Q.  The rule for a fixed cell does not
 grow with m.  sigma, sigma_i, c, z, R_i and eps are not fixed by the theory;
 they are free symbols here.  The normal form of zeta is the limit of the
-sample mean of a large sample; at a small N it is an approximation.
+sample means of a large sample, as N and Q - N grow, when each kind of value
+meets the Lindeberg condition of Hajek (1960); at a small N it is an
+approximation.
 sigma_i and R_i depend on the tree, the anchors and their quartets.  A
 program can estimate them from a sample, which this script does not do.
 
@@ -97,6 +99,13 @@ it.
 
 Ref: horvitz1952generalization (p. 671: estimator and sampling variance under
 simple random sampling without replacement, from formulas (6) and (8)).
+Ref: hajek1960limiting (formula (1.5): the variance of a sample sum without
+replacement; Theorem 3.1: the limiting normal distribution of that sum as N
+and Q - N grow, if and only if the Lindeberg condition (3.2) holds;
+Remark 3.2: the limiting normal distribution of a vector of such sums).
+Ref: isserlis1918formula (formulas (5) and (6): the odd product moments of a
+normal distribution are zero, and an even one is the sum over all pairings of
+the products of the pair correlations, so q_4 = 3).
 Ref: estabrook1985comparison (quartet types; the quartets an interchange changes).
 The count a b c e of quartets that change type and the bound (1 - K/Q)^N are
 derived in estabrook1985comparison-quartet-chart-placement.py.
@@ -411,7 +420,8 @@ print("3h. the second-order term of a squared distance is (1/2) zeta^T E zeta, "
 #     The mean (1/2) tr(H Sigma) is in this mean square: the second-order
 #     term moves the expected position as well as spreading it.  The check
 #     writes zeta = A z with z three independent standard normal values and
-#     takes the expectation with E z^2 = 1 and E z^4 = 3.
+#     takes the expectation with E z^2 = 1, E z^4 = 3 and every odd moment
+#     zero (Isserlis 1918, formulas (5) and (6)).
 dim = 3
 Az = sp.Matrix(dim, dim, sp.symbols(f"A0:{dim * dim}", real=True))
 hs = sp.symbols(f"H0:{dim * (dim + 1) // 2}", real=True)
@@ -476,8 +486,9 @@ print("3j. f falls as N rises; the second-order share f R_i/(2 sigma_i) rises "
 
 # (k) What the share changes.  For normal zeta the first-order term a^T zeta
 #     and the second-order term (1/2) zeta^T H zeta are uncorrelated, because
-#     every third moment of z is zero.  So the mean square of the position
-#     error is sigma_i^2 f^2 + (1/4) f^4 R_i^2 = sigma_i^2 f^2 (1 + s^2),
+#     every third moment of z is zero (Isserlis 1918, formula (5)).  So the
+#     mean square of the position error is
+#     sigma_i^2 f^2 + (1/4) f^4 R_i^2 = sigma_i^2 f^2 (1 + s^2),
 #     with s the share of (j).  At a share s the error exceeds the
 #     first-order error by a factor sqrt(1 + s^2).  If N_g were set by the
 #     whole error, f^2 would solve sigma^2 F + R^2 F^2/4 = h^2.  Against the
