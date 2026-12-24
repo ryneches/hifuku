@@ -158,6 +158,7 @@ def test_survey_positions_are_those_of_locate_tree(synthetic_quartet):
 
 
 @needs_synthetic
+@pytest.mark.platform_pins
 def test_branch_score_survey_does_not_change(three_gene_anchors):
     """A short branch-score survey gives the elites it gave before this metric.
 

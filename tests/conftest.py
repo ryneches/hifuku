@@ -35,6 +35,11 @@ from hifuku.survey_io import Run, Survey, SurveyRecord
 OPTIONAL_GROUPS: dict[str, str] = {
     "milestone": "tests written to reach a construction milestone, which no "
                  "longer exercise a likely failure",
+    "export_full": "the full browser export written and checked from Python, "
+                   "and the NCLDV quartet build against the exported example",
+    "platform_pins": "digits pinned on one platform, libm or device",
+    "quartet_full": "full-size quartet surveys and builds on the NCLDV markers "
+                    "(Python and web)",
 }
 
 

@@ -139,6 +139,9 @@ markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "datasets: tests the example data distributed with hifuku (stored surveys): that the files are intact and that this commit reads and writes them; run with --datasets",
     "milestone: a test written to reach a construction milestone, which no longer exercises a likely failure; skipped unless pytest runs with --optional=milestone or --optional=all (the groups are listed in tests/conftest.py)",
+    "export_full: the full browser export written and checked from Python, and the NCLDV quartet build against the exported example; skipped unless pytest runs with --optional=export_full or --optional=all",
+    "platform_pins: digits pinned on one platform, libm or device; skipped unless pytest runs with --optional=platform_pins or --optional=all",
+    "quartet_full: full-size quartet surveys and builds on the NCLDV markers (Python and web); skipped unless pytest runs with --optional=quartet_full or --optional=all",
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",

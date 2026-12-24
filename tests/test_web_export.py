@@ -572,7 +572,13 @@ def test_a_pair_quality_within_its_bound_of_its_floor_is_refused(monkeypatch):
 
 
 @pytest.mark.slow
+@pytest.mark.export_full
 def test_the_quartet_build_of_the_example_is_the_exported_framework():
+    """The quartet framework build of the NCLDV example gives the charts,
+    the genes, k and N_g of the exported framework.
+
+    This test is in the group export_full.  The build logic is checked on 40
+    synthetic taxa by test_the_quartet_build_record_holds_the_build_and_its_bounds."""
     web = _exporter()
     dataset = web.QUARTET_EXAMPLES["ncldv_markers_quartet"]
     record = web.quartet_build_fixture(dataset)
@@ -594,7 +600,15 @@ def test_the_quartet_build_of_the_example_is_the_exported_framework():
 
 
 @pytest.mark.slow
+@pytest.mark.export_full
 def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
+    """The export writes each file that the page and its tests read, and the
+    files hold what the page expects.
+
+    This test is in the group export_full.  The web job of CI writes the
+    export with ``make export`` and then runs the JavaScript tests, which read
+    each exported file.  The other tests of this file check the functions of
+    the export on the synthetic example and on one quartet task."""
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.wgsl.device import buffer_limit, storage_limit, workgroup_limit
     own = {"storage": storage_limit(), "buffer": buffer_limit(),
