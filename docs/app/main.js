@@ -926,7 +926,8 @@ async function main() {
 
   /**
    * Show a framework as its file holds it, without a build: an example of
-   * the quartet metric, which the page cannot build.  Its genes are those of
+   * the quartet metric.  buildFramework can build a quartet framework, but the
+   * page does not yet offer the choice of metric.  Its genes are those of
    * the file, and its chart is the file's one chart.
    * @param {any} file  framework.json  @param {string} key  the example's key
    */
@@ -1510,8 +1511,8 @@ async function main() {
 
   /**
    * Load an example: the files of its alignments, built as a reader's are.
-   * The page builds frameworks with the branch score only, so an example of
-   * the quartet metric opens as its file holds it (loadStored).
+   * The page does not yet offer the choice of metric, so an example of the
+   * quartet metric opens as its file holds it (loadStored).
    * @param {string} key
    */
   async function loadExample(key) {
