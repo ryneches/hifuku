@@ -87,22 +87,27 @@ The steps that make runs, in the order of the findings:
     measures of a mapping for the chart and the best plane, the dimension
     count and the clusters of each. The stored runs are
     `results_survey/20261223T223157Z` (6.5 minutes on CUDA on an NVIDIA
-    GB10), and `results_measure/20261223T224449Z`, of the branch-score survey
+    GB10), and `results_measure/20261224T052512Z`, of the branch-score survey
     `chart-fidelity/results_survey/20261222T094751Z` (about 50 minutes on
     that machine, most of it the exact quartet distances of the largest
     archives). The survey ran from a separate worktree with `--results`, so
     its `run.log` and its `plan.toml` name the alignments by a path in that
     worktree, which was removed after the run; they are the files of this
     repository at the commit in `code.txt`. The SHA-256 digests of the two
-    survey files that the stored measure run read are in `FINDINGS.md`.
+    survey files that the stored measure run read are in its
+    `settings.json` and in `FINDINGS.md`.
     `control` surveys the genes with the branch score on the charts and the
     cell of the quartet survey, and `controls` measures each survey's
     elites with the other metric and the control beside the quartet survey.
     The stored runs are `results_control/20261224T002005Z` (6 minutes on
-    CUDA) and `results_controls/20261224T002918Z` (13 minutes). The control
+    CUDA) and `results_controls/20261224T061518Z` (8 minutes). The control
     also ran from a separate worktree, so its `run.log` and its `plan.toml`
     name the alignments by a path in that removed worktree, as for the
-    survey.
+    survey. The measure and controls runs also ran from a separate worktree
+    with `--results`. The earlier runs `results_measure/20261223T224449Z`
+    and `results_controls/20261224T002918Z` mapped the quartet elites
+    through the stored triangle of the chart, not the triangle of the gene,
+    and their chart measures of the quartet survey are superseded.
 
 ```
 python studies/quartet-metric/end_to_end.py survey --device cuda
