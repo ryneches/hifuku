@@ -16,13 +16,20 @@ that has a disk cache, the wrapper holds an advisory file lock for the full
 method.  Processes on one machine that share a cache then take turns, and a
 process that finds the cache filled loads it and writes nothing.  The compile
 of a cached function also compiles the cached functions that it calls, so the
-lock is nestable in a process.  The wrapper takes Numba's compiler lock before
-the file lock, so the threads of one process take the file lock in turn.
+lock is nestable in a process.  The wrapper takes Numba's compiler lock first
+and the file lock second.  A thread thus gets to the file lock only while it
+holds the compiler lock, so the threads of one process take the file lock in
+turn, and the two locks cannot deadlock.
 
-A function without a disk cache does not take the file lock.  A CUDA kernel
-does not take it either, because it compiles through a different dispatcher.
-No CUDA kernel of the package has a disk cache.  Thus processes compile such
-code at the same time and do not wait for each other.
+A function without a disk cache does not take the file lock.  A cached
+function that this process has compiled already does not take it either.
+Numba asks such a function to compile each time it types a new caller, and
+the wrapper returns before the lock when the overload is in memory.  A CUDA
+kernel, a ufunc made with ``vectorize`` or ``guvectorize``, and a ``cfunc``
+compile through other dispatchers, so they never take the lock.  The package
+uses none of them with a disk cache, and a test fails if one gets it.  Thus
+processes compile code without a disk cache at the same time and do not wait
+for each other.
 
 The lock uses ``fcntl.flock``, so it applies on Linux and macOS.  On a system
 without ``fcntl``, the wrapper is not installed.  The lock does not reach
@@ -83,6 +90,7 @@ def install() -> None:
     """Wrap the compile method once per process.  Does nothing without ``fcntl``."""
     if fcntl is None or _STATE["installed"]:
         return
+    from numba.core import sigutils
     from numba.core.caching import NullCache
     from numba.core.compiler_lock import global_compiler_lock
     from numba.core.dispatcher import Dispatcher
@@ -92,6 +100,13 @@ def install() -> None:
     @functools.wraps(unguarded)
     def compile(self, sig):
         if isinstance(self._cache, NullCache):
+            return unguarded(self, sig)
+        # Numba asks a cached callee to compile each time it types a caller.
+        # An overload in memory needs no cache, so it does not take the lock.
+        # This is the lookup of Dispatcher.compile, which Numba repeats under
+        # its compiler lock.
+        args, _ = sigutils.normalize_signature(sig)
+        if self.overloads.get(tuple(args)) is not None:
             return unguarded(self, sig)
         # The compiler lock is reentrant, so Numba takes it again inside.
         with global_compiler_lock:

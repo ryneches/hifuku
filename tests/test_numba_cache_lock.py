@@ -85,15 +85,28 @@ def _cached_module_file(directory):
     return path
 
 
-def _fresh_cached_function(directory):
-    """A jitted function with a disk cache that no process has compiled."""
+@pytest.fixture
+def cached_module(tmp_path, monkeypatch):
+    """A module of cached functions that no process has compiled.
+
+    The module is in ``sys.modules`` until the test ends, because Numba finds
+    the module of a cached function by its name.
+    """
     import importlib.util
-    path = _cached_module_file(directory)
+    path = _cached_module_file(tmp_path)
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+    monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
-    return module.outer
+    return module
+
+
+def _hold(path, seconds):
+    """Start a process that holds the lock at ``path``, and wait until it does."""
+    holder = subprocess.Popen([sys.executable, "-c", _HOLD, str(path), str(seconds)],
+                              stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "held"
+    return holder
 
 
 def test_importing_hifuku_installs_the_guard():
@@ -115,31 +128,26 @@ def private_lock(tmp_path, monkeypatch):
 @pytest.fixture
 def held_lock(private_lock):
     """The private lock, held by another process until the test ends."""
-    holder = subprocess.Popen([sys.executable, "-c", _HOLD, str(private_lock), "120"],
-                              stdout=subprocess.PIPE, text=True)
-    assert holder.stdout.readline().strip() == "held"
+    holder = _hold(private_lock, 120)
     yield holder
     holder.kill()
     holder.wait(timeout=30)
 
 
 def test_a_cached_compile_waits_for_a_lock_held_by_another_process(
-        private_lock, tmp_path):
-    f = _fresh_cached_function(tmp_path)
-    holder = subprocess.Popen([sys.executable, "-c", _HOLD, str(private_lock), "1.0"],
-                              stdout=subprocess.PIPE, text=True)
+        private_lock, cached_module):
+    holder = _hold(private_lock, 1.0)
     try:
-        assert holder.stdout.readline().strip() == "held"
         start = time.perf_counter()
-        f(1)
+        cached_module.outer(1)
         # A lower bound on elapsed time, which a preemption cannot break.
         assert time.perf_counter() - start >= 0.5
     finally:
         holder.wait(timeout=30)
 
 
-def test_the_lock_is_free_after_a_cached_compile(private_lock, tmp_path):
-    _fresh_cached_function(tmp_path)(2)
+def test_the_lock_is_free_after_a_cached_compile(private_lock, cached_module):
+    cached_module.outer(2)
     out = subprocess.run([sys.executable, "-c", _TRY, str(private_lock)],
                          capture_output=True, text=True, timeout=30)
     assert out.stdout.strip() == "free"
@@ -149,6 +157,25 @@ def test_an_uncached_compile_does_not_take_the_lock(held_lock):
     """The compile ends while another process still holds the lock."""
     _fresh_function()(3)
     assert held_lock.poll() is None
+
+
+def test_a_new_caller_of_a_compiled_cached_function_does_not_take_the_lock(
+        private_lock, cached_module):
+    """Numba asks the cached callee to compile each time it types a caller.
+    A callee that this process has compiled already does not take the lock."""
+    from numba import njit
+    inner = cached_module.inner
+    inner(1)
+    holder = _hold(private_lock, 120)
+    try:
+        namespace = {"inner": inner}
+        exec(f"def caller(x):\n    return inner(x) + {time.perf_counter_ns()}\n",
+             namespace)
+        njit(namespace["caller"])(2)
+        assert holder.poll() is None
+    finally:
+        holder.kill()
+        holder.wait(timeout=30)
 
 
 def test_a_cuda_compile_does_not_take_the_lock(held_lock):
@@ -190,22 +217,30 @@ def test_one_of_several_cold_processes_writes_the_cache(tmp_path):
     assert sorted(results) == ["loaded"] * (n_processes - 1) + ["wrote"], results
 
 
-def test_no_cuda_kernel_of_the_package_uses_the_disk_cache():
+def test_only_the_cpu_dispatcher_uses_the_disk_cache():
     """A tripwire for the scope of the file lock.
 
     The lock covers the compiles of CPU functions that use the disk cache.  A
-    CUDA kernel compiles through another dispatcher, which the lock does not
-    cover.  If this test fails, extend the lock to that dispatcher.
+    CUDA kernel (``cuda.jit``), a ufunc (``vectorize``, ``guvectorize``) and a
+    C callback (``cfunc``) load from the cache outside that dispatcher, so the
+    lock does not cover them.  If this test fails, extend the lock to the
+    dispatcher of the new call.  The test finds a ``cache`` keyword, or a
+    ``**`` argument that could hold one, in a decorator or in a direct call.
     """
+    bypass = ("jit", "vectorize", "guvectorize", "cfunc")
     users = []
     for path in pathlib.Path(__file__).resolve().parents[1].joinpath(
             "src", "hifuku").rglob("*.py"):
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and any(
-                    "cuda.jit" in ast.unparse(d) and "cache" in ast.unparse(d)
-                    for d in node.decorator_list):
-                users.append(f"{path.name}:{node.name}")
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call):
+                continue
+            name = ast.unparse(node.func)
+            if name.split(".")[-1] not in bypass:
+                continue
+            if name.split(".")[-1] == "jit" and "cuda" not in name:
+                continue
+            if any(k.arg in ("cache", None) for k in node.keywords):
+                users.append(f"{path.name}:{node.lineno}:{name}")
     assert users == []
 
 
