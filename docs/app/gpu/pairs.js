@@ -93,26 +93,30 @@ function blockWords(top, central, N, first, last) {
 
 /**
  * The pairs (i, j), i < j, of trees i in block A and j in block B, in
- * row-major order, as local indices (i, j interleaved) and as the condensed
- * index of each pair among n trees.
- * @param {number} startA @param {number} endA @param {number} startB @param {number} endB
- * @param {number} n
+ * row-major order, as local indices of the blocks, i and j interleaved.
+ * @param {number} sizeA @param {number} sizeB @param {boolean} same  whether A and B are one block
  */
-function blockPairs(startA, endA, startB, endB, n) {
-  /** @type {number[]} */
-  const local = [];
-  /** @type {number[]} */
-  const where = [];
-  for (let i = 0; i < endA - startA; i++) {
-    const first = startA === startB ? i + 1 : 0;
-    for (let j = first; j < endB - startB; j++) {
-      const gi = i + startA, gj = j + startB;
-      local.push(i, j);
-      where.push((gi * (2 * n - gi - 1)) / 2 + (gj - gi - 1));
+function blockPairs(sizeA, sizeB, same) {
+  const local = new Uint32Array(2 * (same ? (sizeA * (sizeA - 1)) / 2 : sizeA * sizeB));
+  let at = 0;
+  for (let i = 0; i < sizeA; i++) {
+    for (let j = same ? i + 1 : 0; j < sizeB; j++) {
+      local[at++] = i;
+      local[at++] = j;
     }
   }
-  return { local: Uint32Array.from(local), where };
+  return local;
 }
+
+/**
+ * The index of the pair (i, j), i < j, in the condensed order of n trees.
+ * @param {number} i @param {number} j @param {number} n
+ */
+const condensed = (i, j, n) => (i * (2 * n - i - 1)) / 2 + (j - i - 1);
+
+/** The error of a stopped call. @param {number} done @param {number} total */
+const stopped = (done, total) =>
+  new DOMException(`the quartet pair distances stopped after ${done} of ${total} pairs`, "AbortError");
 
 /**
  * The squared quartet distance of every pair of trees, from their columns
@@ -124,10 +128,12 @@ function blockPairs(startA, endA, startB, endB, n) {
  * of hifuku.precision.quartet_squared_distance_error of the square of the
  * numba distance.
  *
- * The signal is read before each submit.  When it is aborted, the function
- * rejects with an AbortError and gives no partial result; the device stays
- * usable.  When the device is lost, the function rejects with a DeviceLost
- * error that gives the reason of the loss.
+ * The signal is read when the function starts and before each submit.  An
+ * abort takes effect before the next submit: the function then rejects with
+ * an AbortError and gives no partial result, and the device stays usable.
+ * An abort after the last submit has no effect, and the function gives the
+ * full result, as in Python.  When the device is lost, the function
+ * rejects with a DeviceLost error that gives the reason of the loss.
  *
  * @param {GPUDevice} device
  * @param {import("./kernels.js").Kernels} kernels  the kernels of the device's arithmetic variant
@@ -146,6 +152,7 @@ export async function pairSquaredDistances(device, kernels, columns, { k, rho, p
   const n = s.length;
   const total = (n * (n - 1)) / 2;
   if (n < 2) return new Float64Array(0);
+  if (signal?.aborted) throw stopped(0, total);
   const N = top.length / n;
   if (!(N > 0)) throw new Error("the quartet pair distances need a sample with at least one quartet");
   if (central.length !== top.length || !Number.isInteger(N)) {
@@ -188,13 +195,10 @@ export async function pairSquaredDistances(device, kernels, columns, { k, rho, p
           colsB = keep(upload(device, blockWords(top, central, N, b, endB)));
           sB = keep(upload(device, s32.subarray(b, endB)));
         }
-        const { local, where } = blockPairs(a, endA, b, endB, n);
+        const local = blockPairs(endA - a, endB - b, b === a);
         const count = local.length / 2;
         for (let first = 0; first < count; first += perSubmit) {
-          if (signal?.aborted) {
-            throw new DOMException(`the quartet pair distances stopped after ${done} of ${total} pairs`,
-                                   "AbortError");
-          }
+          if (signal?.aborted) throw stopped(done, total);
           if (lostInfo !== null) throw new DeviceLost(lostInfo);
           const P = Math.min(perSubmit, count - first);
           const pairBuffer = keep(upload(device, local.subarray(2 * first, 2 * (first + P))));
@@ -217,7 +221,10 @@ export async function pairSquaredDistances(device, kernels, columns, { k, rho, p
           if (reported !== null) throw new DeviceLost(reported);
           const values = new Float32Array(staging.getMappedRange().slice(0));
           staging.unmap();
-          for (let p = 0; p < P; p++) shape[where[first + p]] = values[p];
+          for (let p = 0; p < P; p++) {
+            const at = 2 * (first + p);
+            shape[condensed(local[at] + a, local[at + 1] + b, n)] = values[p];
+          }
           release(pairBuffer, out, staging);
           done += P;
           progress?.(done, total);

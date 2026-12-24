@@ -33,16 +33,21 @@ const named = (names) => ({ names, nLeaves: names.length });
 
 describe("the cloud sample", () => {
   test("is Python's sample of the taxa that every elite holds", () => {
-    const rows = cloudSample(trees, Q.n, BigInt(Q.salt), globalIndex, Q.min_taxa);
+    const { rows, shared, leftOut } = cloudSample(trees, Q.n, BigInt(Q.salt), globalIndex, Q.min_taxa);
     expect(rows).toEqual(F.sample);
+    expect(shared).toEqual(F.taxa_global);
+    expect(leftOut).toBe(0);
   });
 
-  test("of trees with different taxa is the sample of the taxa they share", () => {
+  test("of trees with different taxa is the sample of the taxa they share, and counts the others", () => {
     const taxa = F.taxa;
-    const rows = cloudSample([named(taxa.slice(0, -2)), named(taxa.slice(2))], Q.n, BigInt(Q.salt),
-                             globalIndex, Q.min_taxa);
+    const got = cloudSample([named(taxa.slice(0, -2)), named(taxa.slice(2))], Q.n, BigInt(Q.salt),
+                            globalIndex, Q.min_taxa);
     const shared = taxa.slice(2, -2).map((/** @type {string} */ t) => globalIndex.get(t));
-    expect(rows).toEqual(sampleRows(shared, Q.n, BigInt(Q.salt)));
+    expect(got.shared).toEqual(shared);
+    expect(got.rows).toEqual(sampleRows(shared, Q.n, BigInt(Q.salt)));
+    // Two taxa at each end are held by one tree only.
+    expect(got.leftOut).toBe(4);
   });
 
   test("is refused below the floor of shared taxa, with the count and the floor", () => {
@@ -53,7 +58,8 @@ describe("the cloud sample", () => {
   });
 
   test("of no trees is empty", () => {
-    expect(cloudSample([], Q.n, BigInt(Q.salt), globalIndex, Q.min_taxa)).toEqual([]);
+    expect(cloudSample([], Q.n, BigInt(Q.salt), globalIndex, Q.min_taxa))
+      .toEqual({ rows: [], shared: [], leftOut: 0 });
   });
 });
 
@@ -164,6 +170,24 @@ describe("on the device", () => {
     expect(submits).toBe(1);
     const again = await pairSquaredDistances(device, kernels, columns, Q);
     again.forEach((d2, p) => expect(Math.abs(d2 - F.squared[p]), `pair ${p}`).toBeLessThanOrEqual(F.bound[p]));
+  });
+
+  test("a call with an aborted signal rejects before it compiles or uploads anything", async () => {
+    const control = new AbortController();
+    control.abort();
+    const untouched = /** @type {any} */ (new Proxy({}, { get() { throw new Error("the device was used"); } }));
+    const kernelsUnused = /** @type {any} */ (new Proxy({}, { get() { throw new Error("the kernels were used"); } }));
+    await expect(pairSquaredDistances(untouched, kernelsUnused, columns, Q, { signal: control.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  test("an abort after the last submit gives the full result", async () => {
+    const control = new AbortController();
+    const got = await pairSquaredDistances(device, kernels, columns, Q, {
+      signal: control.signal,
+      progress: (done, all) => { if (done === all) control.abort(); },
+    });
+    got.forEach((d2, p) => expect(Math.abs(d2 - F.squared[p]), `pair ${p}`).toBeLessThanOrEqual(F.bound[p]));
   });
 
   test("a device lost during the distances rejects with the loss and its reason", async () => {
