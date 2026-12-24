@@ -311,6 +311,47 @@ export function meanTotalLength(central, pendant) {
 }
 
 /**
+ * The scale constant k_F = x* r_F of a framework, as
+ * hifuku.metric.quartet.scale_constant.  For each anchor tree A, the columns
+ * on the sample of the taxa of A give s_A, the mean total quartet length, and
+ * cbar_A, the mean central length, both with the sums in sample order.  r_F is
+ * exp(sum(ln(s_A / cbar_A)) / |A|), with |A| the number of anchors.  The value
+ * can differ from Python's in the last bits, because the sum of the logarithms
+ * is a plain sum and not an exactly rounded one.
+ * @param {Tree[]} trees  the anchor tree of each gene
+ * @param {{n: number, salt: bigint, xStar: number, globalIndex: Map<string, number>,
+ *   labels?: string[]}} options  the sample size and salt, x*, and the labels
+ *   of the anchors, for the error messages
+ * @returns {number}
+ * @throws {Error} if there is no anchor tree, if an anchor has fewer than
+ *   four taxa, or if an anchor has s_A = 0 or cbar_A = 0
+ */
+export function scaleConstant(trees, { n, salt, xStar, globalIndex, labels }) {
+  if (trees.length === 0) throw new Error("the scale constant needs at least one anchor tree");
+  if (labels !== undefined && labels.length !== trees.length) {
+    throw new Error(`${trees.length} anchor trees and ${labels.length} labels; they must match`);
+  }
+  let logs = 0.0;
+  trees.forEach((tree, index) => {
+    const name = labels !== undefined ? `'${labels[index]}'` : `${index}`;
+    const taxa = sortedTaxa(tree.names.slice(0, tree.nLeaves).map((t) => globalIndexOf(globalIndex, t)));
+    const rows = sampleRows(taxa, n, salt);
+    if (rows.length === 0) throw new Error(`anchor ${name} has ${taxa.length} taxa, and a quartet needs four`);
+    const { central, pendant } = quartetColumns(tree, rows, globalIndex);
+    const s = meanTotalLength(central, pendant);
+    let total = 0.0;
+    for (let q = 0; q < central.length; q++) total += central[q];
+    const cBar = total / central.length;
+    if (s === 0.0) throw new Error(`anchor ${name} has every sampled edge of length zero`);
+    if (cBar === 0.0) {
+      throw new Error(`anchor ${name} has no resolved quartet in its sample: every sampled central length is zero`);
+    }
+    logs += Math.log(s / cBar);
+  });
+  return xStar * Math.exp(logs / trees.length);
+}
+
+/**
  * The quartet columns of each tree on a sample, as the pair kernel reads
  * them, as hifuku.wgsl.pairs.pair_columns.  Row t of top and of central
  * holds the N values of tree t: the topology of each quartet (-1 where the
