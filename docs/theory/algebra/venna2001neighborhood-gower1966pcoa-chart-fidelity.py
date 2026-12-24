@@ -50,9 +50,12 @@ metric that embeds in a Hilbert space).
 
    a sum over points.  So a simple random sample of m points estimates it
    by (N / 2) mean_s R, without bias, as in 2.  Where the distance is
-   Euclidean (for the quartet metric with rho = 0, the square root of the
-   divergence embeds in a Hilbert space; endres2003metric), identity 1 then
-   makes this N times the spread of the trees.
+   Euclidean, identity 1 then makes this N times the spread of the trees.
+   The quartet distance is Euclidean in this sense for every rho: the square
+   root of the divergence embeds in a Hilbert space (endres2003metric), so
+   does the square root of the rate term, and the mixed distance embeds in
+   the direct sum of the two
+   (endres2003metric-tavare1986-quartet-scale-and-rate.py, section 3).
 
 The script checks identity 1 for several point counts and dimensions, with
 every coordinate a free symbol, and checks the expectation and the variance in

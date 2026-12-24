@@ -4,11 +4,16 @@ Hifuku has two tree metrics for its charts. The branch-score metric
 ([Section 3](index.md#3-the-distance-between-trees) of the theory overview) is the default. The quartet
 Jensen-Shannon metric is the second. It is built on quartets of taxa, it uses
 both the topology and the relative branch lengths of a tree, and it has the
-form of an entropy. Smith (2022) ranks tree distances against tests of their
-behavior. Robinson-Foulds and Euclidean branch-length distances rank poorly
-there, and quartet distances rank well. The branch-score metric mixes a
-branch-length cosine with a Robinson-Foulds term, so it is built from the two
-kinds that rank poorly.
+form of an entropy. Smith (2022) compares topological tree distances on the
+tree spaces of 128 data sets. The Robinson-Foulds distance performs poorly in
+most of his tests. The Euclidean vector distances that he tests (the path,
+Kendall-Colijn and split size vector distances, all topological) map with
+little distortion because they discard information about the relationships.
+He recommends the quartet and the information-theoretic distances. Smith
+states that he does not consider distances that use branch lengths, so his
+study does not evaluate the branch score or this metric as such. The quartet
+metric takes its topological part from the quartet comparison that he
+recommends, and adds the relative branch lengths of each tree.
 
 A framework selects the metric with `metric = "quartet"` in its plan, and
 `hifuku run` and `hifuku charts` with `--metric quartet`. The metric does the
@@ -250,10 +255,22 @@ on load.
 
 The first-order rule is not reliable at a very small sample. The scaled
 length divides by a sample mean, so a squared distance on a sample is a ratio
-estimator. Its second-order term has a root mean square of
-$\tfrac{1}{2} f^2 R_i$, $f^2 = (Q - N)/(N(Q - 1))$, when the deviations of the
-sample means are taken as normal. $N_g$ is therefore also at least the size at
-which this term is at most a share $\varepsilon$ of the first-order error, with
+estimator. To second order, coordinate $i$ moves by a quadratic form
+$\tfrac{1}{2} \zeta^\top H_i \zeta$ in the deviations $\zeta$ of four kinds of
+sample mean: the total quartet length over its mean, of the tree and of each
+anchor, and the slope of each divergence in $\ln x$. With $C$ the covariance
+of those values over all quartets and the finite-population factor
+$\eta^2 = (Q - N)/(N(Q - 1))$, the deviations have covariance $\eta^2 C$, and,
+when they are taken as normal, the second-order term has a root mean square
+of $\tfrac{1}{2} \eta^2 R_i$, with
+
+$$
+R_i^2 = (\operatorname{tr} H_i C)^2 + 2 \operatorname{tr}(H_i C H_i C).
+$$
+
+Against the first-order error $\sigma_i \eta$, its share is
+$\eta R_i / (2 \sigma_i)$, which grows as $N$ falls. $N_g$ is therefore also
+at least the size at which this share is at most $\varepsilon$, with
 $\varepsilon$ = `QUARTET_SECOND_ORDER_TOLERANCE`, a declared tolerance. The
 normal form of the deviations is the limit for a large sample, and is an
 approximation at a small one.
@@ -292,7 +309,7 @@ rigorously. The evaluation of the distributions, of one divergence and of
 $H^2$ is bounded to first order in the rounding errors.
 
 !!! info "Sources"
-    - Smith, M. R. (2022). Robust analysis of phylogenetic tree space. *Systematic Biology*, **71**(5), 1255-1270. The ranking of tree distances.
+    - Smith, M. R. (2022). Robust analysis of phylogenetic tree space. *Systematic Biology*, **71**(5), 1255-1270. The comparison of topological tree distances, and the recommendation of the quartet and information-theoretic distances.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syab100) · [:material-note-text-outline: Smith 2022](literature/smith2022robust.md)
     - Estabrook, G. F., McMorris, F. R., & Meacham, C. A. (1985). Comparison of undirected phylogenetic trees based on subtrees of four evolutionary units. *Systematic Zoology*, **34**(2), 193-200. The quartet and its three types.
     - [:material-lock: DOI](https://doi.org/10.2307/2413326)
