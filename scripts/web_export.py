@@ -240,6 +240,18 @@ def _roles(handle) -> dict:
     return roles
 
 
+def exported_roles(roles: dict, placement) -> dict:
+    """The kernels that go to the kernel file for one task: its ``roles``,
+    and, for a quartet task (``placement`` is not None), the pair kernel of
+    the placement's metric under :data:`PAIR_ROLE`.  The pair kernel is no
+    part of a task's setup, so it is not in ``roles``."""
+    from hifuku.wgsl.pairs import pairs_source
+    exported = dict(roles)
+    if placement is not None:
+        exported[PAIR_ROLE] = pairs_source(placement.triangle.tree_metric, placement.n)
+    return exported
+
+
 def _ops(log, role_of: dict, needs_runtime: bool) -> list:
     """The recorded operations as setup ops, with each kernel named by role."""
     ops = []
@@ -678,7 +690,6 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
     from hifuku.wgsl.walker import SITE_BYTES
     from hifuku.wgsl.arithmetic import ARITHMETICS
     from hifuku.wgsl.likelihood import choose_arithmetic
-    from hifuku.wgsl.pairs import pairs_source
 
     from hifuku.batch import WorkSpec
 
@@ -713,11 +724,7 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
             # constant missing from TASK_CONSTANTS, so the export refuses.
             # The pair kernel of a quartet framework is no part of a task's
             # setup, so it goes to the kernel file only.
-            exported = dict(roles)
-            if handle.placement is not None:
-                exported[PAIR_ROLE] = pairs_source(handle.placement.triangle.tree_metric,
-                                                   handle.placement.n)
-            for role, code in exported.items():
+            for role, code in exported_roles(roles, handle.placement).items():
                 template = kernel_template(role, code)
                 digest = _sha(template)
                 if k["templates"].setdefault(role, digest) != digest:
@@ -1625,7 +1632,13 @@ def _subset_without_near_tie(squared, bound):
     :func:`mst_has_no_near_tie` is returned.  The device bound on a
     ``d^2`` is far larger than the gaps among the many pairs of a whole
     survey's elites, so a whole survey has a near-tie and a subset is needed.
-    Returns None when no subset passes.
+
+    Returns
+    -------
+    dict or None
+        ``size``, ``stride`` and ``offset`` of the subset, and ``indices``,
+        the points ``offset + stride k`` for k below ``size``, as a list of
+        int.  None when no subset passes.
     """
     n = squared.shape[0]
     for size in _PAIR_FIXTURE_SIZES:
@@ -1636,7 +1649,8 @@ def _subset_without_near_tie(squared, bound):
             chosen = np.arange(offset, offset + stride * size, stride)
             sub = np.ix_(chosen, chosen)
             if mst_has_no_near_tie(squared[sub], bound[sub]):
-                return chosen
+                return {"size": size, "stride": stride, "offset": offset,
+                        "indices": [int(k) for k in chosen]}
     return None
 
 
@@ -1682,8 +1696,10 @@ def quartet_fixtures(dataset: str) -> tuple:
     - ``newick`` and ``keys``: the tree and the niche of each elite of a
       subset, which is every k-th elite of the survey (the bound on a device
       ``d^2`` is larger than the gaps among the many pairs of all the elites,
-      so a whole survey has a near-tie), and ``n_elites``: the elites of the
-      survey;
+      so a whole survey has a near-tie), ``n_elites``: the elites of the
+      survey, and ``subset``: its ``size``, ``stride`` and ``offset``, and
+      ``indices``, the positions of the chosen elites among the survey's
+      elites in the order of the archive;
     - ``taxa`` and ``taxa_global``: the labels and the global indices of the
       sample's taxa, and ``sample``: its quartets as rows of global indices;
     - ``squared``: ``d^2`` of the numba distances, float64, as the upper
@@ -1698,42 +1714,55 @@ def quartet_fixtures(dataset: str) -> tuple:
     ``layers`` holds a few of the elites with the place that
     :func:`hifuku.archive.locate_tree` gives each on that placement, and one
     tree that lacks a placement taxon, with the error of ``locate_tree``.
-    """
-    from hifuku.archive import locate_tree
-    from hifuku.fidelity import minimum_spanning_tree_of_distances, mst_extension
-    from hifuku.ordination import cloud_sample
-    from hifuku.wgsl.pairs import pair_squared_bounds
 
+    The distances are those of the sample on the taxa that all the elites
+    share (:func:`hifuku.ordination.cloud_sample`), the sample that the
+    chart fidelity uses, and not the placement sample of N_g quartets.
+    """
     framework, _spec, batch = framework_for(dataset, "quartet")
     genes = [QUARTET_GENE] + [g for g in framework.labels if g != QUARTET_GENE]
-    table = framework.taxon_table
     skipped = {}
     for gene in genes:
         surveyed = _surveyed_gene(framework, batch, gene)
         if surveyed is None:
             skipped[gene] = "below the floor of placement taxa"
             continue
-        archive, quartet_n = surveyed
-        keys = list(archive.elites)
-        if len(keys) < _PAIR_FIXTURE_MIN_ELITES:
-            skipped[gene] = f"{len(keys)} elites"
+        made = _gene_fixtures(framework, gene, *surveyed)
+        if isinstance(made, str):
+            skipped[gene] = made
             continue
-        trees = [archive.tree_at(key) for key in keys]
-        metric = framework.charts[0].triangle.tree_metric
-        on_sample = metric.with_sample(cloud_sample(trees, metric))
-        i, j = np.triu_indices(len(trees), 1)
-        distance = on_sample.pair_distance_function(trees)(np.column_stack([i, j]))
-        bound = pair_squared_bounds(on_sample, trees, distance ** 2)
-        n_all = len(trees)
-        chosen = _subset_without_near_tie(_square_matrix(distance ** 2, n_all),
-                                          _square_matrix(bound, n_all))
-        if chosen is None:
-            skipped[gene] = "a near-tie in every subset tried"
-            continue
-        break
-    else:
-        raise RuntimeError(f"no gene of {dataset} gave a quartet survey with "
-                           f"{_PAIR_FIXTURE_MIN_ELITES} elites and no near-tie: {skipped}")
+        pairs, layers = made
+        pairs["skipped"] = skipped
+        return pairs, layers
+    raise RuntimeError(f"no gene of {dataset} gave a quartet survey with "
+                       f"{_PAIR_FIXTURE_MIN_ELITES} elites and no near-tie: {skipped}")
+
+
+def _gene_fixtures(framework, gene: str, archive, quartet_n: int):
+    """``(pairs, layers)`` of the survey ``archive`` of ``gene``, as
+    :func:`quartet_fixtures` describes them, or the reason, as text, that the
+    survey gives none: too few elites, or a near-tie in every subset."""
+    from hifuku.archive import locate_tree
+    from hifuku.fidelity import minimum_spanning_tree_of_distances, mst_extension
+    from hifuku.ordination import cloud_sample
+    from hifuku.wgsl.pairs import pair_squared_bounds
+
+    table = framework.taxon_table
+    keys = list(archive.elites)
+    if len(keys) < _PAIR_FIXTURE_MIN_ELITES:
+        return f"{len(keys)} elites"
+    trees = [archive.tree_at(key) for key in keys]
+    metric = framework.charts[0].triangle.tree_metric
+    on_sample = metric.with_sample(cloud_sample(trees, metric))
+    i, j = np.triu_indices(len(trees), 1)
+    distance = on_sample.pair_distance_function(trees)(np.column_stack([i, j]))
+    bound = pair_squared_bounds(on_sample, trees, distance ** 2)
+    n_all = len(trees)
+    subset = _subset_without_near_tie(_square_matrix(distance ** 2, n_all),
+                                      _square_matrix(bound, n_all))
+    if subset is None:
+        return "a near-tie in every subset tried"
+    chosen = subset["indices"]
     keys = [keys[k] for k in chosen]
     trees = [trees[k] for k in chosen]
     D = _square_matrix(distance, n_all)[np.ix_(chosen, chosen)]
@@ -1746,8 +1775,8 @@ def quartet_fixtures(dataset: str) -> tuple:
     X = np.column_stack([x, y])[chosen]
     sample = on_sample.sample
     pairs = {
-        "gene": gene, "chart": 0, "quartet_n": quartet_n, "skipped": skipped,
-        "n_elites": n_all,
+        "gene": gene, "chart": 0, "quartet_n": quartet_n,
+        "n_elites": n_all, "subset": subset,
         "keys": [list(map(int, key)) for key in keys],
         "newick": [archive.newick_at(key) for key in keys],
         "taxa_global": [int(t) for t in sample.taxa],
