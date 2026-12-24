@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from tests.conftest import make_archive, make_record, make_run
+from tests.scheduling import shared_object
 
 from hifuku.digest import AB_INITIO
 from hifuku.survey_io import Survey
@@ -443,8 +444,15 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
     found 32.
     """
 
-    @pytest.fixture(scope="class")
+    @pytest.fixture
     def three_ways(self, tmp_path_factory):
+        """The three surveys, run once per suite run; each test gets its own
+        copy."""
+        return shared_object(tmp_path_factory, "test_lineage-device-three_ways",
+                             lambda: self._three_ways(tmp_path_factory))
+
+    @staticmethod
+    def _three_ways(tmp_path_factory):
         from dataclasses import replace
 
         from hifuku.batch import Batch, WorkSpec

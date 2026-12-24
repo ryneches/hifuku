@@ -49,6 +49,17 @@ def test_files_sum_their_tests(costs):
     assert (first.call, first.setup, first.tests) == (13.75, 4.0, 2)
 
 
+def test_the_durations_file_holds_the_seconds_of_each_test(costs, tmp_path):
+    durations = tmp_path / "durations.txt"
+    durations.write_text(DURATIONS)
+    out = tmp_path / "durations.json"
+    costs.main([str(durations), "--write-durations", str(out)])
+    assert json.loads(out.read_text()) == {
+        "tests/test_a.py::test_quick": 1.25,
+        "tests/test_a.py::test_slow[case one]": 16.5,
+        "tests/test_b.py::TestThing::test_x": 3.5}
+
+
 def test_vitest_tests_and_files_are_read_in_seconds(costs):
     report = {"testResults": [
         {"name": "/x/web/test/a.test.js", "startTime": 1000, "endTime": 3500,

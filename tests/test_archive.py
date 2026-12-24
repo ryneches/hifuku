@@ -22,6 +22,7 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.scheduling import shared_object
 
 
 @pytest.fixture(scope="module")
@@ -300,8 +301,10 @@ def _lag1_autocorr(grid) -> float:
     return float(np.corrcoef(a, b)[0, 1])
 
 
-@pytest.fixture(scope="module")
-def repro_pair(synthetic_setup):
+@pytest.fixture
+def repro_pair(synthetic_setup, tmp_path_factory):
+    """Two archives of gene A from two seeds, surveyed once per suite run;
+    each test gets its own copy."""
     s = synthetic_setup
 
     def build(seed):
@@ -312,7 +315,8 @@ def repro_pair(synthetic_setup):
             cell=0.125, logl_margin=None, n_iters=2500, seed=seed, halt=False,
         ).archive
 
-    return build(0), build(1)
+    return shared_object(tmp_path_factory, "test_archive-repro_pair",
+                         lambda: (build(0), build(1)))
 
 
 class TestArchiveReliability:
@@ -342,15 +346,17 @@ class TestArchiveReliability:
 # ---------------------------------------------------------------------------
 # Auto-halt on discovery saturation
 
-@pytest.fixture(scope="module")
-def halted_result(synthetic_setup):
+@pytest.fixture
+def halted_result(synthetic_setup, tmp_path_factory):
+    """A survey of gene A that halts on discovery saturation, surveyed once
+    per suite run; each test gets its own copy."""
     s = synthetic_setup
-    return run_archive(
+    return shared_object(tmp_path_factory, "test_archive-halted_result", lambda: run_archive(
         r1=s["r1"], r2=s["r2"], r3=s["r3"],
         alignment=s["alns"]["A"], model=jc69(),
         start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
         cell=0.125, logl_margin=15.0, seed=0, halt_rule="rate",
-    )
+    ))
 
 
 class TestArchiveConvergence:

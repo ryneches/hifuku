@@ -275,6 +275,9 @@ def test_a_failed_arithmetic_probe_skips_the_wgsl_engine(bench, tmp_path, monkey
     def broken(*a, **k):
         raise RuntimeError("no variant passed its self-test")
     monkeypatch.setattr(likelihood, "choose_arithmetic", broken)
+    # The process keeps the support of each variant once it is measured.  A
+    # measurement made with the broken probe must not outlive this test.
+    monkeypatch.setattr(likelihood, "_CHOSEN", {})
     lines = _run(bench, tmp_path, "--workload", "submission")
     wgsl = [line for line in lines if line["engine"] == "wgsl"]
     assert wgsl and all(line["status"] == "skipped" for line in wgsl)

@@ -8,6 +8,12 @@ fixture is shared by the tests that use it while a costly call is not::
     python scripts/test_costs.py durations.txt --vitest vitest.json \\
         --vitest-root web/ --top-files 20 --top-tests 30
 
+With ``--write-durations tests/durations.json``, it also writes the total
+seconds of each test to that file.  The test suite reads it to queue the
+longest tests first (see ``tests/scheduling.py``).  A test that the durations
+output does not name, because it took less than the display threshold, is
+not in the file, and the suite queues it last.
+
 With ``--coverage``, it also reads a coverage database recorded with
 ``pytest --cov=hifuku --cov-context=test`` over the whole suite, and reports,
 for each of the ``--expensive`` most costly tests, the lines it covers
@@ -189,6 +195,12 @@ def per_test_table(tests: dict[str, PhaseCost], count: int) -> str:
     return _table(["test", "call s", "setup s", "total s"], rows)
 
 
+def seconds_by_test(tests: dict[str, PhaseCost]) -> dict[str, float]:
+    """Return the total seconds of each test, to two decimal places, which is
+    the precision of the pytest durations report."""
+    return {nodeid: round(cost.total, 2) for nodeid, cost in tests.items()}
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("durations", type=Path, help="pytest --durations=0 output")
@@ -201,9 +213,15 @@ def main(argv: list[str] | None = None) -> None:
                         help="coverage database recorded with test contexts")
     parser.add_argument("--expensive", type=int, default=60,
                         help="how many of the most costly tests to report coverage for")
+    parser.add_argument("--write-durations", type=Path, metavar="JSON",
+                        help="also write the seconds of each test to this file, "
+                             "which the suite reads to queue the longest tests first")
     args = parser.parse_args(argv)
 
     tests = read_durations(args.durations.read_text())
+    if args.write_durations:
+        args.write_durations.write_text(
+            json.dumps(seconds_by_test(tests), indent=1, sort_keys=True) + "\n")
     files = by_file(tests)
     total = sum(cost.total for cost in tests.values())
     print(f"## Python: {len(tests)} tests listed, {total:.1f} test-seconds\n")

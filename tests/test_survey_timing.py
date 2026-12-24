@@ -26,13 +26,13 @@ from hifuku.framework import Framework, FrameworkSpec
 from hifuku.survey_io import Survey
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.scheduling import shared_object
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
 
 
-@pytest.fixture(scope="module")
-def survey():
+def _timed_survey():
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
     spec = FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
                          model="jc69", w=0.5, min_occupancy=0.0)
@@ -42,6 +42,13 @@ def survey():
                           "halt": False},
                   gpu_params={})
     return Survey.run(batch, Framework.build(spec), device="cpu")
+
+
+@pytest.fixture
+def survey(tmp_path_factory):
+    """A survey of two genes, run once per suite run; each test gets its own
+    copy."""
+    return shared_object(tmp_path_factory, "test_survey_timing-survey", _timed_survey)
 
 
 class TestEachGeneRecordsItsCost:

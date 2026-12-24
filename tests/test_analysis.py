@@ -5,22 +5,32 @@ import numpy as np
 import pytest
 
 from hifuku import analysis
+from tests.scheduling import copy_of, shared_folder
 
-@pytest.fixture(scope="module")
-def run_dir(tmp_path_factory):
+@pytest.fixture
+def run_dir(tmp_path_factory, tmp_path):
     """Three small survey files of two chained legs each, named as the
-    move-mix runs name theirs, and one leg that the QD-score rule halts."""
+    move-mix runs name theirs, and one leg that the QD-score rule halts.
+
+    The surveys run once per suite run; each test gets its own copy."""
     from hifuku.framework import Framework
     from tests.conftest import four_taxon_spec
     from tests.small_surveys import HALTING, sealed_legs
-    spec = four_taxon_spec(tmp_path_factory.mktemp("alignments"))
-    framework = Framework.build(spec)
-    folder = tmp_path_factory.mktemp("run")
-    for name in ("gA__m0-s0", "gA__m0-s1", "gA__m1-s0"):
-        sealed_legs(spec, framework, folder / f"{name}.h5", 2, prefix=f"{name}-L")
-    halted = tmp_path_factory.mktemp("halted") / "halted.h5"
-    sealed_legs(spec, framework, halted, 1, params=HALTING)
-    return folder, halted
+
+    def build(shared):
+        (shared / "alignments").mkdir()
+        spec = four_taxon_spec(shared / "alignments")
+        framework = Framework.build(spec)
+        (shared / "run").mkdir()
+        for name in ("gA__m0-s0", "gA__m0-s1", "gA__m1-s0"):
+            sealed_legs(spec, framework, shared / "run" / f"{name}.h5", 2,
+                        prefix=f"{name}-L")
+        (shared / "halted").mkdir()
+        sealed_legs(spec, framework, shared / "halted" / "halted.h5", 1, params=HALTING)
+
+    shared = shared_folder(tmp_path_factory, "test_analysis-run_dir", build)
+    copy = copy_of(shared, tmp_path / "surveys")
+    return copy / "run", copy / "halted" / "halted.h5"
 
 
 def test_load_takes_files_directories_globs_and_mixtures(run_dir):

@@ -127,14 +127,14 @@ packages = ["src/hifuku"]
 # console script, not only under `python -m pytest`.
 pythonpath = ["src", "."]
 testpaths = ["tests"]
-# Four workers, grouped by file.  The heavy fixtures run each engine to
-# discovery saturation, so they cost seconds and are module or class scoped;
-# "loadfile" keeps a file on one worker and builds each fixture once.  Measured
-# on 20 cores against one GPU: 168 s serial, 69 s at -n 4, 66 s at -n 8, 71 s at
-# -n auto.  The single GPU bounds the gain, so four workers take it.  Pass
-# "-n 0" for a serial run when reading interleaved output would be worse than
-# waiting.
-addopts = ["-n", "4", "--dist", "loadfile"]
+# Four workers, with work stealing.  The tests are queued longest first, from
+# the recorded durations in tests/durations.json (see tests/scheduling.py), and
+# a worker that runs out of tests takes some from the worker with the most.  The
+# tests of one file thus run on several workers.  A costly survey fixture is
+# built once per suite run and shared through a file, so that each worker does
+# not build it again.  Pass "-n 0" for a serial run when reading interleaved
+# output would be worse than waiting.
+addopts = ["-n", "4", "--dist", "worksteal"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "datasets: tests the example data distributed with hifuku (stored surveys): that the files are intact and that this commit reads and writes them; run with --datasets",

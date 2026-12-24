@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests.scheduling import shared_object
 from tests.wgsl_support import device_reason
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,10 +207,7 @@ def test_every_task_and_run_gives_one_template_of_each_kernel():
     assert sources > len(templates)
 
 
-@pytest.fixture(scope="module")
-def quartet_task():
-    """The quartet example's task of QUARTET_GENE, prepared and recorded as
-    the export prepares it, with its framework, run and roles."""
+def _quartet_task():
     from hifuku.batch import WorkSpec
     from hifuku.survey_io import SurveyRun
     from hifuku.wgsl.arithmetic import ARITHMETICS
@@ -222,8 +220,20 @@ def quartet_task():
     task = [t for t in run.tasks if t.chart == 0][0]
     record, roles, handle, _backend = web.prepare_task(run, task, ARITHMETICS[0])
     handle.archive.resident.release()
-    return {"web": web, "framework": framework, "run": run, "task": task,
+    return {"framework": framework, "run": run, "task": task,
             "record": record, "roles": roles, "placement": handle.placement}
+
+
+@pytest.fixture
+def quartet_task(tmp_path_factory):
+    """The quartet example's task of QUARTET_GENE, prepared and recorded as
+    the export prepares it, with its framework, run and roles, and the export
+    script as ``web``.
+
+    The task is prepared once per suite run; each test gets its own copy.  A
+    module does not pickle, so each test loads the export script again."""
+    task = shared_object(tmp_path_factory, "test_web_export-quartet_task", _quartet_task)
+    return {"web": _exporter(), **task}
 
 
 def test_a_quartet_task_writes_the_tables_of_its_placement(quartet_task):
@@ -314,7 +324,7 @@ def test_a_quartet_task_exports_the_pair_kernel_beside_its_own(quartet_task):
     assert web.exported_roles(quartet_task["roles"], None) == quartet_task["roles"]
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def short_quartet_survey(quartet_task):
     """A survey of QUARTET_GENE on the CPU backend, short enough for a fast
     test, as ``(archive, quartet_n)``."""

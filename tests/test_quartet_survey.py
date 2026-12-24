@@ -48,6 +48,7 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
 from tests.fixture_inputs import NCLDV_MARKERS, SYNTHETIC_2D
+from tests.scheduling import copy_of, shared_folder
 from tests.test_quartet_metric import make_tree
 
 needs_synthetic = pytest.mark.skipif(not (SYNTHETIC_2D / "geneA.fasta").exists(),
@@ -667,17 +668,21 @@ def test_run_with_the_quartet_metric_writes_a_quartet_survey(tmp_path, capsys):
     assert all(survey.fidelity_of(run, rec) is not None for run, rec in records)
 
 
-@pytest.fixture(scope="module")
-def quartet_survey_file(tmp_path_factory):
-    """A short quartet survey of three marker genes, written to a file."""
+@pytest.fixture
+def quartet_survey_file(tmp_path_factory, tmp_path):
+    """A short quartet survey of three marker genes, written to a file once
+    per suite run; each test gets its own copy of the file."""
     from hifuku.cli import main
-    out = tmp_path_factory.mktemp("quartet") / "s.h5"
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        main(["run", *_ncldv_paths()[:3], str(out), "--model", "lg",
-              "--metric", "quartet", "--device", "cpu", "--n-iters", "40",
-              "--no-halt", "--no-fidelity"])
-    return out
+
+    def build(folder):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            main(["run", *_ncldv_paths()[:3], str(folder / "s.h5"), "--model", "lg",
+                  "--metric", "quartet", "--device", "cpu", "--n-iters", "40",
+                  "--no-halt", "--no-fidelity"])
+
+    shared = shared_folder(tmp_path_factory, "test_quartet_survey-quartet_survey_file", build)
+    return copy_of(shared / "s.h5", tmp_path / "s.h5")
 
 
 @needs_markers

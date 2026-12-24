@@ -110,14 +110,20 @@ def pytest_report_header(config):
     return device_report()
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
     """Skip the tests of the example data unless pytest runs with --datasets,
     and the tests of an optional group unless it runs with --optional naming
-    the group.
+    the group.  Then queue the tests longest first.
 
     The example data are surveys distributed with hifuku, not part of it, and
     they take more than a few minutes to make again.  A test marked with a
     group and with ``datasets`` needs both options.
+
+    The order comes from the recorded durations in ``tests/durations.json``
+    (see ``tests/scheduling.py``).  This hook runs after the others, so that
+    deselection with ``-k`` or ``-m`` and the fixture grouping of pytest do not
+    change the order after it is set.
     """
     on = _optional_groups(config)
     skip_data = None
@@ -132,6 +138,10 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(pytest.mark.skip(
                     reason=f"an optional test of the group {group}; "
                            f"run pytest --optional={group}"))
+    from tests.scheduling import longest_first, read_durations
+    workers = getattr(config, "workerinput", {}).get("workercount", 1)
+    order = longest_first([item.nodeid for item in items], read_durations(), workers)
+    items[:] = [items[i] for i in order]
 
 
 def four_taxon_spec(folder: Path) -> FrameworkSpec:
