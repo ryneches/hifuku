@@ -16,6 +16,8 @@ import { layerFromText, placeLayer } from "../../docs/app/layers.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 import { BUILD_NOTE, metricSupport } from "../../docs/app/support.js";
 import { writeNewick } from "@hifuku/phylo/newick.js";
+import { pyCompare } from "@hifuku/phylo/nj.js";
+import { storedChartChoices, storedGenes } from "../../docs/app/build.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -82,6 +84,16 @@ describe("every tool is on for a quartet framework, and the page says that it bu
     expect(q.missing.size).toBe(0);
     expect(Number.isFinite(q.points[0]) && Number.isFinite(q.points[1])).toBe(true);
     expect(placementOfGene(branch, branch.chart.anchors[0])).toBe(null);
+  });
+
+  test("the quartet example opens as its file holds it: every gene, and its one chart", () => {
+    expect(storedGenes(fw)).toEqual(Object.keys(fw.alignments).sort(pyCompare));
+    const recommended = fw.chart.genes[0];
+    expect(storedChartChoices(fw, recommended))
+      .toEqual([{ anchors: fw.chart.anchors, label: fw.chart.label, recommended: true }]);
+    const other = storedGenes(fw).find((g) => !fw.chart.genes.includes(g));
+    expect(storedChartChoices(fw, /** @type {string} */ (other)))
+      .toEqual([{ anchors: fw.chart.anchors, label: fw.chart.label, recommended: false }]);
   });
 
   test("the branch score keeps every tool, with no note", () => {

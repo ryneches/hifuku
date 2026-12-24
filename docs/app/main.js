@@ -11,7 +11,7 @@ import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { makeTask, parseTask, placementOfGene, prepareFramework } from "./inputs.js";
 import { DeviceLost, pairSquaredDistances } from "./gpu/pairs.js";
-import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
+import { buildFramework, chartChoices, stemOf, storedChartChoices, storedGenes, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
@@ -30,6 +30,7 @@ import tree from "./widgets/tree/tree.js";
 const EXAMPLES = {
   synthetic_2d: "Three simulated genes (8 taxa)",
   ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
+  ncldv_markers_quartet: "Ten Nucleocytoviricota marker genes, quartet metric (49 taxa)",
 };
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
 /** The value of the Chart list's last entry, which shows every chart. */
@@ -898,6 +899,7 @@ async function main() {
     readout.textContent = "Loading...";
     const made = await buildAside(files, await defaultsFile(), (text) => { readout.textContent = text; });
     built = made;
+    stored = null;
     datasetKey = key ?? "your-alignments";
     const nGenes = made.pool.labels.length;
     datasetName = key ? EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)]
@@ -915,6 +917,30 @@ async function main() {
     readout.textContent = `${datasetName}: chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}. ` +
       `This is ${made.chart.label}, recommended for ${gene.value}.` +
       (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "");
+  }
+
+  /**
+   * Show a framework as its file holds it, without a build: an example of
+   * the quartet metric, which the page cannot build.  Its genes are those of
+   * the file, and its chart is the file's one chart.
+   * @param {any} file  framework.json  @param {string} key  the example's key
+   */
+  async function loadStored(file, key) {
+    await discard();
+    move("select");
+    built = null;
+    stored = file;
+    datasetKey = key;
+    datasetName = EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)];
+    root.classList.remove("empty");
+    gene.replaceChildren(...storedGenes(file).map((g) => el("option", { value: g }, [g])));
+    gene.value = file.chart.genes[0] ?? storedGenes(file)[0];
+    await chooseGene();
+    // The page did not build this framework, and could not have: the note
+    // of its metric says so (support.js).
+    readout.textContent = `${datasetName}: the framework as hifuku built it in Python, on its one chart, ` +
+      `${file.chart.label}, recommended for ${gene.value}. ${metricSupport(file).note ?? ""}`.trim();
+    announce.urgent(readout.textContent);
   }
 
   /**
@@ -970,7 +996,7 @@ async function main() {
    * @param {boolean} all @param {boolean} keep
    */
   function fillCharts(all, keep) {
-    const choices = chartChoices(built, gene.value);
+    const choices = chartsOf(gene.value);
     const shown = all ? choices : choices.slice(0, CHART_LIST);
     chartSelect.replaceChildren(...shown.map((c) => el("option", { value: c.anchors.join("+") },
       [c.recommended ? `${c.label} (recommended)` : c.label])));
@@ -981,13 +1007,22 @@ async function main() {
     chartSelect.value = keep && shown.some((c) => c.anchors.join("+") === current) ? current : shown[0].anchors.join("+");
   }
   /**
-   * Show a chart of the built framework, by its anchors joined with "+".
+   * The charts of a gene, best first: those of the built framework, or the
+   * one chart of a framework shown as its file holds it.
+   * @param {string} g
+   * @returns {{anchors: string[], label: string, recommended: boolean}[]}
+   */
+  function chartsOf(g) {
+    return stored ? storedChartChoices(stored, g) : chartChoices(built, g);
+  }
+  /**
+   * Show a chart of the framework, by its anchors joined with "+".
    * @param {string} value
    */
   async function showChart(value) {
-    const chosen = chartChoices(built, gene.value).find((c) => c.anchors.join("+") === value);
+    const chosen = chartsOf(gene.value).find((c) => c.anchors.join("+") === value);
     if (!chosen) return;
-    await showFramework(await withChart(built, chosen.anchors));
+    await showFramework(stored ?? await withChart(built, chosen.anchors));
   }
 
   /** @type {any} */
@@ -1111,6 +1146,8 @@ async function main() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") showRunPanel(false); });
   /** The framework built from the alignments loaded, with every chart it offers. @type {any} */
   let built = null;
+  /** The framework shown as its file holds it, without a build (loadStored), or null. @type {any} */
+  let stored = null;
   /** The name of the data loaded, and its key for the names of downloads. */
   let datasetName = "";
   let datasetKey = "";
@@ -1434,11 +1471,17 @@ async function main() {
 
   /**
    * Load an example: the files of its alignments, built as a reader's are.
+   * The page builds frameworks with the branch score only, so an example of
+   * the quartet metric opens as its file holds it (loadStored).
    * @param {string} key
    */
   async function loadExample(key) {
     readout.textContent = "Loading...";
     const example = await loadFramework(data(`examples/${key}/framework.json`));
+    if (example.metric === "quartet") {
+      await loadStored(example, key);
+      return;
+    }
     const encoder = new TextEncoder();
     await loadFiles(Object.entries(example.alignments).map(([label, text]) =>
       ({ name: `${label}.fasta`, bytes: encoder.encode(/** @type {string} */ (text)) })), key);
@@ -1458,12 +1501,6 @@ async function main() {
     // The layers' trees have their places on this framework's chart.
     showLayers();
     selectGene();
-    // The note of the framework's metric (support.js).
-    const { note } = metricSupport(framework);
-    if (note) {
-      readout.textContent = note;
-      announce.urgent(note);
-    }
   }
 
   function selectGene() {

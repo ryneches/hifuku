@@ -185,6 +185,30 @@ export function chartChoices(framework, gene) {
   return choices.sort((/** @type {any} */ p, /** @type {any} */ q) => Number(q.recommended) - Number(p.recommended) || p.misfit - q.misfit);
 }
 
+/**
+ * The genes of a framework that the page opens as its file holds it, and
+ * does not build (a framework of the quartet metric): every gene of the
+ * file, in sorted order, as makeTasks orders them.
+ * @param {any} framework  framework.json
+ * @returns {string[]}
+ */
+export function storedGenes(framework) {
+  return Object.keys(framework.alignments).sort(pyCompare);
+}
+
+/**
+ * The charts a gene can be surveyed on in a framework that the page opens
+ * as its file holds it: the file's one chart, marked recommended when the
+ * file assigns the gene to it.
+ * @param {any} framework  framework.json
+ * @param {string} gene
+ * @returns {{anchors: string[], label: string, recommended: boolean}[]}
+ */
+export function storedChartChoices(framework, gene) {
+  const { anchors, label, genes } = framework.chart;
+  return [{ anchors, label, recommended: genes.includes(gene) }];
+}
+
 /** The frameworks made by withChart, by framework and anchors. @type {WeakMap<object, Map<string, Promise<any>>>} */
 const WITH_CHART = new WeakMap();
 
