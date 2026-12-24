@@ -49,9 +49,9 @@ describe only what is current.
   between chunks. The page finds this tree at a pause and at the end of a
   survey. The tree is a minimum spanning tree of the exact distances, up to
   edges whose competing lengths differ by less than the float32 bound. On
-  the full records of the NCLDV quartet survey (1,251 to 1,582 elites), no
-  edge differed from the float64 tree. `SurveyView.show_mst` draws the same
-  tree from the numba distances
+  an NVIDIA GB10, on the full records of the NCLDV quartet survey (1,251 to
+  1,582 elites), no edge differed from the float64 tree.
+  `SurveyView.show_mst` draws the same tree from the numba distances
   (`hifuku.fidelity.minimum_spanning_tree_of_distances`). The survey JSON
   is schema 5: it holds the metric and, for the quartet metric, the
   constants of the metric, the sample size of the gene and the anchor

@@ -92,6 +92,7 @@ describe("every tool is on for a quartet framework, and the page says that it bu
     expect(storedChartChoices(fw, recommended))
       .toEqual([{ anchors: fw.chart.anchors, label: fw.chart.label, recommended: true }]);
     const other = storedGenes(fw).find((g) => !fw.chart.genes.includes(g));
+    expect(other).toBeDefined();
     expect(storedChartChoices(fw, /** @type {string} */ (other)))
       .toEqual([{ anchors: fw.chart.anchors, label: fw.chart.label, recommended: false }]);
   });
