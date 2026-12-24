@@ -510,11 +510,18 @@ def test_wgsl_quartet_survey_is_deterministic(synthetic):
 
 
 @needs_markers
-def test_wgsl_quartet_survey_on_the_markers(markers):
+@pytest.mark.parametrize("n_iters, checkpoint_every", [
+    pytest.param(2048, 512, id="short"),
+    pytest.param(8192, 2048, id="full", marks=pytest.mark.quartet_full),
+])
+def test_wgsl_quartet_survey_on_the_markers(markers, n_iters, checkpoint_every):
     """A short survey of the primase marker places each elite within the
     bound of the host reading of its tree.  The walker count is 64, or as
     many as one storage binding of the device holds: 64 walkers on this
-    protein gene need more than the 128 MiB that Mesa llvmpipe grants."""
+    protein gene need more than the 128 MiB that Mesa llvmpipe grants.
+
+    The short survey gives more than 10 elites.  The full survey, in the
+    group quartet_full, gives more elites through the same kernels."""
     from hifuku.anchor_triangle import quartet_sample_size
     from hifuku.wgsl.backend import _walker_bytes
     from hifuku.wgsl.device import storage_limit
@@ -523,8 +530,8 @@ def test_wgsl_quartet_survey_on_the_markers(markers):
     walk_steps = 4
     per_walker = max(_walker_bytes(ctx, walk_steps).values())
     n_walkers = min(64, storage_limit() // per_walker)
-    result = wgsl_survey(ctx, n_iters=8192, seed=4, n_walkers=n_walkers,
-                         walk_steps=walk_steps, checkpoint_every=2048)
+    result = wgsl_survey(ctx, n_iters=n_iters, seed=4, n_walkers=n_walkers,
+                         walk_steps=walk_steps, checkpoint_every=checkpoint_every)
     n = quartet_sample_size(ARCHIVE_CELL, s["chart"], s["trees"][2], s["tt"], warn=False)
     assert result.quartet_n == n == s["placement"].n
     archive = result.archive
