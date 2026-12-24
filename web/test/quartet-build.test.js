@@ -200,6 +200,12 @@ describe("the chart table", { timeout: 600000 }, () => {
       const { anchors, genes } = assignGenes(table, rows);
       expect(anchors).toEqual(T.anchors);
       expect(genes).toEqual(T.genes);
+    } else {
+      // Python's assign_genes raises UnplacedGeneError, and the fixture then
+      // holds no assignment.
+      expect(() => assignGenes(table, rows)).toThrow(`gene '${T.unplaced[0]}' does not fit any of the chosen charts`);
+      expect(T.anchors).toEqual([]);
+      expect(T.genes).toEqual([]);
     }
   });
 
@@ -214,8 +220,13 @@ describe("the chart table", { timeout: 600000 }, () => {
     const sparse = { ...trees[0], names };
     const small = chartTable([trees[1], trees[2], trees[3], sparse], ["a", "b", "c", "sparse"],
                              { ...metric, globalIndex: index }, numerics);
-    // Row 0 is the triple of a, b and c, which the sparse gene does not anchor.
-    expect(small.fit[3][0]).toBeNaN();
-    expect(unplaced(small, [0])).toEqual(["sparse"]);
+    // The sparse gene has fewer placement taxa than the floor on every chart,
+    // also on the charts it anchors.
+    const all = small.triples.map((_t, r) => r);
+    expect(small.Q.every(Number.isFinite)).toBe(true);
+    all.forEach((r) => expect(small.fit[3][r], `row ${r}`).toBeNaN());
+    expect(unplaced(small, all)).toEqual(["sparse"]);
+    // assign_genes raises UnplacedGeneError with this message.
+    expect(() => assignGenes(small, all)).toThrow("gene 'sparse' does not fit any of the chosen charts");
   });
 });

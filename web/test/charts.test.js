@@ -70,6 +70,35 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
   });
 }
 
+test("a table with a floor passes a pair only when its quality is above the floor, as ChartTable.select", () => {
+  /** The next float64 above a positive x. @param {number} x */
+  const nextUp = (x) => {
+    const bits = new BigInt64Array(Float64Array.of(x).buffer);
+    bits[0] += 1n;
+    return new Float64Array(bits.buffer)[0];
+  };
+  // Four anchors at the corners of a unit square.
+  const X = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const D = X.map((p) => X.map((r) => Math.hypot(p[0] - r[0], p[1] - r[1])));
+  const f = 0.3;
+  const floor = D.map((row) => row.map(() => f));
+  const B = D.map((row) => row.map(() => 0.9));
+  // The pair 0, 1 has a quality equal to its floor, and the pair 2, 3 one
+  // ULP above its floor.
+  B[0][1] = B[1][0] = f;
+  B[2][3] = B[3][2] = nextUp(f);
+  const triples = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
+  const table = { labels: ["a", "b", "c", "d"], D, B, floor, triples, Q: [0.5, 0.5, 0.5, 0.5],
+                  genes: ["a", "b", "c", "d"], fit: X.map(() => [0, 0, 0, 0]) };
+  const options = { tol: 0.01, qMin: 0.05, bFracMin: 0.05, maxSweeps: 50, smacofIters: 300, smacofTol: 1e-9 };
+  // Rows 0 and 1 hold the pair 0, 1 and are refused; rows 2 and 3 hold the
+  // pair 2, 3 and pass.
+  expect(selectCharts(table, options).rows).toEqual([2, 3]);
+  // With the pair 2, 3 also at its floor, no triple passes.
+  B[2][3] = B[3][2] = f;
+  expect(() => selectCharts(table, options)).toThrow("with every pair above its quality floor");
+});
+
 test("the pebble game counts the independent pairs, as Laman's condition asks", () => {
   /** @param {number} n @param {number[][]} edges */
   const W = (n, edges) => {
