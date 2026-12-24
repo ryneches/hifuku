@@ -180,6 +180,29 @@ def test_cuda_branch_score_survey_does_not_change(three_gene_anchors):
     assert elite_digest(result.archive) == CUDA_BRANCH_SCORE_SURVEY_DIGEST
 
 
+#: The digest of the elites of the CUDA survey of
+#: test_cuda_protein_branch_score_survey_does_not_change.  The same digest
+#: comes from the code at commit 96db0b6, before the quartet phase.
+CUDA_PROTEIN_BRANCH_SCORE_SURVEY_DIGEST = "f6f0dec88bf63a44"
+
+
+@needs_markers
+def test_cuda_protein_branch_score_survey_does_not_change():
+    """A short CUDA branch-score survey of the primase marker under LG gives
+    the elites it gave before the quartet phase."""
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.gpu_walk import run_archive_gpu
+    tt = TaxonTable()
+    alns = [load_alignment(str(NCLDV_MARKERS / f"{g}.faa"), tt) for g in MARKER_GENES]
+    trees = [nj_tree(a, tt) for a in alns]
+    triangle = AnchorTriangle.from_anchors(*trees)
+    result = run_archive_gpu(*trees, alns[2], lg(), [trees[2]], triangle, tt,
+                             n_iters=2048, seed=7, halt=False, n_walkers=64,
+                             walk_steps=4, checkpoint_every=1024)
+    assert result.archive.n_filled > 10
+    assert elite_digest(result.archive) == CUDA_PROTEIN_BRANCH_SCORE_SURVEY_DIGEST
+
+
 # -- the columns ------------------------------------------------------------------
 
 @cuda.jit
