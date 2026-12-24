@@ -47,7 +47,7 @@ test("the survey JSON has every field of the format, and is strict JSON", async 
       expect(e.lam[n]).toBeLessThanOrEqual(origin + (k + 1) * cell + 1e-12);
     });
   }
-  expect(out.schema_version).toBe(4);
+  expect(out.schema_version).toBe(5);
   b.release();
   opened.device.destroy();
 });
