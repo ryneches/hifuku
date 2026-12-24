@@ -47,7 +47,8 @@ _FIDELITY_HELP = (
     "fraction of squared tree distance the chart keeps, the out-of-plane "
     "residual, and the tree distance between elites within one cell side. "
     "With the branch score this takes seconds. With the quartet metric each "
-    "distance is a sum over the quartet sample: on an NVIDIA GB10, up to about "
+    "distance is a sum over the quartet sample: on the 20 CPU threads of an "
+    "NVIDIA GB10, up to about "
     "21 s for a record of 800 elites and about 25 ms for each elite above it "
     "(4 minutes for 10,000 elites), at a sample of 16,384 quartets. The "
     "estimated count of distances is printed first")

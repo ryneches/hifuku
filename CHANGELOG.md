@@ -28,6 +28,13 @@ describe only what is current.
   position error is at most the cell side. The survey stores `N_g` for each
   record, and a load checks it. For a quartet framework, `cell = "auto"` is
   `ARCHIVE_CELL`.
+- The survey file schema does not change for the quartet metric. A build
+  from before the quartet metric cannot read a survey file of a quartet
+  framework. It computes the framework digest without the quartet fields,
+  gets a different digest, and refuses the file with the message that the
+  framework does not match its own digest. That message says that the file
+  is edited or damaged, but the cause is the older build. A survey file of
+  a branch-score framework loads in both builds.
 - The CPU, CUDA and WGSL engines and the browser application run surveys
   with the quartet metric. The tests compare the engines with tolerances
   from `hifuku.precision`.
@@ -36,10 +43,15 @@ describe only what is current.
 - The chart fidelity of a survey with the quartet metric is measured from
   the distances of pairs of elites (`hifuku.fidelity.distance_fidelity`).
   `measure_record`, `hifuku run` and `hifuku survey` use it for a quartet
-  record, by default. Each quartet distance is a sum over the quartet
-  sample, so for this metric the exact limit is
-  `QUARTET_FIDELITY_EXACT_MAX` (800 elites, twice `FIDELITY_SAMPLE`), where
-  the exact and the sampled pair counts are equal. On an NVIDIA GB10, at a
+  record, by default. The chart position of each elite comes from the
+  triangle of its gene on its sample of `N_g` quartets
+  (`Framework.gene_triangle`), which placed the elite, so
+  `measure_record` needs the framework for a quartet record. Each quartet
+  distance is a sum over the quartet sample, so for this metric the exact
+  limit is `QUARTET_FIDELITY_EXACT_MAX` (800 elites, twice
+  `FIDELITY_SAMPLE`). The exact and the sampled pair counts are equal at
+  801 elites, so the count has no step at the limit. On the 20 CPU threads
+  of an NVIDIA GB10, at a
   sample of 16,384 quartets, the measure takes up to about 21 s for a
   record of 800 elites, and 22 to 27 ms for each elite of a larger record
   (about 4 minutes for 10,000 elites). The command line prints the count of

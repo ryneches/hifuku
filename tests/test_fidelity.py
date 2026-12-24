@@ -391,8 +391,9 @@ def test_the_survey_command_measures_and_stores_fidelity(tmp_path, capsys):
 
 
 def test_the_quartet_distance_count_has_no_step_at_the_exact_limit():
-    """At QUARTET_FIDELITY_EXACT_MAX the exact and the sampled counts meet,
-    so a record just above the limit costs no less than one just below."""
+    """The exact and the sampled counts are equal at one above
+    QUARTET_FIDELITY_EXACT_MAX, so a record just above the limit costs no
+    less than one just below, and the count rises by at most the limit."""
     from hifuku.constants import FIDELITY_SAMPLE, QUARTET_FIDELITY_EXACT_MAX
     from hifuku.fidelity import distance_pairs
     counts = np.array([distance_pairs(n) for n in range(1, 3 * QUARTET_FIDELITY_EXACT_MAX)])

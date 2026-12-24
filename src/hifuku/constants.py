@@ -894,8 +894,10 @@ FIDELITY_SAMPLE: int = 400
 # A quartet distance costs one divergence for each quartet of the sample, so the
 # record measure reads far fewer distances for this metric than for the branch
 # score.  Up to this limit it reads every pair, n (n - 1) / 2; above it, it reads
-# FIDELITY_SAMPLE rows of n.  At twice FIDELITY_SAMPLE the two counts meet, so
-# the cost rises with n without a step at the limit.  On the NVIDIA GB10 (20 CPU
+# FIDELITY_SAMPLE rows of n.  The two counts are equal at n = 2 FIDELITY_SAMPLE
+# + 1, one above the limit, so from the limit to the next n the count rises by
+# n, as below the limit (319,600 to 320,400 pairs), and the cost has no step at
+# the limit.  On the NVIDIA GB10 (20 CPU
 # threads), the pair kernel read 15,000 to 18,400 distances a second on a sample
 # of 16,384 quartets, the cap QUARTET_N (records of 1,251 to 2,397 elites of 49
 # taxa).  At the cap, a record of up to this many elites then takes at most
