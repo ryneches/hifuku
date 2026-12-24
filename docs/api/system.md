@@ -31,10 +31,14 @@ run on. Three controls set a lower limit for both libraries:
 |---|---|
 | `--threads N` | the option of each `hifuku` command, for that command |
 | `HIFUKU_THREADS=N` | the environment variable, applied when `hifuku` is imported |
-| `hifuku.set_threads(N)` | the Python call, from the main thread |
+| `hifuku.set_threads(N)` | the Python call, for BLAS in the process and for Numba in the calling thread |
 
 `--threads` overrides `HIFUKU_THREADS`. Without a limit, hifuku does not change
-the thread counts of the libraries.
+the thread counts of the libraries. The Numba limit applies only to the thread
+that sets it, and a new thread starts with the full Numba thread pool. hifuku
+runs its Numba work on the main thread, where the three controls set the
+limit. If you run hifuku work on another thread, call `hifuku.set_threads` in
+that thread.
 
 ### Run under a scheduler
 

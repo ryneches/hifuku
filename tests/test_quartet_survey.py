@@ -225,10 +225,14 @@ def test_a_survey_above_the_cap_warns_once(synthetic_quartet):
 def test_quartet_survey_is_the_same_at_every_thread_count(synthetic_quartet):
     import numba
     tt, alns, trees, chart = synthetic_quartet
+    if numba.config.NUMBA_NUM_THREADS < 2:
+        pytest.skip("Numba has fewer than two threads here")
+    # The suite runs each worker on one thread, so the test sets both counts
+    # itself.
     threads = numba.get_num_threads()
     rows = []
     try:
-        for count in sorted({1, threads}):
+        for count in (1, 2):
             numba.set_num_threads(count)
             result = run_archive(*trees, alns[0], jc69(), [trees[0]], chart,
                                  tt, n_iters=300, seed=5, halt=False)

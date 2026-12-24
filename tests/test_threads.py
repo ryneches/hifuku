@@ -21,6 +21,8 @@ import hifuku
 from hifuku.constants import THREADS_VARIABLE
 from hifuku.threads import available_cpus
 
+pytest_plugins = ["pytester"]
+
 _SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
@@ -123,6 +125,45 @@ def test_an_unreadable_environment_variable_is_refused():
     with pytest.raises(subprocess.CalledProcessError) as caught:
         _python("import hifuku", **{THREADS_VARIABLE: "many"})
     assert THREADS_VARIABLE in caught.value.stderr
+
+
+@needs_two
+def test_a_new_thread_starts_with_the_full_numba_pool(restore_threads):
+    """The Numba limit applies to the calling thread only.  BLAS is limited
+    for the whole process."""
+    import threading
+    hifuku.set_threads(1)
+    seen = {}
+
+    def report():
+        seen["numba"] = numba.get_num_threads()
+        seen["blas"] = _blas_threads()
+    worker = threading.Thread(target=report)
+    worker.start()
+    worker.join()
+    assert seen == {"numba": numba.config.NUMBA_NUM_THREADS, "blas": {1}}
+
+
+_WORKER_TEST = """
+import hifuku
+
+def test_runs_on_one_thread():
+    assert hifuku.get_threads() == 1
+"""
+
+
+@needs_two
+def test_an_xdist_worker_runs_on_one_thread(pytester, monkeypatch):
+    pytester.makeconftest(
+        (Path(__file__).with_name("conftest.py")).read_text(encoding="utf-8"))
+    pytester.makepyfile(test_worker=_WORKER_TEST)
+    root = str(Path(__file__).resolve().parents[1])
+    monkeypatch.delenv(THREADS_VARIABLE, raising=False)
+    monkeypatch.setenv(
+        "PYTHONPATH", os.pathsep.join([_SRC, root, os.environ.get("PYTHONPATH", "")]))
+    result = pytester.runpytest_subprocess(
+        "-n", "2", "-p", "no:cacheprovider", "-p", "no:benchmark")
+    result.assert_outcomes(passed=1)
 
 
 @needs_two

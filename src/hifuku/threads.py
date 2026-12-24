@@ -50,10 +50,12 @@ def set_threads(n: int | None) -> int:
     SciPy before it sets the count.  The function sets the Numba thread count
     with ``numba.set_num_threads``.
 
-    The Numba count applies to the thread that calls this function, and to
-    the threads that this thread starts after the call.  hifuku calls this
-    function from the main thread.  A caller that runs surveys on other
-    threads must call it before it starts them.
+    The BLAS count applies to the whole process.  The Numba count applies
+    only to the thread that calls this function.  A thread that starts
+    later, also from the calling thread, starts with the full Numba thread
+    pool.  hifuku runs its Numba work on the main thread, and calls this
+    function from the main thread.  A caller that runs hifuku work on another
+    thread must call this function in that thread.
 
     Parameters
     ----------
@@ -104,8 +106,8 @@ def get_threads() -> int:
     Returns
     -------
     int
-        The Numba thread count of the calling thread.  After a call of
-        :func:`set_threads`, it is also the BLAS thread count.
+        The Numba thread count of the calling thread.  In the thread that
+        called :func:`set_threads`, it is also the BLAS thread count.
     """
     import numba
     return numba.get_num_threads()
