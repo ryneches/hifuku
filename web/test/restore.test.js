@@ -15,7 +15,11 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 /** A stated walker count, so that the probe does not choose the count. */
 const M = 64;
 const TAU = 0.25;
-/** The buffers that the setup writes and the kernels only read. */
+/**
+ * The buffers that the setup writes and the kernels only read.  The setup
+ * of the new backend writes them, and restore must not, so the fill below
+ * leaves them as they are.
+ */
 const INPUTS = new Set(["walk_peel_inputs", "walk_place_data", "walk_model"]);
 
 /** The framework, gene B's task, a new device, and the inputs of Backend.open on it. */
@@ -46,6 +50,15 @@ test("a survey saved at checkpoint 2 and restored in a fresh backend runs on to 
     const b1 = await Backend.open(s1.device, s1.kernels, s1.arithmetic, s1.fw, s1.task, { M });
     const first = await runSurvey(b1, s1.fw, { settings: { budget: 2 * pc, tau: TAU, halt: false } });
     const saved = await b1.saveState();
+    // The saved words are the bound that the claimed slots and the field
+    // widths give: each claimed slot's pool fields and state, then slot_map,
+    // stats and walk_rng whole.
+    const claimed = await b1.archive.occupiedSlots();
+    const slotWords = s1.fw.layout.pool_fields.reduce((/** @type {number} */ a, /** @type {[string, number]} */ f) =>
+      a + f[1], 0) + b1.archive.stateDim;
+    const wholeWords = ["slot_map", "stats", "walk_rng"].reduce((a, n) => a + b1.resident.get(n).words, 0);
+    const savedWords = Object.values(saved.buffers).flat().reduce((a, r) => a + r.words.length, 0);
+    expect(savedWords).toBe(claimed * slotWords + wholeWords);
     b1.release();
     s1.device.destroy();
 

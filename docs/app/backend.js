@@ -90,8 +90,9 @@ export const SAVED_STATE_VERSION = 1;
 
 /**
  * The device state of a survey and the host fields that a resumed run
- * reads.  Each buffer holds words from the word offset offset.
- * @typedef {{header: SavedStateHeader, buffers: Record<string, {offset: number, words: Uint32Array}>,
+ * reads.  Each buffer has a list of ranges, and each range holds words
+ * from the word offset offset.
+ * @typedef {{header: SavedStateHeader, buffers: Record<string, {offset: number, words: Uint32Array}[]>,
  *   host: {rng: import("@hifuku/exact/pcg64.js").Pcg64State, knownNiche: Int32Array,
  *          knownSlot: Int32Array, lastBest: number}}} SavedState
  */
@@ -570,7 +571,8 @@ export class Backend {
   //     walk_peel_inputs (the gene's packed alignment), walk_place_data and
   //     walk_model.  A backend opened on the same task makes them again.
   //   persistent: read by a pass from what an earlier pass wrote.  These are
-  //     pool, pool_state, slot_map, stats and walk_rng.
+  //     pool, pool_state, slot_map, stats and walk_rng.  Of pool and
+  //     pool_state, a pass reads only the claimed slots.
   //   scratch: written in each pass before the pass reads them.  These are
   //     cand, cand_state, winners and every walker buffer other than
   //     walk_rng.  The first step of each pass rebuilds every matrix and
@@ -584,20 +586,28 @@ export class Backend {
 
   /**
    * The persistent buffers and the host fields of this survey, as the
-   * device holds them after the last submission.  Of pool_state, only the
-   * states of the claimed slots are read: the setup leaves the other slots
-   * as they are, and nothing writes them before the pool claims them.
+   * device holds them after the last submission.  Of pool and pool_state,
+   * only the claimed slots are read: one range for each field of pool, and
+   * one range of pool_state.  The setup writes the other slots, and nothing
+   * writes them before the pool claims them, so a backend of the same setup
+   * holds the same words there.
    * @returns {Promise<SavedState>}
    */
   async saveState() {
     const r = this.resident;
     const claimed = await this.archive.occupiedSlots();
+    /** @param {string} name @param {number} lo @param {number} hi */
+    const range = async (name, lo, hi) => ({ offset: lo, words: await r.read(name, lo, hi) });
     /** @type {SavedState["buffers"]} */
-    const buffers = {};
-    for (const name of ["pool", "slot_map", "stats", "walk_rng"]) {
-      buffers[name] = { offset: 0, words: await r.read(name, 0, r.get(name).words) };
+    const buffers = { pool: [] };
+    for (const [field, width] of /** @type {[string, number][]} */ (this.framework.layout.pool_fields)) {
+      const at = this.archive.pool[field];
+      buffers.pool.push(await range("pool", at, at + width * claimed));
     }
-    buffers.pool_state = { offset: 0, words: await r.read("pool_state", 0, claimed * this.archive.stateDim) };
+    buffers.pool_state = [await range("pool_state", 0, claimed * this.archive.stateDim)];
+    for (const name of ["slot_map", "stats", "walk_rng"]) {
+      buffers[name] = [await range(name, 0, r.get(name).words)];
+    }
     return {
       header: this.stateHeader(), buffers,
       host: { rng: this.rng.state, knownNiche: Int32Array.from(this.knownNiche),
@@ -618,8 +628,10 @@ export class Backend {
         throw new Error(`the saved state has ${field} ${saved.header[field]}, and this survey has ${here[field]}`);
       }
     }
-    for (const [name, { offset, words }] of Object.entries(saved.buffers)) {
-      this.resident.write(name, offset, /** @type {Uint32Array<ArrayBuffer>} */ (words));
+    for (const [name, ranges] of Object.entries(saved.buffers)) {
+      for (const { offset, words } of ranges) {
+        this.resident.write(name, offset, /** @type {Uint32Array<ArrayBuffer>} */ (words));
+      }
     }
     this.rng = new Pcg64(saved.host.rng);
     this.knownNiche = Int32Array.from(saved.host.knownNiche);
