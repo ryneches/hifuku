@@ -157,6 +157,13 @@ class TestTheSweepReadsWhatTheHostReads:
 
     @pytest.mark.parametrize("pair", list(itertools.permutations(NAMES, 2)))
     def test_the_branch_score_parts_agree(self, trees, pair):
+        """The device parts equal the host parts on the shared taxa.
+
+        The run heads are the splits of the restricted tree, so they count.  A
+        binary tree on ``n`` leaves holds ``2n - 3`` unrooted splits.  Reading
+        that count off the run heads is what lets the Robinson-Foulds maximum
+        come from the shared taxon count alone.
+        """
         _tt, t = trees
         walk, anchor = t[pair[0]], t[pair[1]]
         want = _shared_parts(walk, anchor)
@@ -166,25 +173,12 @@ class TestTheSweepReadsWhatTheHostReads:
 
         A, B, shared_ct, n_split, n_shared_got = _device_parts(walk, anchor)
         assert n_shared_got == n_shared
+        assert n_split == 2 * n_shared - 3
         # float32 edge lengths and a float32 reference table set the tolerance.
         assert A == pytest.approx(A_want, rel=1e-5)
         assert B == pytest.approx(B_want, rel=1e-5)
         rf = 2.0 * n_split - 2.0 * shared_ct
         assert rf == rf_want
-
-    def test_a_restricted_tree_holds_the_splits_a_binary_tree_holds(self, trees):
-        """The run heads are the splits of the restricted tree, so they count.
-
-        A binary tree on ``n`` leaves holds ``2n - 3`` unrooted splits.  Reading
-        that count off the run heads is what lets the Robinson-Foulds maximum
-        come from the shared taxon count alone.
-        """
-        _tt, t = trees
-        for a, b in itertools.permutations(NAMES, 2):
-            if _shared_parts(t[a], t[b]) is None:
-                continue
-            *_rest, n_split, n_shared = _device_parts(t[a], t[b])
-            assert n_split == 2 * n_shared - 3, (a, b)
 
     @pytest.mark.parametrize("seed", range(6))
     def test_the_parts_agree_on_random_trees(self, seed):

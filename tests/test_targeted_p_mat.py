@@ -114,6 +114,8 @@ def _valid_pairs(ct, limit=40):
         for graft in range(n_nodes - 1):
             if graft in (prune, pp) or int(par[graft]) < 0:
                 continue
+            if int(par[pp]) < 0 and graft == sib:
+                continue                  # the promoted sibling has no edge
             k = int(par[graft])
             under = False
             while k >= 0:
@@ -124,9 +126,57 @@ def _valid_pairs(ct, limit=40):
             if under:
                 continue
             out.append((prune, graft))
-            if len(out) >= limit:
+            if limit is not None and len(out) >= limit:
                 return out
     return out
+
+
+_TOPOLOGY = ("parent", "left_child", "right_child", "edge_len", "node_order",
+             "node_order_pos", "subtree_leaf_cnt")
+
+
+def _pair_cases(ct):
+    """One valid prune-regraft pair for each branch of the move.
+
+    The cases are a leaf prune and an internal prune below the root's
+    children, each grafted on a leaf edge, on an internal edge and on the
+    edge above its sibling, and a prune of a root child whose sibling is
+    internal, grafted on a leaf edge, on an internal edge and on an edge
+    below that sibling.
+    """
+    par = ct.parent.copy_to_host()[0]
+    lc = ct.left_child.copy_to_host()[0]
+    rc = ct.right_child.copy_to_host()[0]
+    n_leaves = ct.n_leaves
+
+    def sibling(v):
+        p = int(par[v])
+        return int(rc[p]) if int(lc[p]) == v else int(lc[p])
+
+    def root_child(v):
+        return int(par[int(par[v])]) < 0
+
+    def case(p, g):
+        if root_child(p):
+            prune = "root-child prune"
+            if int(par[g]) == sibling(p):
+                return f"{prune}, graft below the sibling"
+        else:
+            prune = "leaf prune" if p < n_leaves else "internal prune"
+            if g == sibling(p):
+                return f"{prune}, sibling graft"
+        return f"{prune}, {'leaf' if g < n_leaves else 'internal'} graft"
+
+    names = [f"{prune}, {graft}"
+             for prune in ("leaf prune", "internal prune")
+             for graft in ("leaf graft", "internal graft", "sibling graft")]
+    names += [f"root-child prune, {graft}" for graft in
+              ("leaf graft", "internal graft", "graft below the sibling")]
+    cases = dict.fromkeys(names)
+    for p, g in _valid_pairs(ct, limit=None):
+        if cases[case(p, g)] is None:
+            cases[case(p, g)] = (p, g)
+    return cases
 
 
 @cuda_required
@@ -134,21 +184,29 @@ class TestTheMoveReportsWhatItChanged:
 
     def test_every_changed_edge_is_reported(self):
         """A rebuild driven by the report must cover every length that moved."""
-        checked = 0
-        for prune, graft in _valid_pairs(_chains()):
-            ct = _chains()
-            root = ct.n_nodes - 1
-            before = ct.edge_len.copy_to_host()[0].copy()
+        ct = _chains()
+        root = ct.n_nodes - 1
+        start = {name: getattr(ct, name).copy_to_host() for name in _TOPOLOGY}
+        cases = _pair_cases(ct)
+        missing = [name for name, pair in cases.items() if pair is None]
+        assert not missing, f"no valid pair for {missing}"
+        par = start["parent"][0]
+        assert any(int(par[int(par[p])]) < 0 for p, _ in cases.values()), (
+            "no pair prunes a child of the root")
+        for name, (prune, graft) in cases.items():
+            for array in _TOPOLOGY:
+                getattr(ct, array).copy_to_device(start[array])
+            before = start["edge_len"][0]
             reported = _run_spr(ct, prune, graft)[0]
             after = ct.edge_len.copy_to_host()[0]
+            assert any(int(i) >= 0 for i in reported), (
+                f"{name}: prune {prune} graft {graft} was refused")
             moved = {int(i) for i in np.nonzero(before != after)[0]
                      if int(i) != root}
             said = {int(i) for i in reported if i >= 0 and int(i) != root}
             assert moved <= said, (
-                f"prune {prune} graft {graft}: {sorted(moved - said)} changed "
-                f"but were not reported")
-            checked += 1
-        assert checked > 0, "no valid prune-regraft pair was exercised"
+                f"{name}: prune {prune} graft {graft}: {sorted(moved - said)} "
+                f"changed but were not reported")
 
     def test_the_report_stays_small(self):
         """Reporting every node would satisfy the cover, and save nothing."""
