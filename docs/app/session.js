@@ -19,6 +19,20 @@ export class Session {
     this.output = null;
   }
 
+  /**
+   * A copy of the session that shares no array or map with it, so that a
+   * run that goes on in the copy leaves this session as it was.
+   * @returns {Session}
+   */
+  copy() {
+    const c = new Session();
+    c.traces = new Map([...this.traces].map(([k, t]) => [k, { iters: [...t.iters], logl: [...t.logl] }]));
+    c.trees = new Map(this.trees);
+    c.history = new Map([...this.history].map(([k, h]) => [k, { iters: [...h.iters], newick: [...h.newick] }]));
+    c.output = this.output;
+    return c;
+  }
+
   /** Forget the run. */
   reset() {
     this.traces = new Map();
@@ -90,6 +104,17 @@ export class Session {
     this.output = output;
   }
 
+  /**
+   * Add a checkpoint that readCheckpoint read: the value of every filled
+   * niche to its trace, and the trees of the niches that changed.
+   * @param {number} iters
+   * @param {{byKey: Map<string, number>, trees: Map<string, string>|null}} read
+   */
+  recordRead(iters, read) {
+    this.recordCheckpoint(iters, read.byKey);
+    if (read.trees) this.recordTrees(iters, read.trees);
+  }
+
   /** @param {string} key */
   traceOf(key) {
     return this.traces.get(key);
@@ -99,4 +124,45 @@ export class Session {
   treeOf(key) {
     return this.trees.get(key);
   }
+}
+
+/**
+ * The filled niches of a checkpoint map, as the simplex widget's fields,
+ * and each niche's value by key.
+ * @param {{r0: number, c0: number, rows: number, cols: number, values: Float64Array}} map
+ * @param {number} nOff
+ */
+export function cellsOf(map, nOff) {
+  /** @type {number[]} */
+  const ij = [];
+  /** @type {Map<string, number>} */
+  const byKey = new Map();
+  for (let r = 0; r < map.rows; r++) {
+    for (let c = 0; c < map.cols; c++) {
+      const v = map.values[r * map.cols + c];
+      if (Number.isNaN(v)) continue;
+      const i = map.r0 + r - nOff, j = map.c0 + c - nOff;
+      ij.push(i, j);
+      byKey.set(`${i},${j}`, v);
+    }
+  }
+  return { cells: Int32Array.from(ij), values: Float32Array.from(byKey.values()), byKey };
+}
+
+/**
+ * Read a checkpoint for a session: the filled niches of its map (cellsOf),
+ * and the trees of the niches whose elite changed since the session's last
+ * checkpoint.  readTrees reads the trees of some niches from the device; it
+ * is not called when no niche changed.  The session does not change, so a
+ * caller can drop the read; Session.recordRead adds it.
+ * @param {Session} session
+ * @param {{r0: number, c0: number, rows: number, cols: number, values: Float64Array}} map
+ * @param {number} nOff
+ * @param {(keys: string[]) => Promise<Map<string, string>>} readTrees
+ */
+export async function readCheckpoint(session, map, nOff, readTrees) {
+  const mapped = cellsOf(map, nOff);
+  const changed = session.changed(mapped.byKey);
+  const trees = changed.length ? await readTrees(changed) : null;
+  return { ...mapped, trees };
 }

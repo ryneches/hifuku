@@ -14,10 +14,7 @@ import { buildSetup, kernelSource } from "../../docs/app/gpu/setup.js";
 import { completeTask, makeTask, makeTasks, parseTask, placementOfGene, prepareFramework } from "../../docs/app/inputs.js";
 import { layerFromText, placeLayer } from "../../docs/app/layers.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
-import { BUILD_NOTE, metricSupport } from "../../docs/app/support.js";
 import { writeNewick } from "@hifuku/phylo/newick.js";
-import { pyCompare } from "@hifuku/phylo/nj.js";
-import { storedChartChoices, storedGenes } from "../../docs/app/build.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -68,13 +65,9 @@ test("the chart's anchor distances are within the bound of two float64 readings 
   expect(Number.isNaN(chart.qual[0][1])).toBe(true);
 });
 
-describe("every tool is on for a quartet framework, and the page says that it builds with the branch score only", () => {
+describe("dropped trees on a quartet chart and on a branch-score chart", () => {
   const branch = read("../../docs/app/data/examples/ncldv_markers/framework.json");
   const anchorText = (/** @type {any} */ framework) => writeNewick(prepareFramework(framework).anchors[0]);
-
-  test("the minimum spanning tree, the survey download and the dropped trees", () => {
-    expect(metricSupport(fw)).toEqual({ mst: true, download: true, layers: true, note: BUILD_NOTE });
-  });
 
   test("a dropped tree is placed with the placement of the gene shown, and a branch-score chart has none", () => {
     const layer = layerFromText("anchor.nwk", anchorText(fw), new Set());
@@ -84,22 +77,6 @@ describe("every tool is on for a quartet framework, and the page says that it bu
     expect(q.missing.size).toBe(0);
     expect(Number.isFinite(q.points[0]) && Number.isFinite(q.points[1])).toBe(true);
     expect(placementOfGene(branch, branch.chart.anchors[0])).toBe(null);
-  });
-
-  test("the quartet example opens as its file holds it: every gene, and its one chart", () => {
-    expect(storedGenes(fw)).toEqual(Object.keys(fw.alignments).sort(pyCompare));
-    const recommended = fw.chart.genes[0];
-    expect(storedChartChoices(fw, recommended))
-      .toEqual([{ anchors: fw.chart.anchors, label: fw.chart.label, recommended: true }]);
-    const other = storedGenes(fw).find((g) => !fw.chart.genes.includes(g));
-    expect(other).toBeDefined();
-    expect(storedChartChoices(fw, /** @type {string} */ (other)))
-      .toEqual([{ anchors: fw.chart.anchors, label: fw.chart.label, recommended: false }]);
-  });
-
-  test("the branch score keeps every tool, with no note", () => {
-    expect(metricSupport(branch)).toEqual({ mst: true, download: true, layers: true, note: null });
-    expect(metricSupport(null).note).toBe(null);
   });
 
   test("a dropped tree has no place on a quartet chart until a gene's placement is given, and a place on a branch-score chart", () => {

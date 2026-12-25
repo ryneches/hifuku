@@ -2,9 +2,17 @@
 // machine's GPU.  It serves a built site, opens the page, and works through
 // the checks of the manual checklist: a survey runs to its end, a hover
 // shows a trace, a click draws a tree, the survey downloads as JSON, a new
-// gene clears the last run, and Stop stops a run.  On the quartet example,
-// a paused survey draws its minimum spanning tree, downloads as schema 5,
-// and places a dropped Newick file.
+// gene clears the last run, and Stop stops a run.  The Metric, Gene and
+// Chart selectors are the address of a survey: a survey that the reader
+// leaves is kept, and shows again at its address.  The Surveys tool lists
+// the kept surveys, goes to one, and shows its elites as a layer on another
+// chart.  The Memory section of the diagnostics gives the survey output and
+// the device bytes of the survey shown.  A dropped ZIP of the open example's
+// alignments goes to that data set with no new chart search.  A paused survey
+// downloads under the name of its address.  Under the
+// quartet metric, a paused survey draws its minimum spanning tree, downloads
+// as schema 6, saves its elites' trees from the downloads menu, and places a
+// dropped Newick file.
 //
 //   mkdocs build -d /tmp/hifuku-site && cd web && npm run smoke -- /tmp/hifuku-site
 //
@@ -23,6 +31,10 @@ if (!site) {
   process.exit(2);
 }
 const software = process.argv.includes("--software");
+/** The three selects of the page, in their order: Metric, Gene and Chart. */
+const METRIC = ".hifuku-app select >> nth=0";
+const GENE = ".hifuku-app select >> nth=1";
+const CHART = ".hifuku-app select >> nth=2";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json",
                 ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 
@@ -71,6 +83,9 @@ try {
   /** What the page logs of each minimum spanning tree that it finds. @type {string[]} */
   const spanningTrees = [];
   page.on("console", (m) => { if (/^minimum spanning tree/.test(m.text())) spanningTrees.push(m.text()); });
+  /** What the page logs of each chart search, which builds a data set's charts for a metric. @type {string[]} */
+  const chartSearches = [];
+  page.on("console", (m) => { if (/^chart search: /.test(m.text())) chartSearches.push(m.text()); });
 
   await page.goto(`${base}/app/${software ? "?software" : ""}`);
   const status = page.locator(".hifuku-app .status");
@@ -98,10 +113,16 @@ try {
   }, n, { timeout: 120000 });
   /** The examples' names, which begin the readout once one is loaded. @type {Record<string, string>} */
   const EXAMPLE_NAMES = { synthetic_2d: "Three simulated genes (8 taxa)",
-    ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
-    ncldv_markers_quartet: "Ten Nucleocytoviricota marker genes, quartet metric (49 taxa)" };
+    ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)" };
   /** The readout once data is loaded and shown on a chart. @param {string} name */
   const loaded = (name) => `${name}: chart selection chose`;
+  /**
+   * The readout once an example is shown: its charts, or, when the page
+   * holds its data set already, a note of that.
+   * @param {string} name
+   */
+  const shownExample = (name) => new RegExp(`^${name.replace(/[()]/g, "\\$&")}: ` +
+    "(chart selection chose|the page holds these alignments already)");
   /**
    * Open an example: from the empty state's Examples list while no data is
    * loaded, and from the menu after; then, unless asked not to, wait until
@@ -118,7 +139,7 @@ try {
       await p.locator(`.hifuku-app .menu [data-example="${key}"]`).click();
     }
     if (wait) {
-      await p.locator(".hifuku-app .readout").filter({ hasText: loaded(EXAMPLE_NAMES[key]) })
+      await p.locator(".hifuku-app .readout").filter({ hasText: shownExample(EXAMPLE_NAMES[key]) })
         .waitFor({ timeout: 120000 });
     }
   };
@@ -150,7 +171,7 @@ try {
   });
   check(emptyShown, "the page opens empty, with the caption, Open alignments and Examples, and Illuminate off");
   await openExample(page, "synthetic_2d");
-  await page.selectOption(".hifuku-app select >> nth=0", "geneB");
+  await page.selectOption(GENE, "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
 
   // The help is a dialog of sections, opened from the rail.
@@ -177,7 +198,7 @@ try {
   // On a wide screen the application fits the window: the page does not scroll.
   const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   check(fits, "on a wide screen the application fits the window, and the page does not scroll");
-  await page.selectOption(".hifuku-app select >> nth=0", "geneB");
+  await page.selectOption(GENE, "geneB");
 
   // The empty chart's frame, read from the widget's own drawing state.
   const vertexAt = () => page.evaluate(async () => {
@@ -193,6 +214,14 @@ try {
   const firstFrame = await vertexAt();
   console.log(`     frame: empty ${emptyFrame}, after the first checkpoints ${firstFrame}`);
   check(JSON.stringify(firstFrame) === JSON.stringify(emptyFrame), "the chart does not move when the first cells arrive");
+  // The device memory shows while the first leg runs, not only after it.
+  const deviceWhileRunning = await page.waitForFunction(() => {
+    const text = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "Device (this survey)")?.nextElementSibling?.textContent ?? "";
+    return /^[0-9.]+ [KMG]?i?B$/.test(text) ? text : false;
+  }, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => "none");
+  console.log(`     device memory while the first leg runs: ${deviceWhileRunning}`);
+  check(deviceWhileRunning !== "none", "the device memory shows while the first leg runs");
   const bar = await page.locator(".hifuku-app [role=progressbar]").evaluate((p) =>
     [p.getAttribute("aria-label"), Number(p.getAttribute("aria-valuenow")), Number(p.getAttribute("aria-valuemax"))]);
   const live = await page.locator(".hifuku-app [aria-live=polite]").evaluate((r) => r.textContent ?? "");
@@ -214,6 +243,18 @@ try {
   check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace tool keeps its height with or without a trace");
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
+
+  // The memory section of the diagnostics counts the survey's output and its
+  // device memory once the survey has ended.
+  const memoryRow = (/** @type {string} */ label) => page.evaluate((l) => [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === l)?.nextElementSibling?.textContent ?? "", label);
+  await page.waitForFunction(() => [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === "Survey output")?.nextElementSibling?.textContent !== "none",
+  null, { timeout: 10000 }).catch(() => {});
+  const [memoryOutput, memoryDevice] = [await memoryRow("Survey output"), await memoryRow("Device (this survey)")];
+  console.log(`     memory: survey output ${memoryOutput}, device ${memoryDevice}`);
+  check(memoryOutput !== "none" && /^[0-9.]+ [KMG]?i?B$/.test(memoryDevice),
+    "after the first survey the memory section gives the survey output and the device memory");
 
   // The minimum spanning tree of the elites: found during the run and at its
   // end, drawn on the chart by its button, and its extension factor shown in
@@ -483,7 +524,7 @@ try {
   });
   check(errorAlpha === 1, "the error text has a solid color");
 
-  await page.selectOption(".hifuku-app select >> nth=0", "geneA");
+  await page.selectOption(GENE, "geneA");
   // A paused run ends before the page clears its views.
   await page.waitForFunction(() => {
     const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
@@ -499,22 +540,22 @@ try {
   });
   await openExample(page, "ncldv_markers", false);
   await page.waitForTimeout(300);
-  const duringLoad = await primary.isDisabled() && await page.locator(".hifuku-app select >> nth=0").isDisabled();
+  const duringLoad = await primary.isDisabled() && await page.locator(GENE).isDisabled();
   await readout.filter({ hasText: loaded(EXAMPLE_NAMES.ncldv_markers) }).waitFor({ timeout: 60000 });
   await page.unroute("**/ncldv_markers/framework.json");
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
   // The Chart list puts the gene's recommended chart first; another chart
   // can be chosen, and the gene stays.
-  const chartList = page.locator(".hifuku-app select >> nth=1");
+  const chartList = page.locator(CHART);
   const charts = await chartList.evaluate((s) => Array.from(/** @type {HTMLSelectElement} */ (s).options,
     (o) => [o.value, o.textContent ?? ""]));
-  const geneBefore = await page.locator(".hifuku-app select >> nth=0").inputValue();
+  const geneBefore = await page.locator(GENE).inputValue();
   await chartList.selectOption(charts[1][0]);
   await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.endsWith(label),
     charts[1][0], { timeout: 60000 });
   check(/\(recommended\)$/.test(charts[0][1]) && !/recommended/.test(charts[1][1]) && charts.length > 2
-    && await page.locator(".hifuku-app select >> nth=0").inputValue() === geneBefore && await primary.isEnabled(),
+    && await page.locator(GENE).inputValue() === geneBefore && await primary.isEnabled(),
     "the Chart list starts with the gene's recommended chart, and another chart can be chosen for the gene");
   await chartList.selectOption(charts[0][0]);
   await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.endsWith(label),
@@ -524,12 +565,140 @@ try {
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   check(/Paused/.test((await readout.textContent()) ?? ""), "Stop pauses an NCLDV run at a checkpoint");
-  const genes = await page.locator(".hifuku-app select >> nth=0").locator("option").evaluateAll(
-    (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value));
-  await page.selectOption(".hifuku-app select >> nth=0", genes[1]);
-  await page.waitForTimeout(1000);
-  check((await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
-    "a new gene while paused discards the paused run");
+  const [ncldvFile] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download JSON" }).click()]);
+  const ncldvName = `ncldv_markers-branch_score-${await page.locator(GENE).inputValue()}-${charts[0][0]}-paused.json`;
+  console.log(`     download name: ${ncldvFile.suggestedFilename()}`);
+  check(ncldvFile.suggestedFilename() === ncldvName,
+    "a paused survey downloads under its data set, metric, gene and chart, with -paused");
+
+  // The selectors are the address of a survey.  The quartet metric is a new
+  // address, whose charts the page's chart search makes once for the data
+  // set; the branch score again shows the paused survey as it was left, with
+  // no second chart search.
+  const filledKeys = () => page.evaluate(async () => {
+    const m = await import("./widgets/simplex/simplex.js");
+    return [...m.viewOf(document.querySelector(".hifuku-app canvas.simplex")).values.keys()].sort();
+  });
+  const pausedKeys = await filledKeys();
+  const pausedAt = Number(/checkpoint (\d+)/.exec((await readout.textContent()) ?? "")?.[1] ?? NaN);
+  // Each text of the readout from here on, in order, so that a text that
+  // shows only for a moment is seen.
+  await page.evaluate(() => {
+    /** @type {string[]} */
+    const texts = [];
+    /** @type {any} */ (window).hifukuReadouts = texts;
+    const r = /** @type {Element} */ (document.querySelector(".hifuku-app .readout"));
+    new MutationObserver(() => texts.push(r.textContent ?? ""))
+      .observe(r, { childList: true, characterData: true, subtree: true });
+  });
+  const readouts = () => page.evaluate(() => /** @type {string[]} */ (/** @type {any} */ (window).hifukuReadouts.splice(0)));
+  const ncldvSearches = () => chartSearches.filter((l) => l.startsWith(`chart search: ${EXAMPLE_NAMES.ncldv_markers}, `));
+  await page.selectOption(METRIC, "quartet");
+  await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
+  const building = await readouts();
+  const quartetAddress = { keys: await filledKeys(), primary: await primary.textContent(), enabled: await primary.isEnabled() };
+  console.log(`     quartet build: ${building.filter((t) => /^Measuring|^Computing|^Choosing/.test(t)).length} progress lines`);
+  check(building.some((t) => /^Measuring the anchor pairs/.test(t)) && quartetAddress.keys.length === 0
+    && quartetAddress.primary === "Illuminate" && quartetAddress.enabled,
+  "the Metric selector's quartet runs the chart search with its progress in the readout, then shows an empty chart and Illuminate");
+  await page.selectOption(METRIC, "branch_score");
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  const returned = await filledKeys();
+  console.log(`     ${ncldvSearches().join(" | ")}; paused at checkpoint ${pausedAt}, ${pausedKeys.length} niches`);
+  check(pausedKeys.length > 0 && JSON.stringify(returned) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2,
+    "the branch score again shows the paused survey with the same filled niches and Resume, after two chart searches in all");
+
+  // The Surveys tool lists the kept surveys.  On the quartet address, it
+  // lists the paused branch-score survey.  Its Show as layer puts that
+  // survey's elites on the quartet chart, and a press on its row shows it.
+  const surveysButton = page.locator(".hifuku-app .rail-button[aria-controls=panel-surveys]");
+  await surveysButton.click();
+  const ncldvRows = page.locator(".hifuku-app .tool-surveys .surveys-group")
+    .filter({ has: page.locator("h3", { hasText: EXAMPLE_NAMES.ncldv_markers }) }).locator(".survey-row");
+  const pausedRow = ncldvRows.filter({ hasText: "paused" });
+  const pausedLabel = (await pausedRow.locator(".survey-label").textContent()) ?? "";
+  const currentBefore = await pausedRow.locator("button.survey-go[aria-current=true]").count();
+  await page.selectOption(METRIC, "quartet");
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 120000 });
+  const onQuartet = { rows: await ncldvRows.count(),
+    current: await pausedRow.locator("button.survey-go[aria-current=true]").count() };
+  console.log(`     surveys: ${pausedLabel}; ${onQuartet.rows} NCLDV row on the quartet address`);
+  check(/^Branch score · /.test(pausedLabel) && currentBefore === 1 && onQuartet.rows === 1 && onQuartet.current === 0,
+    "the Surveys tool lists the paused branch-score survey, current at its address, and on the quartet address, "
+    + "which has no survey, it is the data set's only row and is not current");
+  await pausedRow.getByRole("button", { name: "Show as layer" }).click();
+  await readout.filter({ hasText: `${pausedLabel} elites:` }).waitFor({ timeout: 10000 });
+  const elitesLayer = await page.evaluate(async (id) => {
+    const { viewOf } = await import("./widgets/simplex/simplex.js");
+    const view = /** @type {any} */ (viewOf(document.querySelector("canvas.simplex")));
+    return view.layers.find((/** @type {any} */ l) => l.id === id)?.points.length ?? 0;
+  }, `${pausedLabel} elites`);
+  console.log(`     layer: ${await readout.textContent()}`);
+  check(elitesLayer > 0 && /elites: [\d,]+ trees?/.test((await readout.textContent()) ?? ""),
+    "Show as layer puts the branch-score survey's elites on the quartet chart, with a note in the readout");
+  await pausedRow.locator("button.survey-go").click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(JSON.stringify(await filledKeys()) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2
+    && await pausedRow.locator("button.survey-go[aria-current=true]").count() === 1,
+    "a press on the paused survey's row shows that survey, with no chart search");
+  // A press on a row of another data set shows that data set and its survey,
+  // with no chart search, and keeps the survey that was left.
+  const otherGroup = page.locator(".hifuku-app .tool-surveys .surveys-group")
+    .filter({ hasNot: page.locator("h3", { hasText: EXAMPLE_NAMES.ncldv_markers }) })
+    .filter({ has: page.locator("button.survey-go:not([disabled])") }).first();
+  const otherName = (await otherGroup.locator("h3").textContent()) ?? "";
+  const otherRow = otherGroup.locator(".survey-row").filter({ has: page.locator("button.survey-go:not([disabled])") }).first();
+  const rowGene = ((await otherRow.locator(".survey-label").textContent()) ?? "").split(" · ")[1];
+  const searchesAtRow = chartSearches.length;
+  await otherRow.locator("button.survey-go").click();
+  await otherRow.locator("button.survey-go[aria-current=true]").waitFor({ timeout: 120000 });
+  const otherGenes = await page.locator(GENE).evaluate((s) =>
+    Array.from(/** @type {HTMLSelectElement} */ (s).options, (o) => o.value));
+  console.log(`     other data set: ${otherName}, gene ${rowGene}; ${await otherRow.locator(".survey-meta").textContent()}`);
+  check(otherName !== "" && await page.locator(GENE).inputValue() === rowGene && !otherGenes.includes(pausedLabel.split(" · ")[1])
+    && chartSearches.length === searchesAtRow && /paused/.test((await pausedRow.textContent()) ?? "")
+    && await pausedRow.locator("button.survey-go[aria-current=true]").count() === 0,
+    "a press on a row of another data set shows that data set's survey with no chart search, and keeps the survey left");
+  await pausedRow.locator("button.survey-go").click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(JSON.stringify(await filledKeys()) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2,
+    "a press on the paused survey's row from the other data set shows it again as it was left");
+  await surveysButton.click();
+
+  // A new gene during a run saves the survey at the next checkpoint, and the
+  // first gene again shows it paused there; Resume runs on from that
+  // checkpoint.
+  const firstGene = await page.locator(GENE).inputValue();
+  const otherGene = (await page.locator(GENE).locator("option:not([disabled])").evaluateAll(
+    (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value))).find((g) => g !== firstGene);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await reached(pausedAt + 1);
+  await readouts();
+  await page.selectOption(GENE, /** @type {string} */ (otherGene));
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 120000 });
+  const leaving = await readouts();
+  check(leaving.includes("Saving the survey at the next checkpoint...") && (await filledKeys()).length === 0,
+    "a new gene during a run saves the survey at the next checkpoint, and the new gene shows Illuminate");
+  await page.selectOption(GENE, firstGene);
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  const leftAt = Number(/checkpoint (\d+)/.exec((await readout.textContent()) ?? "")?.[1] ?? NaN);
+  await readouts();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await reached(leftAt + 1);
+  const nextIndex = Number((await readouts()).map((t) => /^Checkpoint (\d+) of/.exec(t)?.[1]).find(Boolean) ?? NaN);
+  console.log(`     left at checkpoint ${leftAt}; the run went on at checkpoint ${nextIndex}`);
+  check(leftAt > pausedAt && nextIndex === leftAt + 1,
+    "the first gene again shows the survey saved at the leave, and Resume runs on from that checkpoint");
+  await primary.click();
+  await page.waitForFunction(() => ["Resume", "Continue"].includes(
+    document.querySelector(".hifuku-app .md-button--primary")?.textContent ?? ""), null, { timeout: 120000 });
   // Clear all saved data removes every item, and nothing is saved for the
   // rest of the visit.  The next visit is the first state again: the
   // welcome shows, and without Save it shows at each visit.  (Last, as the
@@ -597,13 +766,14 @@ try {
   const app = phone.locator(".hifuku-app");
   const sheetHeight = () => app.evaluate((a) => /** @type {HTMLElement} */ (a).dataset.sheet);
   const phoneFits = await phone.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
-  check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest",
-    "on a phone the application fits the screen, with the sheet at rest");
+  check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest"
+    && await phone.locator(METRIC).isVisible() && await phone.locator(METRIC).isEnabled(),
+    "on a phone the application fits the screen, with the sheet at rest and the Metric to choose before data is loaded");
   await openExample(phone, "synthetic_2d");
   // The gene and the chart are behind one picker.
   await phone.locator(".hifuku-app .picker").tap();
   const pickerOpen = await phone.locator(".hifuku-app .pickers select").first().isVisible();
-  await phone.selectOption(".hifuku-app select >> nth=0", "geneB");
+  await phone.selectOption(GENE, "geneB");
   check(pickerOpen && await phone.locator(".hifuku-app .pickers").isHidden()
     && /geneB/.test((await phone.locator(".hifuku-app .picker").textContent()) ?? ""),
     "on a phone the picker shows the selects, closes on a choice, and names the gene");
@@ -661,13 +831,27 @@ try {
   check(afterTap === "rest" && afterUp === "open" && await sheetHeight() === "rest",
     "on a phone a tap on the grip lowers and raises the sheet, and a swipe moves it up and down");
   // Restart and Download are in a menu, with the data, the examples, the
-  // diagnostics and the help; after a run the primary button is Continue.
+  // surveys, the diagnostics and the help; after a run the primary button is
+  // Continue.
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
   check(JSON.stringify(menuItems) === JSON.stringify(["Restart", "Download JSON", "Open alignments…",
-    ...Object.values(EXAMPLE_NAMES), "Diagnostics", "Help", "Settings"])
+    ...Object.values(EXAMPLE_NAMES), "Surveys", "Diagnostics", "Help", "Settings"])
     && (await phone.locator(".hifuku-app .md-button--primary").textContent()) === "Continue",
-    "on a phone the menu holds Restart, Download, Open alignments, the examples, the diagnostics, the help and the settings, after a run whose primary button is Continue");
+    "on a phone the menu holds Restart, Download, Open alignments, the examples, the surveys, the diagnostics, "
+    + "the help and the settings, after a run whose primary button is Continue");
+  // The surveys open over the trace and the tree, as the diagnostics do.
+  await phone.locator(".hifuku-app .menu button", { hasText: "Surveys" }).tap();
+  await phone.waitForTimeout(300);
+  const surveysOver = await phone.locator(".hifuku-app .tool-surveys").isVisible()
+    && await phone.locator(".hifuku-app .tool-tree").isHidden()
+    && await phone.locator(".hifuku-app .tool-surveys .survey-row").count() > 0;
+  await phone.locator(".hifuku-app .tool-surveys .tool-close").tap();
+  await phone.waitForTimeout(300);
+  check(surveysOver && await phone.locator(".hifuku-app .tool-surveys").isHidden()
+    && await phone.locator(".hifuku-app .tool-tree").isVisible(),
+    "on a phone the surveys open from the menu over the trace and the tree, and close back to them");
+  await phone.locator(".hifuku-app .more").tap();
   // The diagnostics open over the trace and the tree, and their close button
   // shows the trace and the tree again.
   await phone.locator(".hifuku-app .menu button", { hasText: "Diagnostics" }).tap();
@@ -702,10 +886,13 @@ try {
     "a wide window has the wide layout, with the tools stacked");
   await phone.close();
 
-  // A ZIP archive of alignments dropped on the chart becomes a framework
-  // the page builds, with its genes and its recommended chart.
+  // A ZIP archive of alignments dropped on the chart is read, with its
+  // genes and its recommended chart.  Its alignments are those of the
+  // synthetic example, which is open, so the page goes to that data set
+  // with no new chart search.
   const archives = JSON.parse(await readFile(new URL("./fixtures/archives.json", import.meta.url), "utf8"));
   const zip = archives.cases.find((/** @type {any} */ c) => c.name === "genes.zip");
+  const searchesBefore = chartSearches.length;
   await page.evaluate((data) => {
     const dt = new DataTransfer();
     dt.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "genes.zip"));
@@ -714,20 +901,21 @@ try {
       area.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
     }
   }, zip.data);
-  await readout.filter({ hasText: loaded("Your alignments (3 genes, 8 taxa)") }).waitFor({ timeout: 120000 });
+  await readout.filter({ hasText: /README\.txt was not loaded/ }).waitFor({ timeout: 120000 });
   const built = await page.evaluate(() => {
-    const [genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
+    const [, genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
     return { genes: Array.from(genes.options, (o) => o.value), chart: charts.selectedOptions[0]?.textContent };
   });
   check(built.genes.join() === "geneA,geneB,geneC" && built.chart === "geneA+geneB+geneC (recommended)"
-    && /README\.txt was not loaded/.test((await readout.textContent()) ?? "") && await primary.isEnabled(),
-    "a dropped ZIP of alignments becomes a framework the page builds, with its genes, and names what it skipped");
+    && (await readout.textContent())?.startsWith(`${EXAMPLE_NAMES.synthetic_2d}: `)
+    && chartSearches.length === searchesBefore && await primary.isEnabled(),
+    "a dropped ZIP of the open example's alignments goes to that data set with no new chart search, and names what it skipped");
   await primary.click();
   await reached(2);
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   check(await page.getByRole("button", { name: "Resume" }).isVisible(),
-    "a survey runs on the framework the page built, past its second checkpoint, and pauses");
+    "a survey runs on the data set of the ZIP, past its second checkpoint, and pauses");
 
   // Open alignments, in the menu once data is loaded, reads the files the
   // reader chooses; a file that is not an alignment shows in the Gene list,
@@ -740,7 +928,7 @@ try {
       mimeType: "text/plain", buffer: Buffer.from(/** @type {string} */ (text)) })),
     { name: "geneD.fasta", mimeType: "text/plain", buffer: Buffer.from(">T01\nAC\n>T02\nAC\n") }]);
   await readout.filter({ hasText: loaded("Your alignments (3 genes, 8 taxa)") }).waitFor({ timeout: 120000 });
-  const opened = await page.locator(".hifuku-app select >> nth=0").evaluate((s) =>
+  const opened = await page.locator(GENE).evaluate((s) =>
     Array.from(/** @type {HTMLSelectElement} */ (s).options, (o) => [o.textContent, o.disabled]));
   check(opened.length === 4 && opened[3][1] === true && /^geneD \(not usable: /.test(String(opened[3][0]))
     && /1 file was not usable/.test((await readout.textContent()) ?? ""),
@@ -750,8 +938,14 @@ try {
   // with an unknown taxon has no place and the readout says why, a click on
   // a pin shows its tree under its name, and the layer's button cycles its
   // mode.  Last, so that the pins are not under any niche an earlier check
-  // clicks.
+  // clicks.  The example shows the survey paused above, so a gene with no
+  // survey gives an empty chart.
   await openExample(page, "synthetic_2d");
+  await page.selectOption(GENE, "geneC");
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 60000 });
   const trees = "(((T01:0.1,T02:0.1):0.05,(T03:0.1,T04:0.1):0.05):0.02,((T05:0.1,T06:0.1):0.05,(T07:0.1,T08:0.1):0.05):0.02);\n"
     + "((T01:0.1,X99:0.1):0.05,T02:0.1,T03:0.1);\n"
     + "(((T01:0.1,T03:0.1):0.05,(T02:0.1,T04:0.1):0.05):0.02,((T05:0.1,T07:0.1):0.05,(T06:0.1,T08:0.1):0.05):0.02);\n";
@@ -810,23 +1004,33 @@ try {
       "Anchors, shown with names", "Anchors, shown with names and the triangle"]),
   "a click on an anchor shows its neighbor-joining tree, and the anchors' button cycles the frame");
 
-  // The quartet example opens as its file holds it.  A survey that pauses
-  // gets the minimum spanning tree of its elites' quartet distances, which
-  // the GPU finds; the download is schema 5 with the metric; and a dropped
-  // tree is placed with the placement of the gene shown.
+  // The NCLDV example under the quartet metric, whose charts the page's
+  // chart search makes.  A survey that pauses gets the minimum spanning tree
+  // of its elites' quartet distances, which the GPU finds; the download is
+  // schema 6 with the metric; and a dropped tree is placed with the
+  // placement of the gene shown.
   /** What the page logs of the quartet columns and pair distances. @type {string[]} */
   const quartetLogs = [];
   page.on("console", (m) => { if (/^quartet (columns|pair distances):/.test(m.text())) quartetLogs.push(m.text()); });
-  await openExample(page, "ncldv_markers_quartet", false);
-  await readout.filter({ hasText: "the framework as hifuku built it in Python" }).waitFor({ timeout: 120000 });
+  await openExample(page, "ncldv_markers");
+  await page.selectOption(METRIC, "quartet");
+  await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
+  // The chart that Python chose first, in the quartet framework that the
+  // export writes from the same alignments, for its first gene.
+  const exportedChart = JSON.parse(await readFile(join(site, "app/data/examples/ncldv_markers_quartet/framework.json"),
+    "utf8")).chart;
+  if (await page.locator(GENE).inputValue() !== exportedChart.genes[0]) {
+    await page.selectOption(GENE, exportedChart.genes[0]);
+    await page.waitForFunction((g) => document.querySelector(".hifuku-app .picker-label")?.textContent?.includes(` · ${g} · `),
+      exportedChart.genes[0], { timeout: 60000 });
+  }
   const quartetShown = await page.evaluate(() => {
-    const [genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
+    const [, genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
     return { genes: genes.options.length, charts: Array.from(charts.options, (o) => o.textContent) };
   });
-  console.log(`     quartet example: ${quartetShown.genes} genes, charts ${quartetShown.charts.join(" | ")}`);
-  check(quartetShown.genes === 10 && quartetShown.charts.length === 1 && /\(recommended\)$/.test(quartetShown.charts[0])
-    && /builds frameworks with the branch score only/.test((await readout.textContent()) ?? ""),
-  "the quartet example opens as its file holds it, with its genes, its one chart and the note that the page builds with the branch score only");
+  console.log(`     quartet charts: ${quartetShown.genes} genes, ${quartetShown.charts.length} charts, first ${quartetShown.charts[0]}`);
+  check(quartetShown.genes === 10 && quartetShown.charts[0] === `${exportedChart.label} (recommended)`,
+  "the NCLDV example under the quartet metric has its genes, and first the chart that Python chose for the gene");
   await primary.click();
   await reached(2);
   await primary.click();
@@ -851,9 +1055,21 @@ try {
   const quartetSurvey = JSON.parse(await readFile(await quartetFile.path(), "utf8"));
   console.log(`     quartet download: schema ${quartetSurvey.schema_version}, metric ${quartetSurvey.metric}, ` +
               `gene ${quartetSurvey.gene}, quartet_n ${quartetSurvey.quartet_n}, ${quartetSurvey.elites.length} elites`);
-  check(quartetSurvey.schema_version === 5 && quartetSurvey.metric === "quartet" && Number.isInteger(quartetSurvey.quartet_n)
+  check(quartetSurvey.schema_version === 6 && quartetSurvey.metric === "quartet" && Number.isInteger(quartetSurvey.quartet_n)
+    && /^[0-9a-f]{64}$/.test(quartetSurvey.dataset_id)
     && quartetSurvey.placement_anchors?.dist.length === 3 && quartetSurvey.elites.length > 0,
-  "the quartet survey downloads as schema 5 JSON with the metric and the placement");
+  "the quartet survey downloads as schema 6 JSON with the metric, the data set id and the placement");
+  // The downloads menu saves the quartet survey's elites' trees, one on each line.
+  await page.getByRole("button", { name: "Downloads", exact: true }).click();
+  const quartetEntry = page.getByRole("menu", { name: "Downloads" })
+    .getByRole("group", { name: new RegExp(` · Quartet · ${quartetSurvey.gene} · `) });
+  const [treesFile] = await Promise.all([page.waitForEvent("download"),
+    quartetEntry.getByRole("menuitem", { name: "Trees (Newick)" }).click()]);
+  const treeLines = (await readFile(await treesFile.path(), "utf8")).split("\n").filter((l) => l !== "");
+  const withTree = quartetSurvey.elites.filter((/** @type {any} */ e) => e.newick).length;
+  console.log(`     trees download: ${treesFile.suggestedFilename()}, ${treeLines.length} trees of ${withTree} elites with a tree`);
+  check(treeLines.length === withTree && withTree > 0 && treesFile.suggestedFilename().endsWith("-paused.nwk"),
+    "Trees (Newick) in the downloads menu saves a line for each of the quartet survey's elites that has a tree");
   const quartetTrees = `${quartetSurvey.elites[0].newick}\n((Q1:0.1,Q2:0.1):0.1,(Q3:0.1,Q4:0.1):0.1);\n`;
   await page.evaluate((text) => {
     const dt = new DataTransfer();
@@ -876,6 +1092,35 @@ try {
     && Number.isNaN(quartetPlaced[2]) && /2 trees, of which 1 has no place.*lacks/.test(quartetReadout),
   "a dropped Newick file gets places on the quartet chart, and a tree that lacks placement taxa has none, with why");
 
+  // A return to the paused quartet survey shows its kept minimum spanning
+  // tree, and does not find the pair distances again.
+  const linksNow = async () => page.evaluate(async () => {
+    const m = await import("./widgets/simplex/simplex.js");
+    return m.viewOf(document.querySelector(".hifuku-app canvas.simplex")).links.length / 4;
+  });
+  /** The text of the tree's line in the diagnostics. */
+  const mstLine = () => page.evaluate(() => [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === "MST extension")?.nextElementSibling?.firstElementChild?.textContent ?? "");
+  const quartetGene = await page.locator(GENE).inputValue();
+  const pairLines = quartetLogs.filter((l) => l.startsWith("quartet pair distances:")).length;
+  const keptMst = await mstLine();
+  const awayGene = (await page.locator(GENE).locator("option:not([disabled])").evaluateAll(
+    (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value))).find((g) => g !== quartetGene);
+  await page.selectOption(GENE, /** @type {string} */ (awayGene));
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 120000 });
+  await page.selectOption(GENE, quartetGene);
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  await page.waitForTimeout(1500);
+  const returnedLinks = await linksNow();
+  const returnedMst = await mstLine();
+  console.log(`     quartet return: ${returnedLinks} links, MST ${returnedMst}`);
+  check(quartetLogs.filter((l) => l.startsWith("quartet pair distances:")).length === pairLines
+    && returnedLinks === quartetLinks && returnedMst === keptMst,
+  "a return to the paused quartet survey shows its kept minimum spanning tree, with no new pair distances");
+
   // Resume clears the tree of the pause.  At the next pause, the Stop of the
   // tree's line stops the fill, and the survey stays paused.
   /** The text of the tree's line, and whether its Stop shows. */
@@ -885,7 +1130,12 @@ try {
     const stop = /** @type {HTMLButtonElement|null|undefined} */ (dd?.querySelector("button"));
     return { text: dd?.firstElementChild?.textContent ?? "", stop: Boolean(stop && !stop.hidden) };
   });
+  // The survey was kept at the return above, so Resume opens its backend
+  // from the saved state before the run goes on.
   await primary.click();
+  await page.waitForFunction(() => /next pause/.test([...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === "MST extension")?.nextElementSibling?.firstElementChild?.textContent ?? ""),
+  null, { timeout: 120000 }).catch(() => {});
   const quartetResumed = await mstState();
   const resumedLinks = await page.evaluate(async () => {
     const m = await import("./widgets/simplex/simplex.js");

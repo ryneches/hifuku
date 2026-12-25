@@ -76,13 +76,120 @@ export function releaseOf(version) {
   return /^\d+(\.\d+)*/.exec(String(version))?.[0] ?? String(version);
 }
 
+/** The format identifier of a saved device state. */
+export const SAVED_STATE_FORMAT = "hifuku-saved-state";
+/** The version of the saved device state's format. */
+export const SAVED_STATE_VERSION = 1;
+
+/** The buffers that a saved device state holds: those that a pass reads from an earlier pass. */
+const PERSISTENT_BUFFERS = ["pool", "pool_state", "slot_map", "stats", "walk_rng"];
+
+/**
+ * The fields that a saved device state must share with the backend that
+ * restores it, in the order in which restore compares them.
+ * @typedef {{format: string, version: number, adapter: string, arithmetic: string, walkers: number,
+ *   capacity: number, taskDigest: string, frameworkDigest: string}} SavedStateHeader
+ */
+
+/** The sentence that follows each reason why a saved state cannot be restored here. */
+export const READ_ONLY_NOTE = "A survey goes on bit for bit only on the device that saved it, so here it can be "
+  + "viewed, downloaded and shown as a layer, but not continued.";
+
+/**
+ * The name of an adapter for a reader, from its identity (adapterIdentity):
+ * its names, or its limits when the browser names none.
+ * @param {string} identity
+ */
+function adapterName(identity) {
+  try {
+    const parts = JSON.parse(identity);
+    if (parts[0] === "limits") return `an unnamed GPU with the limits ${parts.slice(1).join(", ")}`;
+    return parts.filter(Boolean).join(" ") || identity;
+  } catch {
+    return identity;
+  }
+}
+
+/**
+ * Why a saved state cannot be restored in a backend with the header here, or
+ * null when the headers are equal.  The fields are compared in this order:
+ * the format and its version, the adapter, the arithmetic, the walker count,
+ * the pool's capacity, the task digest and the framework digest.  The reason
+ * names the first field that differs and its two values, and READ_ONLY_NOTE
+ * follows it.
+ * @param {SavedStateHeader} saved
+ * @param {SavedStateHeader} here
+ * @returns {string|null}
+ */
+export function restoreRefusal(saved, here) {
+  /** @type {string|null} */
+  let reason = null;
+  if (saved.format !== here.format) {
+    reason = `This saved state has the format ${saved.format}. This page reads the format ${here.format}.`;
+  } else if (saved.version !== here.version) {
+    reason = `This saved state has version ${saved.version} of its format. This page reads version ${here.version}.`;
+  } else if (saved.adapter !== here.adapter) {
+    let [a, b] = [adapterName(saved.adapter), adapterName(here.adapter)];
+    if (a === b) [a, b] = [saved.adapter, here.adapter];
+    reason = `This survey was saved on another GPU (${a}). This page runs on ${b}.`;
+  } else if (saved.arithmetic !== here.arithmetic) {
+    reason = `This survey was saved with the arithmetic ${saved.arithmetic}. This page uses ${here.arithmetic}.`;
+  } else if (saved.walkers !== here.walkers) {
+    reason = `This survey was saved with ${saved.walkers} walkers. This device opens it with ${here.walkers}.`;
+  } else if (saved.capacity !== here.capacity) {
+    reason = `This survey was saved with a pool capacity of ${saved.capacity} slots. This device opens a pool `
+      + `of ${here.capacity} slots.`;
+  } else if (saved.taskDigest !== here.taskDigest) {
+    reason = `This saved state has the task digest ${saved.taskDigest}. This survey has ${here.taskDigest}.`;
+  } else if (saved.frameworkDigest !== here.frameworkDigest) {
+    reason = `This saved state has the framework digest ${saved.frameworkDigest}. This chart has `
+      + `${here.frameworkDigest}.`;
+  }
+  return reason === null ? null : `${reason} ${READ_ONLY_NOTE}`;
+}
+
+/** A saved state that a backend cannot restore.  Its reason is from restoreRefusal. */
+export class SavedStateRefused extends Error {
+  /** @param {string} reason */
+  constructor(reason) {
+    super(reason);
+    this.name = "SavedStateRefused";
+    /** Why the saved state cannot be restored, for the reader. */
+    this.reason = reason;
+  }
+}
+
+/**
+ * The device state of a survey and the host fields that a resumed run
+ * reads.  Each buffer has a list of ranges.  A range holds the words that
+ * start at its word offset in the buffer.
+ * @typedef {{header: SavedStateHeader, buffers: Record<string, {offset: number, words: Uint32Array}[]>,
+ *   host: {rng: import("@hifuku/exact/pcg64.js").Pcg64State, knownNiche: Int32Array,
+ *          knownSlot: Int32Array, lastBest: number}}} SavedState
+ */
+
+/**
+ * The identity of an adapter, as JSON: its vendor, architecture, device and
+ * description.  An adapter that the browser does not name is known by the
+ * device's limits, which tell most GPUs apart.
+ * @param {GPUDevice} device
+ * @param {any} info  the adapter's information, where the page has it
+ * @returns {string}
+ */
+export function adapterIdentity(device, info) {
+  const named = info ?? /** @type {any} */ (device).adapterInfo ?? {};
+  const names = [named.vendor, named.architecture, named.device, named.description];
+  const adapter = names.some(Boolean) ? names
+    : ["limits", device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize,
+       device.limits.maxComputeWorkgroupStorageSize, device.limits.maxComputeInvocationsPerWorkgroup];
+  return JSON.stringify(adapter);
+}
+
 /**
  * The walker probe's cache key, as walker_probe.cache_key: the adapter, the
  * release of Hifuku that exported the page's data, the state count and the
  * walk steps.  The taxon and pattern counts are not in it: they set the
  * gene's size, by which the probe chooses among the sweeps under the key.
- * An adapter that the browser does not name is known by the device's
- * limits, which tell most GPUs apart.
  * @param {GPUDevice} device
  * @param {any} info  the adapter's information, where the page has it
  * @param {any} framework
@@ -90,14 +197,10 @@ export function releaseOf(version) {
  * @returns {string}
  */
 export function probeKey(device, info, framework, task) {
-  const named = info ?? /** @type {any} */ (device).adapterInfo ?? {};
-  const names = [named.vendor, named.architecture, named.device, named.description];
-  const adapter = names.some(Boolean) ? names
-    : ["limits", device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize,
-       device.limits.maxComputeWorkgroupStorageSize, device.limits.maxComputeInvocationsPerWorkgroup];
   const C = framework.constants;
   return JSON.stringify({
-    adapter, hifuku: releaseOf(C.hifuku_version), fraction: C.walker_probe_fraction,
+    adapter: JSON.parse(adapterIdentity(device, info)), hifuku: releaseOf(C.hifuku_version),
+    fraction: C.walker_probe_fraction,
     smallest: C.walker_probe_smallest,
     states: task.inputs.sizes.n_states, walkSteps: task.K });
 }
@@ -109,7 +212,7 @@ export function probeKey(device, info, framework, task) {
  * passes.  The survey's buffers are destroyed before the return.
  * @param {GPUDevice} device
  * @param {import("./gpu/kernels.js").Kernels} kernels
- * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
+ * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
  * @param {any} framework
  * @param {any} task  a task that completeTask has completed
  * @param {number} walkers
@@ -158,6 +261,8 @@ export class Backend {
     this.lastBest = -Infinity;
     /** The longest submission of the last batch, in seconds. */
     this.lastSubmitSeconds = 0;
+    /** Whether submitBatch has run a pass, after which restore refuses. */
+    this.submitted = false;
     /**
      * How open chose the walker count: stated, the device's bound, a probe,
      * or the probe's cache (a sweep of this size, or interpolated or scaled
@@ -167,6 +272,12 @@ export class Backend {
      *   from: {size: number, walkers: number}[], walkers: number, capacity: number, seeds: number}|null}
      */
     this.fit = null;
+    /**
+     * The adapter and the float-float arithmetic on which the survey runs,
+     * which open sets.
+     * @type {{adapter: string, arithmetic: string}}
+     */
+    this.identity = { adapter: "", arithmetic: "" };
   }
 
   /** The bytes of every buffer this survey holds on the device. */
@@ -198,7 +309,7 @@ export class Backend {
    * chosen.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
-   * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
+   * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} exported  a task of framework.json
    * @param {{M?: number, capacity?: number, probe?: boolean, adapterInfo?: any, storage?: Storage|null,
@@ -288,6 +399,7 @@ export class Backend {
         }
         const opened = new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
         opened.fit = { ...fit, walkers, capacity: built.capacity, seeds: built.nSeeds };
+        opened.identity = { adapter: adapterIdentity(device, adapterInfo), arithmetic: arithmetic.name };
         return opened;
       }
       resident.release();
@@ -303,6 +415,30 @@ export class Backend {
       const reasons = [memory, invalid].filter((e) => e).map((e) => /** @type {GPUError} */ (e).message);
       throw new Error(`the survey's buffers could not be set up on this GPU: ${reasons.join("; ")}`);
     }
+  }
+
+  /**
+   * A backend opened as open opens it, at the walker count and the pool's
+   * capacity of a saved state, with the saved state restored.  Use reopen
+   * to continue a saved survey.
+   * @param {GPUDevice} device
+   * @param {import("./gpu/kernels.js").Kernels} kernels
+   * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
+   * @param {any} framework
+   * @param {any} exported  a task of framework.json
+   * @param {SavedState} saved
+   * @param {Parameters<typeof Backend.open>[5]} [options]  the options of open, other than M and capacity
+   */
+  static async reopen(device, kernels, arithmetic, framework, exported, saved, options = {}) {
+    const backend = await Backend.open(device, kernels, arithmetic, framework, exported,
+      { ...options, M: saved.header.walkers, capacity: saved.header.capacity });
+    try {
+      await backend.restore(saved);
+    } catch (error) {
+      backend.release();
+      throw error;
+    }
+    return backend;
   }
 
   /**
@@ -323,6 +459,7 @@ export class Backend {
       ? this.framework.constants.parent_tier_top * (this.lastBest - loglFloor) : Infinity;
     const claimed = await this.archive.occupiedSlots();
     this.lastSubmitSeconds = 0;
+    this.submitted = true;
     for (let p = 0; p < passes; p++) {
       const s = slots.subarray(p * M, (p + 1) * M);
       const bad = s.findIndex((x) => x < 0 || x >= claimed);
@@ -493,6 +630,98 @@ export class Backend {
   /** The host generator's state. */
   hostRngState() {
     return this.rng.state;
+  }
+
+  /** The header of a saved state of this backend. @returns {SavedStateHeader} */
+  stateHeader() {
+    return { format: SAVED_STATE_FORMAT, version: SAVED_STATE_VERSION,
+             adapter: this.identity.adapter, arithmetic: this.identity.arithmetic,
+             walkers: this.task.M, capacity: this.archive.capacity,
+             taskDigest: this.task.task_digest, frameworkDigest: this.framework.framework_digest };
+  }
+
+  // The resident buffers of a survey fall into three classes, by what a
+  // pass reads of them:
+  //   input: written by the setup and only read by the kernels.  These are
+  //     walk_peel_inputs (the gene's packed alignment), walk_place_data and
+  //     walk_model.  A backend opened on the same task makes them again.
+  //   persistent: read by a pass from what an earlier pass wrote.  These are
+  //     pool, pool_state, slot_map, stats and walk_rng.  Of pool and
+  //     pool_state, a pass reads only the claimed slots.
+  //   scratch: written in each pass before the pass reads them.  These are
+  //     cand, cand_state, winners and every walker buffer other than
+  //     walk_rng.  The first step of each pass rebuilds every matrix and
+  //     peels every node, so walk_prev_lengths, walk_prev_children and
+  //     walk_peel_state carry nothing from one pass to the next.
+  // The host fields that a resumed run reads are the generator of the
+  // parents (rng), the niches and slots of the parents (knownNiche,
+  // knownSlot), and the best fitness at the last read of the statistics
+  // (lastBest).  A run carried on from a finished survey submits before it
+  // reads the statistics, so lastBest sets the parent tier of its first pass.
+
+  /**
+   * The persistent buffers and the host fields of this survey, as the
+   * device holds them after the last submission.  Of pool and pool_state,
+   * only the claimed slots are read: one range for each field of pool, and
+   * one range of pool_state.  The setup writes the other slots, and nothing
+   * writes them before the pool claims them, so a backend of the same setup
+   * holds the same words there.
+   * @returns {Promise<SavedState>}
+   */
+  async saveState() {
+    const r = this.resident;
+    const claimed = await this.archive.occupiedSlots();
+    /** @param {string} name @param {number} lo @param {number} hi */
+    const range = async (name, lo, hi) => ({ offset: lo, words: await r.read(name, lo, hi) });
+    /** @type {SavedState["buffers"]} */
+    const buffers = { pool: [] };
+    for (const [field, width] of /** @type {[string, number][]} */ (this.framework.layout.pool_fields)) {
+      const at = this.archive.pool[field];
+      buffers.pool.push(await range("pool", at, at + width * claimed));
+    }
+    buffers.pool_state = [await range("pool_state", 0, claimed * this.archive.stateDim)];
+    for (const name of ["slot_map", "stats", "walk_rng"]) {
+      buffers[name] = [await range(name, 0, r.get(name).words)];
+    }
+    return {
+      header: this.stateHeader(), buffers,
+      host: { rng: this.rng.state, knownNiche: Int32Array.from(this.knownNiche),
+              knownSlot: Int32Array.from(this.knownSlot), lastBest: this.lastBest },
+    };
+  }
+
+  /**
+   * Write a saved state into this backend's buffers and host fields.  The
+   * saved state must have the header of this backend.  If a field of the
+   * header differs, restore throws a SavedStateRefused whose reason names
+   * the first such field (restoreRefusal).
+   * The saved state holds only the claimed slots of the pool.  The other
+   * slots must hold what the setup wrote, so restore throws on a backend
+   * that has run a pass.  Use reopen to continue a saved survey.  restore
+   * also throws for a buffer that saveState does not write.
+   * @param {SavedState} saved
+   */
+  async restore(saved) {
+    if (this.submitted) {
+      throw new Error("this backend has run a pass, and a saved state can be restored only into a "
+        + "backend that has run no pass. Open a new backend with Backend.reopen.");
+    }
+    for (const name of Object.keys(saved.buffers)) {
+      if (!PERSISTENT_BUFFERS.includes(name)) {
+        throw new Error(`the saved state holds the buffer ${name}, which a saved state does not hold`);
+      }
+    }
+    const reason = restoreRefusal(saved.header, this.stateHeader());
+    if (reason !== null) throw new SavedStateRefused(reason);
+    for (const [name, ranges] of Object.entries(saved.buffers)) {
+      for (const { offset, words } of ranges) {
+        this.resident.write(name, offset, /** @type {Uint32Array<ArrayBuffer>} */ (words));
+      }
+    }
+    this.rng = new Pcg64(saved.host.rng);
+    this.knownNiche = Int32Array.from(saved.host.knownNiche);
+    this.knownSlot = Int32Array.from(saved.host.knownSlot);
+    this.lastBest = saved.host.lastBest;
   }
 
   /** Destroy the device buffers. */

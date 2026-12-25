@@ -1,5 +1,5 @@
-// The survey JSON of schema 5: the metric, and for the quartet metric its
-// constants and the placement of the gene.
+// The survey JSON of schema 6: the metric, the identity of the data set, and
+// for the quartet metric its constants and the placement of the gene.
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { surveyJson } from "../../docs/app/format.js";
@@ -30,13 +30,16 @@ async function setup(example) {
   return { fw, task: sizedTask(buildSetup(fw, first, { M: 64, limits: fw.constants.export_limits })) };
 }
 
-test("a branch-score survey has the schema 4 keys and the metric, each with the value its source gives", async () => {
+/** The identity of a data set, as datasetId gives it. */
+const DATASET_ID = "ab".repeat(32);
+
+test("a branch-score survey has the schema 4 keys, the metric and the data set id, each with the value its source gives", async () => {
   const { fw, task } = await setup("synthetic_2d");
-  const out = surveyJson(fw, task, RESULT, DEVICE);
-  expect(Object.keys(out).sort()).toEqual([...SCHEMA_4_KEYS, "metric"].sort());
+  const out = surveyJson(fw, task, RESULT, DEVICE, null, DATASET_ID);
+  expect(Object.keys(out).sort()).toEqual([...SCHEMA_4_KEYS, "metric", "dataset_id"].sort());
   const p = task.params;
   expect(out).toEqual({
-    format: "hifuku-web-survey", schema_version: 5, metric: "branch_score",
+    format: "hifuku-web-survey", schema_version: 6, metric: "branch_score", dataset_id: DATASET_ID,
     dataset: fw.dataset, framework_digest: fw.framework_digest, model: fw.model,
     chart: task.chart, chart_anchors: fw.chart.anchors, gene: task.gene, task_digest: task.task_digest,
     seed: p.seed, n_iters: p.n_iters, n_walkers: task.M, checkpoint_every: task.per_checkpoint, params: p,
@@ -65,9 +68,10 @@ test("a quartet survey holds the constants of the metric and the placement, with
   for (const held of [salt, BigInt(salt)]) {
     const quartetFw = { ...fw, metric: "quartet",
       quartet: { k: 12.5, rho: 0.25, x_star: 1.75, salt: held, n: 16384, min_taxa: 25 } };
-    const out = surveyJson(quartetFw, task, RESULT, DEVICE, /** @type {any} */ (placement));
+    const out = surveyJson(quartetFw, task, RESULT, DEVICE, /** @type {any} */ (placement), DATASET_ID);
     expect(out.metric).toBe("quartet");
-    expect(out.schema_version).toBe(5);
+    expect(out.schema_version).toBe(6);
+    expect(out.dataset_id).toBe(DATASET_ID);
     expect(out.quartet).toEqual({ k: 12.5, rho: 0.25, x_star: 1.75, salt, cap: 16384 });
     expect(typeof out.quartet.salt).toBe("string");
     expect(out.quartet_n).toBe(7689);

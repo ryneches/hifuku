@@ -1,12 +1,14 @@
 import { expect, test } from "vitest";
-import { continueSettings, controlsFor, nextState } from "../../docs/app/controls.js";
+import { continueSettings, controlsFor, nextState, openKept } from "../../docs/app/controls.js";
 
 test("each state has its primary label and its enabled controls", () => {
   expect(controlsFor("ready")).toEqual({ primary: { label: "Illuminate", enabled: true, animated: false },
     restart: false, download: false, selectors: true });
   expect(controlsFor("running")).toEqual({ primary: { label: "Stop", enabled: true, animated: true },
-    restart: false, download: false, selectors: false });
+    restart: false, download: false, selectors: true });
   expect(controlsFor("stopping")).toEqual({ primary: { label: "Stopping...", enabled: false, animated: true },
+    restart: false, download: false, selectors: true });
+  expect(controlsFor("saving")).toEqual({ primary: { label: "Saving...", enabled: false, animated: true },
     restart: false, download: false, selectors: false });
   expect(controlsFor("paused")).toEqual({ primary: { label: "Resume", enabled: true, animated: false },
     restart: true, download: true, selectors: true });
@@ -14,6 +16,14 @@ test("each state has its primary label and its enabled controls", () => {
     restart: true, download: true, selectors: true });
   expect(controlsFor("ended")).toEqual({ primary: { label: "Restart", enabled: true, animated: false },
     restart: false, download: true, selectors: true });
+  expect(controlsFor("readonly")).toEqual({ primary: { label: "Resume", enabled: false, animated: false },
+    restart: true, download: true, selectors: true });
+});
+
+test("a read-only survey is restarted or left, and never resumed", () => {
+  expect(nextState("readonly", "restart")).toBe("running");
+  expect(nextState("readonly", "select")).toBe("ready");
+  expect(() => nextState("readonly", "primary")).toThrow(/readonly/);
 });
 
 test("a finished run is continued or restarted; an ended run only restarted", () => {
@@ -47,6 +57,22 @@ test("restart and a new selection discard a paused or finished run", () => {
   expect(nextState("paused", "select")).toBe("ready");
   expect(nextState("finished", "select")).toBe("ready");
   expect(nextState("ready", "select")).toBe("ready");
+});
+
+test("a new selection during a run saves the survey at the next checkpoint, and then shows the selection", () => {
+  expect(nextState("running", "leave")).toBe("saving");
+  expect(nextState("stopping", "leave")).toBe("saving");
+  expect(nextState("paused", "leave")).toBe("saving");
+  expect(nextState("saving", "select")).toBe("ready");
+  expect(nextState("saving", "ended")).toBe("ended");
+  expect(() => nextState("saving", "leave")).toThrow(/saving/);
+});
+
+test("a kept survey opens in its kept state, and only from ready", () => {
+  for (const kept of /** @type {const} */ (["paused", "finished", "ended", "readonly"])) {
+    expect(openKept("ready", kept)).toBe(kept);
+  }
+  expect(() => openKept("running", "paused")).toThrow(/running/);
 });
 
 test("Continue after a halt runs on to the budget, with the halt off", () => {

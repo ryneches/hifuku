@@ -4,9 +4,30 @@ import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
-import { surveyJson } from "../../docs/app/format.js";
+import { downloadName, elitesNewick, surveyJson } from "../../docs/app/format.js";
 import { makeTask } from "../../docs/app/inputs.js";
+import { datasetKeyOf } from "../../docs/app/store.js";
 import { fakeClock } from "./fake-clock.js";
+
+test("downloadName joins the data set's key, the metric, the gene and the chart, with -paused for a paused survey", () => {
+  const files = [{ name: "a.fa", bytes: new Uint8Array(1) }];
+  const example = datasetKeyOf({ id: "f".repeat(64), key: "ncldv_markers", name: "NCLDV", files });
+  const reader = datasetKeyOf({ id: `0123456789${"a".repeat(54)}`, key: "", name: "Your alignments", files });
+  expect([example, reader]).toEqual(["ncldv_markers", "alignments-01234567"]);
+  const parts = { dataset: example, metric: /** @type {const} */ ("branch_score"), gene: "polB", chart: "a+b+c" };
+  expect(downloadName(parts, "json")).toBe("ncldv_markers-branch_score-polB-a+b+c.json");
+  expect(downloadName(parts, "json", true)).toBe("ncldv_markers-branch_score-polB-a+b+c-paused.json");
+  const quartet = { dataset: reader, metric: /** @type {const} */ ("quartet"), gene: "g1", chart: "x+y+z" };
+  expect(downloadName(quartet, "nwk")).toBe("alignments-01234567-quartet-g1-x+y+z.nwk");
+  expect(downloadName(quartet, "nwk", true)).toBe("alignments-01234567-quartet-g1-x+y+z-paused.nwk");
+});
+
+test("elitesNewick gives one tree on each line in the order given, skips null trees, and ends with a newline", () => {
+  expect(elitesNewick([{ newick: "(b,(a,c));" }, { newick: null }, { newick: "(a,(b,c));" }]))
+    .toBe("(b,(a,c));\n(a,(b,c));\n");
+  expect(elitesNewick([{ newick: null }, { newick: null }])).toBe("");
+  expect(elitesNewick([])).toBe("");
+});
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -47,7 +68,7 @@ test("the survey JSON has every field of the format, and is strict JSON", async 
       expect(e.lam[n]).toBeLessThanOrEqual(origin + (k + 1) * cell + 1e-12);
     });
   }
-  expect(out.schema_version).toBe(5);
+  expect(out.schema_version).toBe(6);
   b.release();
   opened.device.destroy();
 });

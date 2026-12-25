@@ -9,6 +9,41 @@ export async function loadFramework(url) {
 }
 
 /**
+ * The trees of a survey's elites as the text of a Newick file: one tree on
+ * each line, in the order of the elites, and a newline after the last tree.
+ * An elite with no tree has no line.  The text is empty when no elite has a
+ * tree.
+ * @param {{newick: string|null}[]} elites
+ * @returns {string}
+ */
+export function elitesNewick(elites) {
+  return elites.filter((e) => e.newick).map((e) => `${e.newick}\n`).join("");
+}
+
+/**
+ * The name of a download without its extension: the key of the data set,
+ * the metric, the gene and the chart, joined by hyphens.  The chart is its
+ * anchors joined by "+".  The name of a paused survey ends with "-paused".
+ * @param {{dataset: string, metric: import("./store.js").Metric, gene: string, chart: string}} parts
+ * @param {boolean} [paused]
+ * @returns {string}
+ */
+export function downloadStem({ dataset, metric, gene, chart }, paused = false) {
+  return `${dataset}-${metric}-${gene}-${chart}${paused ? "-paused" : ""}`;
+}
+
+/**
+ * The file name of a download: downloadStem, then the extension.
+ * @param {{dataset: string, metric: import("./store.js").Metric, gene: string, chart: string}} parts
+ * @param {"json"|"nwk"} ext
+ * @param {boolean} [paused]
+ * @returns {string}
+ */
+export function downloadName(parts, ext, paused = false) {
+  return `${downloadStem(parts, paused)}.${ext}`;
+}
+
+/**
  * A copy of value in which every number that is not finite is null, so that
  * the result is strict JSON.
  * @param {any} value
@@ -40,14 +75,18 @@ function finite(value) {
  * (placement_anchors: taxa, dist, vertices).  A survey without a placement
  * has none of these three keys.  A quartet framework without a placement,
  * and a placement with a branch-score framework, are refused.
+ * Schema 6 adds dataset_id: the identity of the data set that the survey
+ * ran on, as datasetId gives it (the digest of the stems and the bytes of
+ * its alignment files).  It is null when the caller does not give it.
  * @param {any} framework
  * @param {any} task
  * @param {import("./driver.js").SurveyResult} result
  * @param {{engine: string, adapter: string, arithmetic: string}} device
  * @param {import("./inputs.js").GenePlacement|null} [placement]  the gene's
  *   placement on a quartet chart; omitted for the branch score
+ * @param {string|null} [datasetId]  the identity of the data set
  */
-export function surveyJson(framework, task, result, device, placement = null) {
+export function surveyJson(framework, task, result, device, placement = null, datasetId = null) {
   const p = task.params;
   const quartet = framework.metric === "quartet";
   if (quartet && !placement) {
@@ -59,9 +98,10 @@ export function surveyJson(framework, task, result, device, placement = null) {
   const q = framework.quartet;
   return finite({
     format: "hifuku-web-survey",
-    schema_version: 5,
+    schema_version: 6,
     metric: quartet ? "quartet" : "branch_score",
     dataset: framework.dataset,
+    dataset_id: datasetId,
     framework_digest: framework.framework_digest,
     model: framework.model,
     chart: task.chart,
