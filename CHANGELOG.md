@@ -217,14 +217,20 @@ describe only what is current.
   - Releases: `scripts/release_check.sh` runs every group on a machine with
     a CUDA device. It keeps a record of the run as a git note on the
     commit, in `refs/notes/release-checks`. The release workflow does not
-    publish a release whose commit has no passing record.
+    publish a release whose commit has no passing record. A skip passes
+    only when the device does not support a float-float variant. A skip for
+    a missing CUDA device, WebGPU adapter or study data fails the run. Run
+    the check in the checkout that holds the study results.
   - CI: the default suite runs on each push and pull request. The new
     workflow `optional.yml` runs every group once a week, and on a pull
     request with the label `optional-tests`. One job writes the browser
-    export for the Linux browser tests. The documentation build gets the
-    same export from the cache. Only one Python version measures coverage.
-    The per-test timeout is 300 s, 7.5 times the slowest default test
-    (40 s).
+    export for the Linux browser tests. The documentation build and CI
+    share a cache of the export. The two start together on a push to main.
+    Thus, when a push changes the export inputs, the documentation build
+    writes its own export. It restores the export from the cache only when
+    the CI export job finished first, or on a later build of the same
+    inputs. Only one Python version measures coverage. The per-test
+    timeout is 300 s, 7.5 times the slowest default test (40 s).
   - Order: `tests/durations.json` holds the duration of each test from
     fresh runs only. The suite starts the longest tests first.
 - The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
