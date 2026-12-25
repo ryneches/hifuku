@@ -197,11 +197,32 @@ except Exception:                       # pragma: no cover
     _CUDA_OK = False
 
 
-#: The length of each device leg.  With 32 walkers of 8 steps, a checkpoint
-#: holds 2048 variations, so a leg of 4096 is two whole checkpoints: its replay
+#: The length of each device leg.  A pass of 32 walkers of 8 steps makes 256
+#: variations, and a checkpoint is DEVICE_PASSES_PER_CHECKPOINT (8) passes, or
+#: 2048 variations.  A leg of 4096 is thus two whole checkpoints, so its replay
 #: passes an interior checkpoint, and each checkpoint proposes every move kind.
-#: A longer leg repeats the same comparison.
+#: A longer leg repeats the same comparison.  _assert_two_checkpoints_of_every_move
+#: checks both conditions on the legs that the tests replay.
 _DEVICE_LEG = 4096
+
+
+def _assert_two_checkpoints_of_every_move(project, gene):
+    """Each device leg holds at least two checkpoints of its own, and each of
+    them proposes every move kind.
+
+    A record carries the rows of its chain: the seed row, then one row a
+    checkpoint, the rows of the legs before it first.
+    """
+    from hifuku.constants import MOVE_COUNTERS
+    proposals = MOVE_COUNTERS.index("proposals")
+    before = 1                                  # the seed row
+    for leg in ("leg1", "leg2"):
+        record = project.run_by_label(leg).surveys[0]
+        assert record.gene == gene
+        own = record.moves[before:]
+        assert len(own) >= 2, (leg, len(own))
+        assert (own[:, :, proposals] > 0).all(), (leg, own[:, :, proposals])
+        before = len(record.moves)
 
 
 @pytest.fixture(scope="module")
@@ -226,6 +247,7 @@ def test_a_wgsl_leg_replays_on_the_wgsl_engine(wgsl_project):
     """A record names the engine that wrote it, and a replay runs that one."""
     project, _ = wgsl_project
     assert project.run_by_label("leg1").surveys[0].engine == "wgsl"
+    _assert_two_checkpoints_of_every_move(project, "geneB")
     assert replay_record(project, "leg1", "geneB").matches
     assert replay_record(project, "leg2", "geneB").matches
 
@@ -248,6 +270,7 @@ def _device_legs(tmp_path_factory, device, n_iters):
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
 def test_a_device_leg_replays(device_project):
     project, _ = device_project
+    _assert_two_checkpoints_of_every_move(project, "geneB")
     assert replay_record(project, "leg1", "geneB").matches
     assert replay_record(project, "leg2", "geneB").matches
 

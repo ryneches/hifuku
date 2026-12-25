@@ -152,6 +152,15 @@ def test_runs_on_one_thread():
 """
 
 
+def test_the_suite_runs_this_worker_on_one_thread():
+    """The suite's own conftest applies the limit in the worker that runs
+    this test.  test_an_xdist_worker_runs_on_one_thread checks the limit
+    itself on a minimal conftest."""
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.skip("not run by an xdist worker")
+    assert hifuku.get_threads() == 1
+
+
 #: A conftest that applies the thread limit of the suite's conftest and
 #: nothing else.  The suite's conftest also probes the WebGPU device for its
 #: report header and orders the tests, which costs seconds in each worker.

@@ -9,13 +9,16 @@ _present = pytest.mark.skipif(
 @_present
 def test_survey_writes_loadable_file(tmp_path):
     """The flag form writes a file that loads.  The assertions read what the
-    file holds, not how long the survey ran."""
+    file holds, not how long the survey ran.  500 variations are one
+    checkpoint, the shortest survey the command makes.  Each of the three
+    records then fills 11 or more niches, so ``n_filled > 0`` reads a walk
+    and not only a seed."""
     out = tmp_path / "survey.h5"
     main(["survey",
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(out),
           "--device", "cpu", "--model", "jc69", "--seed", "0",
-          "--n-iters", "1500", "--no-halt",
+          "--n-iters", "500", "--no-halt",
           "--description", "smoke", "--author", "t"])
     assert out.exists()
     from hifuku.survey_io import Survey

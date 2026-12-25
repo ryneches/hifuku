@@ -107,7 +107,15 @@ def test_the_edge_points_move_when_binned_against_the_allocation_edge(origin):
 
 
 def test_a_device_survey_finds_the_same_niches_under_two_extents():
+    """Two device surveys that differ only in the extent fill the same niches
+    with the same elites.
 
+    Equal niche sets hold at any length.  A gate of 40 log-likelihood units
+    lets 4096 variations fill 13 niches, over i from 1 to 8 and j from -2 to
+    5, under both extents (measured on an NVIDIA GB10).  The count assertion
+    says how much of the grid the comparison covers.  A gate of 15 leaves only
+    four niches at any length.
+    """
     from hifuku.alignment import load_alignment
     from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.gpu_walk import run_archive_gpu
@@ -121,13 +129,11 @@ def test_a_device_survey_finds_the_same_niches_under_two_extents():
             for g in ("A", "B", "C")}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
     tri = AnchorTriangle.from_anchors(r1, r2, r3)
-    # Equal niche sets hold at any length.  The gate and the cell leave four
-    # niches to fill, and 4096 variations fill all four, as 20 000 do.
     runs = [run_archive_gpu(r1, r2, r3, alns["A"], jc69(), [r1], tri, tt,
                             cell=0.125, seed=3, n_iters=4096,
-                            logl_margin=15.0, halt=False, extent=extent)
+                            logl_margin=40.0, halt=False, extent=extent)
             for extent in (4.0, 9.0)]
     a, b = (r.archive for r in runs)
-    assert len(a.elites) > 1
+    assert len(a.elites) >= 10
     assert set(a.elites) == set(b.elites)
     assert all(a.elites[k].logL == b.elites[k].logL for k in a.elites)
