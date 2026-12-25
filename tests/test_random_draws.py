@@ -96,6 +96,7 @@ class TestTheDeviceUniformStaysInRange:
         assert u < 1.0
         assert u == np.float32((2 ** 24 - 1) * 2.0 ** -24)
 
+    @pytest.mark.nested
     def test_the_draw_covers_the_unit_interval(self):
         u = _device_uniforms(_N, seed=11).ravel()
         assert u.min() < 0.01
@@ -109,10 +110,12 @@ class TestTheTwoEnginesAgreeInDistribution:
         u = _device_uniforms(_N, seed=1).ravel()
         assert stats.kstest(u, "uniform").pvalue > _ALPHA
 
+    @pytest.mark.milestone
     def test_the_host_uniform_is_uniform(self):
         u = np.random.default_rng(1).random(_N)
         assert stats.kstest(u, "uniform").pvalue > _ALPHA
 
+    @pytest.mark.engines_agree
     def test_the_two_uniforms_are_the_same_distribution(self):
         d = _device_uniforms(_N, seed=2).ravel()
         h = np.random.default_rng(2).random(_N)
@@ -122,12 +125,14 @@ class TestTheTwoEnginesAgreeInDistribution:
         z = _device_normals(_N, seed=3)
         assert stats.kstest(z, "norm").pvalue > _ALPHA
 
+    @pytest.mark.engines_agree
     def test_the_two_normals_are_the_same_distribution(self):
         d = _device_normals(_N, seed=4)
         h = np.random.default_rng(4).standard_normal(_N)
         assert stats.ks_2samp(d, h).pvalue > _ALPHA
 
 
+@pytest.mark.milestone
 class TestTheWalkersDrawDifferently:
     """Walkers explore in parallel, so shared draws would be shared trajectories.
 

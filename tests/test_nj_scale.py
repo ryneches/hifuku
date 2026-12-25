@@ -73,6 +73,7 @@ class TestOutputIsUnchanged:
 
 class TestSearchCost:
 
+    @pytest.mark.bench
     def test_eight_hundred_taxa_join_quickly(self):
         """800 taxa take about 26 s when the search sorts every pair.
 

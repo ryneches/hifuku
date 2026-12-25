@@ -602,6 +602,7 @@ _SHAPES = [("4-leaf fixture", NWK_CHAIN),
 
 
 @pytest.mark.skipif(not _cuda_available(), reason="CUDA required")
+@pytest.mark.milestone
 class TestSelectionEnumerationOrder:
     """Which candidate an index names, and what happens at the top of the range.
 
@@ -702,6 +703,7 @@ class TestTheSelectorsNeverStallTheWalker:
                 checked += 1
         assert checked > 0
 
+    @pytest.mark.nested
     @pytest.mark.parametrize("label,newick", _SHAPES)
     def test_a_prunable_node_exists(self, label, newick):
         """Below three leaves there is none, and ``nj_tree`` refuses those."""

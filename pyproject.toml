@@ -149,6 +149,7 @@ markers = [
     "arithmetic_variants: each_arithmetic items in a float-float variant other than the one production chooses; tests/conftest.py adds the marker at collection; skipped unless pytest runs with --optional=arithmetic_variants or --optional=all",
     "wgsl_full: the full parametrized products of the WGSL kernel tests and the 20-state incremental walk; skipped unless pytest runs with --optional=wgsl_full or --optional=all",
     "engines_agree: CUDA against WGSL or host comparisons beyond one representative per component (CUDA machines only); skipped unless pytest runs with --optional=engines_agree or --optional=all",
+    "scale_full: the largest taxon counts of scale tests whose default cases reach the same branch; skipped unless pytest runs with --optional=scale_full or --optional=all",
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",

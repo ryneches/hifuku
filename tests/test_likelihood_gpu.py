@@ -135,6 +135,7 @@ class TestGPUAvailability:
         assert cuda.is_available()
 
     @cuda_required
+    @pytest.mark.milestone
     def test_device_is_gb10(self):
         from numba import cuda
         name = cuda.get_current_device().name

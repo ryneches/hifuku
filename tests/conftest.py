@@ -55,6 +55,8 @@ OPTIONAL_GROUPS: dict[str, str] = {
                  "the 20-state incremental walk",
     "engines_agree": "CUDA against WGSL or host comparisons beyond one "
                      "representative per component (CUDA machines only)",
+    "scale_full": "the largest taxon counts of scale tests whose default "
+                  "cases reach the same branch",
 }
 
 
