@@ -601,23 +601,6 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     return max(1, affordable)
 
 
-def _patristic(parent: np.ndarray, edge_len: np.ndarray, i: int, j: int) -> float:
-    """Patristic distance between leaves i and j via parent-path walk."""
-    anc: dict[int, float] = {}
-    k, d = i, 0.0
-    while k != -1:
-        anc[k] = d
-        el = float(edge_len[k])
-        d += el if math.isfinite(el) else 0.0
-        k = int(parent[k])
-    k, d = j, 0.0
-    while k not in anc:
-        el = float(edge_len[k])
-        d += el if math.isfinite(el) else 0.0
-        k = int(parent[k])
-    return anc[k] + d
-
-
 def _build_node_order(tree: HifukuTree) -> tuple[np.ndarray, np.ndarray]:
     """
     Build node_order (n_internal, 3) int32 and node_order_pos (n_nodes,) int32.
@@ -970,17 +953,6 @@ def branch_scale_device_2d(
 
 
 @cuda.jit(device=True)
-def _is_below_device(m, node, ancestor, parent) -> bool:
-    """True when ``node`` lies in the subtree rooted at ``ancestor``."""
-    k = parent[m, node]
-    while k != numba.int32(-1):
-        if k == ancestor:
-            return True
-        k = parent[m, k]
-    return False
-
-
-@cuda.jit(device=True)
 def _prunable_device(m, v, parent, subtree_leaf_cnt, n_leaves) -> bool:
     """True when ``v`` names an edge this representation can detach.
 
@@ -1065,61 +1037,21 @@ def _mark_pruned_subtree_device(m, prune_node, node_order, left_child,
 @cuda.jit(device=True)
 def _select_graft_marked_device(m, u, prune_node, parent, below,
                                 n_nodes) -> numba.int32:
-    """Return the ``u``-th graft edge, reading a marked pruned subtree.
-
-    The edges this accepts are those of :func:`_select_graft_device`, and the
-    scan runs in the same ascending node order, so one draw names the same
-    edge.  ``below`` comes from :func:`_mark_pruned_subtree_device`.
-    """
-    prune_par = parent[m, prune_node]
-    prune_par_is_root = parent[m, prune_par] == numba.int32(-1)
-    n_valid = numba.int32(0)
-    for g in range(n_nodes):
-        gi = numba.int32(g)
-        if parent[m, gi] == numba.int32(-1):
-            continue
-        if gi == prune_node or gi == prune_par:
-            continue
-        if prune_par_is_root and parent[m, gi] == prune_par:
-            continue
-        if below[m, gi] == numba.int32(1):
-            continue
-        n_valid += numba.int32(1)
-    if n_valid == numba.int32(0):
-        return numba.int32(-1)
-    target = numba.int32(numba.float32(n_valid) * u)
-    if target >= n_valid:
-        target = n_valid - numba.int32(1)
-    seen = numba.int32(0)
-    for g in range(n_nodes):
-        gi = numba.int32(g)
-        if parent[m, gi] == numba.int32(-1):
-            continue
-        if gi == prune_node or gi == prune_par:
-            continue
-        if prune_par_is_root and parent[m, gi] == prune_par:
-            continue
-        if below[m, gi] == numba.int32(1):
-            continue
-        if seen == target:
-            return gi
-        seen += numba.int32(1)
-    return numba.int32(-1)
-
-
-@cuda.jit(device=True)
-def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
     """Return the ``u``-th graft edge of the tree left after the prune.
 
     An edge is available when its child is not the root, is neither the pruned
     node nor its parent, and does not lie inside the pruned subtree.  These are
     the conditions ``spr_device_2d`` tests, so every selection it returns is one
-    that move accepts.
+    that move accepts.  The scan runs in ascending node order.
 
     Pruning a child of the root is the one case that needs more.  The sibling
     is promoted to root, and a root has no edge above it, so the sibling is not
     a graft target.  The host reaches the same set, because it collects graft
     edges from the promoted survivor and no edge names the survivor.
+
+    ``below`` marks the pruned subtree and comes from
+    :func:`_mark_pruned_subtree_device`, so the test for each edge costs one
+    read rather than a walk to the root.
     """
     prune_par = parent[m, prune_node]
     prune_par_is_root = parent[m, prune_par] == numba.int32(-1)
@@ -1132,7 +1064,7 @@ def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
             continue
         if prune_par_is_root and parent[m, gi] == prune_par:
             continue
-        if _is_below_device(m, gi, prune_node, parent):
+        if below[m, gi] == numba.int32(1):
             continue
         n_valid += numba.int32(1)
     if n_valid == numba.int32(0):
@@ -1149,7 +1081,7 @@ def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
             continue
         if prune_par_is_root and parent[m, gi] == prune_par:
             continue
-        if _is_below_device(m, gi, prune_node, parent):
+        if below[m, gi] == numba.int32(1):
             continue
         if seen == target:
             return gi

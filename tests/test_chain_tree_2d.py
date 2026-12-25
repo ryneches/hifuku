@@ -191,7 +191,8 @@ try:
             n_leaves, n_nodes, dfs_nd, dfs_ph, changed,
         )
 
-    from hifuku.chain_tree import _select_graft_device, _select_prune_device
+    from hifuku.chain_tree import (_select_graft_marked_device,
+                                   _select_prune_device)
 
     @cuda.jit
     def _k_draw_prune(par, slc, nl, nn, u_arr, out):
@@ -200,10 +201,10 @@ try:
             out[i] = _select_prune_device(0, u_arr[i], par, slc, nl, nn)
 
     @cuda.jit
-    def _k_draw_graft(par, nn, pr, u_arr, out):
+    def _k_draw_graft(par, nn, pr, below, u_arr, out):
         i = cuda.grid(1)
         if i < u_arr.size:
-            out[i] = _select_graft_device(0, u_arr[i], pr, par, nn)
+            out[i] = _select_graft_marked_device(0, u_arr[i], pr, par, below, nn)
 
     _KERNELS_OK = True
 
@@ -497,11 +498,17 @@ def _draw_prunes(parent, n_nodes, us):
 
 
 def _draw_grafts(parent, n_nodes, prune, us):
-    """Run ``_select_graft_device`` once per uniform draw."""
+    """Run ``_select_graft_marked_device`` once per uniform draw.
+
+    The host marks the pruned subtree, as ``_mark_pruned_subtree_device`` does
+    on the device: 1 for each node below ``prune``, and 0 for ``prune`` itself.
+    """
+    below = np.array([[1 if _below(parent, v, prune) else 0
+                       for v in range(n_nodes)]], dtype=np.int32)
     d_out = cuda.to_device(np.zeros(us.size, dtype=np.int32))
     _k_draw_graft[(us.size + 127) // 128, 128](
         cuda.to_device(parent), numba.int32(n_nodes), numba.int32(prune),
-        cuda.to_device(us), d_out)
+        cuda.to_device(below), cuda.to_device(us), d_out)
     return d_out.copy_to_host()
 
 
