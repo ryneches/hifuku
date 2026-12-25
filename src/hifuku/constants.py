@@ -210,6 +210,15 @@ ARITHMETIC_ERROR: dict = {
 # two readings of the chart misfit uses it
 # (hifuku.precision.quartet_misfit_error).
 HOST_HYPOT_ERROR: float = 4 * UNIT_ROUNDOFF["float64"]
+# The relative error of the host sine and cosine of a float64 number in Python
+# (math.sin, math.cos), which call the platform's C library.  The table of known
+# maximum errors of the GNU C Library manual lists these functions, but no
+# source states the accuracy of the macOS library, so the value is an
+# assumption, not a sourced value: 2 ULP, as for HOST_HYPOT_ERROR.  The
+# comparison of the tree-space conformance fixture across platforms uses it
+# (tests/test_phylo_conformance.py).
+# Ref: glibc_manual (known maximum errors of the math functions).
+HOST_TRIG_ERROR: float = 4 * UNIT_ROUNDOFF["float64"]
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand

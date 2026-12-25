@@ -2117,3 +2117,311 @@ def quartet_misfit_error(misfit: float, anchor_distances, anchor_bounds,
     anchor = [_box(d, b) for d, b in zip(anchor_distances, anchor_bounds)]
     gene = [_box(s, b) for s, b in zip(gene_distances, gene_bounds)]
     return _bound_from_enclosure(misfit, _e_misfit(anchor, gene, gene_distances), "misfit")
+
+
+# -- host float64 readings of stored trees and chart positions ------------------
+#
+# Each function below bounds one float64 reading on the host against the exact
+# value of the same formula.  Two readings, for example on two platforms,
+# differ by at most the sum of their two bounds.  The bounds hold for any order
+# of summation, so they cover numpy and BLAS builds that add in different
+# orders.  All are derived in
+# docs/theory/algebra/higham2002accuracy-venna2001neighborhood-record-measure-rounding.py.
+
+_U64 = UNIT_ROUNDOFF["float64"]
+
+
+def split_coordinate_error(n_lengths: int) -> float:
+    """Return a bound on the relative error of one split coordinate.
+
+    :func:`hifuku.ordination.split_coordinates` multiplies the split lengths
+    of a tree by ``sqrt((1 - w) / 2) / |l|``.  It adds the squared lengths
+    with the Python ``sum``.  This sum adds in order on Python 3.11, and by
+    compensated summation on Python 3.12 and later.  The bound holds for
+    both.  Each coordinate of the length block is the exact value times a
+    factor within the bound of 1.  The coordinates of the indicator block
+    are the same constant on each platform, and have no error.
+
+    Derived in section 2 of the derivation.
+    Ref: higham2002accuracy (model (2.4); Lemma 3.1; (4.4); (4.10)).
+
+    Parameters
+    ----------
+    n_lengths : int
+        The number of split lengths of the tree, or an upper bound on it.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If ``n_lengths`` is less than 1, or if the compensated sum of that
+        many terms has no bound of this form.
+    """
+    n = int(n_lengths)
+    if n < 1:
+        raise ValueError(f"a split coordinate needs one length at least, not {n}")
+    if n * n * _U64 > _COMPENSATED_SUM_LIMIT:
+        raise ValueError(f"a compensated sum of {n} terms is past the length at "
+                         f"which its rounding bound holds")
+    u = _U64
+    sigma = max(_gamma(n - 1, u), _COMPENSATED_SUM_TERM * u)
+    high = (1 + u) ** 2 / ((1 - u) * math.sqrt((1 - u) * (1 - sigma))) - 1
+    low = 1 - (1 - u) ** 2 / ((1 + u) * math.sqrt((1 + u) * (1 + sigma)))
+    return max(high, low)
+
+
+def _largest_row_norm(P) -> float:
+    """An upper bound on the exact norm of the largest row of the readings
+    ``P``, from their computed norms.  Section 3 of the derivation."""
+    norms = np.sqrt(np.einsum("ij,ij->i", P, P))
+    return float(norms.max()) / (1.0 - _gamma(P.shape[1] + 1, _U64))
+
+
+def coordinate_distance_error(P, coordinate_error: float = 0.0,
+                              row_error: float = 0.0) -> float:
+    """Return a bound on the error of a distance between two rows of ``P``.
+
+    The distance is ``sqrt(sum_i (a_i - b_i)^2)`` in float64, with the sum
+    in any order, as :func:`numpy.linalg.norm` and ``numpy.einsum`` compute
+    it.  The bound is on the difference from the exact distance of the
+    exact rows.  It holds for each pair of rows.
+
+    Derived in section 3 of the derivation.
+    Ref: higham2002accuracy (model (2.4); Lemma 3.1; Lemma 3.3; (4.4)).
+
+    Parameters
+    ----------
+    P : numpy.ndarray
+        ``(n, W)`` readings of the coordinates.
+    coordinate_error : float
+        A bound on the relative error of each reading, for example from
+        :func:`split_coordinate_error`.
+    row_error : float
+        A bound on the norm of an absolute error of each row, in addition to
+        the relative error.
+
+    Returns
+    -------
+    float
+    """
+    P = np.asarray(P, dtype=np.float64)
+    reading = _largest_row_norm(P)
+    radius = (reading + row_error) / (1.0 - coordinate_error)
+    perturbation = 2.0 * (coordinate_error * radius + row_error)
+    return perturbation + _gamma(P.shape[1] + 3, _U64) * 2.0 * reading
+
+
+def gram_squared_distance_error(P, coordinate_error: float = 0.0) -> float:
+    """Return a bound on the error of a squared distance by the Gram form.
+
+    :func:`hifuku.fidelity._squared_distances` centers the rows of ``P`` on
+    their column means and forms ``|a|^2 + |b|^2 - 2 a.b`` in float64.  The
+    form can cancel.  Thus the bound is absolute, in terms of the row
+    norms, and not relative to the result.  It is on the difference from
+    the exact squared distance of the exact rows.  It holds for each pair.
+
+    Derived in section 4 of the derivation.
+    Ref: higham2002accuracy (model (2.4); Lemma 3.1; (3.5); (4.4)).
+
+    Parameters
+    ----------
+    P : numpy.ndarray
+        ``(n, W)`` readings of the coordinates, before centering.
+    coordinate_error : float
+        A bound on the relative error of each reading.
+
+    Returns
+    -------
+    float
+    """
+    P = np.asarray(P, dtype=np.float64)
+    u = _U64
+    n, width = P.shape
+    reading = _largest_row_norm(P)
+    radius = reading / (1.0 - coordinate_error)
+    centered = reading * (2.0 + _gamma(n, u) * math.sqrt(n))
+    g = _gamma(width + 2, u) + u + (1.0 + u) * _gamma(width, u)
+    delta = 2.0 * coordinate_error * radius + 2.0 * u * centered
+    return delta * (4.0 * radius + delta) + 2.0 * g * (centered * (1.0 + u)) ** 2
+
+
+def spread_error(P, spread: float, coordinate_error: float = 0.0) -> float:
+    """Return a bound on the error of the spread of the rows of ``P``.
+
+    The spread is the sum of the squared distances of the rows from their
+    centroid, as :func:`hifuku.fidelity._spread` computes it: the column
+    means, the centered rows, and one sum of their squares in any order.
+    The bound is on the difference from the exact spread of the exact rows.
+
+    Derived in section 5 of the derivation.
+    Ref: higham2002accuracy (model (2.4); Lemma 3.1; (4.4)).
+
+    Parameters
+    ----------
+    P : numpy.ndarray
+        ``(n, W)`` readings of the coordinates.
+    spread : float
+        A reading of the spread.
+    coordinate_error : float
+        A bound on the relative error of each reading.
+
+    Returns
+    -------
+    float
+    """
+    P = np.asarray(P, dtype=np.float64)
+    u = _U64
+    n, width = P.shape
+    g = _gamma(n * width + 2, u)
+    mean_term = n * width * (_gamma(n, u) * float(np.abs(P).max())) ** 2
+    upper = float(spread) / (1.0 - g)
+    frobenius = float(np.linalg.norm(P)) / (1.0 - _gamma(n * width + 1, u))
+    e_f = coordinate_error * frobenius / (1.0 - coordinate_error)
+    return g * upper + mean_term * (1.0 + g) + e_f * (2.0 * math.sqrt(upper) + e_f)
+
+
+def root_error(squared_error: float, lower: float, upper: float) -> float:
+    """Return a bound on the error of a float64 square root of a reading.
+
+    The reading x' is within ``squared_error`` of the exact x.  The exact
+    root lies in [``lower``, ``upper``], and ``lower`` is above 0.  The
+    bound is on the difference of the computed root of x' from the exact
+    root of x.
+
+    Derived in section 6 of the derivation.
+    Ref: higham2002accuracy (model (2.4)).
+
+    Raises
+    ------
+    ValueError
+        If ``lower`` is not above 0.
+    """
+    if not lower > 0.0:
+        raise ValueError(f"the root needs a lower bound above 0, not {lower}")
+    shift = squared_error / lower
+    return shift + _U64 * (upper + shift)
+
+
+def order_statistic_error(element_error: float, scale: float) -> float:
+    """Return a bound on the error of a median or a linear quantile.
+
+    Each reading of the values is within ``element_error`` of its exact
+    value, and each value has a magnitude of ``scale`` at most.  Then each
+    order statistic of the readings is within ``element_error`` of the
+    exact order statistic.  :func:`numpy.median` and the linear method of
+    :func:`numpy.quantile` interpolate between two order statistics.  The
+    bound is on the difference from the exact interpolation of the exact
+    values, with the same interpolation weight.
+
+    Derived in section 7 of the derivation.
+    Ref: higham2002accuracy (model (2.4); Lemma 3.1).
+    """
+    return element_error + 3.0 * _gamma(3, _U64) * (scale + element_error)
+
+
+def ratio_error(a: float, a_error: float, b: float, b_error: float) -> float:
+    """Return a bound on the error of a float64 ratio of two readings.
+
+    The readings ``a`` and ``b`` are within ``a_error`` and ``b_error`` of
+    the exact values A and B.  The bound is on the difference of the
+    computed a / b from A / B.
+
+    Derived in section 8 of the derivation.
+    Ref: higham2002accuracy (model (2.4)).
+
+    Raises
+    ------
+    ValueError
+        If ``b`` is not above ``b_error``.
+    """
+    if not b > b_error:
+        raise ValueError(f"the denominator {b} is not above its error {b_error}")
+    return (abs(a) * b_error / ((b - b_error) * b) + a_error / (b - b_error)
+            + _U64 * abs(a) / b)
+
+
+def tree_length_error(n_edges: int, distance_error: float, length: float) -> float:
+    """Return a bound on the error of the length of a spanning tree.
+
+    The length is the float64 sum of ``n_edges`` computed distances, in any
+    order.  Each computed distance is within ``distance_error`` of the
+    exact distance.  The bound holds for the length of given edges.  It
+    also holds for the length of a minimum spanning tree of the computed
+    distances, against the exact minimum.
+
+    Derived in sections 3 and 9 of the derivation.
+    Ref: higham2002accuracy (Lemma 3.1; (4.4)).
+
+    Parameters
+    ----------
+    n_edges : int
+        The number of edges.
+    distance_error : float
+        A bound on the error of each computed distance.
+    length : float
+        A reading of the length.
+
+    Returns
+    -------
+    float
+    """
+    g = _gamma(max(int(n_edges) - 1, 0), _U64)
+    return n_edges * distance_error + g * float(length) / (1.0 - g)
+
+
+def addition_error(a_error: float, b_error: float, total: float) -> float:
+    """Return a bound on the error of a float64 sum of two readings.
+
+    The readings are within ``a_error`` and ``b_error`` of the exact
+    values, and ``total`` is the computed sum.
+
+    Derived in section 10 of the derivation.
+    Ref: higham2002accuracy (model (2.5)).
+    """
+    return a_error + b_error + _U64 * abs(total)
+
+
+def product_reading_error(factor_error: float) -> float:
+    """Return a bound on the relative difference of two readings of k q.
+
+    Each reading rounds the product of its own k and of one quotient q that
+    both readings compute alike.  The two k agree within ``factor_error``
+    relative.  The bound is on the difference of the two products, relative
+    to the first.
+
+    Derived in section 10 of the derivation.
+    Ref: higham2002accuracy (model (2.4)).
+    """
+    u = _U64
+    return (1.0 + factor_error) * (1.0 + u) / (1.0 - u) - 1.0
+
+
+def neighborhood_measure_error(measure: float) -> float:
+    """Return a bound on the rounding error of a trustworthiness or a
+    continuity.
+
+    :func:`hifuku.fidelity.chart_fidelity` computes each measure as
+    ``1 - c n mean(p)`` in float64, with integer penalties p and
+    ``c = 2 / (n k (2 n - 3 k - 1))``.  The sum of the integer penalties is
+    exact.  The bound is on the difference from ``1 - c n P / m``, with the
+    exact c and the exact sum P of the m penalties.
+
+    Derived in section 11 of the derivation.
+    Ref: higham2002accuracy (model (2.4); Lemma 3.1);
+    venna2001neighborhood (equations 1 and 2).
+
+    Parameters
+    ----------
+    measure : float
+        A reading of the measure.
+
+    Returns
+    -------
+    float
+    """
+    u = _U64
+    t = float(measure)
+    return (_gamma(4, u) * (1.0 + u) * abs(1.0 - t) + u * abs(t)) / (1.0 - _gamma(5, u))
