@@ -344,18 +344,29 @@ The CI runners have no CUDA device, so the CUDA tests skip there.
 Do these steps on a machine with a CUDA device, before you publish a
 release:
 
-1. Check out the commit to release. Do not change any file.
-2. Run `scripts/release_check.sh`.
-3. If the script passes, run `git push origin refs/notes/release-checks`.
-4. Tag the commit and publish the release.
+1. Go to the checkout that holds the study results (`studies/*/results_*`,
+   the GTDB download included). A fresh clone or a worktree does not hold
+   them.
+2. Commit or stash each change to a tracked file.
+3. Check out the commit to release.
+4. Run `git fetch origin refs/notes/release-checks:refs/notes/release-checks`.
+5. Run `scripts/release_check.sh`.
+6. If the script passes, run `git push origin refs/notes/release-checks`.
+7. Tag the commit and publish the release.
+
+If the release workflow fails because it finds no record, do steps 5 and 6
+on the tagged commit. Then run the failed jobs of the workflow again.
 
 The script writes the browser export on the device of the machine. Then it
 runs the Python suite with `--optional=all --datasets` and the browser
 suite with `HIFUKU_OPTIONAL=all`. It keeps a record of the run as a git
 note on the commit: the commit, the date, the machine, the test counts,
 and whether the run passed. A run passes when no test fails and each skip
-is for a missing or unsupported device. The release workflow does not
-publish a release whose commit has no passing record.
+is for a float-float variant that the device does not support. A skip for
+a missing CUDA device, WebGPU adapter or study data fails the run. The
+script refuses to start if a tracked file differs from the commit, and
+again if `make sync fixtures` changes a tracked file. The release workflow
+does not publish a release whose commit has no passing record.
 
 The default suite skips the groups because their tests cost much time
 and find few faults that the default tests do not find. A git note

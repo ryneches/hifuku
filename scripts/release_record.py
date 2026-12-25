@@ -11,10 +11,13 @@ commit has no record or its record did not pass.
         --python-xml python.xml --python-exit 0 --web-json web.json --web-exit 0
     python scripts/release_record.py check SHA
 
-A run passes when both suites exit with status 0, no test fails, and every
-skipped test skipped for a missing or unsupported device.  The browser tests
-skip only for an optional group that is off, so with every group on, a
-skipped browser test does not pass.
+A run passes when both suites exit with status 0 and no test fails.  Each
+Python skip must also be of one kind: the device of the machine does not
+support a float-float variant.  The release machine must have a CUDA device,
+a WebGPU adapter and the study data, so a skip for any of these that is
+missing fails the run.  The browser tests skip only for an optional group
+that is off, so with every group on, a skipped browser test fails the run.
+``check`` also refuses a record that names no GPU.
 """
 from __future__ import annotations
 
@@ -32,9 +35,9 @@ from pathlib import Path
 #: The git notes ref that holds the records.
 NOTES_REF = "release-checks"
 
-#: A skip reason that matches this names a device that is missing or that
-#: lacks a feature, which a release check accepts.
-DEVICE_REASON = re.compile(r"\b(CUDA|GPU|WebGPU|device|adapter)\b", re.IGNORECASE)
+#: The one skip reason that a release check accepts: the device is present
+#: and does not support a float-float variant (tests/wgsl_support.py).
+ACCEPTED_SKIP = re.compile(r"^this device does not support \S+")
 
 
 def python_counts(xml_path: Path) -> dict:
@@ -55,11 +58,11 @@ def python_counts(xml_path: Path) -> dict:
                 reasons[_reason(skipped.get("message", ""))] += 1
             else:
                 counts["passed"] += 1
-    other = {r: n for r, n in reasons.items() if not DEVICE_REASON.search(r)}
+    refused = {r: n for r, n in reasons.items() if not ACCEPTED_SKIP.match(r)}
     return {"tests": counts["tests"], "passed": counts["passed"],
             "failed": counts["failed"], "errors": counts["errors"],
             "skipped": counts["skipped"], "skip_reasons": dict(sorted(reasons.items())),
-            "skips_not_for_a_device": dict(sorted(other.items()))}
+            "refused_skips": dict(sorted(refused.items()))}
 
 
 def _reason(message: str) -> str:
@@ -94,7 +97,7 @@ def make_record(commit: str, python: dict, python_exit: int, web: dict, web_exit
     """Return the record of one release check."""
     passed = (python_exit == 0 and web_exit == 0
               and python["failed"] == 0 and python["errors"] == 0
-              and not python["skips_not_for_a_device"]
+              and not python["refused_skips"]
               and web["failed"] == 0 and web["skipped"] == 0)
     return {"commit": commit,
             "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -119,6 +122,8 @@ def check(commit: str, note: str | None) -> tuple[bool, str]:
         return False, f"the record on commit {commit} names commit {record.get('commit')}"
     if record.get("passed") is not True:
         return False, f"the release check of commit {commit} did not pass: {note}"
+    if not record.get("machine", {}).get("gpus"):
+        return False, f"the record of commit {commit} names no GPU: {note}"
     return True, (f"the release check of commit {commit} passed on {record['date']}: "
                   f"Python {record['python']['passed']} passed, "
                   f"{record['python']['skipped']} skipped; "
