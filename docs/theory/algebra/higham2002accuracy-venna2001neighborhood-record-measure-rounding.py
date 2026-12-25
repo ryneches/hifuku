@@ -62,7 +62,7 @@ The steps, each in hifuku/precision.py:
     The tree-space map adds 0.01 sin(3 i) or 0.01 cos(5 i) to a coordinate.
     The library sine and cosine have a relative error lambda.  lambda has no
     derivation: it is a free symbol here, and HOST_TRIG_ERROR in
-    hifuku/constants.py sets its value as a stated assumption.
+    hifuku/precision/assumptions.py sets its value as a stated assumption.
     product_reading_error: two readings fl(k1 q) and fl(k2 q) of one quotient
     q, with k1 and k2 within F relative, differ by
     (1 + F)(1 + u) / (1 - u) - 1 relative at most.

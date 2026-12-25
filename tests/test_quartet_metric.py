@@ -30,12 +30,12 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.constants import (ARITHMETIC_ERROR, QUARTET_N, QUARTET_QUALITY_DELTA,
-                              QUARTET_RHO, QUARTET_SALT)
+from hifuku.constants import QUARTET_N, QUARTET_QUALITY_DELTA, QUARTET_RHO, QUARTET_SALT
 from hifuku.metric import QuartetMetric, QuartetSample, TreeMetric
 from hifuku.metric import quartet as qm
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import quartet_distance_error, quartet_squared_distance_error
+from hifuku.precision import (ARITHMETIC_ERROR, quartet_distance_error,
+                              quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 

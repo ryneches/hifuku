@@ -93,8 +93,7 @@ from hifuku.archive import _set_global_leaf_indices
 from hifuku.backend import RunContext
 from hifuku.chain_tree import masked_sweep_device, resident_blocks_per_sm
 from hifuku.constants import (_N_THREADS, _RESCALE_THRESHOLD, _SITE_L_FLOOR,
-                              _WALK_MAX_REGISTERS, ARITHMETIC_ERROR, UNIT_ROUNDOFF,
-                              WGSL_WORKGROUP_SIZE)
+                              _WALK_MAX_REGISTERS, WGSL_WORKGROUP_SIZE)
 from hifuku.gpu_backend import CudaBackend
 from hifuku.metric import (masked_parts_strided_device, normalized_s_sq_device,
                            restricted_root_children_device)
@@ -102,7 +101,7 @@ from hifuku.metric.quartet import (_anchor_divergences_kernel, quartet_columns,
                                    sample_rows, scale_constant, scaled_lengths)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import quartet_squared_distance_error
+from hifuku.precision import ARITHMETIC_ERROR, UNIT_ROUNDOFF, quartet_squared_distance_error
 from hifuku.precision.bounds import _gamma, _scale_errors
 from hifuku.substitution import jc69, lg
 from hifuku.synthetic_trees import caterpillar

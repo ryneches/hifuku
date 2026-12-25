@@ -4,8 +4,9 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.constants import UNIT_ROUNDOFF, WGSL_WORKGROUP_SIZE
-from hifuku.precision import coarser, pruning_log_error, weighted_product_log_error
+from hifuku.constants import WGSL_WORKGROUP_SIZE
+from hifuku.precision import (UNIT_ROUNDOFF, coarser, pruning_log_error,
+                              weighted_product_log_error)
 from hifuku.precision.bounds import _gamma
 from hifuku.pruning import pattern_log_likelihoods as cpu_patterns
 from hifuku.substitution import jc69, lg

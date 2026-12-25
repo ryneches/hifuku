@@ -16,22 +16,26 @@ import numpy as np
 from hifuku.constants import (
     ANCHOR_SNAP_MARGIN,
     ANCHOR_SNAP_MAX_SPLITS,
-    ARITHMETIC_ERROR,
-    FF_ADD_RELATIVE_ERROR,
     FF_EXPM1_FLOOR,
+    FF_EXPM1_REDUCTION_MARGIN,
     FF_EXPM1_TERMS,
     FF_LOW_PART_MIN,
-    FF_MUL_RELATIVE_ERROR,
     FF_RSQRT_DOMAIN,
     FF_RSQRT_NEWTON_STEPS,
-    FLOAT_TYPES,
     GAIN_FIXED_BITS,
-    HOST_HYPOT_ERROR,
     QUARTET_RHO,
-    UNIT_ROUNDOFF,
-    _COMPENSATED_SUM_LIMIT,
-    _COMPENSATED_SUM_TERM,
     _N_THREADS,
+)
+from hifuku.precision.assumptions import HOST_HYPOT_ERROR
+from hifuku.precision.formats import FLOAT32_MIN_NORMAL, FLOAT_TYPES
+from hifuku.precision.model import (
+    ARITHMETIC_ERROR,
+    COMPENSATED_SUM_LIMIT,
+    COMPENSATED_SUM_TERM,
+    FF_ADD_RELATIVE_ERROR,
+    FF_MUL_RELATIVE_ERROR,
+    FF_SPLIT_ERROR,
+    UNIT_ROUNDOFF,
 )
 
 
@@ -212,14 +216,6 @@ def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
     return device + host
 
 
-# The error of a float64 value split into two float32 parts, relative to the
-# real value it stands for: 2^-48 from the split and 2^-53 from float64.
-_FF_SPLIT_ERROR = 2.0 ** -48 + 2.0 ** -53
-# The margin beyond r_max for which the derivation chooses the Taylor degree
-# of the float-float expm1; the reduction error must stay within it.
-_REDUCTION_MARGIN = 1e-11
-
-
 def ff_expm1_error() -> tuple:
     """Return ``(relative, absolute)`` bounds of the WGSL float-float expm1.
 
@@ -233,7 +229,7 @@ def ff_expm1_error() -> tuple:
     docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
     Ref: joldes2017tight; muller2022formalization (Theorems 2.7 and 2.8).
     """
-    em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, _FF_SPLIT_ERROR
+    em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, FF_SPLIT_ERROR
     ln2 = math.log(2.0)
     k_max = math.floor(abs(FF_EXPM1_FLOOR) / ln2 + 0.5)
     # k is rounded from a float32 product, so |r| can pass ln 2 / 2 a little.
@@ -243,10 +239,10 @@ def ff_expm1_error() -> tuple:
         return abs(k) * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * r_max
 
     # The derivation fixes the Taylor degree for |r| up to r_max + margin.
-    if delta_r(k_max) > _REDUCTION_MARGIN:
+    if delta_r(k_max) > FF_EXPM1_REDUCTION_MARGIN:
         raise AssertionError("the reduction error exceeds the margin the Taylor "
                              "degree was derived for")
-    r_bound = r_max + _REDUCTION_MARGIN
+    r_bound = r_max + FF_EXPM1_REDUCTION_MARGIN
     rho_e = dc / 2.0 + 1.5 * ea + 2.0 * em + 2.0 ** -48
     # k <= -1: the scale 2^k shrinks the reduction error faster than |k| grows it.
     lower = 1.0 - math.exp(r_bound) / 2.0
@@ -256,7 +252,7 @@ def ff_expm1_error() -> tuple:
     lower_1 = 2.0 * math.exp(-r_bound) - 1.0
     rho_pos = (2.0 * (1.0 - math.exp(-r_bound)) * rho_e + 2.0 * delta_r(1)) / lower_1 + ea
     saturation = math.exp(FF_EXPM1_FLOOR) / (1.0 - math.exp(FF_EXPM1_FLOOR))
-    absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * 2.0 ** -126
+    absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * FLOAT32_MIN_NORMAL
     return max(rho_e, rho_neg, rho_pos, saturation), absolute
 
 
@@ -285,8 +281,8 @@ def ff_rsqrt_error() -> float:
     # A flushed low part of x, relative to the smallest x of the domain, and of
     # the result, relative to the smallest result.
     low, high = FF_RSQRT_DOMAIN
-    t = 2.0 ** -126 / low
-    flush = t * (1.0 + t) / 2.0 + 2.0 ** -126 * math.sqrt(2.0 * high)
+    t = FLOAT32_MIN_NORMAL / low
+    flush = t * (1.0 + t) / 2.0 + FLOAT32_MIN_NORMAL * math.sqrt(2.0 * high)
     return e + flush
 
 
@@ -311,7 +307,7 @@ def anchor_snap() -> tuple:
     uf = UNIT_ROUNDOFF["float-float"]
     v = UNIT_ROUNDOFF["float64"]
     big = ANCHOR_SNAP_MAX_SPLITS
-    c0 = 8.0 * u32 * u32 + 2.0 * ff_rsqrt_error() + 2.0 * uf + _FF_SPLIT_ERROR / 2.0
+    c0 = 8.0 * u32 * u32 + 2.0 * ff_rsqrt_error() + 2.0 * uf + FF_SPLIT_ERROR / 2.0
     c1 = 1.5 * uf / (1.0 - big * uf) + 0.5 * v / (1.0 - big * v)
     return ANCHOR_SNAP_MARGIN * c0, ANCHOR_SNAP_MARGIN * c1
 
@@ -391,7 +387,7 @@ def scale_factor_band(u: float, w: float) -> float:
     x = math.ldexp(U, -J)
     b = math.exp(x)
     r_b = ((relative * abs(b - 1.0) + absolute
-            + (_FF_SPLIT_ERROR + FF_MUL_RELATIVE_ERROR) * abs(x) * b) / b
+            + (FF_SPLIT_ERROR + FF_MUL_RELATIVE_ERROR) * abs(x) * b) / b
            + FF_ADD_RELATIVE_ERROR)
     power = 2 ** J
     wgsl = math.expm1(power * math.log1p(r_b)
@@ -470,11 +466,11 @@ def transition_matrix_error(terms: float, kind: str, n_states: int,
     if kind != "float-float":
         raise ValueError(f"{kind!r} is not a kind this bound covers; it covers "
                          f"'float-float' and 'float64', and not float32.")
-    em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, _FF_SPLIT_ERROR
+    em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, FF_SPLIT_ERROR
     relative, absolute = ff_expm1_error()
     return (terms * (relative + 4.0 * dc + 4.0 * em + (n_states - 1) * ea)
             + coefficients * absolute + ea * (1.0 + terms)
-            + (3 * n_states + 3) * 2.0 ** -126)
+            + (3 * n_states + 3) * FLOAT32_MIN_NORMAL)
 
 
 def _sqrt_up(value: Fraction) -> float:
@@ -635,7 +631,7 @@ def fitness_log_error(magnitude: float) -> float:
     exponent_term = magnitude + math.log(2.0)
     # E ln 2 is formed from E_hi, a multiple of 2^12, and E_lo < 2^12.
     return (2.0 ** -21 + 2.0 ** -23
-            + (FF_MUL_RELATIVE_ERROR + _FF_SPLIT_ERROR) * (exponent_term + 2.0 ** 13 * math.log(2.0))
+            + (FF_MUL_RELATIVE_ERROR + FF_SPLIT_ERROR) * (exponent_term + 2.0 ** 13 * math.log(2.0))
             + FF_ADD_RELATIVE_ERROR * exponent_term
             + FF_ADD_RELATIVE_ERROR * (exponent_term + 1.0))
 
@@ -716,7 +712,7 @@ def _cosine_factor(kind, run, terms):
     if kind == "float-float":
         # Float32 runs, float-float sums of A and B, the host's C split, and
         # cos = B rsqrt(A) rsqrt(C).  Section 3 of the derivation.
-        uf, rho, ds = UNIT_ROUNDOFF["float-float"], ff_rsqrt_error(), _FF_SPLIT_ERROR
+        uf, rho, ds = UNIT_ROUNDOFF["float-float"], ff_rsqrt_error(), FF_SPLIT_ERROR
         g = _gamma(run - 1, u32)
         ga, gb, gc = _gamma(terms, uf), _gamma(terms, uf), _gamma(terms - 1, v)
         a = ((1 - g) ** 2 * (1 - ga), (1 + g) ** 2 * (1 + ga))
@@ -733,12 +729,12 @@ def _cosine_factor(kind, run, terms):
         b = ((1 - g) * (1 - u32) * (1 - gb), (1 + g) * (1 + u32) * (1 + gb))
         c = ((1 - u32) ** 2 * (1 - gc), (1 + u32) ** 2 * (1 + gc))
     else:
-        if terms * terms * v > _COMPENSATED_SUM_LIMIT:
+        if terms * terms * v > COMPENSATED_SUM_LIMIT:
             raise ValueError(
                 f"a compensated sum of {terms} terms is past the length at "
                 f"which its rounding bound holds")
         g = _gamma(run, v)
-        comp = _COMPENSATED_SUM_TERM * v
+        comp = COMPENSATED_SUM_TERM * v
         a = ((1 - g) ** 2 * (1 - v) * (1 - comp),
              (1 + g) ** 2 * (1 + v) * (1 + comp))
         b = ((1 - g) * (1 - v) * (1 - comp), (1 + g) * (1 + v) * (1 + comp))
@@ -764,7 +760,7 @@ def _squared_distance_error(reading, kind):
                                        reading["terms"])
     if kind == "float-float":
         unit = UNIT_ROUNDOFF["float-float"]
-        theta = (1 + v) * (1 + _FF_SPLIT_ERROR) * (1 + unit) ** 2 - 1
+        theta = (1 + v) * (1 + FF_SPLIT_ERROR) * (1 + unit) ** 2 - 1
     else:
         unit, theta = v, g3
     # Bounds on the exact cosine and on one minus its clamped value, from the
@@ -794,7 +790,7 @@ def _position_error(readings, triangle, errors, reference_errors, kind):
 
     v = UNIT_ROUNDOFF["float64"]
     if kind == "float-float":
-        unit, split = UNIT_ROUNDOFF["float-float"], _FF_SPLIT_ERROR
+        unit, split = UNIT_ROUNDOFF["float-float"], FF_SPLIT_ERROR
     else:
         unit, split = v, 0.0
     A_inv, _mbary, rhs_off, _p3 = trilateration_arrays(triangle)
@@ -2158,11 +2154,11 @@ def split_coordinate_error(n_lengths: int) -> float:
     n = int(n_lengths)
     if n < 1:
         raise ValueError(f"a split coordinate needs one length at least, not {n}")
-    if n * n * _U64 > _COMPENSATED_SUM_LIMIT:
+    if n * n * _U64 > COMPENSATED_SUM_LIMIT:
         raise ValueError(f"a compensated sum of {n} terms is past the length at "
                          f"which its rounding bound holds")
     u = _U64
-    sigma = max(_gamma(n - 1, u), _COMPENSATED_SUM_TERM * u)
+    sigma = max(_gamma(n - 1, u), COMPENSATED_SUM_TERM * u)
     high = (1 + u) ** 2 / ((1 - u) * math.sqrt((1 - u) * (1 - sigma))) - 1
     low = 1 - (1 - u) ** 2 / ((1 + u) * math.sqrt((1 + u) * (1 + sigma)))
     return max(high, low)

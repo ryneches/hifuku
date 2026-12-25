@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.constants import FF_TWO_PROD_MIN, FF_TWO_SUM_MIN
+from hifuku.precision import FF_TWO_PROD_MIN, FF_TWO_SUM_MIN
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
 from tests.wgsl_support import needs_device, skip_unsupported
 

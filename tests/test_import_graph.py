@@ -54,6 +54,11 @@ MODULES = [
     "hifuku.nj",
     "hifuku.ordination",
     "hifuku.params",
+    "hifuku.precision",
+    "hifuku.precision.assumptions",
+    "hifuku.precision.bounds",
+    "hifuku.precision.formats",
+    "hifuku.precision.model",
     "hifuku.pruning",
     "hifuku.substitution",
     "hifuku.taxa",
@@ -101,3 +106,25 @@ def test_it_imports_first(module):
         capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, (
         f"importing {module} first fails:\n{done.stderr[-2000:]}")
+
+
+#: Run in a fresh interpreter: import the constants and the precision package,
+#: and print every GPU module that the imports loaded.
+_GPU_MODULES = """
+import sys
+import hifuku.constants, hifuku.precision
+gpu = sorted(n for n in sys.modules
+             if n == "wgpu" or n.startswith("wgpu.") or n.startswith("numba.cuda")
+             or (n.startswith("hifuku.") and n.split(".")[1] in ("wgsl", "gpu_backend",
+                                                                  "gpu_pruning", "chain_tree")))
+print("\\n".join(gpu))
+"""
+
+
+def test_the_tolerances_import_without_the_gpu_dependencies():
+    """A test reads its tolerances from hifuku.constants and hifuku.precision
+    on a machine with no GPU and no GPU packages, so neither may load one."""
+    done = subprocess.run([sys.executable, "-c", _GPU_MODULES],
+                          capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "", f"GPU modules loaded:\n{done.stdout}"

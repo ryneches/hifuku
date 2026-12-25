@@ -28,14 +28,14 @@ import pytest
 import hifuku.anchor_triangle as anchor_triangle_module
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.constants import (ARCHIVE_CELL, ARCHIVE_GPU_EXTENT, QUARTET_N, UNIT_ROUNDOFF,
+from hifuku.constants import (ARCHIVE_CELL, ARCHIVE_GPU_EXTENT, QUARTET_N,
                               WGSL_WORKGROUP_SIZE)
 from hifuku.cpu_backend import QuartetPlacement
 from hifuku.metric import QuartetMetric
 from hifuku.metric.quartet import AnchorTable, quartet_columns
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
+from hifuku.precision import (UNIT_ROUNDOFF, quartet_distance_error, quartet_lambda_error,
                               quartet_squared_distance_error)
 from hifuku.precision.bounds import _gamma
 from hifuku.substitution import jc69, lg

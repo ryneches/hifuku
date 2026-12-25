@@ -36,8 +36,8 @@ import time
 
 import numpy as np
 
-from hifuku.constants import (QUARTET_PAIR_SIZE_LIMIT, QUARTET_PAIR_SUBMIT,
-                              QUARTET_PAIR_THREADS)
+from hifuku.constants import QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS
+from hifuku.precision import QUARTET_PAIR_SIZE_LIMIT
 from hifuku.wgsl.library import sections
 
 #: The 32-bit words of the columns of one tree for each quartet: the
@@ -126,8 +126,7 @@ def pair_squared_bounds(metric, trees, squared) -> np.ndarray:
     np.ndarray
         float64, the same shape as ``squared``.
     """
-    from hifuku.constants import UNIT_ROUNDOFF
-    from hifuku.precision import quartet_squared_distance_error
+    from hifuku.precision import UNIT_ROUNDOFF, quartet_squared_distance_error
     from hifuku.precision.bounds import _gamma
     trees = list(trees)
     squared = np.asarray(squared, dtype=np.float64)

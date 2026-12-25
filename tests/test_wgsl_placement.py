@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.constants import UNIT_ROUNDOFF
+from hifuku.precision import UNIT_ROUNDOFF
 from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
 from hifuku.precision.bounds import _gamma
 from hifuku.synthetic_trees import ordered_random_newick
@@ -276,8 +276,8 @@ def test_the_float_float_arithmetic_adds_only_its_own_rounding(three_gene_anchor
     # inputs, which sets the bounds against the exact values, cancels here.
     import math
     from hifuku.anchor_triangle import barycentric_from_squared
-    from hifuku.precision import ff_rsqrt_error
-    from hifuku.precision.bounds import _FF_SPLIT_ERROR, _lambda_error, _residual_squared_error
+    from hifuku.precision import FF_SPLIT_ERROR, ff_rsqrt_error
+    from hifuku.precision.bounds import _lambda_error, _residual_squared_error
     from hifuku.wgsl.placement import anchor_parts, chart_data, walker_placement
     s = three_gene_anchors
     states, ctrees = _chart_walkers(s, n_random=16)
@@ -286,7 +286,7 @@ def test_the_float_float_arithmetic_adds_only_its_own_rounding(three_gene_anchor
     got = walker_placement(states, chart)
     w = chart.chart["w"]
     uf, v, ds, rho = (UNIT_ROUNDOFF["float-float"], UNIT_ROUNDOFF["float64"],
-                      _FF_SPLIT_ERROR, ff_rsqrt_error())
+                      FF_SPLIT_ERROR, ff_rsqrt_error())
     # rsqrt(A), rsqrt(C) with C split, and two products: the cosine's factor.
     rho_cos = (1 + rho) ** 2 * (1 + uf) ** 2 * (1 + ds) - 1
     theta = (1 + v) * (1 + ds) * (1 + uf) ** 2 - 1

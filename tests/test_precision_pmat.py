@@ -23,8 +23,7 @@ def test_the_expm1_bound_scales_the_reduction_error_by_2_to_the_k():
 def test_the_float64_bound_covers_the_rounding_of_lambda_t():
     # exp(fl(lambda t)) errs by |lambda t| e^(lambda t) v relative to the
     # term's coefficient, at most v / e, even where the term itself is tiny.
-    from hifuku.constants import UNIT_ROUNDOFF
-    from hifuku.precision import transition_matrix_error
+    from hifuku.precision import UNIT_ROUNDOFF, transition_matrix_error
     assert (transition_matrix_error(0.0, "float64", 20, coefficients=1.0)
             >= UNIT_ROUNDOFF["float64"] / math.e)
 

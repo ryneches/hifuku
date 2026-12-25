@@ -20,12 +20,11 @@ import numpy as np
 
 from hifuku.constants import (
     FF_LOW_PART_MIN,
-    WGSL_EXPONENT_TRANSFER_LIMIT,
     WGSL_PRODUCT_EXPONENT_LIMIT,
     WGSL_WORKGROUP_SIZE,
     _SITE_L_FLOOR,
 )
-from hifuku.precision import weighted_product_log_error
+from hifuku.precision import WGSL_EXPONENT_TRANSFER_LIMIT, weighted_product_log_error
 from hifuku.pruning import _leaf_rows
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
 from hifuku.wgsl.device import (

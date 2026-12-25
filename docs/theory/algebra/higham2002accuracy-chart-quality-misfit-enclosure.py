@@ -42,7 +42,7 @@ the first reading's value to an end of the final enclosure, because the first
 reading's value is in the enclosure and so is the second's.
 
 Free symbols (underived here): u, the unit roundoff of float64, and h_u, the
-relative error of the host hypot (hifuku.constants.HOST_HYPOT_ERROR, an
+relative error of the host hypot (hifuku.precision.HOST_HYPOT_ERROR, an
 assumption).  Also free: the distances and their bounds.
 
 Assumptions

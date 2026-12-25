@@ -139,9 +139,9 @@ def _agree_treespace(committed, current, where):
     agrees within twice the bound of one reading of the ratio of two tree
     lengths, for the edges of the current reading.
     """
-    from hifuku.constants import HOST_TRIG_ERROR, UNIT_ROUNDOFF
     from hifuku.fidelity import minimum_spanning_tree, mst_extension
-    from hifuku.precision import (addition_error, coordinate_distance_error, ratio_error,
+    from hifuku.precision import (HOST_TRIG_ERROR, UNIT_ROUNDOFF, addition_error,
+                                  coordinate_distance_error, ratio_error,
                                   split_coordinate_error, tree_length_error)
     u = UNIT_ROUNDOFF["float64"]
     _same_apart_from(committed, current, ("cases",), where)

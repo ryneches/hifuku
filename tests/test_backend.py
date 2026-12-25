@@ -132,7 +132,7 @@ def test_every_engine_declares_the_precision_of_what_it_stores(backend):
     """A record copies these, and a comparison between records reads them."""
     precision = backend.caps.precision
     assert set(precision) == {"logL", "z", "lam", "edge_len"}
-    from hifuku.constants import FLOAT_TYPES
+    from hifuku.precision import FLOAT_TYPES
     assert set(precision.values()) <= set(FLOAT_TYPES)
 
 

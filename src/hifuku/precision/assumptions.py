@@ -1,0 +1,101 @@
+"""The platform properties that hifuku's rounding bounds take as given.
+
+No standard fixes these properties.  Each entry of :data:`ASSUMPTIONS` gives
+the value that the bounds use, the basis for it, and the test or the run-time
+check that measures it on the running machine.  A platform that does not have
+a property fails the named check.
+
+Two device properties are not assumptions, because the bounds cover every
+case.  A compiler can contract a float-float product to a fused multiply-add
+or not: the bound of one product, ``FF_MUL_RELATIVE_ERROR``, is the larger of
+the bounds of the two forms.  A device can flush subnormal values to zero: the
+error-free transformations are exact on domains that exclude them
+(``FF_TWO_SUM_MIN`` and ``FF_TWO_PROD_MIN``).
+
+Ref: glibc_manual (known maximum errors of the math functions);
+cuda_math_accuracy (section 5.6, the accuracy tables); w3c2026wgsl
+(section 15.7.4.1).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from hifuku.precision.formats import FLOAT64_UNIT_ROUNDOFF
+
+
+@dataclass(frozen=True)
+class Assumption:
+    """One platform property that a bound takes as given.
+
+    Attributes
+    ----------
+    value : float or None
+        The relative error that the bounds use, or None for a property that
+        has no value.
+    basis : str
+        The source of the value, and why the value is an assumption.
+    check : str
+        The test or the run-time check that measures the property.
+    """
+
+    value: float | None
+    basis: str
+    check: str
+
+
+#: The platform assumptions, by name.
+ASSUMPTIONS: dict = {
+    "HOST_LIBM_ERROR": Assumption(
+        value=4 * FLOAT64_UNIT_ROUNDOFF,
+        basis=(
+            "The relative error of the float64 exp, log, log1p, log2 and cosh "
+            "of the host C library, which Python and numpy call: 2 units in the "
+            "last place (ULP), 4u.  This is the largest maximum known error that "
+            "the GNU C Library manual lists for these functions in double "
+            "precision on x86_64 and AArch64.  The list holds measured errors, "
+            "not guarantees, and it does not list log2.  No source states the "
+            "accuracy of the macOS library."),
+        check="tests/test_precision_assumptions.py::test_the_host_library_functions"),
+    "HOST_HYPOT_ERROR": Assumption(
+        value=4 * FLOAT64_UNIT_ROUNDOFF,
+        basis=(
+            "The relative error of the host hypot of two float64 numbers, in "
+            "Python (math.hypot) and in JavaScript (Math.hypot).  Neither "
+            "language specifies the accuracy of its hypot.  The value is that "
+            "of HOST_LIBM_ERROR, 2 ULP."),
+        check="tests/test_precision_assumptions.py::test_the_host_hypot"),
+    "HOST_TRIG_ERROR": Assumption(
+        value=4 * FLOAT64_UNIT_ROUNDOFF,
+        basis=(
+            "The relative error of the host sine and cosine of a float64 number "
+            "in Python (math.sin, math.cos), which call the C library.  The "
+            "table of known maximum errors of the GNU C Library manual lists "
+            "these functions, but no source states the accuracy of the macOS "
+            "library.  The value is that of HOST_LIBM_ERROR, 2 ULP."),
+        check="tests/test_precision_assumptions.py::test_the_host_sine_and_cosine"),
+    "CUDA_FLOAT32_FUNCTIONS": Assumption(
+        value=None,
+        basis=(
+            "The float32 division, sqrtf, expf and logf that numba calls without "
+            "fastmath are within the WGSL figures of ARITHMETIC_ERROR['float32'].  "
+            "The CUDA guide gives their largest observed distance from the "
+            "correctly rounded result: 0 ULP for a division and for sqrtf, 2 ULP "
+            "for expf and 1 ULP for logf.  The guide states that these are "
+            "measured errors, not guarantees.  The fast intrinsics are not "
+            "covered, so a CUDA kernel that these bounds cover must not use "
+            "fastmath."),
+        check="tests/test_precision_assumptions.py::test_the_cuda_float32_functions"),
+    "DEVICE_ROUNDS_TO_NEAREST": Assumption(
+        value=None,
+        basis=(
+            "A WebGPU device rounds +, - and * to nearest.  The WGSL "
+            "specification does not promise a rounding mode, and the bounds of "
+            "the float-float arithmetic hold only for rounding to nearest."),
+        check=("hifuku.wgsl.device.rounds_to_nearest, at run time; "
+               "tests/test_wgsl_support.py::test_the_device_rounds_to_nearest")),
+}
+
+#: The values of the assumptions with a value, under their names.
+HOST_LIBM_ERROR: float = ASSUMPTIONS["HOST_LIBM_ERROR"].value
+HOST_HYPOT_ERROR: float = ASSUMPTIONS["HOST_HYPOT_ERROR"].value
+HOST_TRIG_ERROR: float = ASSUMPTIONS["HOST_TRIG_ERROR"].value

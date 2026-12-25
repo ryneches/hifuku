@@ -15,7 +15,7 @@ each. `ARITHMETICS` lists the variants a host tries, fastest first.
 The WGSL specification also lets a device flush subnormal values to zero, and
 it does not specify a rounding mode. The error-free transformations are
 therefore exact on stated domains, `FF_TWO_SUM_MIN` and `FF_TWO_PROD_MIN` in
-`hifuku.constants`, and on a device that rounds to nearest, which
+`hifuku.precision`, and on a device that rounds to nearest, which
 `rounds_to_nearest` checks.
 
 `hifuku.wgsl.arithmetic` needs only the standard library.

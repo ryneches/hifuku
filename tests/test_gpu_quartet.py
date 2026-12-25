@@ -33,8 +33,7 @@ import hifuku.anchor_triangle as anchor_triangle_module
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
 from hifuku.chain_tree import nni_device_2d, spr_device_2d
-from hifuku.constants import (_N_THREADS, ARCHIVE_CELL, QUARTET_N,
-                              UNIT_ROUNDOFF)
+from hifuku.constants import _N_THREADS, ARCHIVE_CELL, QUARTET_N
 from hifuku.cpu_backend import QuartetPlacement
 from hifuku.metric import QuartetMetric
 from hifuku.metric.quartet import _leaf_nodes, quartet_columns
@@ -42,7 +41,7 @@ from hifuku.metric.quartet_device import (quartet_column_device,
                                           quartet_column_pass_device)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (quartet_distance_error,
+from hifuku.precision import (UNIT_ROUNDOFF, quartet_distance_error,
                               quartet_lambda_error,
                               quartet_squared_distance_error)
 from hifuku.precision.bounds import _gamma

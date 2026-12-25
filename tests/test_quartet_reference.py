@@ -28,9 +28,10 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from hifuku.constants import ARITHMETIC_ERROR, QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
+from hifuku.constants import QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import quartet_distance_error, quartet_squared_distance_error
+from hifuku.precision import (ARITHMETIC_ERROR, quartet_distance_error,
+                              quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import leaf_value, read_tree
 from hifuku.wgsl.xoroshiro import _splitmix64
@@ -58,7 +59,7 @@ def gamma(k: int) -> float:
 #: The relative error of the C library functions exp, log, log1p, log2 and
 #: cosh in float64: 2 units in the last place, 4u.  This is an assumption
 #: from the maximum known errors that the GNU C Library lists, which are
-#: measured and not guaranteed (hifuku.constants.ARITHMETIC_ERROR).
+#: measured and not guaranteed (hifuku.precision.ARITHMETIC_ERROR).
 U_F = ARITHMETIC_ERROR["float64"]["log"][1]
 assert U_F == ARITHMETIC_ERROR["float64"]["exp"][0] == 4.0 * U64
 
