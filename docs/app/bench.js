@@ -4,6 +4,8 @@
 // is sent anywhere: the person who runs it downloads the records.
 
 import { Backend } from "./backend.js";
+import { buildFramework } from "./build.js";
+import { createExampleReader, fetchReader } from "./examples.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework } from "./format.js";
 import { makeTask } from "./inputs.js";
@@ -42,7 +44,8 @@ async function json(path) {
 
 /**
  * The app's survey, timed as bench.py's app_survey: one warm-up and repeats
- * timed surveys of gene B of the synthetic example.
+ * timed surveys of gene B of the synthetic example.  The framework is built
+ * from the files of the example, and its build is not timed.
  * @param {GPUDevice} device
  * @param {any} arithmetic
  * @param {any} bench
@@ -59,7 +62,12 @@ async function appSurvey(device, arithmetic, bench, repeats, say) {
       throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const framework = await fetched(`examples/${example}/framework.json`, loadFramework);
+  // The page builds the framework from the files of the example, as the
+  // app does, under the branch score.
+  const files = (await createExampleReader(fetchReader(data("examples/"))).example(example)).files;
+  const defaults = await fetched("defaults.json", loadFramework);
+  say("Survey: building the framework");
+  const framework = await buildFramework(files, defaults, { metric: "branch_score" });
   const kernels = await fetched(`kernels-${arithmetic.name}.json`, Kernels.load);
   const task = await makeTask(framework, gene);
   /** @type {{open: number, wall: number, checkpoints: number[], variations: number, niches: number, walkers: number}[]} */

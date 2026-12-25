@@ -13,7 +13,7 @@ function setup() {
   const model = { layers: [] };
   const readout = document.createElement("div");
   const loading = createLoading({
-    root: document.createElement("div"),
+    root: document.createElement("div"), examples: [],
     page: () => ({ dispatch: (event) => { events.push(event); } }),
     nav: () => ({ dataset: null, loadFiles: async () => {} }),
     readout, announce: { urgent: () => {} },

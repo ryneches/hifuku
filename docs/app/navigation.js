@@ -7,6 +7,7 @@
 // the view draws, and the leg runner (runner.js) holds the backend.
 import { restoreRefusal } from "./backend.js";
 import { METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
+import { isNoUsableChart } from "./charts.js";
 import { attachRefusal, datasetId, liveEntry, METRIC_LABELS } from "./store.js";
 import { addressLabel } from "./surveys.js";
 
@@ -20,6 +21,11 @@ import { addressLabel } from "./surveys.js";
 /** @typedef {import("./lifecycle.js").ShownPhase} ShownPhase */
 /** @typedef {import("./runner.js").Outcome} Outcome */
 /** The kind of a kept survey that the page shows. @typedef {"paused"|"finished"|"ended"|"readonly"} KeptKind */
+/**
+ * The readout of a failed go.  noChart is the error message when the chart
+ * search found no usable chart.
+ * @typedef {{text: string, urgent: boolean, noChart?: string}} GoFailure
+ */
 /**
  * The survey shown, as the view holds it: its framework, its task, its
  * session, its chart view, its run settings, the raise of its budget, its
@@ -49,8 +55,8 @@ import { addressLabel } from "./surveys.js";
 /**
  * What the navigation uses.  buildAside builds the base framework of data
  * files for a metric.  withChart makes the chart framework of a base and its
- * anchors.  defaults gives defaults.json.  example gives the framework.json
- * of an example by its key.  takeFiles takes the data files of a reader,
+ * anchors.  defaults gives defaults.json.  example gives the name and the
+ * files of an example by its key (examples.js).  takeFiles takes the data files of a reader,
  * and calls loadFiles for their alignments.  legs gives the outcome of the
  * last leg and of the last save (runner.js).  page gives the page state and
  * its dispatch.  headerHere gives the header of a saved state that this
@@ -58,7 +64,7 @@ import { addressLabel } from "./surveys.js";
  * @typedef {{store: import("./store.js").SurveyStore,
  *   buildAside(files: NamedBytes[], defaults: any, progress: (text: string) => void, metric: Metric): Promise<any>,
  *   withChart(base: any, anchors: string[]): Promise<any>, defaults(): Promise<any>,
- *   example(key: string): Promise<any>, takeFiles(files: NamedBytes[]): Promise<void>,
+ *   example(key: string): Promise<import("./examples.js").Example>, takeFiles(files: NamedBytes[]): Promise<void>,
  *   legs: {readonly outcome: Outcome|null, takeLeft(): Outcome|null},
  *   page(): {readonly state: PageState, dispatch(event: PageEvent): void},
  *   headerHere(entry: SurveyEntry, saved: import("./backend.js").SavedState):
@@ -66,11 +72,6 @@ import { addressLabel } from "./surveys.js";
  *   view: NavigationView}} NavigationDeps
  */
 
-/** The names of the examples, by their keys. */
-export const EXAMPLES = {
-  synthetic_2d: "Three simulated genes (8 taxa)",
-  ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
-};
 /** The name of the reader's alignments until their first chart search counts their genes and taxa. */
 const READER_NAME = "Your alignments";
 
@@ -146,6 +147,12 @@ export function createNavigation(deps) {
    * @type {{text: string, urgent: boolean}|null}
    */
   let failure = null;
+  /**
+   * The note of a quartet chart search that found no usable chart, until
+   * the go to the data set under the branch score shows it, or null.
+   * @type {string|null}
+   */
+  let fallback = null;
   /** The callers that wait until the page goes to no address (openedAt). @type {(() => void)[]} */
   const whenGone = [];
 
@@ -180,8 +187,10 @@ export function createNavigation(deps) {
    * runner of the restore effect writes the readout of the failure after it
    * shows the address shown before.  With no address shown before, the
    * readout of the failure is written here, and the navigation holds no
-   * data set and no address again.
-   * @param {{text: string, urgent: boolean}|null} readout
+   * data set and no address again.  When the page state goes to another
+   * address in place of the failed one, the go to that address writes the
+   * note of the failure (fallback).
+   * @param {GoFailure|null} readout
    */
   function goFailed(readout) {
     // The handoff of the readout to the restore runner works because the
@@ -190,7 +199,18 @@ export function createNavigation(deps) {
     // runner would wait in the queue.
     failure = readout;
     const page = deps.page();
-    page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED" } : { type: "SHOW_FAILED" });
+    const noChart = readout?.noChart ?? null;
+    // The page state decides whether the page goes to the branch score.
+    fallback = noChart === null ? null : `The quartet metric makes no usable chart of these alignments (${noChart}), ` +
+      "so the page shows them with the branch score.";
+    const target = page.state.target;
+    page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED", noChart: noChart !== null }
+      : { type: "SHOW_FAILED" });
+    if (fallback !== null && page.state.target !== null && page.state.target !== target) {
+      failure = null;
+      return;
+    }
+    fallback = null;
     if (page.state.shown === null) {
       shown = null;
       dataset = null;
@@ -209,7 +229,7 @@ export function createNavigation(deps) {
    */
   function goVia(address) {
     if (going !== null) return;
-    /** The readout of the failure of the go, or null.  @type {{text: string, urgent: boolean}|null} */
+    /** The readout of the failure of the go, or null.  @type {GoFailure|null} */
     let readout = null;
     going = (async () => {
       try {
@@ -234,9 +254,10 @@ export function createNavigation(deps) {
    * address shows an empty chart and Illuminate.  The page state gets BUILT
    * and SHOWN.  When the chart search or the show fails, it gives the
    * readout of the failure, and its caller sends the failure to the page
-   * state.
+   * state.  The note of a quartet chart search with no usable chart
+   * (fallback) follows the readout of the address shown.
    * @param {Address} address
-   * @returns {Promise<{text: string, urgent: boolean}|undefined>}
+   * @returns {Promise<GoFailure|undefined>}
    */
   async function goTo(address) {
     const before = shown;
@@ -266,7 +287,8 @@ export function createNavigation(deps) {
     try {
       base = await store.frameworkOf(target.id, metric, build);
     } catch (error) {
-      return failed("The chart search failed", error);
+      const readout = failed("The chart search failed", error);
+      return isNoUsableChart(error) ? { ...readout, noChart: messageOf(error) } : readout;
     }
     // The page state takes BUILT only while it builds the data of the address.
     page.dispatch({ type: "BUILT", address });
@@ -313,6 +335,10 @@ export function createNavigation(deps) {
     if (whole.replaced !== null) {
       view.readout(`${view.said()} ${whole.replaced} is not usable with ${METRIC_PHRASES[metric]}, so the page ` +
         `shows ${here.gene}.`);
+    }
+    if (fallback !== null) {
+      view.readout(`${view.said()} ${fallback}`);
+      fallback = null;
     }
     view.memory();
     page.dispatch({ type: "SHOWN", address: here, phase });
@@ -370,8 +396,9 @@ export function createNavigation(deps) {
    * else under a metric whose charts are.  Otherwise the data set goes in
    * the store, and the page goes to it under the selected metric.
    * @param {NamedBytes[]} files @param {string|null} key
+   * @param {string} [name]  the name of an example
    */
-  async function loadFiles(files, key) {
+  async function loadFiles(files, key, name = key ?? READER_NAME) {
     view.readout("Loading...");
     const id = await datasetId(files);
     const metric = view.metric();
@@ -392,22 +419,28 @@ export function createNavigation(deps) {
       }
       return;
     }
-    store.addDataset({ id, key: key ?? "",
-                       name: key ? EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)] : READER_NAME, files });
+    store.addDataset({ id, key: key ?? "", name: key ? name : READER_NAME, files });
     view.memory();
     await openedAt({ dataset: id, metric, gene: "", chart: "" });
   }
 
   /**
-   * Load an example: the files of its alignments, opened as a reader's are.
+   * Load an example: its files, with their names in the manifest, opened as
+   * the files of a reader are (loadFiles).  When the page cannot get the
+   * files, the readout says so, and the load ends with no data set.
    * @param {string} key
    */
   async function loadExample(key) {
     view.readout("Loading...");
-    const example = await deps.example(key);
-    const encoder = new TextEncoder();
-    await loadFiles(Object.entries(example.alignments).map(([label, text]) =>
-      ({ name: `${label}.fasta`, bytes: encoder.encode(/** @type {string} */ (text)) })), key);
+    /** @type {import("./examples.js").Example} */
+    let example;
+    try {
+      example = await deps.example(key);
+    } catch (error) {
+      view.readout(`The page could not open the example: ${messageOf(error)}`, true);
+      return;
+    }
+    await loadFiles(example.files, key, example.name);
   }
 
   /**

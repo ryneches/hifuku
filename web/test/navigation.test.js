@@ -2,10 +2,13 @@
 // driven by the page statechart through the dispatch of the page, with a real
 // survey store, a stub chart search, a fake view and no device.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { createExampleReader } from "../../docs/app/examples.js";
+import { buildAside as realBuildAside } from "../../docs/app/loading.js";
 import { createNavigation } from "../../docs/app/navigation.js";
 import { createPage } from "../../docs/app/page.js";
 import { Session } from "../../docs/app/session.js";
-import { SurveyStore } from "../../docs/app/store.js";
+import { datasetId, SurveyStore } from "../../docs/app/store.js";
 
 /** @typedef {import("../../docs/app/store.js").Address} Address */
 /** @typedef {import("../../docs/app/store.js").SurveyEntry} SurveyEntry */
@@ -37,6 +40,22 @@ const baseOf = (digest, metric) => ({
 const HEADER = { format: "f", version: 1, adapter: "gpu", arithmetic: "a", walkers: 4, capacity: 8,
   taskDigest: "t", frameworkDigest: "x" };
 
+/** The error of a chart search that finds no usable chart (charts.js, selectCharts). */
+const NO_CHART = "no triple of these anchors makes a usable chart: none has triangle quality at least 0.5 with every "
+  + "pair above its quality floor";
+
+/** The folder of the examples that the export writes. */
+const EXAMPLES = new URL("../../docs/app/data/examples/", import.meta.url);
+/** A read of the files of the examples from the disk. @param {string} path */
+const fromDisk = async (path) => new Uint8Array(readFileSync(new URL(path, EXAMPLES)));
+/** The manifest of the examples. */
+const MANIFEST = JSON.parse(readFileSync(new URL("index.json", EXAMPLES), "utf8"));
+/** The files of an example as a reader who drops its study folder gives them. @param {string} key */
+const droppedFiles = (key) => MANIFEST.examples[key].files.map((/** @type {string} */ name) =>
+  ({ name, bytes: new Uint8Array(readFileSync(new URL(`${key}/${name}`, EXAMPLES))) }));
+/** The example dep of a page with no examples. @type {(key: string) => Promise<any>} */
+const NO_EXAMPLES = async () => { throw new Error("no examples here"); };
+
 /**
  * Wait until a check holds, one task at a time.
  * @param {() => boolean} check
@@ -57,9 +76,14 @@ async function until(check) {
  * that they get.  An open sends OPENED, or OPEN_FAILED when opens.fail is
  * true, or waits while opens.hold is true.  A chart waits while
  * charting.hold is true.  headerHere gives the header of
- * this device, with another adapter when device.other is true.
+ * this device, with another adapter when device.other is true.  The quartet
+ * build finds no usable chart when noQuartetChart is true.  example is the
+ * example dep, and buildAside, when given, is the chart search in place of
+ * the stub.
+ * @param {{failQuartet?: boolean, noQuartetChart?: boolean, example?: (key: string) => Promise<any>,
+ *   buildAside?: import("../../docs/app/navigation.js").NavigationDeps["buildAside"]}} [options]
  */
-function setup({ failQuartet = false } = {}) {
+function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMPLES, buildAside = undefined } = {}) {
   const store = new SurveyStore();
   /** @type {string[]} */
   const builds = [];
@@ -113,9 +137,11 @@ function setup({ failQuartet = false } = {}) {
   };
   const nav = createNavigation({
     store,
-    buildAside: (files, _defaults, _progress, metric) => {
+    buildAside: (files, defaults, progress, metric) => {
       builds.push(metric);
+      if (buildAside) return buildAside(files, defaults, progress, metric);
       if (failQuartet && metric === "quartet") return Promise.reject(new Error("the quartet build failed"));
+      if (noQuartetChart && metric === "quartet") return Promise.reject(new Error(NO_CHART));
       return Promise.resolve(baseOf(`base-${files[0].bytes.join("")}-${metric}`, metric));
     },
     withChart: (base) => {
@@ -124,7 +150,7 @@ function setup({ failQuartet = false } = {}) {
       return Promise.resolve(base);
     },
     defaults: async () => ({}),
-    example: async () => { throw new Error("no examples here"); },
+    example,
     takeFiles: (files) => nav.loadFiles(files, null),
     legs: {
       get outcome() { return legs.outcome; },
@@ -469,5 +495,85 @@ describe("the navigation runners", () => {
     expect(page.state).toMatchObject({ data: "empty", shown: null, target: null });
     expect(builds).toEqual([]);
     expect(view.said()).toBe("The page could not do that: a data set needs at least one alignment file");
+  });
+
+  /**
+   * Open an example, and wait until the load has ended.
+   * @param {ReturnType<typeof setup>} s @param {string} key
+   */
+  const openExample = async ({ page }, key) => {
+    page.dispatch({ type: "OPEN_DATA", files: [], key });
+    await until(() => page.state.data !== "building" && page.state.target === null);
+  };
+
+  test("an example opens through the same intake as a drop of its files, with the same dataset id", async () => {
+    const s = setup({ example: createExampleReader(fromDisk).example });
+    await openExample(s, "synthetic_2d");
+    const files = droppedFiles("synthetic_2d");
+    expect(s.nav.dataset).toMatchObject({ id: await datasetId(files), key: "synthetic_2d",
+      name: MANIFEST.examples.synthetic_2d.name });
+    expect(s.nav.dataset?.files.map((f) => f.name)).toEqual(MANIFEST.examples.synthetic_2d.files);
+    expect(s.page.state).toMatchObject({ data: "held", survey: "none" });
+    // A drop of the study folder is the same data set, which is open.
+    await s.open(files);
+    expect(s.builds).toEqual(["branch_score"]);
+    expect(s.store.datasets()).toHaveLength(1);
+    expect(s.view.said()).toBe(`${MANIFEST.examples.synthetic_2d.name}: the page holds these alignments already, `
+      + "and they are open.");
+  });
+
+  test("a failed example fetch says so and leaves the data region empty", async () => {
+    /** @param {string} path */
+    const read = async (path) => {
+      if (path.endsWith(".fasta")) throw new Error(`it could not fetch ${path} (HTTP 404)`);
+      return fromDisk(path);
+    };
+    const s = setup({ example: createExampleReader(read).example });
+    await openExample(s, "synthetic_2d");
+    expect(s.page.state).toMatchObject({ data: "empty", shown: null, target: null });
+    expect(s.builds).toEqual([]);
+    expect(s.view.said())
+      .toMatch(/^The page could not open the example: it could not fetch synthetic_2d\/\S+\.fasta \(HTTP 404\)$/);
+    expect(s.view.urgent).toBe(true);
+  });
+
+  test("a stored session under an old example id opens without an error", async () => {
+    const s = setup({ example: createExampleReader(fromDisk).example });
+    // A data set that an example had under an earlier export, with a survey.
+    const old = { id: "an earlier id", key: "ncldv_markers_quartet", name: "An earlier example", files: X };
+    s.store.addDataset(old);
+    const address = { dataset: old.id, metric: /** @type {const} */ ("quartet"), gene: "g1", chart: "a+b+c" };
+    const entry = keptAt(address, { framework_digest: "an earlier base" });
+    s.store.put(entry);
+    await openExample(s, "synthetic_2d");
+    expect(s.page.state).toMatchObject({ data: "held", target: null, survey: "none" });
+    expect(s.nav.dataset?.key).toBe("synthetic_2d");
+    expect(s.view.readouts.filter((r) => /could not|failed/.test(r))).toEqual([]);
+    expect(s.store.groups().map((g) => [g.dataset.key, g.entries])).toEqual([["ncldv_markers_quartet", [entry]],
+      ["synthetic_2d", []]]);
+  });
+
+  test("a quartet chart search with no usable chart opens the data set under the branch score", async () => {
+    const s = setup({ noQuartetChart: true, example: createExampleReader(fromDisk).example });
+    s.view.selected = "quartet";
+    await openExample(s, "synthetic_2d");
+    expect(s.builds).toEqual(["quartet", "branch_score"]);
+    expect(s.page.state).toMatchObject({ data: "held", target: null, survey: "none",
+      shown: { metric: "branch_score" } });
+    expect(s.view.filled?.metric).toBe("branch_score");
+    expect(s.view.said()).toMatch(new RegExp(`^${MANIFEST.examples.synthetic_2d.name.replace(/[()]/g, "\\$&")}: `
+      + "chart selection chose .* The quartet metric makes no usable chart of these alignments \\(no triple of these "
+      + "anchors makes a usable chart: .*\\), so the page shows them with the branch score\\.$"));
+  });
+
+  test("a quartet build with no worker gives the refusal readout", async () => {
+    expect(typeof globalThis.Worker).toBe("undefined");
+    const s = setup({ buildAside: realBuildAside });
+    s.view.selected = "quartet";
+    await s.open(X);
+    expect(s.builds).toEqual(["quartet"]);
+    expect(s.page.state).toMatchObject({ data: "empty", shown: null, target: null });
+    expect(s.view.said()).toBe("The chart search failed: The quartet chart search needs a Web Worker, which this "
+      + "browser could not start.");
   });
 });

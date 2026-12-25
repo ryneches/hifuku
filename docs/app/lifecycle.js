@@ -47,7 +47,8 @@ import { controlsFor } from "./controls.js";
  * show the address.  DATA_OPENED comes from the
  * load runner when the load ends, with the address of the data set that
  * the page goes to.  Its address is null when the page does not go to an
- * address, for example when the data set is open already.
+ * address, for example when the data set is open already.  BUILD_FAILED
+ * has noChart true when the chart search found no usable chart.
  * @typedef {{type: "PRIMARY"} | {type: "RESTART"} | {type: "SELECT", address: Address}
  *   | {type: "OPEN_DATA", files: DataFiles, key: string|null} | {type: "DATA_OPENED", address: Address|null}
  *   | {type: "STOP_TREE"} | {type: "OPENED", leg: number} | {type: "OPEN_FAILED", leg: number}
@@ -56,7 +57,8 @@ import { controlsFor } from "./controls.js";
  *   | {type: "LEG_ENDED", leg: number, carried: boolean, resumable: boolean,
  *       why: "paused"|"halted"|"budget"|"other"}
  *   | {type: "LEG_FAILED", leg: number} | {type: "SAVED", leg: number, saved: boolean}
- *   | {type: "SAVE_FAILED", leg: number} | {type: "BUILT", address: Address} | {type: "BUILD_FAILED"}
+ *   | {type: "SAVE_FAILED", leg: number} | {type: "BUILT", address: Address}
+ *   | {type: "BUILD_FAILED", noChart?: boolean}
  *   | {type: "SHOWN", address: Address, phase: ShownPhase} | {type: "SHOW_FAILED"} | {type: "TREE", leg: number}
  *   | {type: "DEVICE_LOST"}} PageEvent
  */
@@ -434,6 +436,26 @@ const goBack = (state) => to(state, { data: state.shown === null ? "empty" : "he
   entry: state.entry === "ended" ? "kept" : state.entry },
 state.shown === null ? [] : [{ kind: "restore", address: state.shown }]);
 
+/**
+ * The end of a build that failed.  When the quartet chart search finds no
+ * usable chart for a data set that the page does not show, the page goes
+ * to the data set under the branch score in its place.  Thus an example
+ * that the quartet metric cannot chart still opens.  Another failed build
+ * ends the go (goBack).  On the data set shown, goBack shows the address
+ * shown again, which is under the branch score.
+ * @type {Move<"BUILD_FAILED">}
+ */
+const buildFailed = (state, event) => {
+  const target = state.target;
+  if (state.data !== "building" || target === null) return null;
+  if (event.noChart && target.metric === "quartet" && state.shown?.dataset !== target.dataset) {
+    /** @type {Address} */
+    const address = { dataset: target.dataset, metric: "branch_score", gene: "", chart: "" };
+    return to(state, { target: address }, [{ kind: "build", address }]);
+  }
+  return goBack(state);
+};
+
 /** @type {Record<ShownPhase, PageState["stop"]>} */
 const STOP_OF = { none: null, keptPaused: "paused", keptFinished: "finished", readonly: null, ended: null };
 
@@ -447,7 +469,7 @@ const ANY = {
   DATA_OPENED: dataOpened,
   BUILT: (state, event) => (state.data !== "building" || state.target === null ? null
     : to(state, { data: "held", target: event.address }, [{ kind: "show", address: event.address }])),
-  BUILD_FAILED: (state) => (state.data !== "building" || state.target === null ? null : goBack(state)),
+  BUILD_FAILED: buildFailed,
   // The address of a show can differ from the target in its gene and
   // chart, because the page makes the target whole, but not in its data set
   // or metric.

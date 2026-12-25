@@ -3075,6 +3075,7 @@ function independentEdgeCount(W) {
   }
   return count;
 }
+var NO_USABLE_CHART = "no triple of these anchors makes a usable chart";
 function selectCharts(table2, options) {
   const { tol, qMin, bFracMin } = options;
   const { B, floor } = table2;
@@ -3082,7 +3083,7 @@ function selectCharts(table2, options) {
   const usable = table2.triples.flatMap(([a, b, c], r) => Number.isFinite(table2.Q[r]) && table2.Q[r] >= qMin && passes(a, b) && passes(a, c) && passes(b, c) ? [r] : []);
   if (usable.length === 0) {
     const gate = floor === null ? `every pair overlapping at least ${bFracMin}` : "every pair above its quality floor";
-    throw new Error(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} with ${gate}`);
+    throw new Error(`${NO_USABLE_CHART}: none has triangle quality at least ${qMin} with ${gate}`);
   }
   const chosen = [];
   const uncovered = new Set(table2.labels.map((_, i) => i));

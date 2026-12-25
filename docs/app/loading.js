@@ -10,7 +10,6 @@ import { alignmentFiles } from "./files.js";
 import { elitesNewick } from "./format.js";
 import { placementOfGene, prepareFramework } from "./inputs.js";
 import { layerFromText, looksLikeNewick, placeLayer } from "./layers.js";
-import { EXAMPLES } from "./navigation.js";
 import { addressLabel, isRefused } from "./surveys.js";
 import { FRAME_PIN } from "./widgets/simplex/simplex.js";
 import { writeNewick } from "@hifuku/phylo/newick.js";
@@ -25,8 +24,10 @@ import { writeNewick } from "@hifuku/phylo/newick.js";
  * and loads data files.  readout and announce tell the reader the result.
  * chart is the model of the chart widget, which shows the layers.
  * framework gives the framework shown.  gene is the Gene list.  showMenu
- * shows or hides the page's menu.  store holds the kept surveys.
- * @typedef {{root: HTMLElement,
+ * shows or hides the page's menu.  store holds the kept surveys.  examples
+ * holds the key and the name of each example, in the order of the lists
+ * (examples.js, exampleList).
+ * @typedef {{root: HTMLElement, examples: {key: string, name: string}[],
  *   page(): {dispatch(event: import("./lifecycle.js").PageEvent): void},
  *   nav(): {readonly dataset: import("./store.js").Dataset|null,
  *     loadFiles(files: NamedBytes[], key: string|null): Promise<void>},
@@ -115,7 +116,7 @@ export function createLoading(deps) {
   const fileInput = /** @type {HTMLInputElement} */ (el("input", { type: "file", multiple: "", hidden: "",
     accept: ".fasta,.fas,.fa,.faa,.fna,.ffn,.aln,.afa,.zip,.tar,.gz,.tgz,.txt" }));
   /** A button for each example, in a list. @param {string} cls */
-  const exampleButtons = (cls) => Object.entries(EXAMPLES).map(([key, name]) =>
+  const exampleButtons = (cls) => deps.examples.map(({ key, name }) =>
     /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem", class: cls, "data-example": key },
       [name])));
   // Not md-button--primary, which marks the page's one primary button.
@@ -128,7 +129,10 @@ export function createLoading(deps) {
   /** What the chart area shows while no data is loaded. */
   const emptyState = el("div", { class: "empty-state" }, [
     el("p", { class: "empty-caption" }, ["Drop FASTA alignments, or a ZIP or TAR archive of them, anywhere on the page"]),
-    el("div", { class: "empty-actions" }, [emptyOpen, el("div", { class: "empty-menu" }, [emptyExamples, emptyExamplesList])]),
+    // With no examples, as when the page cannot read their manifest, the
+    // Examples button does not show.
+    el("div", { class: "empty-actions" }, [emptyOpen, el("div", { class: "empty-menu",
+      ...(deps.examples.length ? {} : { hidden: "" }) }, [emptyExamples, emptyExamplesList])]),
   ]);
   // In every layout, once data is loaded: open other alignments, or an example.
   const menuOpen = el("button", { type: "button", role: "menuitem", class: "menu-data" }, ["Open alignments…"]);
