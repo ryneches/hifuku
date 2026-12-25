@@ -10,6 +10,14 @@ import { icon, ICONS } from "./tools.js";
 
 /** The setting that holds the chart's view. */
 export const VIEW_KEY = "hifuku.chartView";
+/**
+ * The screens of the wide layout: as wide as Material's breakpoint for its
+ * sidebars (60em), or on their side with the width for it.  The breakpoints
+ * agree with those of app.css.
+ */
+export const WIDE_QUERY = "(min-width: 60em), (orientation: landscape) and (min-width: 36em)";
+/** The screens that show the commands in one row and one tool at a time: narrow or short. */
+export const COMPACT_QUERY = "(max-width: 59.9375em), (max-height: 30em)";
 
 /** @typedef {ReturnType<typeof import("./tools.js").createTools>} Tools */
 /** A settings store. @typedef {{get(key: string): string|null, set(key: string, value: string): void}} SettingsStore */

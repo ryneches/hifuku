@@ -3,8 +3,26 @@ import { describe, expect, it } from "vitest";
 import { createLayout } from "../../docs/app/layout.js";
 import { createTools, ICONS } from "../../docs/app/tools.js";
 
-/** A media query whose match the test sets. @param {boolean} matches */
-const query = (matches) => ({ matches, addEventListener() {} });
+/**
+ * A media query whose match the test sets.  set changes the match and
+ * calls the change listeners, as a resize or a rotation of the window does.
+ * @param {boolean} matches
+ */
+function query(matches) {
+  /** @type {(() => void)[]} */
+  const listeners = [];
+  const q = {
+    matches,
+    /** @param {"change"} _type @param {() => void} listener */
+    addEventListener(_type, listener) { listeners.push(listener); },
+    /** @param {boolean} now */
+    set(now) {
+      q.matches = now;
+      for (const listener of listeners) listener();
+    },
+  };
+  return q;
+}
 
 /** @param {string} tag @param {string} [cls] */
 const make = (tag, cls) => {
@@ -42,9 +60,10 @@ function page(wide, compact) {
   /** @type {Map<string, string>} */
   const stored = new Map();
   const downloads = { toggle: make("button"), menu: make("div"), close() {} };
+  const queries = { wide: query(wide), compact: query(compact) };
   layout = createLayout(root, tools, { chart: model(), settings: { get: (k) => stored.get(k) ?? null,
     set: (k, v) => { stored.set(k, v); } } }, {
-    rail, side, wide: query(wide), compact: query(compact),
+    rail, side, wide: queries.wide, compact: queries.compact,
     metric: select(), gene: select(), chart: select(),
     go: make("button"), runToggle: make("button"), runPanel: make("div"),
     restart: /** @type {HTMLButtonElement} */ (make("button")), save: /** @type {HTMLButtonElement} */ (make("button")),
@@ -55,7 +74,7 @@ function page(wide, compact) {
   const grip = /** @type {HTMLElement} */ (root.querySelector(".grip"));
   /** @param {string} id */
   const press = (id) => /** @type {HTMLElement} */ (rail.querySelector(`[aria-controls="panel-${id}"]`)).click();
-  return { root, tools, side, grip, press };
+  return { root, tools, side, grip, press, queries };
 }
 
 /**
@@ -112,5 +131,25 @@ describe("the layout", () => {
     wide.press("settings");
     expect(wide.tools.alone()).toBe(null);
     expect(wide.root.dataset.overlay).toBeUndefined();
+  });
+
+  it("a change of the window lays the page out again", () => {
+    // A wide window that is not compact shows every open tool.
+    const { root, tools, queries } = page(true, false);
+    expect(root.dataset.layout).toBe("wide");
+    expect(root.dataset.compact).toBe("false");
+    // The window turns upright and narrow: the sheet rests, with the trace
+    // and the tree.
+    queries.compact.set(true);
+    queries.wide.set(false);
+    expect(root.dataset.layout).toBe("sheet");
+    expect(root.dataset.compact).toBe("true");
+    expect(root.dataset.sheet).toBe("rest");
+    // The window turns on its side: the wide layout shows the column of one
+    // tool.
+    queries.wide.set(true);
+    expect(root.dataset.layout).toBe("wide");
+    expect(root.classList.contains("tools-hidden")).toBe(false);
+    expect(tools.active()).not.toBe(null);
   });
 });

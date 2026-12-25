@@ -9,22 +9,23 @@
 // statechart in lifecycle.js.  The effects run in runner.js (the legs),
 // navigation.js (the addresses and the store) and tree.js (the spanning
 // tree).  The views are layout.js, commands.js, runpanel.js, loading.js,
-// surveyview.js, the settings tool (settings.js), surveys.js and
-// diagnostics.js.
+// surveyview.js, selection.js, the settings tool (settings.js), surveys.js
+// and diagnostics.js.
 
 import { adapterIdentity, Backend, SAVED_STATE_FORMAT, SAVED_STATE_VERSION } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { createCommands } from "./commands.js";
-import { controlsOf, runState } from "./lifecycle.js";
-import { createLayout, createDialogs, VIEW_KEY } from "./layout.js";
+import { runState } from "./lifecycle.js";
+import { COMPACT_QUERY, createLayout, createDialogs, VIEW_KEY, WIDE_QUERY } from "./layout.js";
 import { buildAside, createLoading } from "./loading.js";
 import { createPage } from "./page.js";
 import { createNavigation } from "./navigation.js";
 import { createRunner } from "./runner.js";
 import { createRunPanel, RUN_KEY } from "./runpanel.js";
+import { createSelection } from "./selection.js";
 import { createSurveyView } from "./surveyview.js";
 import { createTree } from "./tree.js";
-import { browserHeap, createDiagnostics, pageBytes, probeMessage } from "./diagnostics.js";
+import { createDiagnostics, createMemoryView, probeMessage } from "./diagnostics.js";
 import { createTools, ICONS } from "./tools.js";
 import { runSurvey } from "./driver.js";
 import { loadFramework } from "./format.js";
@@ -33,7 +34,7 @@ import { pairSquaredDistances } from "./gpu/pairs.js";
 import { withChart } from "./build.js";
 import { createSettings, createSettingsTool } from "./settings.js";
 import { addressKey, SurveyStore } from "./store.js";
-import { createSurveysTool, SurveySizes, surveysView } from "./surveys.js";
+import { createSurveysTool, createSurveysView, SurveySizes } from "./surveys.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
@@ -43,24 +44,6 @@ import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
 
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
-/**
- * What the readout says when the page does not take an action of the
- * reader, because a survey opens or saves, or the page reads data files or
- * goes to an address: the action to do again, and when.
- */
-const BUSY_ACTIONS = {
-  OPEN_DATA: "Open the files again",
-  SELECT: "Choose again",
-  PRIMARY: "Press the button again",
-  RESTART: "Press Restart again",
-};
-/** @type {Record<import("./lifecycle.js").BusyReason, string>} */
-const BUSY_REASONS = {
-  opening: "when the survey has opened",
-  saving: "when the survey is saved",
-  searching: "when the chart search ends",
-  loading: "when the files are read",
-};
 
 /**
  * Make an element.
@@ -207,8 +190,7 @@ async function main() {
   const diagnosticsPanel = /** @type {HTMLElement} */ (side.querySelector("#panel-diagnostics"));
   const dialogs = createDialogs(root, settings);
   const layout = createLayout(root, tools, { chart: chartModel, settings }, {
-    rail, side, wide: window.matchMedia("(min-width: 60em), (orientation: landscape) and (min-width: 36em)"),
-    compact: window.matchMedia("(max-width: 59.9375em), (max-height: 30em)"),
+    rail, side, wide: window.matchMedia(WIDE_QUERY), compact: window.matchMedia(COMPACT_QUERY),
     metric: commands.metric, gene: commands.gene, chart: commands.chart, go: commands.go,
     runToggle: runPanel.toggle, runPanel: runPanel.element, restart: commands.restart, save: commands.save,
     downloads: commands.downloads, progress, readout, status, spoken, genePin, chartBox,
@@ -230,11 +212,14 @@ async function main() {
   // The welcome, at each visit until the reader agrees to save settings.
   dialogs.showWelcome();
 
-  // The view of the survey shown (surveyview.js).  A hover shows a niche's
-  // trace and tree; a click selects the niche, and the trace and tree follow
-  // it until the selection is cleared.
+  // The selection of a niche or a pin, and the trees that the tree widget
+  // asks for (selection.js).
+  const selection = createSelection({ chart: chartModel, trace: traceModel, tree: treeModel,
+    link: channel(GROUP), pins: [tools.pin("trace"), tools.pin("tree")], layout, root, loading,
+    session: () => view.session, legs: () => legs, nav: () => nav, page: () => page });
+  // The view of the survey shown (surveyview.js).
   const view = createSurveyView({ chart: chartModel, trace: traceModel, tree: treeModel, diagnostics,
-    link: channel(GROUP), pins: [tools.pin("trace"), tools.pin("tree")], layout, root, readout, announce,
+    selection: () => selection, readout, announce,
     progress, bar, genePin, pickerLabel: layout.pickerLabel, commands, run: runPanel, legs: () => legs,
     nav: () => nav, page: () => page, spanning: () => spanning, loading,
     kernels: () => Kernels.load(data(`kernels-${arithmetic.name}.json`)),
@@ -262,64 +247,13 @@ async function main() {
     onResult: (result) => view.showLegResult(result),
   });
 
-  /** The sizes of the surveys, kept between draws of the Surveys tool. */
+  // The Surveys tool (surveys.js) and the memory figures of the Diagnostics
+  // tool (diagnostics.js), which share the sizes of the surveys.
   const surveySizes = new SurveySizes();
-  /** Whether the store or the run changed while the Surveys tool was hidden. */
-  let surveysStale = true;
-
-  /**
-   * Draw the Surveys tool from the store, with the survey shown as the
-   * active row.  While a leg runs on the survey shown, the store keeps it
-   * as running (goLive), and its row gives the page's state with the result
-   * of the leg.  The row of a survey that opens reads running.  A hidden
-   * tool is not drawn: it is drawn when it shows again (the observer of its
-   * panel below).
-   */
-  function showSurveys() {
-    if (surveysPanel.getClientRects().length === 0) {
-      surveysStale = true;
-      return;
-    }
-    surveysStale = false;
-    const run = runState(page.state);
-    // A row cannot go to its survey while the page state takes no
-    // selection.
-    surveysTool.render(surveysView(store, nav.shown,
-      { state: run === "opening" ? "running" : run, result: legs.outcome?.result ?? null },
-      surveySizes, !controlsOf(page.state).selectors));
-  }
-  // A panel that shows changes size from none, in any layout, so the tool
-  // is drawn when it opens.
-  new ResizeObserver(() => { if (surveysStale) showSurveys(); }).observe(surveysPanel);
-
-  /**
-   * Fill the memory section of the Diagnostics tool: the page's files, the
-   * input and the output of the store (from the sizes kept for the Surveys
-   * tool), the device memory of the survey that has a backend, and the
-   * browser's own figure.  It runs when a data set loads, at each change of
-   * address, when a survey opens on the device, at a pause and at the end
-   * of a run, and when the tool opens.  It does not run at a checkpoint.
-   */
-  async function showMemory() {
-    memoryCalls += 1;
-    const call = memoryCalls;
-    // The browser's figure can take seconds.  The other figures are read
-    // after it, and only the latest call writes, so an earlier call never
-    // overwrites the figures of a later one.
-    const heap = await browserHeap();
-    if (call !== memoryCalls) return;
-    const shown = nav.shown;
-    const entry = shown ? store.get(shown) : null;
-    const { input, output } = surveySizes.split(store, entry?.state === "running" ? entry : null);
-    diagnostics.setMemory({
-      page: pageBytes(/** @type {PerformanceResourceTiming[]} */ (performance.getEntriesByType("resource"))),
-      input, output, device: legs.backend?.deviceBytes() ?? null, heap });
-  }
-  /** The count of calls of showMemory, so that only the latest writes. */
-  let memoryCalls = 0;
-  new ResizeObserver(() => {
-    if (diagnosticsPanel.getClientRects().length > 0) void showMemory();
-  }).observe(diagnosticsPanel);
+  const showSurveys = createSurveysView({ tool: surveysTool, panel: surveysPanel, store, sizes: surveySizes,
+    page: () => page, nav: () => nav, legs: () => legs });
+  const showMemory = createMemoryView({ diagnostics, panel: diagnosticsPanel, store, sizes: surveySizes,
+    nav: () => nav, legs: () => legs });
 
   /**
    * The spanning-tree region (tree.js): the minimum spanning tree of the
@@ -409,10 +343,7 @@ async function main() {
     },
     saveAndRelease: legs.saveAndRelease,
     release: legs.release,
-    notice: (effect) => {
-      readout.textContent = `The page is busy. ${BUSY_ACTIONS[effect.event]} ${BUSY_REASONS[effect.why]}.`;
-      announce.urgent(readout.textContent);
-    },
+    notice: (effect) => view.notice(effect),
   };
   const page = createPage(runners, (state) => {
     commands.apply();

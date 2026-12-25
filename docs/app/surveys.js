@@ -7,6 +7,7 @@
 // createDownloadsMenu).
 import { formatBytes } from "./diagnostics.js";
 import { elitesNewick } from "./format.js";
+import { controlsOf, runState } from "./lifecycle.js";
 import { addressKey, attachRefusal, datasetBytes, entryBytes, METRIC_LABELS, seenOver, sizeOf } from "./store.js";
 
 /** @typedef {import("./store.js").Address} Address */
@@ -531,4 +532,42 @@ export function createDownloadsMenu({ view, onDownload }) {
     /** Close the menu, and leave the focus where it is. */
     close: () => close(false),
   };
+}
+
+/**
+ * Draw the Surveys tool from the store when its panel shows.  The returned
+ * function draws the tool, with the survey shown as the active row.  While
+ * a leg runs on the survey shown, the store keeps it as running (goLive),
+ * and its row gives the page's state with the result of the leg.  The row
+ * of a survey that opens reads running.  A row cannot go to its survey while
+ * the page state takes no selection.  A hidden tool is not drawn.  It draws
+ * when its panel shows again, because a panel that shows changes size from
+ * none, in any layout.
+ *
+ * tool is the Surveys tool, and panel its panel.  store holds the kept
+ * surveys, and sizes keeps their sizes between draws.  page gives the page
+ * state.  nav gives the address shown.  legs gives the outcome of the last
+ * leg (runner.js).
+ * @param {{tool: ReturnType<typeof createSurveysTool>, panel: HTMLElement,
+ *   store: import("./store.js").SurveyStore, sizes: SurveySizes,
+ *   page(): {readonly state: import("./lifecycle.js").PageState}, nav(): {readonly shown: Address|null},
+ *   legs(): {readonly outcome: import("./runner.js").Outcome|null}}} parts
+ * @returns {() => void}
+ */
+export function createSurveysView({ tool, panel, store, sizes, page, nav, legs }) {
+  /** Whether the store or the run changed while the tool was hidden. */
+  let stale = true;
+  const show = () => {
+    if (panel.getClientRects().length === 0) {
+      stale = true;
+      return;
+    }
+    stale = false;
+    const run = runState(page().state);
+    tool.render(surveysView(store, nav().shown,
+      { state: run === "opening" ? "running" : run, result: legs().outcome?.result ?? null },
+      sizes, !controlsOf(page().state).selectors));
+  };
+  new ResizeObserver(() => { if (stale) show(); }).observe(panel);
+  return show;
 }

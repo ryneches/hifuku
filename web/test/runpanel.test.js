@@ -39,7 +39,7 @@ function panel() {
 
 describe("the run panel", () => {
   it("the run settings give the requested budget, tau and halt, and lock while a run is live", () => {
-    const { run, settings, choose, tau } = panel();
+    const { run, settings, choose, tau, setRunning } = panel();
     // The quick budget is the choice at the start.
     expect(run.budgetMode()).toBe("quick");
     expect(run.requestedNow().n_iters).toBe(2000);
@@ -59,9 +59,21 @@ describe("the run panel", () => {
     // A task fills the settings of the leg, with its halt.
     run.fill({ params: { n_iters: 2000, qd_tau: 0.4 }, asks_for_a_halt: false });
     expect(run.settings).toEqual({ budget: 2000, tau: 0.4, halt: false });
-    // A budget that is the quick budget selects the quick choice.
-    run.select(2000);
+    // While a survey is live, the fields show the settings of its leg, not
+    // the stored form.
+    const budget = /** @type {HTMLInputElement} */ (run.element.querySelector("input[aria-label='Budget (variations)']"));
+    setRunning(true);
+    run.draw();
+    expect(budget.value).toBe("2000");
     expect(run.budgetMode()).toBe("quick");
+    expect(tau.value).toBe("0.4");
+    // With no live survey, the tau field shows the stored form again.
+    setRunning(false);
+    run.draw();
+    expect(tau.value).toBe("0.25");
+    // A budget that is the full budget selects the full choice.
+    run.select(50000);
+    expect(run.budgetMode()).toBe("full");
     // The fields lock while a run is live, and unlock after.
     const fields = Array.from(run.element.querySelectorAll("input"));
     run.lock(true);
