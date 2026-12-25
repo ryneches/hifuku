@@ -1,10 +1,9 @@
-"""Smoke tests: package version and day-zero GPU kernel."""
+"""Smoke tests: package version and the CUDA device."""
 
-import numpy as np
 import pytest
 from numba import cuda
 
-# The day-zero GPU-proof tests require a CUDA device.  They skip where none is
+# The CUDA device tests require a CUDA device.  They skip where none is
 # present (for example a CPU-only CI runner), matching the rest of the suite.
 # They are in the milestone group: every CUDA kernel test now fails first, and
 # more precisely, when the toolchain is broken, and the compute capability
@@ -40,27 +39,3 @@ def test_gpu_compute_capability():
     dev = cuda.get_current_device()
     major, minor = dev.compute_capability
     assert major == 12, f"Expected sm_12x, got sm_{major}{minor}"
-
-
-@pytest.mark.milestone
-@requires_cuda
-def test_vec_add_kernel():
-    """Vector-add kernel must produce correct float32 results on the GPU."""
-    from hifuku._cuda_probe import vec_add
-    rng = np.random.default_rng(0)
-    a = rng.random(4096).astype(np.float32)
-    b = rng.random(4096).astype(np.float32)
-    result = vec_add(a, b)
-    expected = a + b
-    max_err = float(np.max(np.abs(result - expected)))
-    assert max_err < 1e-6, f"GPU vec_add max error {max_err:.2e} exceeds tolerance"
-
-
-@pytest.mark.milestone
-@requires_cuda
-def test_probe_gpu_returns_info():
-    from hifuku._cuda_probe import probe_gpu
-    info = probe_gpu()
-    assert info["cuda_available"] is True
-    assert isinstance(info["name"], (str, bytes))
-    assert len(info["compute_capability"]) == 2
