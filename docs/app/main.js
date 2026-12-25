@@ -1662,7 +1662,25 @@ async function main() {
     if (!outcome) return null;
     // A run left at a boundary was saved when it ended (launch).
     if (outcome.saved !== undefined) return { ...outcome, saved: outcome.saved };
-    return settle(outcome.task, outcome.result);
+    // A save that fails is shown as a failed run is, with no saved state,
+    // and the new selection follows.
+    try {
+      return await settle(outcome.task, outcome.result);
+    } catch (error) {
+      showFailure(error);
+      return null;
+    }
+  }
+
+  /**
+   * Show that the survey failed.
+   * @param {unknown} error
+   */
+  function showFailure(error) {
+    readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
+    diagnostics.setState("failed");
+    announce.urgent(readout.textContent);
+    lastResult = null;
   }
 
   /**
@@ -1805,7 +1823,8 @@ async function main() {
               `best log-likelihood ${loglText(cp.best)}.`);
           },
           onPause: (r) => {
-            if (asked !== generation) return;
+            // A leave ends the run with no pause; the state is "saving".
+            if (asked !== generation || thisPause.leaving) return;
             keep(task, r);
             diagnostics.setState("paused");
             readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${ofBudget()}. ` +
@@ -1840,10 +1859,7 @@ async function main() {
         return { task, result };
       } catch (error) {
         if (asked !== generation) return;
-        readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
-        diagnostics.setState("failed");
-        announce.urgent(readout.textContent);
-        lastResult = null;
+        showFailure(error);
         move("ended");
       }
     })();

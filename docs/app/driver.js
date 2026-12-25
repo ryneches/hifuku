@@ -323,6 +323,11 @@ export async function runSurvey(b, framework,
             const done = await b.finalize();
             pausedMs += clock.now() - since;
             since = clock.now();
+            // A leave that came during the read ends the run, with no pause.
+            if (pause.leaving) {
+              stopReason = "paused";
+              break;
+            }
             await onPause(resultOf("paused", done));
           }
           /** @type {Promise<unknown>} */
@@ -373,7 +378,12 @@ export async function runSurvey(b, framework,
     elites = Array.from(last.logl, (logl, k) =>
       ({ i: last.ij[2 * k], j: last.ij[2 * k + 1], logl, z: null, lam: null, newick: null }));
   } else {
+    const since = clock.now();
     const done = await b.finalize();
+    // The read of a left survey is paused time, as the read at a pause is,
+    // so the survey carried on later has the wall time of one that never
+    // stopped.
+    if (stopReason === "paused") pausedMs += clock.now() - since;
     elites = done.elites;
     dropped = done.dropped;
     capacity = done.capacity;
