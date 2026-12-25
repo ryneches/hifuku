@@ -2035,7 +2035,17 @@ def quartet_restriction_error(n_nodes: int) -> float:
     Returns
     -------
     float
+
+    Raises
+    ------
+    ValueError
+        If ``n_nodes (n_nodes - 2) u > 2`` or ``2 n_nodes u >= 1``, where the
+        bound does not hold.
     """
+    m = int(n_nodes)
+    if m * (m - 2) * _QR_UNIT > 2.0 or 2 * m * _QR_UNIT >= 1.0:
+        raise ValueError(f"a restriction of a tree of {m} nodes has no bound of this "
+                         f"form: n (n - 2) u must be at most 2 and 2 n u below 1.")
     return 2.0 * _qr_gamma(n_nodes)
 
 

@@ -39,6 +39,15 @@ def test_an_unknown_float_type_is_refused():
         coarser("float16", "float64")
 
 
+def test_the_restriction_bound_is_refused_where_it_does_not_hold():
+    """2 gamma_m holds when m (m - 2) u <= 2.  m = 2^27 is inside that limit
+    and m = 2^28 is outside it."""
+    from hifuku.precision import quartet_restriction_error
+    assert quartet_restriction_error(2 ** 27) > 0.0
+    with pytest.raises(ValueError, match="n \\(n - 2\\) u"):
+        quartet_restriction_error(2 ** 28)
+
+
 @pytest.fixture(scope="module")
 def chart_and_tree():
     """A tree a few moves from an anchor, read on the eight-taxon chart."""
