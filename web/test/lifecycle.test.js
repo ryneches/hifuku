@@ -17,6 +17,8 @@ const B = { dataset: "d1", metric: "branch_score", gene: "g2", chart: "" };
 const C = { dataset: "d2", metric: "branch_score", gene: "", chart: "" };
 
 const LEG = 3;
+/** The phases with a live store entry. @type {SurveyPhase[]} */
+const LIVE = ["opening", "running", "stopping", "paused", "finished", "leaving", "saving"];
 /** @type {Partial<Record<SurveyPhase, "paused"|"finished">>} */
 const STOP = { paused: "paused", keptPaused: "paused", finished: "finished", keptFinished: "finished",
   saving: "paused" };
@@ -28,8 +30,9 @@ const STOP = { paused: "paused", keptPaused: "paused", finished: "finished", kep
  * @returns {PageState}
  */
 function at(survey, rest = {}) {
+  const entry = survey === "none" ? "none" : LIVE.includes(survey) ? "live" : "kept";
   return { device: "ok", data: "held", shown: A, target: survey === "leaving" || survey === "saving" ? B : null,
-    survey, leg: LEG, tree: "none", stop: STOP[survey] ?? null, ...rest };
+    survey, leg: LEG, tree: "none", stop: STOP[survey] ?? null, entry, ...rest };
 }
 
 /**
@@ -133,6 +136,11 @@ describe("the run table", () => {
         const changed = CHANGED[`${phase}.${e}`];
         if (changed) used.add(`${phase}.${e}`);
         expect(runState(play(start, events).state), `${phase} + ${e}`).toBe(changed ? changed.to : next);
+        // A changed move still reaches the run state of the table when the backend opens.
+        if (changed) {
+          const opened = play(start, [...events, { type: "OPENED", leg: LEG + 1 }]).state;
+          expect(runState(opened), `${phase} + ${e}, opened`).toBe(next);
+        }
       }
     }
     expect([...used].sort()).toEqual(Object.keys(CHANGED).sort());
@@ -187,6 +195,12 @@ describe("events of the reader", () => {
           expect(step.state.target).toEqual(C);
           continue;
         }
+        // The Stop of a tree that is asked for works in each state.
+        if (event.type === "STOP_TREE") {
+          expect(step.state, name).toEqual({ ...state, tree: "stopped" });
+          expect(step.effects, name).toEqual([{ kind: "stopTree" }]);
+          continue;
+        }
         expect(step.state, `${name} + ${event.type}`).toBe(state);
         expect(step.effects, `${name} + ${event.type}`).toEqual([]);
       }
@@ -202,7 +216,8 @@ describe("events of the reader", () => {
     expect(second.effects).toEqual([]);
     // The save ends, and the page goes to the last address.
     const { state, effects } = play(second.state, [LEFT, SAVED]);
-    expect(effects.at(-1)).toEqual({ kind: "build", address: C });
+    expect(effects).toEqual([{ kind: "saveAndRelease", leg: LEG },
+      { kind: "keep", address: A, leg: LEG, phase: "keptPaused" }, { kind: "build", address: C }]);
     expect(state.data).toBe("building");
   });
 
@@ -247,7 +262,10 @@ describe("the races of a leave", () => {
       PRIMARY, { type: "OPENED", leg: 1 }, PRIMARY, SELECT_B,
       { type: "LEG_ENDED", leg: 1, carried: true, resumable: true, why: "budget" }]);
     expect(state.survey).toBe("saving");
-    expect(effects.at(-1)).toEqual({ kind: "saveAndRelease", leg: 1 });
+    expect(effects).toEqual([{ kind: "loadData", files: [], key: null }, { kind: "build", address: A },
+      { kind: "show", address: A }, { kind: "goLive", address: A, leg: 1, restart: true },
+      { kind: "open", leg: 1, from: "seed" }, { kind: "run", leg: 1, from: "seed" }, { kind: "askPause" },
+      { kind: "leave" }, { kind: "saveAndRelease", leg: 1 }]);
     expect(runState(state)).toBe("saving");
   });
 
@@ -284,8 +302,9 @@ describe("the races of a leave", () => {
     const opening = transition(at("keptPaused"), PRIMARY).state;
     const refused = transition(opening, { type: "OPEN_REFUSED", leg: LEG + 1, reason: "another pool capacity" });
     expect(refused.state.survey).toBe("readonly");
-    expect(refused.effects.filter((e) => e.kind === "goLive" || e.kind === "keep" || e.kind === "keepFailed"))
-      .toEqual([]);
+    // The entry is kept read-only with the reason.  No effect changes its session.
+    expect(refused.effects).toEqual([{ kind: "keepReadonly", address: A, leg: LEG + 1,
+      reason: "another pool capacity" }]);
   });
 
   test("a failed build during a go shows the old address again", () => {
@@ -295,11 +314,24 @@ describe("the races of a leave", () => {
     expect(failed.state).toMatchObject({ target: null, data: "held", shown: A, survey: "keptPaused" });
   });
 
+  test("a failed show during a go shows the old address again", () => {
+    // The show of an address whose data the page holds.
+    const held = play(at("keptPaused"), [SELECT_B, { type: "SHOW_FAILED" }]);
+    expect(held.effects).toEqual([{ kind: "show", address: B }, { kind: "restore", address: A }]);
+    expect(held.state).toEqual(at("keptPaused"));
+    // The show that follows a build.
+    const built = play(at("keptPaused"), [{ type: "SELECT", address: C }, { type: "BUILT", address: C },
+      { type: "SHOW_FAILED" }]);
+    expect(built.effects).toEqual([{ kind: "build", address: C }, { kind: "show", address: C },
+      { kind: "restore", address: A }]);
+    expect(built.state).toEqual(at("keptPaused"));
+  });
+
   test("a device lost during a save ends the survey", () => {
     const { state, effects } = play(at("saving"), [{ type: "DEVICE_LOST" }, SAVE_FAILED]);
     expect(state.survey).toBe("ended");
     expect(state.device).toBe("lost");
-    expect(effects[0]).toEqual({ kind: "keepFailed", address: A, leg: LEG });
+    expect(effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG }, { kind: "show", address: B }]);
   });
 });
 
@@ -314,14 +346,48 @@ describe("the ends of a leg", () => {
     }
   });
 
-  test("a failed open from the seed ends the survey, and a kept entry stays as it was", () => {
-    for (const start of [at("none"), at("keptPaused")]) {
-      const opening = transition(start, start.survey === "none" ? PRIMARY : RESTART).state;
-      const failed = transition(opening, { type: "OPEN_FAILED", leg: LEG + 1 });
-      expect(failed.state.survey).toBe("ended");
-      // keepFailed changes only an entry that is live, so a kept entry stays.
-      expect(failed.effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG + 1 }]);
-    }
+  test("a new survey goes in the store when it starts, and a failed open keeps it ended", () => {
+    const opening = transition(at("none"), PRIMARY);
+    expect(opening.effects).toEqual([{ kind: "goLive", address: A, leg: LEG + 1, restart: true },
+      { kind: "open", leg: LEG + 1, from: "seed" }]);
+    const failed = transition(opening.state, { type: "OPEN_FAILED", leg: LEG + 1 });
+    expect(failed.state).toMatchObject({ survey: "ended", entry: "kept" });
+    expect(failed.effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG + 1 }]);
+    // An open that does not fail puts no second entry in the store.
+    expect(transition(opening.state, { type: "OPENED", leg: LEG + 1 }).effects)
+      .toEqual([{ kind: "run", leg: LEG + 1, from: "seed" }]);
+  });
+
+  test("a Restart of a live survey puts the new leg in the store when it starts", () => {
+    expect(transition(at("paused"), RESTART).effects).toEqual([{ kind: "release" },
+      { kind: "goLive", address: A, leg: LEG + 1, restart: true }, { kind: "open", leg: LEG + 1, from: "seed" }]);
+  });
+
+  test("a failed Restart of a kept survey ends the survey shown, and the kept entry stays as it was", () => {
+    const opening = transition(at("keptPaused"), RESTART);
+    expect(opening.effects).toEqual([{ kind: "open", leg: LEG + 1, from: "seed" }]);
+    const failed = transition(opening.state, { type: "OPEN_FAILED", leg: LEG + 1 });
+    expect(failed.state.survey).toBe("ended");
+    expect(failed.effects).toEqual([]);
+    // When the backend opens, the kept entry is replaced by the new survey.
+    expect(transition(opening.state, { type: "OPENED", leg: LEG + 1 }).effects).toEqual([
+      { kind: "goLive", address: A, leg: LEG + 1, restart: true }, { kind: "run", leg: LEG + 1, from: "seed" }]);
+  });
+
+  test("a failed leg releases its backend and is kept failed at once", () => {
+    const { state, effects } = play(at("running"), [LEG_FAILED]);
+    expect(state).toMatchObject({ survey: "ended", entry: "kept" });
+    expect(effects).toEqual([{ kind: "release" }, { kind: "keepFailed", address: A, leg: LEG }]);
+  });
+
+  test("each tree of the live leg is taken, so the newest tree draws", () => {
+    const asked = play(at("running"), [{ type: "CHECKPOINT", leg: LEG }, { type: "CHECKPOINT", leg: LEG }]).state;
+    const first = transition(asked, { type: "TREE", leg: LEG });
+    expect(first.state.tree).toBe("drawn");
+    const second = transition(first.state, { type: "TREE", leg: LEG });
+    expect(second.state).not.toBe(first.state);
+    expect(second.state.tree).toBe("drawn");
+    expect(transition(first.state, { type: "TREE", leg: LEG - 1 }).state).toBe(first.state);
   });
 
   test("a leg that ends and cannot go on releases its backend and is kept ended at once", () => {
@@ -335,16 +401,15 @@ describe("the ends of a leg", () => {
 describe("the controls", () => {
   test("a survey that opens shows Opening..., with every control off", () => {
     expect(controlsOf(at("opening"))).toEqual({ primary: { label: "Opening...", enabled: false, animated: true },
-      restart: false, download: false, selectors: false });
+      restart: false, restartEnabled: false, download: false, selectors: false });
   });
 
-  test("a load, a build or a show turns off the primary button, Restart and the selectors", () => {
+  test("a load, a build or a show disables the controls, and Restart still shows", () => {
+    expect(controlsOf(at("keptPaused")).restartEnabled).toBe(true);
     for (const state of [at("keptPaused", { data: "building", target: C }), at("keptPaused", { target: B }),
       at("keptPaused", { data: "building" })]) {
-      const c = controlsOf(state);
-      expect(c.primary).toEqual({ label: "Resume", enabled: false, animated: false });
-      expect(c.restart).toBe(false);
-      expect(c.selectors).toBe(false);
+      expect(controlsOf(state)).toEqual({ primary: { label: "Resume", enabled: false, animated: false },
+        restart: true, restartEnabled: false, download: false, selectors: false });
     }
   });
 
@@ -352,6 +417,7 @@ describe("the controls", () => {
     const c = controlsOf(at("keptPaused", { device: "lost" }));
     expect(c.primary.enabled).toBe(false);
     expect(c.restart).toBe(false);
+    expect(c.restartEnabled).toBe(false);
     expect(c.selectors).toBe(true);
     expect(c.download).toBe(true);
   });
