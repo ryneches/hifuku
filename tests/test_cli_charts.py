@@ -129,6 +129,18 @@ def test_a_pool_of_two_alignments_exits(tmp_path, capsys):
     assert "three" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["charts", "run"])
+def test_no_usable_quartet_chart_points_to_the_branch_score(
+        tmp_path, capsys, command):
+    """The three synthetic genes share too few taxa for a quartet chart."""
+    out = ["--out", str(tmp_path / "p.toml")] if command == "charts" \
+        else [str(tmp_path / "s.h5")]
+    with pytest.raises(SystemExit) as raised:
+        main([command, *_ALNS, *out])
+    assert raised.value.code == 1
+    assert "--metric branch_score" in capsys.readouterr().err
+
+
 # ---- run collapses the two steps -------------------------------------------
 
 def test_the_saved_plan_reproduces_the_same_charts(tmp_path):

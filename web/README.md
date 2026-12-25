@@ -25,7 +25,8 @@ export and the copies before it tests.
 
 ## What Python writes
 
-Python prepares every survey the page runs, and the page replays it.
+Python writes the example alignments, the shader sources and the reference
+values. The page builds its own frameworks and runs its own surveys.
 `make export` runs `scripts/web_export.py` when a file under `src/hifuku`,
 the script or an exported study's alignments is newer than its last run. It
 writes `docs/app/data/` (the files that the page reads, listed below) and
@@ -224,8 +225,8 @@ with what Python computes:
 | `walkstate.js`, `landscape.js` | Newick and landscape rows | bit for bit |
 | `halt.js` | the QD-score rule | decisions equal; the growth exponent within 4 ulp |
 | `gpu/walk.js`, `gpu/archive.js` | one pass of 512 walkers | 99% of niches equal; fitness within 1e-4 |
-| `chart.js`, `inputs.js` on the quartet example | the chart's and each gene's anchor distances | within the bound of two float64 readings (`precision.quartet_distance_error`) |
-| `gpu/walk.js` on the quartet example | one pass of the walkers of primase | flags equal; each place within the bound of two float32 readings (`precision.quartet_lambda_error`) |
+| `chart.js`, `inputs.js` on the quartet framework fixture (`frameworks/ncldv_markers_quartet.json`) | the chart's and each gene's anchor distances | within the bound of two float64 readings (`precision.quartet_distance_error`) |
+| `gpu/walk.js` on the quartet framework fixture | one pass of the walkers of primase | flags equal; each place within the bound of two float32 readings (`precision.quartet_lambda_error`) |
 | `driver.js` | a whole survey of the synthetic gene B | elite count within 10%, best within 1e-3 |
 | `backend.js` save and restore | the survey that never stopped, on the same device | bit for bit |
 

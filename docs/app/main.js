@@ -30,7 +30,7 @@ import { createDiagnostics, createMemoryView, probeMessage } from "./diagnostics
 import { createTools, ICONS } from "./tools.js";
 import { runSurvey } from "./driver.js";
 import { createExampleReader, exampleList, fetchReader } from "./examples.js";
-import { loadFramework } from "./format.js";
+import { fetchJson } from "./format.js";
 import { placementOfGene, prepareFramework } from "./inputs.js";
 import { pairSquaredDistances } from "./gpu/pairs.js";
 import { withChart } from "./build.js";
@@ -158,7 +158,7 @@ async function main() {
   const store = new SurveyStore();
   /** defaults.json, read when the reader first gives alignments. @type {Promise<any>|null} */
   let defaults = null;
-  const defaultsFile = () => (defaults ??= loadFramework(data("defaults.json")));
+  const defaultsFile = () => (defaults ??= fetchJson(data("defaults.json")));
   // The run settings (runpanel.js).  A survey that opens, runs, saves, or
   // can go on shows its own settings.
   const runPanel = createRunPanel({ root, settings, seed: () => view.seed,

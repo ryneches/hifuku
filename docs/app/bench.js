@@ -7,7 +7,7 @@ import { Backend } from "./backend.js";
 import { buildFramework } from "./build.js";
 import { createExampleReader, fetchReader } from "./examples.js";
 import { createPause, runSurvey } from "./driver.js";
-import { loadFramework } from "./format.js";
+import { fetchJson } from "./format.js";
 import { makeTask } from "./inputs.js";
 import { browserOf, hostInfo, issueUrl, machineOf, osOf, pack, recordsOf, usefulRenderer } from "./host.js";
 import { calibrationTarget, copyBandwidth, fmaThroughput, submission } from "./gpu/calibrate.js";
@@ -66,7 +66,7 @@ async function appSurvey(device, arithmetic, bench, repeats, say) {
   // app does, under the branch score.
   const files = await createExampleReader(fetchReader(data("examples/"))).example(example).then((e) => e.files,
     (error) => { throw new Error(`examples/${example}: ${error instanceof Error ? error.message : String(error)}`); });
-  const defaults = await fetched("defaults.json", loadFramework);
+  const defaults = await fetched("defaults.json", fetchJson);
   say("Survey: building the framework");
   const framework = await buildFramework(files, defaults, { metric: "branch_score" });
   const kernels = await fetched(`kernels-${arithmetic.name}.json`, Kernels.load);

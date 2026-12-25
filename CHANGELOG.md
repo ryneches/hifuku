@@ -10,6 +10,11 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- The option `--metric` of `hifuku survey` and `hifuku framework write`. It
+  has the same values and the same default as the option of `hifuku charts`.
+- When the quartet metric finds no usable chart, `hifuku charts` and
+  `hifuku run` tell you to give `--metric branch_score`. The error is
+  `hifuku.charts.NoUsableChartError`, a subclass of `ValueError`.
 - A limit on the CPU threads of one hifuku process, for the BLAS library
   of NumPy and SciPy and for the Numba thread pool. Use it when many
   processes share the CPUs, for example jobs on one cluster node.
@@ -346,8 +351,7 @@ describe only what is current.
 ### Changed
 - The quartet metric is the default tree metric. The `--metric` option of
   `hifuku charts` and `hifuku run` is `quartet` unless you give
-  `--metric branch_score`. `hifuku survey` and `hifuku framework write` take
-  the same option. A new `FrameworkSpec` has `metric="quartet"`. A framework
+  `--metric branch_score`. A new `FrameworkSpec` has `metric="quartet"`. A framework
   file or recipe that names no metric is still a branch-score framework, so
   stored files do not change. The quick start gives `--metric branch_score`,
   because its genes share too few taxa for the quartet metric.
@@ -359,8 +363,8 @@ describe only what is current.
 - The browser page opens each example from its alignment files, in the same
   way as a drop of those files.
   - The export writes the alignment files of each example and a manifest,
-    `docs/app/data/examples/index.json`, in place of a framework file and
-    a prepared survey. The frameworks that Python builds are in
+    `docs/app/data/examples/index.json`, in place of a framework file for
+    each example. The frameworks that Python builds are in
     `web/fixtures/frameworks/`.
   - An example is a whole data set. Its files do not join the genes of the
     data set that the page shows.

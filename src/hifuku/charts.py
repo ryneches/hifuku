@@ -42,7 +42,15 @@ __all__ = ["ChartTable", "chart_table", "pool_table", "assign_genes",
            "placement_refusals", "warn_placement_refusals", "framework_score",
            "farthest_point_pool", "smacof", "smacof_many", "rigid_in_plane",
            "independent_edge_count", "LooseAnchorFrameWarning",
-           "PlacementFloorWarning", "UnplacedGeneError"]
+           "PlacementFloorWarning", "UnplacedGeneError", "NoUsableChartError"]
+
+
+class NoUsableChartError(ValueError):
+    """No triple of anchors makes a usable chart.
+
+    Every triple has a triangle quality below the minimum, or has a pair of
+    anchors that shares too few taxa.
+    """
 
 
 class UnplacedGeneError(ValueError):
@@ -892,7 +900,7 @@ class ChartTable:
             gate = "every pair above its quality floor"
         usable = rows[keeps_quality & keeps_overlap]
         if usable.size == 0:
-            raise ValueError(
+            raise NoUsableChartError(
                 "no triple of these anchors makes a usable chart: none has "
                 f"triangle quality at least {q_min} with {gate}")
 

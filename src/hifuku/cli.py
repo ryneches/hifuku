@@ -779,6 +779,21 @@ def _add_parameter_flags(parser, classes=None) -> None:
                     help=f"default {getattr(cls(), f.name)}")
 
 
+def _exit_with_error(exc, args):
+    """Print an error and exit with status 1.
+
+    When the quartet metric finds no usable chart, the message also says that
+    the branch score can chart the data.
+    """
+    from hifuku.charts import NoUsableChartError
+    print(f"error: {exc}", file=sys.stderr)
+    if isinstance(exc, NoUsableChartError) and args.metric == "quartet":
+        print("The quartet metric needs genes that share more taxa. "
+              "Use --metric branch_score to chart these genes.",
+              file=sys.stderr)
+    sys.exit(1)
+
+
 def _cmd_charts(args):
     """Execute the charts command: choose charts and write the two files.
 
@@ -792,8 +807,7 @@ def _cmd_charts(args):
         choice = _select_charts(args, paths, labels)
         spec, batch, result = choice.spec, choice.batch, choice.search
     except (ValueError, KeyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        _exit_with_error(exc, args)
 
     out = Path(args.out)
     batch_path = Path(args.batch) if getattr(args, "batch", None) \
@@ -839,8 +853,7 @@ def _cmd_run(args):
         framework = Framework.build(spec)
         run = SurveyRun.prepare(batch, framework, device=device)
     except (ValueError, KeyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        _exit_with_error(exc, args)
 
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
