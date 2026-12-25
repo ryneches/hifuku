@@ -137,7 +137,7 @@ archives land in one common frame.
 ## Requirements
 
 - Python 3.11 or later, on Linux or macOS
-- A GPU. Hifuku is intended to run on a GPU. The CUDA engine needs an NVIDIA
+- A GPU: hifuku is intended to run on one. The CUDA engine needs an NVIDIA
   GPU. The WGSL engine runs on other GPUs through Metal, Vulkan or Direct3D 12.
   The CPU engine runs without a GPU. It is the reference that the GPU engines
   are checked against, not the expected way to run a survey.

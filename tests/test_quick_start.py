@@ -91,11 +91,13 @@ def test_the_python_quick_start_of_the_docs_runs(budget, monkeypatch):
     import hifuku.gpu_backend
     import hifuku.params
     from hifuku.cpu_backend import CpuBackend
+    from numba import cuda
     monkeypatch.chdir(ROOT)
-    # The block runs the CUDA engine.  It runs here on the CPU engine, as the
-    # commands above run with --device cpu, so that a machine without CUDA can
-    # run it.  The block imports CudaBackend when it runs, so it gets this one.
-    monkeypatch.setattr(hifuku.gpu_backend, "CudaBackend", CpuBackend)
+    # The block runs the CUDA engine.  On a machine without CUDA it runs on
+    # the CPU engine instead.  The block imports CudaBackend when it runs, so
+    # it gets this one.
+    if not cuda.is_available():
+        monkeypatch.setattr(hifuku.gpu_backend, "CudaBackend", CpuBackend)
     if budget == "short":
         # The block imports ArchiveParams from hifuku.params when it runs, so
         # it gets this one, which sets the survey length.
