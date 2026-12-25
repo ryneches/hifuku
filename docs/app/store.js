@@ -26,6 +26,21 @@ import { stemOf } from "./build.js";
  *   seedUsed: number|null, fit: any}} SurveyEntry
  */
 
+/**
+ * The entry of a new survey when it starts at an address: running, with the
+ * framework shown and the page's session, which the run then fills.  It has
+ * no task, result, view, saved state, seed or walker fit yet.  It holds a
+ * copy of the run settings.
+ * @param {{address: Address, framework: any, session: import("./session.js").Session,
+ *   runSettings: import("./driver.js").RunSettings, raise: number}} start
+ * @returns {SurveyEntry}
+ */
+export function newSurveyEntry({ address, framework, session, runSettings, raise }) {
+  return { address, frameworkDigest: framework.framework_digest, framework, task: null, result: null, session,
+    view: null, saved: null, state: "running", readOnly: null, runSettings: { ...runSettings }, raise,
+    seedUsed: null, fit: null };
+}
+
 /** @type {Record<Metric, string>} */
 export const METRIC_LABELS = { branch_score: "Branch score", quartet: "Quartet" };
 
@@ -239,6 +254,24 @@ export class SurveyStore {
 }
 
 /**
+ * The objects that a count has reached.  A Set serves, and so does any
+ * object with the same has and add.
+ * @typedef {{has: (o: object) => boolean, add: (o: object) => unknown}} Seen
+ */
+
+/**
+ * A seen set on top of another that it does not change: it holds the
+ * objects of base and the objects added to it.  Counts that start from one
+ * base thus need no copy of it.
+ * @param {Seen} base
+ * @returns {Seen}
+ */
+export function seenOver(base) {
+  const added = new Set();
+  return { has: (o) => added.has(o) || base.has(o), add: (o) => added.add(o) };
+}
+
+/**
  * The size of a value in bytes, as the page counts it: a typed array or an
  * ArrayBuffer by its byte length, a string as 2 bytes for each code unit, a
  * number or a bigint as 8, a boolean as 4, and an array, plain object, Map
@@ -247,7 +280,7 @@ export class SurveyStore {
  * object that is reached twice is counted once.  Calls that share one seen
  * set count an object once between them.
  * @param {any} value
- * @param {Set<object>} [seen]
+ * @param {Seen} [seen]
  * @returns {number}
  */
 export function sizeOf(value, seen = new Set()) {
@@ -292,26 +325,30 @@ export function sizeOf(value, seen = new Set()) {
  * chart framework and task).  The parts are counted against one seen set, so
  * an object that two parts share counts once.  A caller that has counted the
  * data set's base framework in the same seen set gets the charts without the
- * base framework.
+ * base framework.  measure counts each part; it is sizeOf unless a caller
+ * gives another.
  * @param {SurveyEntry} e
- * @param {Set<object>} [seen]
+ * @param {Seen} [seen]
+ * @param {typeof sizeOf} [measure]
  */
-export function entryBytes(e, seen = new Set()) {
-  const output = sizeOf(e.session.output, seen);
-  const history = sizeOf([e.session.traces, e.session.history, e.session.trees], seen);
-  const saved = sizeOf(e.saved, seen);
-  const charts = sizeOf([e.framework, e.task], seen);
+export function entryBytes(e, seen = new Set(), measure = sizeOf) {
+  const output = measure(e.session.output, seen);
+  const history = measure([e.session.traces, e.session.history, e.session.trees], seen);
+  const saved = measure(e.saved, seen);
+  const charts = measure([e.framework, e.task], seen);
   return { output, history, saved, charts, total: output + history + saved + charts };
 }
 
 /**
  * The bytes a data set holds: its alignment files, and its frameworks that
- * are built.  The frameworks are counted against the seen set.
- * @param {Dataset} d @param {SurveyStore} store @param {Set<object>} [seen]
+ * are built.  The frameworks are counted against the seen set, with measure
+ * (sizeOf unless a caller gives another).
+ * @param {Dataset} d @param {SurveyStore} store @param {Seen} [seen]
+ * @param {typeof sizeOf} [measure]
  */
-export function datasetBytes(d, store, seen = new Set()) {
+export function datasetBytes(d, store, seen = new Set(), measure = sizeOf) {
   const alignments = d.files.reduce((n, f) => n + f.bytes.byteLength, 0);
-  const frameworks = sizeOf(store.frameworksOf(d.id), seen);
+  const frameworks = measure(store.frameworksOf(d.id), seen);
   return { alignments, frameworks, total: alignments + frameworks };
 }
 

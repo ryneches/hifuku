@@ -1,6 +1,7 @@
 // The data set identity and the survey store (docs/app/store.js).
 import { expect, test } from "vitest";
-import { SurveyStore, addressKey, datasetId, datasetBytes, entryBytes, sizeOf, storeBytes } from "../../docs/app/store.js";
+import { SurveyStore, addressKey, datasetId, datasetBytes, entryBytes, newSurveyEntry, sizeOf, storeBytes }
+  from "../../docs/app/store.js";
 import { Session } from "../../docs/app/session.js";
 
 const U = new TextEncoder();
@@ -206,6 +207,22 @@ test("datasetBytes counts the built frameworks, and the chart count leaves out t
   store.put(e);
   const sb = storeBytes(store);
   expect(sb.output).toBe(entryBytes(e).total - db.frameworks);
+});
+
+test("a new survey's entry is running, holds the page's session and a copy of the run settings", () => {
+  const session = new Session();
+  const runSettings = { budget: 40, tau: 0.5, halt: true };
+  const framework = { framework_digest: "f" };
+  const e = newSurveyEntry({ address: address("A"), framework, session, runSettings, raise: 40 });
+  expect(e.state).toBe("running");
+  expect(e.session).toBe(session);
+  expect(e.framework).toBe(framework);
+  expect(e.frameworkDigest).toBe("f");
+  expect([e.task, e.result, e.view, e.saved, e.readOnly, e.seedUsed, e.fit]).toEqual([null, null, null, null, null,
+    null, null]);
+  expect(e.runSettings).toEqual(runSettings);
+  expect(e.runSettings).not.toBe(runSettings);
+  expect(e.raise).toBe(40);
 });
 
 test("a data set of no files has no id", async () => {

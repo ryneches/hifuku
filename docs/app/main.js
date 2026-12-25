@@ -20,8 +20,8 @@ import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
-import { addressKey, attachRefusal, datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
-import { addressLabel, createSurveysTool, stateLabel, surveysView } from "./surveys.js";
+import { addressKey, attachRefusal, datasetId, METRIC_LABELS, newSurveyEntry, SurveyStore } from "./store.js";
+import { addressLabel, createSurveysTool, SurveySizes, surveysView } from "./surveys.js";
 import { checkpointsOf, METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
 /** @typedef {import("./store.js").Address} Address */
 /** @typedef {import("./store.js").Metric} Metric */
@@ -412,6 +412,7 @@ async function main() {
     { id: "settings", title: "Settings", icon: ICONS.settings, body: settingsBox },
   ], { defaults: ["trace", "tree"], storage: settings.storage,
        onPress: (id) => onRail(id), onChange: (open) => onTools(open), onAlone: (id) => onAlone(id) });
+  const surveysPanel = /** @type {HTMLElement} */ (side.querySelector("#panel-surveys"));
   // The help is a dialog, opened by a button at the end of the rail.
   const helpButton = el("button", { class: "rail-button help-button", type: "button", title: "Help",
     "aria-label": "Help", "aria-haspopup": "dialog" }, [icon(ICONS.help)]);
@@ -1222,21 +1223,29 @@ async function main() {
    */
   let legResult = null;
 
+  /** The sizes of the surveys, kept between draws of the Surveys tool. */
+  const surveySizes = new SurveySizes();
+  /** Whether the store or the run changed while the Surveys tool was hidden. */
+  let surveysStale = true;
+
   /**
    * Draw the Surveys tool from the store, with the survey shown as the
    * active row.  While a leg runs on the survey shown, the store keeps it
    * as running (startOnKept), and its row gives the page's state with the
-   * result of the leg.
+   * result of the leg.  A hidden tool is not drawn: it is drawn when it
+   * shows again (the observer of its panel below).
    */
   function showSurveys() {
-    const view = surveysView(store, shown);
-    const live = shown ? store.get(shown) : undefined;
-    const row = view.groups.flatMap((g) => g.rows).find((r) => r.active);
-    if (live?.state === "running" && row && row.state !== "refused") {
-      row.state = stateLabel({ ...live, state, result: legResult });
+    if (surveysPanel.getClientRects().length === 0) {
+      surveysStale = true;
+      return;
     }
-    surveysTool.render(view);
+    surveysStale = false;
+    surveysTool.render(surveysView(store, shown, { state, result: legResult }, surveySizes));
   }
+  // A panel that shows changes size from none, in any layout, so the tool
+  // is drawn when it opens.
+  new ResizeObserver(() => { if (surveysStale) showSurveys(); }).observe(surveysPanel);
 
   /**
    * Save a survey's JSON, under the name of its data set and its gene.
@@ -1979,10 +1988,7 @@ async function main() {
    * (keepLeft), and a leg that fails is kept ended (goTo).
    */
   function keepNew() {
-    if (!shown) return;
-    store.put({ address: shown, frameworkDigest: framework.framework_digest, framework, task: null, result: null,
-      session, view: null, saved: null, state: "running", readOnly: null, runSettings: { ...runSettings }, raise,
-      seedUsed: null, fit: null });
+    if (shown) store.put(newSurveyEntry({ address: shown, framework, session, runSettings, raise }));
   }
 
   /**

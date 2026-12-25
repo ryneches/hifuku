@@ -2,8 +2,8 @@
 // The Surveys tool (docs/app/surveys.js): the rows of the kept surveys by
 // data set, and the buttons of each row.
 import { expect, test } from "vitest";
-import { createSurveysTool, stateLabel, surveysView } from "../../docs/app/surveys.js";
-import { SurveyStore, datasetBytes, entryBytes, storeBytes } from "../../docs/app/store.js";
+import { SurveySizes, createSurveysTool, stateLabel, surveysView } from "../../docs/app/surveys.js";
+import { SurveyStore, datasetBytes, entryBytes, sizeOf, storeBytes } from "../../docs/app/store.js";
 import { formatBytes } from "../../docs/app/diagnostics.js";
 import { Session } from "../../docs/app/session.js";
 
@@ -162,6 +162,82 @@ test("a survey refused at its own address offers only its download, and a read-o
   expect(disabled).toEqual([true, false, true]);
   /** @type {HTMLButtonElement} */ (row.querySelector("button.survey-go")).click();
   expect(calls).toEqual([]);
+});
+
+test("a second view of an unchanged store counts only the entry of the leg that runs", async () => {
+  const { store, paused } = await twoDatasets();
+  const live = { ...paused, address: at("A", "quartet", "g1"), state: /** @type {const} */ ("running"),
+    session: new Session() };
+  live.session.recordCheckpoint(10, new Map([["2,2", -4]]));
+  store.put(live);
+  /** @type {any[]} */
+  const counted = [];
+  const sizes = new SurveySizes((value, seen) => { counted.push(value); return sizeOf(value, seen); });
+  const leg = { state: /** @type {const} */ ("running"), result: null };
+  // With no leg on the page, every entry is kept, and a second view counts nothing.
+  surveysView(store, paused.address, null, sizes);
+  counted.length = 0;
+  surveysView(store, paused.address, null, sizes);
+  expect(counted).toEqual([]);
+  const first = surveysView(store, live.address, leg, sizes);
+  expect(first.totalBytes).toBe(storeBytes(store).total);
+  counted.length = 0;
+  const second = surveysView(store, live.address, leg, sizes);
+  // entryBytes counts four parts: the output, the history, the saved state
+  // and the charts.  The live row and the total each count them once.
+  const parts = [live.session.output, [live.session.traces, live.session.history, live.session.trees], live.saved,
+    [live.framework, live.task]];
+  expect(counted).toEqual([...parts, ...parts]);
+  expect(second.totalBytes).toBe(storeBytes(store).total);
+});
+
+test("the cached total equals storeBytes when a survey joins the store and when one leaves it", async () => {
+  const { store, halted } = await twoDatasets();
+  const sizes = new SurveySizes();
+  surveysView(store, null, null, sizes);
+  // A survey that shares its output with a kept survey: the total counts the output once.
+  const joined = entry(at("B", "quartet", "g3"), ["0,0"]);
+  joined.session.output = halted.session.output;
+  store.put(joined);
+  await store.frameworkOf("A", "quartet", async () => ({ framework_digest: "base-Aq", n: new Float64Array(9) }));
+  expect(surveysView(store, null, null, sizes).totalBytes).toBe(storeBytes(store).total);
+  store.put({ ...halted, state: "ended", result: result("stopped") });
+  expect(surveysView(store, null, null, sizes).totalBytes).toBe(storeBytes(store).total);
+});
+
+test("the row of a leg that runs gives the page's state, and a failed leg reads as a kept one does", async () => {
+  const { store, paused } = await twoDatasets();
+  const live = { ...paused, state: /** @type {const} */ ("running") };
+  store.put(live);
+  /** @param {any} state @param {any} result */
+  const label = (state, result) => surveysView(store, live.address, { state, result }).groups[0].rows[0].state;
+  expect(label("stopping", null)).toBe("stopping");
+  expect(label("paused", result("paused"))).toBe("paused");
+  expect(label("finished", result("budget"))).toBe("ended: budget");
+  expect(label("ended", null)).toBe("ended: failed");
+  // With no leg on the page, the row gives the state that the store keeps.
+  expect(surveysView(store, live.address).groups[0].rows[0].state).toBe("running");
+});
+
+test("a render that changes the elite count keeps the focus on the row's button", async () => {
+  const { store, paused } = await twoDatasets();
+  const tool = createSurveysTool({ onGo: () => {}, onDownload: () => {}, onLayer: () => {} });
+  document.body.append(tool.element);
+  tool.render(surveysView(store, paused.address));
+  const go = /** @type {HTMLButtonElement} */ (tool.element.querySelector(".survey-row button.survey-go"));
+  go.focus();
+  expect(document.activeElement).toBe(go);
+  const grown = entry(paused.address, ["0,0", "0,1", "0,2"]);
+  grown.session.output = paused.session.output;
+  store.put(grown);
+  tool.render(surveysView(store, paused.address));
+  expect(document.activeElement).toBe(go);
+  expect(go.textContent).toContain("3 elites");
+  expect(go.getAttribute("aria-current")).toBe("true");
+  // The active row moves with the address shown.
+  tool.render(surveysView(store, null));
+  expect(go.hasAttribute("aria-current")).toBe(false);
+  tool.element.remove();
 });
 
 test("the footer gives the total size", async () => {
