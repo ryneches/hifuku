@@ -76,13 +76,48 @@ export function releaseOf(version) {
   return /^\d+(\.\d+)*/.exec(String(version))?.[0] ?? String(version);
 }
 
+/** The format identifier of a saved device state. */
+export const SAVED_STATE_FORMAT = "hifuku-saved-state";
+/** The version of the saved device state's format. */
+export const SAVED_STATE_VERSION = 1;
+
+/**
+ * The fields that a saved device state must share with the backend that
+ * restores it, in the order in which restore compares them.
+ * @typedef {{format: string, version: number, adapter: string, arithmetic: string, walkers: number,
+ *   capacity: number, taskDigest: string, frameworkDigest: string}} SavedStateHeader
+ */
+
+/**
+ * The device state of a survey and the host fields that a resumed run
+ * reads.  Each buffer holds words from the word offset offset.
+ * @typedef {{header: SavedStateHeader, buffers: Record<string, {offset: number, words: Uint32Array}>,
+ *   host: {rng: import("@hifuku/exact/pcg64.js").Pcg64State, knownNiche: Int32Array,
+ *          knownSlot: Int32Array, lastBest: number}}} SavedState
+ */
+
+/**
+ * The identity of an adapter, as JSON: its vendor, architecture, device and
+ * description.  An adapter that the browser does not name is known by the
+ * device's limits, which tell most GPUs apart.
+ * @param {GPUDevice} device
+ * @param {any} info  the adapter's information, where the page has it
+ * @returns {string}
+ */
+export function adapterIdentity(device, info) {
+  const named = info ?? /** @type {any} */ (device).adapterInfo ?? {};
+  const names = [named.vendor, named.architecture, named.device, named.description];
+  const adapter = names.some(Boolean) ? names
+    : ["limits", device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize,
+       device.limits.maxComputeWorkgroupStorageSize, device.limits.maxComputeInvocationsPerWorkgroup];
+  return JSON.stringify(adapter);
+}
+
 /**
  * The walker probe's cache key, as walker_probe.cache_key: the adapter, the
  * release of Hifuku that exported the page's data, the state count and the
  * walk steps.  The taxon and pattern counts are not in it: they set the
  * gene's size, by which the probe chooses among the sweeps under the key.
- * An adapter that the browser does not name is known by the device's
- * limits, which tell most GPUs apart.
  * @param {GPUDevice} device
  * @param {any} info  the adapter's information, where the page has it
  * @param {any} framework
@@ -90,14 +125,10 @@ export function releaseOf(version) {
  * @returns {string}
  */
 export function probeKey(device, info, framework, task) {
-  const named = info ?? /** @type {any} */ (device).adapterInfo ?? {};
-  const names = [named.vendor, named.architecture, named.device, named.description];
-  const adapter = names.some(Boolean) ? names
-    : ["limits", device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize,
-       device.limits.maxComputeWorkgroupStorageSize, device.limits.maxComputeInvocationsPerWorkgroup];
   const C = framework.constants;
   return JSON.stringify({
-    adapter, hifuku: releaseOf(C.hifuku_version), fraction: C.walker_probe_fraction,
+    adapter: JSON.parse(adapterIdentity(device, info)), hifuku: releaseOf(C.hifuku_version),
+    fraction: C.walker_probe_fraction,
     smallest: C.walker_probe_smallest,
     states: task.inputs.sizes.n_states, walkSteps: task.K });
 }
@@ -109,7 +140,7 @@ export function probeKey(device, info, framework, task) {
  * passes.  The survey's buffers are destroyed before the return.
  * @param {GPUDevice} device
  * @param {import("./gpu/kernels.js").Kernels} kernels
- * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
+ * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
  * @param {any} framework
  * @param {any} task  a task that completeTask has completed
  * @param {number} walkers
@@ -167,6 +198,12 @@ export class Backend {
      *   from: {size: number, walkers: number}[], walkers: number, capacity: number, seeds: number}|null}
      */
     this.fit = null;
+    /**
+     * The adapter and the float-float arithmetic on which the survey runs,
+     * which open sets.
+     * @type {{adapter: string, arithmetic: string}}
+     */
+    this.identity = { adapter: "", arithmetic: "" };
   }
 
   /** The bytes of every buffer this survey holds on the device. */
@@ -198,7 +235,7 @@ export class Backend {
    * chosen.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
-   * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
+   * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} exported  a task of framework.json
    * @param {{M?: number, capacity?: number, probe?: boolean, adapterInfo?: any, storage?: Storage|null,
@@ -288,6 +325,7 @@ export class Backend {
         }
         const opened = new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
         opened.fit = { ...fit, walkers, capacity: built.capacity, seeds: built.nSeeds };
+        opened.identity = { adapter: adapterIdentity(device, adapterInfo), arithmetic: arithmetic.name };
         return opened;
       }
       resident.release();
@@ -303,6 +341,29 @@ export class Backend {
       const reasons = [memory, invalid].filter((e) => e).map((e) => /** @type {GPUError} */ (e).message);
       throw new Error(`the survey's buffers could not be set up on this GPU: ${reasons.join("; ")}`);
     }
+  }
+
+  /**
+   * A backend opened as open opens it, at the walker count and the pool's
+   * capacity of a saved state, with the saved state restored.
+   * @param {GPUDevice} device
+   * @param {import("./gpu/kernels.js").Kernels} kernels
+   * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
+   * @param {any} framework
+   * @param {any} exported  a task of framework.json
+   * @param {SavedState} saved
+   * @param {Parameters<typeof Backend.open>[5]} [options]  the options of open, other than M and capacity
+   */
+  static async reopen(device, kernels, arithmetic, framework, exported, saved, options = {}) {
+    const backend = await Backend.open(device, kernels, arithmetic, framework, exported,
+      { ...options, M: saved.header.walkers, capacity: saved.header.capacity });
+    try {
+      await backend.restore(saved);
+    } catch (error) {
+      backend.release();
+      throw error;
+    }
+    return backend;
   }
 
   /**
@@ -493,6 +554,77 @@ export class Backend {
   /** The host generator's state. */
   hostRngState() {
     return this.rng.state;
+  }
+
+  /** The header of a saved state of this backend. @returns {SavedStateHeader} */
+  stateHeader() {
+    return { format: SAVED_STATE_FORMAT, version: SAVED_STATE_VERSION,
+             adapter: this.identity.adapter, arithmetic: this.identity.arithmetic,
+             walkers: this.task.M, capacity: this.archive.capacity,
+             taskDigest: this.task.task_digest, frameworkDigest: this.framework.framework_digest };
+  }
+
+  // The resident buffers of a survey fall into three classes, by what a
+  // pass reads of them:
+  //   input: written by the setup and only read by the kernels.  These are
+  //     walk_peel_inputs (the gene's packed alignment), walk_place_data and
+  //     walk_model.  A backend opened on the same task makes them again.
+  //   persistent: read by a pass from what an earlier pass wrote.  These are
+  //     pool, pool_state, slot_map, stats and walk_rng.
+  //   scratch: written in each pass before the pass reads them.  These are
+  //     cand, cand_state, winners and every walker buffer other than
+  //     walk_rng.  The first step of each pass rebuilds every matrix and
+  //     peels every node, so walk_prev_lengths, walk_prev_children and
+  //     walk_peel_state carry nothing from one pass to the next.
+  // The host fields that a resumed run reads are the generator of the
+  // parents (rng), the niches and slots of the parents (knownNiche,
+  // knownSlot), and the best fitness at the last read of the statistics
+  // (lastBest).  A run carried on from a finished survey submits before it
+  // reads the statistics, so lastBest sets the parent tier of its first pass.
+
+  /**
+   * The persistent buffers and the host fields of this survey, as the
+   * device holds them after the last submission.  Of pool_state, only the
+   * states of the claimed slots are read: the setup leaves the other slots
+   * as they are, and nothing writes them before the pool claims them.
+   * @returns {Promise<SavedState>}
+   */
+  async saveState() {
+    const r = this.resident;
+    const claimed = await this.archive.occupiedSlots();
+    /** @type {SavedState["buffers"]} */
+    const buffers = {};
+    for (const name of ["pool", "slot_map", "stats", "walk_rng"]) {
+      buffers[name] = { offset: 0, words: await r.read(name, 0, r.get(name).words) };
+    }
+    buffers.pool_state = { offset: 0, words: await r.read("pool_state", 0, claimed * this.archive.stateDim) };
+    return {
+      header: this.stateHeader(), buffers,
+      host: { rng: this.rng.state, knownNiche: Int32Array.from(this.knownNiche),
+              knownSlot: Int32Array.from(this.knownSlot), lastBest: this.lastBest },
+    };
+  }
+
+  /**
+   * Write a saved state into this backend's buffers and host fields.  The
+   * saved state must have the header of this backend.  If a field of the
+   * header differs, restore throws an error that names the first such field.
+   * @param {SavedState} saved
+   */
+  async restore(saved) {
+    const here = this.stateHeader();
+    for (const field of /** @type {(keyof SavedStateHeader)[]} */ (Object.keys(here))) {
+      if (saved.header[field] !== here[field]) {
+        throw new Error(`the saved state has ${field} ${saved.header[field]}, and this survey has ${here[field]}`);
+      }
+    }
+    for (const [name, { offset, words }] of Object.entries(saved.buffers)) {
+      this.resident.write(name, offset, /** @type {Uint32Array<ArrayBuffer>} */ (words));
+    }
+    this.rng = new Pcg64(saved.host.rng);
+    this.knownNiche = Int32Array.from(saved.host.knownNiche);
+    this.knownSlot = Int32Array.from(saved.host.knownSlot);
+    this.lastBest = saved.host.lastBest;
   }
 
   /** Destroy the device buffers. */
