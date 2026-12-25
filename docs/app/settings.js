@@ -3,7 +3,8 @@
 // written until the reader agrees.  Before that, a setting lasts for the
 // visit: the store holds it in memory.  A page asks for consent where it
 // chooses (the browser application asks in its welcome); the store's onAsk
-// hook can also ask at the first setting.
+// hook can also ask at the first setting.  The settings tool of the
+// application page (createSettingsTool) shows each setting and clears it.
 
 /** The item that holds the reader's consent. */
 export const CONSENT_KEY = "hifuku.consent";
@@ -170,4 +171,123 @@ export function createSettings(storage, { onAsk = () => {}, onChange = () => {} 
     })),
   };
   return api;
+}
+
+/**
+ * Make an element.
+ * @param {string} tag
+ * @param {Record<string, string>} [attrs]
+ * @param {(Node|string)[]} [children]
+ */
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+/**
+ * The settings tool of the application page, in box: whether settings are
+ * saved, each setting with its value, a control to change it and a button
+ * to clear it, and a button that clears all saved data.  Clearing all saved
+ * data returns the page to its first state, and the next visit asks again.
+ * The tool is made once and updated, so that a change does not replace a
+ * control in use.  It draws at start and at each change of the chart's view
+ * or of the tree's transition length.  The page calls the show function
+ * that it gives at each change of a setting.  A failure to draw goes to the
+ * console and stops nothing else.
+ *
+ * chart is the chart's model, with its view.  tree is the tree's model, with
+ * the length of its transitions.  labels is the Labels box of the tree
+ * tool.  setView shows a chart view that the reader chose.  openTools gives
+ * the open tools.  run is the run settings (runpanel.js).  keys gives the
+ * settings of the view, the labels, the transition length and the run.
+ * @param {HTMLElement} box
+ * @param {ReturnType<typeof createSettings>} settings
+ * @param {{chart: {get(name: string): any, on(name: string, listener: () => void): void},
+ *   tree: {get(name: string): any, set(name: string, value: any): void, on(name: string, listener: () => void): void},
+ *   labels: HTMLInputElement, setView(mode: string, chosenByReader: boolean): void, openTools(): Set<string>,
+ *   run: {reread(): void, describe(): string},
+ *   keys: {view: string, labels: string, duration: string, run: string}}} parts
+ * @returns {() => void}  the function that draws the tool
+ */
+export function createSettingsTool(box, settings, parts) {
+  const { chart, tree, labels, keys } = parts;
+  const saveNow = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
+    ["Save in this browser"]));
+  saveNow.addEventListener("click", () => settings.grant());
+  const savedState = el("span");
+  const viewChoice = /** @type {HTMLSelectElement} */ (el("select", { "aria-label": "Chart view" }, [
+    el("option", { value: "cells" }, ["Cells"]), el("option", { value: "contour" }, ["Contours"])]));
+  viewChoice.addEventListener("change", () => parts.setView(viewChoice.value, true));
+  const labelsChoice = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" }));
+  labelsChoice.addEventListener("change", () => {
+    labels.checked = labelsChoice.checked;
+    labels.dispatchEvent(new Event("change"));
+  });
+  const durationChoice = /** @type {HTMLInputElement} */ (el("input", { type: "range", min: "100", max: "6000",
+    step: "50", "aria-label": "Tree transition length" }));
+  const durationText = el("span");
+  durationChoice.addEventListener("input", () => tree.set("duration", Number(durationChoice.value)));
+  const toolsText = el("span");
+  const runText = el("span");
+  const probeList = el("ul", { class: "settings-list" });
+  /** @type {Map<string, HTMLButtonElement>} */
+  const clears = new Map();
+  /** A row of the settings: its name, its control, and its Clear button. @param {string} key @param {Node} control */
+  const row = (key, control) => {
+    const clear = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "settings-clear",
+      "aria-label": `Clear ${ITEMS[/** @type {keyof typeof ITEMS} */ (key)].toLowerCase()}` }, ["Clear"]));
+    clear.addEventListener("click", () => settings.clear(key));
+    clears.set(key, clear);
+    return [el("dt", {}, [ITEMS[/** @type {keyof typeof ITEMS} */ (key)]]), el("dd", {}, [control, clear])];
+  };
+  const clearAll = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
+    ["Clear all saved data"]));
+  clearAll.addEventListener("click", () => settings.clearAll());
+  box.append(
+    el("p", { class: "settings-status" }, [savedState, " ", saveNow]),
+    el("dl", {}, [
+      ...row(keys.view, viewChoice),
+      ...row(keys.labels, el("label", { class: "settings-check" }, [labelsChoice, " Show leaf names"])),
+      ...row(keys.duration, el("span", {}, [durationChoice, " ", durationText])),
+      ...row("hifuku.openTools", toolsText),
+      ...row(keys.run, runText),
+      ...row("hifuku.walkerProbe", probeList)]),
+    el("p", {}, [clearAll]),
+    el("p", {}, ["Clearing returns the page to its first state: it asks again before it saves anything."]));
+  const draw = () => {
+    const consent = settings.consent();
+    savedState.textContent = consent === "granted" ? "Settings are saved in this browser."
+      : "Settings last for this visit; nothing is saved in this browser.";
+    saveNow.hidden = consent === "granted";
+    viewChoice.value = chart.get("mode") === "contour" ? "contour" : "cells";
+    labelsChoice.checked = labels.checked;
+    const length = Number(tree.get("duration") ?? 600);
+    if (document.activeElement !== durationChoice) durationChoice.value = String(length);
+    durationText.textContent = `${(length / 1000).toFixed(2)} s`;
+    toolsText.textContent = [...parts.openTools()].map((id) => id[0].toUpperCase() + id.slice(1)).join(", ") || "none";
+    // Cleared run settings return the fields to the framework's values.
+    parts.run.reread();
+    runText.textContent = parts.run.describe();
+    const lines = describeMeasurements(settings.get("hifuku.walkerProbe"));
+    probeList.replaceChildren(...(lines.length ? lines : ["None yet"]).map((line) => el("li", {}, [line])));
+    const kept = new Map(settings.items().map(([key, , saved]) => [key, saved]));
+    for (const [key, clear] of clears) {
+      clear.disabled = !kept.has(key);
+      clear.title = !kept.has(key) ? "Not set" : kept.get(key) ? "Saved in this browser" : "Set for this visit";
+    }
+    clearAll.disabled = consent !== "granted" && kept.size === 0;
+  };
+  const show = () => {
+    try {
+      draw();
+    } catch (error) {
+      console.error("The settings tool could not be drawn:", error);
+    }
+  };
+  tree.on("change:duration", show);
+  chart.on("change:mode", show);
+  show();
+  return show;
 }
