@@ -217,6 +217,37 @@ def test_one_of_several_cold_processes_writes_the_cache(tmp_path):
     assert sorted(results) == ["loaded"] * (n_processes - 1) + ["wrote"], results
 
 
+#: One process: import hifuku, forget every hifuku module, import hifuku
+#: again, then compile a cached function that no cache holds yet.
+_REIMPORT = textwrap.dedent("""
+    import importlib.util, sys
+    import hifuku
+    for name in [n for n in sys.modules if n == "hifuku" or n.startswith("hifuku.")]:
+        del sys.modules[name]
+    import hifuku
+    spec = importlib.util.spec_from_file_location("cached_module", sys.argv[1])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    module.outer(10)
+    print("compiled", flush=True)
+""")
+
+
+def test_a_second_import_of_hifuku_does_not_wrap_the_compile_again(tmp_path):
+    """A module that imports hifuku again, after it forgot the package, must
+    not wrap the compile method a second time.  Two wrappers each take the
+    file lock, and the second flock of one process on a new open file waits
+    for ever."""
+    import os
+    path = _cached_module_file(tmp_path)
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path / "cache"))
+    done = subprocess.run([sys.executable, "-c", _REIMPORT, str(path)], env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "compiled"
+
+
 def test_only_the_cpu_dispatcher_uses_the_disk_cache():
     """A tripwire for the scope of the file lock.
 

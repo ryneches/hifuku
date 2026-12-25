@@ -51,6 +51,9 @@ except ImportError:          # Windows
 _STATE_LOCK = threading.Lock()
 _STATE = {"depth": 0, "file": None, "installed": False}
 
+#: The attribute that marks the compile method as wrapped by :func:`install`.
+_MARK = "_hifuku_cache_lock"
+
 
 def lock_path() -> Path:
     """Return the lock file shared by the processes that share this cache.
@@ -87,7 +90,14 @@ def _release():
 
 
 def install() -> None:
-    """Wrap the compile method once per process.  Does nothing without ``fcntl``."""
+    """Wrap the compile method once per process.  Does nothing without ``fcntl``.
+
+    A second import of this module, after a caller removed the ``hifuku``
+    modules from ``sys.modules``, finds the compile method that an earlier
+    import wrapped, and does not wrap it again.  Two wrappers would each take
+    the file lock, and the second ``flock`` of one process, on a new open
+    file, would wait for ever.
+    """
     if fcntl is None or _STATE["installed"]:
         return
     from numba.core import sigutils
@@ -95,6 +105,9 @@ def install() -> None:
     from numba.core.compiler_lock import global_compiler_lock
     from numba.core.dispatcher import Dispatcher
 
+    if getattr(Dispatcher.compile, _MARK, False):
+        _STATE["installed"] = True
+        return
     unguarded = Dispatcher.compile
 
     @functools.wraps(unguarded)
@@ -116,6 +129,7 @@ def install() -> None:
             finally:
                 _release()
 
+    setattr(compile, _MARK, True)
     Dispatcher.compile = compile
     _STATE["installed"] = True
 
