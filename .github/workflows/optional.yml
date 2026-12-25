@@ -13,9 +13,19 @@ on:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
+# A run is wanted for a schedule, a dispatch, the label optional-tests being
+# added, or a push to a pull request that has that label.  Another label
+# added to such a pull request starts a run that is not wanted.  That run
+# takes a concurrency group of its own (its run id), so it cancels nothing,
+# and its jobs skip.  A wanted run cancels the earlier wanted run of the
+# same ref, whose commit is older.
 concurrency:
-  group: optional-${{ github.ref }}
+  group: "optional-${{ github.ref }}-${{ (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name != 'optional-tests') || (github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'optional-tests')))) && github.run_id || 'wanted' }}"
   cancel-in-progress: true
+
+# The jobs read the repository and nothing else.
+permissions:
+  contents: read
 
 env:
   HIFUKU_THREADS: "1"
@@ -24,7 +34,10 @@ env:
 jobs:
   python:
     name: tests (CPU), every group · py3.13
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'optional-tests')
+    if: >-
+      github.event_name != 'pull_request'
+      || (github.event.action == 'labeled' && github.event.label.name == 'optional-tests')
+      || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'optional-tests'))
     runs-on: ubuntu-24.04-arm
     # With every group, the suite took 1498 s of wall time on four cores
     # without CUDA.  Its longest test took 1487 s of that.  The limit is about
@@ -59,7 +72,10 @@ jobs:
 
   web:
     name: browser app (JavaScript), every group · Linux
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'optional-tests')
+    if: >-
+      github.event_name != 'pull_request'
+      || (github.event.action == 'labeled' && github.event.label.name == 'optional-tests')
+      || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'optional-tests'))
     runs-on: ubuntu-24.04-arm
     # On four cores with llvmpipe, the export took 850 s when the cache did
     # not hold it, and the browser suite with every group took 380 s.  The

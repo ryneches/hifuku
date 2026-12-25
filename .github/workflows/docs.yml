@@ -51,6 +51,9 @@ jobs:
         # runs the code it is built from.  The export job of ci.yml caches
         # the export under the same key, so a docs build of a commit whose
         # CI export has finished restores it instead of writing it again.
+        # This workflow and CI start together on a push to main.  So when a
+        # push changes the export inputs, the cache does not yet hold the
+        # export, and this build writes its own.
         uses: ./.github/actions/browser-export
 
       - name: Set up Node

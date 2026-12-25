@@ -21,13 +21,21 @@ runs:
       # follows (EXPORT_INPUTS), so the cache and the stamp cannot follow
       # different files.  The export also records each survey's setup on this
       # runner's WebGPU device, which depends on the runner image (its Mesa or
-      # macOS version) and on the wgpu package, so the key names both.
+      # macOS version) and on the wgpu package, so the key names both.  The
+      # installs are not pinned, so the key also names the Python version and
+      # each installed package whose results reach the export: numpy and
+      # scipy (the host float64 values, the chart search, the quartet metric),
+      # numba and llvmlite (the compiled host code), and dendropy (it reads
+      # the alignments and the trees).  The
+      # other dependencies (h5py, polars, contourpy, threadpoolctl) do not
+      # reach the export files.  The docs build installs more packages, so
+      # the key names these packages alone, not the whole environment.
       id: key
       shell: bash
       run: |
-        wgpu=$(python -c "import importlib.metadata as m; print(m.version('wgpu'))")
+        packages=$(python -c "import importlib.metadata as m, platform; print('-'.join(['py' + platform.python_version()] + [n + m.version(n) for n in ('wgpu', 'numpy', 'scipy', 'numba', 'llvmlite', 'dendropy')]))")
         inputs=$(make -s export-key)
-        echo "key=browser-export-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-local}-${ImageVersion:-local}-wgpu${wgpu}-${inputs}" >> "$GITHUB_OUTPUT"
+        echo "key=browser-export-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-local}-${ImageVersion:-local}-${packages}-${inputs}" >> "$GITHUB_OUTPUT"
 
     - name: Restore the export from the cache
       id: cache

@@ -13,6 +13,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The jobs read the repository and nothing else.  The cache and the artifacts
+# use the runner's own token, not this one.
+permissions:
+  contents: read
+
 env:
   # Each test process runs on one CPU thread.  pytest-xdist starts one worker
   # for each CPU, and OpenBLAS and Numba otherwise start one thread for each
@@ -23,9 +28,10 @@ env:
   OPENBLAS_NUM_THREADS: "1"
   # The per-test timeout makes a hung test fail and name itself, instead of
   # holding the runner until the job limit.  The slowest test of the default
-  # suite took 40 s on four cores of an NVIDIA GB10 host without CUDA and with
-  # WebGPU on llvmpipe, the conditions of these runners.  The limit is 300 s,
-  # 7.5 times that, for a runner that is slower or shared.  The thread method
+  # suite took 24 s on four cores of an NVIDIA GB10 host without CUDA and with
+  # WebGPU on llvmpipe, the conditions of these runners, and 40 s with other
+  # jobs on the host.  The limit is 300 s, 7.5 times the larger value, for a
+  # runner that is slower or shared.  The thread method
   # works on every platform and reports the stack of every thread.
   PYTEST_TIMEOUT_ARGS: --timeout=300 --timeout-method=thread
 
@@ -208,7 +214,9 @@ jobs:
         with:
           name: browser-export-linux
           # The common parent of the two folders is the repository root, so
-          # the artifact keeps the paths below it.
+          # the artifact keeps the paths below it.  The artifact leaves out
+          # hidden files, so it has no export stamp (docs/app/data/.exported).
+          # A make target in web-linux would therefore write the export again.
           path: |
             docs/app/data
             web/fixtures
