@@ -3,7 +3,7 @@
 // other than its own.
 import { expect, test } from "vitest";
 import { READ_ONLY_NOTE, restoreRefusal } from "../../docs/app/backend.js";
-import { attachRefusal } from "../../docs/app/store.js";
+import { attachRefusal, baseDigestOf } from "../../docs/app/store.js";
 import { Session } from "../../docs/app/session.js";
 
 /** @type {import("../../docs/app/backend.js").SavedStateHeader} */
@@ -36,19 +36,40 @@ test("restoreRefusal gives null for equal headers, and for each field a reason t
   }
 });
 
-test("attachRefusal names a different metric, data set or framework digest, and accepts a match", () => {
+test("restoreRefusal names the first field in its order when two fields differ", () => {
+  const reason = restoreRefusal({ ...HEADER, walkers: 32, taskDigest: "task-b" }, { ...HEADER });
+  expect(reason).toMatch(/walkers/);
+  expect(reason).not.toMatch(/task digest/);
+});
+
+test("restoreRefusal gives the adapter identities as they are when their names read the same", () => {
+  const saved = '["nvidia","","","GB10"]';
+  const here = '["nvidia","GB10","",""]';
+  const reason = restoreRefusal({ ...HEADER, adapter: saved }, { ...HEADER, adapter: here });
+  expect(reason).toContain(`another GPU (${saved}). This page runs on ${here}.`);
+});
+
+test("baseDigestOf gives the base's digest for the base and for a chart framework made from it", () => {
+  const base = { framework_digest: "base-a" };
+  expect(baseDigestOf(base)).toBe("base-a");
+  expect(baseDigestOf({ ...base, base, framework_digest: "chart-a" })).toBe("base-a");
+});
+
+test("attachRefusal names a different metric, data set or base framework digest, and accepts a match", () => {
+  // A chart framework of withChart: its own digest includes the added chart.
+  const framework = { framework_digest: "chart-a", base: { framework_digest: "base-a" } };
   /** @type {import("../../docs/app/store.js").SurveyEntry} */
   const entry = {
     address: { dataset: "set-a", metric: "branch_score", gene: "g", chart: "p+q+r" },
-    frameworkDigest: "framework-a", framework: { framework_digest: "framework-a" }, task: null, result: null,
+    frameworkDigest: "chart-a", framework, task: null, result: null,
     session: new Session(), view: null, saved: null, state: "paused", readOnly: null,
     runSettings: { budget: 1, tau: 0, halt: false }, raise: 0, seedUsed: null, fit: null,
   };
-  /** @type {{dataset: string, metric: import("../../docs/app/store.js").Metric, frameworkDigest: string}} */
-  const here = { dataset: "set-a", metric: "branch_score", frameworkDigest: "framework-a" };
+  /** @type {{dataset: string, metric: import("../../docs/app/store.js").Metric, baseDigest: string}} */
+  const here = { dataset: "set-a", metric: "branch_score", baseDigest: "base-a" };
   expect(attachRefusal(entry, here)).toBeNull();
   expect(attachRefusal(entry, { ...here, dataset: "set-b" })).toMatch(/data set set-a.*set-b/);
   expect(attachRefusal(entry, { ...here, metric: "quartet" })).toMatch(/metric Branch score.*Quartet/);
-  expect(attachRefusal(entry, { ...here, frameworkDigest: "framework-b" }))
-    .toMatch(/framework digest framework-a.*framework-b/);
+  expect(attachRefusal(entry, { ...here, baseDigest: "base-b" }))
+    .toMatch(/base framework digest base-a.*base-b/);
 });

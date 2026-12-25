@@ -38,12 +38,27 @@ export function addressKey(a) {
 }
 
 /**
+ * The digest of the base framework that a chart framework was made from.
+ * withChart gives the base itself for the base's own chart, and otherwise a
+ * framework that holds the base.  The chart framework's own digest includes
+ * its charts, so it differs from the base digest when a chart is added.
+ * @param {any} framework  a base framework, or a chart framework of withChart
+ * @returns {string}
+ */
+export function baseDigestOf(framework) {
+  return (framework.base ?? framework).framework_digest;
+}
+
+/**
  * Why a kept survey cannot show at an address here, or null when it can.
- * A survey shows only under its own data set, metric and framework digest.
- * The reason names the first of these that differs, in that order, and its
- * two values.
+ * A survey shows only under its own data set, metric and base framework.
+ * The base framework is compared by its digest (baseDigestOf), which the
+ * store holds, so that the check needs no chart search.  The reason names
+ * the first of these that differs, in that order, and its two values.
  * @param {SurveyEntry} entry
- * @param {{dataset: string, metric: Metric, frameworkDigest: string}} here
+ * @param {{dataset: string, metric: Metric, baseDigest: string}} here
+ *   the address's data set and metric, and the digest of the base framework
+ *   that the store holds for them
  * @returns {string|null}
  */
 export function attachRefusal(entry, here) {
@@ -55,9 +70,10 @@ export function attachRefusal(entry, here) {
     return `This survey was made with the metric ${METRIC_LABELS[metric]}, and this address uses the metric `
       + `${METRIC_LABELS[here.metric]}.`;
   }
-  if (entry.frameworkDigest !== here.frameworkDigest) {
-    return `This survey was made on the framework digest ${entry.frameworkDigest}, and this chart has the `
-      + `framework digest ${here.frameworkDigest}.`;
+  const made = baseDigestOf(entry.framework);
+  if (made !== here.baseDigest) {
+    return `This survey was made on the base framework digest ${made}, and this address has the base `
+      + `framework digest ${here.baseDigest}.`;
   }
   return null;
 }

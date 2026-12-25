@@ -1811,10 +1811,11 @@ async function main() {
     }
     root.classList.remove("empty");
     fillSelectors(base, shown);
-    // A kept survey shows only under its own data set, metric and framework
-    // digest.  In its place the address shows as new, on a chart made again.
+    // A kept survey shows only under its own data set, metric and base
+    // framework.  In its place the address shows as new, on a chart made
+    // again.
     const refused = visited.entry ? attachRefusal(visited.entry, { dataset: target.id, metric,
-      frameworkDigest: visited.framework.framework_digest }) : null;
+      baseDigest: visited.base.framework_digest }) : null;
     if (visited.entry && refused === null) {
       await showKept(visited.entry);
     } else if (refused !== null) {

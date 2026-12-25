@@ -125,24 +125,24 @@ export function restoreRefusal(saved, here) {
   /** @type {string|null} */
   let reason = null;
   if (saved.format !== here.format) {
-    reason = `This saved state has the format ${saved.format}; this page reads the format ${here.format}.`;
+    reason = `This saved state has the format ${saved.format}. This page reads the format ${here.format}.`;
   } else if (saved.version !== here.version) {
-    reason = `This saved state has version ${saved.version} of its format; this page reads version ${here.version}.`;
+    reason = `This saved state has version ${saved.version} of its format. This page reads version ${here.version}.`;
   } else if (saved.adapter !== here.adapter) {
     let [a, b] = [adapterName(saved.adapter), adapterName(here.adapter)];
     if (a === b) [a, b] = [saved.adapter, here.adapter];
-    reason = `This survey was saved on another GPU (${a}); this page runs on ${b}.`;
+    reason = `This survey was saved on another GPU (${a}). This page runs on ${b}.`;
   } else if (saved.arithmetic !== here.arithmetic) {
-    reason = `This survey was saved with the arithmetic ${saved.arithmetic}; this page uses ${here.arithmetic}.`;
+    reason = `This survey was saved with the arithmetic ${saved.arithmetic}. This page uses ${here.arithmetic}.`;
   } else if (saved.walkers !== here.walkers) {
-    reason = `This survey was saved with ${saved.walkers} walkers; this device opens it with ${here.walkers}.`;
+    reason = `This survey was saved with ${saved.walkers} walkers. This device opens it with ${here.walkers}.`;
   } else if (saved.capacity !== here.capacity) {
-    reason = `This survey was saved with a pool capacity of ${saved.capacity} slots; this device opens a pool `
+    reason = `This survey was saved with a pool capacity of ${saved.capacity} slots. This device opens a pool `
       + `of ${here.capacity} slots.`;
   } else if (saved.taskDigest !== here.taskDigest) {
-    reason = `This saved state has the task digest ${saved.taskDigest}; this survey has ${here.taskDigest}.`;
+    reason = `This saved state has the task digest ${saved.taskDigest}. This survey has ${here.taskDigest}.`;
   } else if (saved.frameworkDigest !== here.frameworkDigest) {
-    reason = `This saved state has the framework digest ${saved.frameworkDigest}; this chart has `
+    reason = `This saved state has the framework digest ${saved.frameworkDigest}. This chart has `
       + `${here.frameworkDigest}.`;
   }
   return reason === null ? null : `${reason} ${READ_ONLY_NOTE}`;
