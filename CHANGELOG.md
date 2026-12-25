@@ -101,8 +101,8 @@ describe only what is current.
   the digest of the Python build. Two anchors are compared on the sample of
   the taxa that they share, and a pair has no distance only when it shares
   fewer than 4 taxa. `QUARTET_MIN_TAXA` applies to the placement of a gene,
-  not to a pair of anchors. The page has no control that selects the quartet
-  metric yet, so the page builds frameworks with the branch score only.
+  not to a pair of anchors. The **Metric** selector of the page chooses the
+  quartet metric.
 - The build of the `ncldv_markers` files with the quartet metric ran on one
   thread, under Node v26.8.2 on an NVIDIA GB10 (aarch64, 20 cores). It took
   38.0 s. The parts were timed separately, and their times do not sum to the
@@ -260,6 +260,72 @@ describe only what is current.
     a framework, and the survey file schema stays at 17.
   - Ref: bergstra2012random, verified in
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
+- The browser application has a **Metric** selector, with the values
+  Branch score and Quartet. The page builds the charts of a data set one
+  time for each metric, when the reader first chooses that metric.
+  - The example list does not show the quartet example. To survey the
+    NCLDV example with the quartet metric, choose Quartet. The page then
+    builds the quartet charts from the alignments.
+  - The data set, the metric, the gene and the chart are the address of a
+    survey. Each address holds one survey. A change of address during a
+    run saves the survey at its next checkpoint.
+  - A return to a kept address shows its survey. It runs no chart search
+    and opens no backend.
+  - Files that the page holds already open the data set that holds them,
+    with no chart search. Other files make a new data set, and the page
+    keeps the earlier data sets.
+- The browser application saves the device state of a survey, and
+  restores it into a new backend (`Backend.saveState`, `Backend.restore`
+  and `Backend.reopen` in `docs/app/backend.js`). Resume and Continue on a
+  kept survey reopen its device state.
+  - The saved state holds the claimed slots of the pool, the buffers
+    `slot_map`, `stats` and `walk_rng`, and the host fields that a run
+    reads. Its header gives the adapter, the arithmetic, the walker count,
+    the pool capacity, the task digest and the framework digest.
+  - `web/test/restore.test.js` saves a survey of the synthetic gene B at
+    checkpoint 2, and restores it into a new backend on a new device. At
+    checkpoint 5, the survey is bit for bit the survey that never stopped.
+    The comparison includes the history, the landscape, the QD score, the
+    moves, the elites and the host generator. The test passes on an NVIDIA
+    GB10 and on Mesa llvmpipe.
+  - If the header of a saved state differs from the header of the new
+    backend, the survey opens read-only, and the page gives the reason.
+    Restart then makes a new survey.
+  - A survey shows only under its own data set, its own metric and the
+    digest of its own base framework.
+- The browser application has a **Surveys** tool. It lists the kept
+  surveys by data set. Each row gives the metric, the gene, the chart, the
+  number of elites, the state and the size.
+  - A press on a row goes to its survey. The buttons of a row are
+    **JSON**, **Trees** (the elites in Newick) and **Show as layer**. A
+    row that its address refuses has only **JSON**.
+  - The download button is a split button. Its **▾** opens a menu of
+    every kept survey, each with **JSON** and **Trees (Newick)**.
+  - The name of a download is `<dataset>-<metric>-<gene>-<chart>`. The
+    chart is its anchors, joined by `+`. The name of a paused survey ends
+    with `-paused`.
+  - The survey JSON has schema version 6. The new field `dataset_id` gives
+    the identity of the data set of the survey. The other fields do not
+    change.
+- The Diagnostics tool of the browser application has a **Memory**
+  section. It gives the bytes of the page and its code, the input data,
+  the survey output, and their total. It also gives the device memory of
+  the survey shown, or "not open on the device" when no backend is open.
+  The browser heap is the figure that the browser reports.
+- The host bytes of one kept survey were measured with
+  `web/test/store-size.test.js`, in the optional group `bench`. The survey
+  is of `rnapol1`, the NCLDV gene with the most taxa and sites, at the
+  Quick budget. Both runs used one machine with an NVIDIA GB10.
+  - On the GB10, with 253 walkers, the survey holds 11.6 MiB. Of this,
+    the saved device state is 0.39 MiB. At the full pool capacity, the
+    saved device state is 88.9 MiB.
+  - On Mesa llvmpipe, with 31 walkers, the survey holds 42.3 MiB. Of
+    this, the saved device state is 0.37 MiB. At the full pool capacity,
+    the saved device state is 90.5 MiB. Fewer walkers give more
+    checkpoints, and thus more trees.
+  - Ten such surveys, each at the full pool capacity, hold 1.0 GiB on the
+    GB10 and 1.3 GiB on llvmpipe. This is less than 2 GiB, so the page
+    gives no warning about the size of the kept surveys.
 
 ### Changed
 - Hifuku needs Python 3.12 or later (`requires-python = ">=3.12"`).

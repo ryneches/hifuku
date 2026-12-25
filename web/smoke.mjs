@@ -6,7 +6,10 @@
 // Chart selectors are the address of a survey: a survey that the reader
 // leaves is kept, and shows again at its address.  The Surveys tool lists
 // the kept surveys, goes to one, and shows its elites as a layer on another
-// chart.  A paused survey downloads under the name of its address.  Under the
+// chart.  The Memory section of the diagnostics gives the survey output and
+// the device bytes of the survey shown.  A dropped ZIP of the open example's
+// alignments goes to that data set with no new chart search.  A paused survey
+// downloads under the name of its address.  Under the
 // quartet metric, a paused survey draws its minimum spanning tree, downloads
 // as schema 6, saves its elites' trees from the downloads menu, and places a
 // dropped Newick file.

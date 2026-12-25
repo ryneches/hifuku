@@ -106,6 +106,7 @@ with what Python computes:
 | `chart.js`, `inputs.js` on the quartet example | the chart's and each gene's anchor distances | within the bound of two float64 readings (`precision.quartet_distance_error`) |
 | `gpu/walk.js` on the quartet example | one pass of the walkers of primase | flags equal; each place within the bound of two float32 readings (`precision.quartet_lambda_error`) |
 | `driver.js` | a whole survey of the synthetic gene B | elite count within 10%, best within 1e-3 |
+| `backend.js` save and restore | the survey that never stopped, on the same device | bit for bit |
 
 On an NVIDIA GB10 the pass and the survey match Python exactly.
 
@@ -115,11 +116,13 @@ On an NVIDIA GB10 the pass and the survey match Python exactly.
 a survey of the synthetic gene B to its halt, a hover trace, a click tree,
 the Labels toggle, the JSON download, a run that pauses and resumes and
 ends with the same survey, the reset when the gene changes, a pause on an
-NCLDV gene and a new gene while paused, reduced motion, the bottom
-sheet at a phone viewport, and, on the quartet example, a paused survey's
-minimum spanning tree, its schema-5 download and a dropped Newick file
-with places. It needs Playwright's Chromium (`npx playwright
-install --with-deps chromium`):
+NCLDV gene and a new gene while paused, a kept survey that shows again at
+its address, the Surveys tool and its layer, the Memory section, reduced
+motion, the bottom sheet at a phone viewport, and, under the quartet
+metric, a paused survey's minimum spanning tree, its schema-6 download, its
+trees from the downloads menu and a dropped Newick file with places. It
+needs Playwright's Chromium (`npx playwright install --with-deps
+chromium`):
 
 ```
 make smoke
@@ -157,3 +160,11 @@ On a system that the pinned Playwright does not support yet, set
 `HIFUKU_CHROMIUM` to another Chromium, for example the headless shell that a
 newer `npx playwright install chromium-headless-shell` downloads. The
 headless shell runs WebGPU on SwiftShader, Chrome's software adapter.
+
+`test/store-size.test.js`, in the optional group `bench`, runs one NCLDV
+survey at the Quick budget and prints the host bytes of the survey that
+the page keeps, part by part:
+
+```
+cd web && HIFUKU_OPTIONAL=bench npx vitest run test/store-size.test.js
+```

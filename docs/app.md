@@ -25,30 +25,47 @@ hide:
     them, or use **Open alignments…**. Each file is one gene, named by the
     file. The page builds a tree for each gene and chooses the charts, as
     `hifuku charts` does. A file that cannot be used shows in the **Gene**
-    list with the reason. Alignments dropped later add genes. The examples
-    and **Open alignments…** are also in the **⋮** menu. Your files stay on
-    your computer. The page builds frameworks with the branch score only.
-    Its build code can also build a framework with the quartet metric, but
-    the page has no control for that choice yet. To survey with the quartet
-    metric, build the framework with Hifuku in Python (`--metric quartet`).
-    The example of the quartet metric is a framework that Hifuku built in
-    Python from the ten Nucleocytoviricota marker genes. The page opens it
-    as it is, with its one chart.
+    list with the reason. The examples and **Open alignments…** are also in
+    the **⋮** menu. Your files stay on your computer.
 
-    ### Choose a gene and a chart
+    The files that you open together are one data set. If you open more
+    files later, the page makes a new data set and keeps the earlier one.
+    If you open the same files again, the page goes to the data set that it
+    holds, with no new chart search.
+
+    ### Choose a metric, a gene and a chart
+
+    The **Metric** list gives the tree metric of the charts: **Branch
+    score** or **Quartet**. The page builds the charts of a data set one
+    time for each metric, when you first choose that metric. The quartet
+    charts take longer to build than the branch-score charts.
 
     The **Chart** list shows the charts for the chosen gene, best first.
     The chart that the chart selection assigns the gene to is first, and is
     marked recommended. **More…** shows every chart.
+
+    The data set, the metric, the gene and the chart are the address of a
+    survey. Each address holds one survey. If you choose another data set,
+    metric, gene or chart during a run, the page saves the survey at its
+    next checkpoint and then shows the new address. When you return to an
+    address, the page shows its survey as you left it. **Resume** and
+    **Continue** go on with the survey from its saved state.
 
     ### Run a survey
 
     Press **Illuminate**. The chart fills as the survey finds trees. The
     same button stops the survey at its next checkpoint, and resumes it.
     **Restart** begins it again. **Download JSON** saves the survey, with
-    its tree metric.
-    The **▾** beside it opens the run settings: the budget in variations,
-    the tau of the halt rule, the checkpoint size, and the seed (the
+    its tree metric and the identity of its data set. The **▾** of the
+    download button opens a menu of every survey that the page holds, each
+    with **JSON** and **Trees (Newick)**. The file names give the data set,
+    the metric, the gene and the chart, joined by hyphens:
+    `<data set>-<metric>-<gene>-<chart>.json`. The chart is its three
+    anchors, joined by `+`. The name of a paused survey ends with
+    `-paused`.
+
+    The **▾** beside **Illuminate** opens the run settings: the budget in
+    variations, the tau of the halt rule, the checkpoint size, and the seed (the
     default, a random one, or your own). The budget is **Quick** at first:
     a first look at the chart, which ends before the halt rule can stop a
     survey of real data. **Full** is the budget of `hifuku run`, at which
@@ -62,6 +79,63 @@ hide:
     used its budget gets a larger one; each Continue in a row raises the
     budget by twice as much as the one before. A survey that has not
     halted yet can still halt in the new budget.
+
+    ### The surveys of this page
+
+    The page keeps the data sets and the surveys while it is open. They
+    are not saved in the browser. When you reload or close the page, they
+    are gone. Download a survey to keep it.
+
+    The **Surveys** tool lists the surveys by data set. Each row gives the
+    metric, the gene and the chart, the number of elites, the state of the
+    survey and its size. Press a row to go to its survey. **JSON** and
+    **Trees** download the survey and the trees of its elites. **Show as
+    layer** shows the trees of its elites as a layer on the chart that is
+    open, as a dropped Newick file does. The footer gives the total size of
+    the surveys and data sets.
+
+    A survey shows only under its own data set and metric, and on its own
+    charts. If the charts of its data set and metric are not the charts
+    that it was made on, its row is marked refused, and the row offers only
+    **JSON**.
+
+    A survey goes on only on the GPU that saved it, with the same
+    arithmetic and the same walker count. Thus each pass gives the same
+    words as the survey that never stopped. If the GPU differs, or the page
+    measured a different walker count, the survey opens read-only, and the
+    page gives the reason. **Restart** then makes a new survey on this GPU.
+
+    The **Memory** section of the diagnostics gives the bytes that the page
+    holds: the page and its code, the input data, the survey output, their
+    total, and the device memory of the survey shown. When no survey is
+    open on the GPU, the device line says "not open on the device". The
+    browser heap is the figure that the browser reports, where it reports
+    one.
+
+    A saved survey holds its trace, the trees of each niche at each
+    checkpoint where its elite changed, its download, and its saved device
+    state. The saved device state holds the slots of the pool that the
+    survey filled, and is at most the size of the full pool. The capacity
+    of the pool grows with the budget, to the largest buffer that the GPU
+    can bind. A larger budget also has more checkpoints, and thus more
+    trees. The page gives no warning about the size of the surveys. For
+    one survey of `rnapol1`, the gene of the ten
+    Nucleocytoviricota marker genes with the most taxa and sites, at the
+    Quick budget:
+
+    | GPU | Walkers | Survey held | Device state saved | Device state at the full pool |
+    |---|---|---|---|---|
+    | NVIDIA GB10 | 253 | 11.6 MiB | 0.39 MiB | 88.9 MiB |
+    | Mesa llvmpipe | 31 | 42.3 MiB | 0.37 MiB | 90.5 MiB |
+
+    Both rows come from one machine with an NVIDIA GB10. The second row
+    ran on Mesa's llvmpipe, a software GPU on the CPU of that machine. The
+    walker count is the count that the page measured on each GPU. The
+    survey held is the sum of the download, the trace and trees, and the
+    saved device state. A survey with fewer walkers has more
+    checkpoints in the same budget, and thus more trees. Ten such surveys,
+    each with the device state of its full pool, hold 1.0 GiB on the GB10
+    and 1.3 GiB on llvmpipe.
 
     ### Read the chart
 
