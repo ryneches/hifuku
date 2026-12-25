@@ -10,6 +10,33 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- `hifuku.precision` is a package with five submodules: `formats` (the
+  facts of the float32 and float64 formats, from `numpy.finfo`), `model`
+  (the error rates of hifuku's arithmetic as closed forms, and the WGSL
+  accuracy figures `WGSL_F32_ULP_ERROR` and `WGSL_F32_ABSOLUTE_ERROR`),
+  `assumptions`, `metric` and `bounds`. It needs no GPU package. The API
+  reference has a page for it.
+  - `hifuku.precision.ASSUMPTIONS` lists the platform properties that the
+    bounds take as given: the error of the host C library functions
+    (`HOST_LIBM_ERROR`), of `math.hypot`, of `math.sin` and `math.cos`, and
+    of the CUDA float32 functions, and that a WebGPU device rounds to
+    nearest. Each entry gives its value, its basis and its check.
+    `tests/test_precision_assumptions.py` measures the host functions
+    against `mpmath` on the running machine.
+  - New public bound functions: `gamma_bound`, `sum_difference_error`,
+    `engine_total_difference_error`, `barycentric_arithmetic_error`,
+    `anchor_reading` and `ff_rsqrt_start_error`.
+  - The first-order float64 bounds of the quartet reference against closed
+    forms and against the compiled kernels are public functions, for
+    example `quartet_jsd_error`, `quartet_scaled_length_error` and
+    `quartet_scale_constant_difference_error`. They are derived in
+    `docs/theory/algebra/higham2002accuracy-quartet-reference-bounds.py`
+    and in the scripts that each function names.
+  - `hifuku.constants` has two new named values that the float-float
+    bounds use: `FF_TRUNCATION_TARGET` (2^-48) and
+    `FF_EXPM1_REDUCTION_MARGIN`.
+- `hifuku.fidelity.sampled_rows` returns the rows that a fidelity measure
+  samples.
 - `hifuku.precision` bounds the difference of two readings of the quartet
   framework values. Two programs that compute in float64 on the same edge
   lengths can add in different orders and use library functions that differ
@@ -198,6 +225,28 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Changed
+- The precision facts and the rounding bounds are in the package
+  `hifuku.precision`, and `hifuku.constants` holds only the values that
+  someone can reasonably change. These names are no longer in
+  `hifuku.constants`, and no alias remains there:
+  - `FLOAT_TYPES` and `WGSL_EXPONENT_TRANSFER_LIMIT` are in
+    `hifuku.precision.formats`. `_UNIT_FLOAT32_SCALE` is
+    `hifuku.precision.formats.UNIT_FLOAT32_SCALE`, computed from
+    `numpy.finfo`.
+  - `UNIT_ROUNDOFF`, `ARITHMETIC_ERROR`, `FF_ADD_RELATIVE_ERROR`,
+    `FF_MUL_RELATIVE_ERROR`, `FF_TWO_SUM_MIN`, `FF_TWO_PROD_MIN` and
+    `QUARTET_PAIR_SIZE_LIMIT` are in `hifuku.precision.model`.
+    `_COMPENSATED_SUM_TERM` and `_COMPENSATED_SUM_LIMIT` are
+    `hifuku.precision.model.COMPENSATED_SUM_TERM` and
+    `COMPENSATED_SUM_LIMIT`.
+  - `HOST_HYPOT_ERROR` and `HOST_TRIG_ERROR` are in
+    `hifuku.precision.assumptions`.
+  - `QUARTET_X_STAR` is in `hifuku.precision.metric`, computed from its
+    closed form `2 + W_0(-4 / (3 e^2))`.
+  - `ARCHIVE_LOGL_MARGIN` is a test tolerance, in `tests/tolerances.py`.
+  - The package `hifuku.precision` exports each of these names. The
+    values do not change: a dump of every moved value and of the bounds at
+    fixed inputs, by `float.hex`, is the same before and after.
 - The default test suite takes less time.
   - Measurements: four cores of an NVIDIA GB10 host (aarch64), with no
     CUDA and with WebGPU on Mesa's llvmpipe. These are the conditions of

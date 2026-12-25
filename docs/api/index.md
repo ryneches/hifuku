@@ -59,3 +59,4 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.batch`](batch.md) | `Batch`, `WorkSpec`, `SurveyTask` |
 | [`hifuku.survey_io`](survey_io.md) | `Survey`, `Run`, `SurveyRecord`, `SurveyRun`, `Ordination` |
 | [`hifuku.analysis`](analysis.md) | `load`, `run_chain`, `qd_history`, `hypsometric_curve`, `explored_edge` |
+| [`hifuku.precision`](precision.md) | `ASSUMPTIONS`, `UNIT_ROUNDOFF`, `gamma_bound`, `quartet_jsd_error` |
