@@ -210,6 +210,31 @@ describe only what is current.
   applies only to functions that use the disk cache. Processes that compile
   CUDA kernels, or functions without a disk cache, do not wait for each
   other. One process fills the cache, and the others load it.
+- The README and the documentation home page say that hifuku is intended
+  to run on a GPU. The CPU engine is the reference that the GPU engines
+  are checked against. The Python quick start uses `CudaBackend`. The
+  quick starts give a GPU timing: about 4 s on an NVIDIA GB10 with the
+  CUDA engine.
+
+### Removed
+- `hifuku.metric.clade_hash`. It hashed the clade below a node. The metric
+  keys splits with `HifukuTree.split_key`, and no code called
+  `clade_hash`.
+- The module `hifuku._cuda_probe`. It held a vector-add kernel and a
+  device query from the start of the project. `hifuku info` reports the
+  CUDA status.
+- The Levy jump move `hifuku.moves.levy_jump_move`, its constants
+  `INTEREST_LEVY_MU`, `INTEREST_LEVY_MAX_MOVES` and `_LEVY_U_FLOOR`, and
+  the derivation script
+  `docs/theory/algebra/viswanathan1999levy-flight-length.py`. The survey
+  move mix did not use the move.
+- `hifuku.utils.usable_mask` and `hifuku.utils.out_of_plane_residual`. No
+  code called them.
+- `hifuku.timing.work_timer_for`. `CudaBackend` makes its own timer.
+- `hifuku.precision.shared_precision`. Code that compares two precisions
+  calls `hifuku.precision.coarser`.
+- `hifuku.wgsl.profile.Probe.with_expression`. A test can use
+  `dataclasses.replace` to get the same copy.
 
 ### Fixed
 - The walker probe merges a sweep with an earlier sweep of the same gene
