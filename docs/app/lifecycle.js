@@ -34,9 +34,12 @@ import { controlsFor } from "./controls.js";
 /**
  * An event of the reader or of an effect runner.  Each event of a leg has
  * the id of that leg.  SHOWN comes from the show runner, with the phase of
- * the survey that it shows at the address.
+ * the survey that it shows at the address.  DATA_OPENED comes from the
+ * load runner when the load ends, with the address of the data set that
+ * the page goes to.  Its address is null when the page does not go to an
+ * address, for example when the data set is open already.
  * @typedef {{type: "PRIMARY"} | {type: "RESTART"} | {type: "SELECT", address: Address}
- *   | {type: "OPEN_DATA", files: DataFiles, key: string|null} | {type: "DATA_OPENED", address: Address}
+ *   | {type: "OPEN_DATA", files: DataFiles, key: string|null} | {type: "DATA_OPENED", address: Address|null}
  *   | {type: "STOP_TREE"} | {type: "OPENED", leg: number} | {type: "OPEN_FAILED", leg: number}
  *   | {type: "OPEN_REFUSED", leg: number, reason: string} | {type: "CHECKPOINT", leg: number}
  *   | {type: "PAUSED", leg: number}
@@ -101,9 +104,11 @@ export function runState(state) {
 }
 
 /**
- * The controls of the page state.  While the page builds data or goes to
- * an address, the primary button and the selectors are disabled.  After a
- * device loss, the primary button is disabled and Restart does not show.
+ * The controls of the page state.  While the page loads or builds data or
+ * goes to an address, the primary button and the selectors are disabled,
+ * and Restart does not show.  After a device loss, the primary button is
+ * disabled and Restart does not show.  Thus each control that shows and is
+ * enabled has a move in the page state.
  * @param {PageState} state
  * @returns {import("./controls.js").Controls}
  */
@@ -112,6 +117,7 @@ export function controlsOf(state) {
   if (state.data === "building" || state.target !== null) {
     c.primary.enabled = false;
     c.selectors = false;
+    c.restart = false;
   }
   if (state.device === "lost") {
     c.primary.enabled = false;
@@ -123,7 +129,7 @@ export function controlsOf(state) {
 /**
  * The next page state and its effects, for an event.  An event of a leg
  * that is not the live leg changes nothing.  A transient state (opening,
- * leaving, saving, a build or a go to an address) drops the events of the
+ * leaving, saving, a load or a build of data, or a go to an address) drops the events of the
  * reader, but a leave takes a new address.  A lost device drops a press of
  * the primary button and of Restart.  An event that the state does not
  * take gives the same state and no effects.
@@ -187,7 +193,7 @@ function goTo(state, address, before = []) {
 }
 
 /**
- * A move on an event that has an address (SELECT, DATA_OPENED).
+ * A move on a selection of an address.
  * @typedef {(state: PageState, event: {address: Address}) => Step|null} ToAddress
  */
 
@@ -256,28 +262,32 @@ const thenGo = (step) => (step.state.target === null ? step : goTo(step.state, s
 
 /** @type {Record<SurveyPhase, Moves>} */
 const PHASES = {
-  none: { PRIMARY: illuminate, SELECT: select, DATA_OPENED: select },
+  none: { PRIMARY: illuminate, SELECT: select },
   opening: {
     OPENED: (state, event) => to(state, { survey: "running", stop: null }, [
       { kind: "goLive", address: shownOf(state), leg: event.leg, restart: state.stop === null },
       { kind: "run", leg: event.leg, from: state.stop === null ? "seed" : "carry" }]),
-    OPEN_FAILED: (state, event) => to(state, { survey: "ended", stop: null },
-      [{ kind: "keepFailed", address: shownOf(state), leg: event.leg }]),
+    // A reopen that fails goes back to the kept phase, with the store
+    // entry as it was, so the reader can try again.  An open from the seed
+    // that fails ends the survey.
+    OPEN_FAILED: (state, event) => (state.stop !== null
+      ? to(state, { survey: state.stop === "paused" ? "keptPaused" : "keptFinished" })
+      : to(state, { survey: "ended" }, [{ kind: "keepFailed", address: shownOf(state), leg: event.leg }])),
     OPEN_REFUSED: (state) => to(state, { survey: "readonly", stop: null }),
   },
   running: {
     PRIMARY: (state) => to(state, { survey: "stopping" }, [{ kind: "askPause" }]),
-    SELECT: leave, DATA_OPENED: leave, CHECKPOINT: checkpoint, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
+    SELECT: leave, CHECKPOINT: checkpoint, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
   },
   stopping: {
     PAUSED: (state, event) => to(state, { survey: "paused", stop: "paused", tree: "asked" },
       [{ kind: "askTree", leg: event.leg }]),
-    SELECT: leave, DATA_OPENED: leave, CHECKPOINT: checkpoint, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
+    SELECT: leave, CHECKPOINT: checkpoint, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
   },
   paused: {
     PRIMARY: (state) => to(state, { survey: "running", stop: null, tree: "none" },
       [...stopTree(state), { kind: "resume" }]),
-    RESTART: fromSeed, SELECT: leave, DATA_OPENED: leave, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
+    RESTART: fromSeed, SELECT: leave, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
   },
   finished: {
     // Continue runs a new leg on the backend that the survey holds.
@@ -293,7 +303,6 @@ const PHASES = {
   },
   leaving: {
     SELECT: (state, event) => to(state, { target: event.address }),
-    DATA_OPENED: (state, event) => to(state, { target: event.address }),
     CHECKPOINT: checkpoint,
     LEG_ENDED: (state, event) => to(state, { survey: "saving",
       stop: !event.resumable ? null : event.why === "paused" ? "paused" : "finished" },
@@ -311,10 +320,24 @@ const PHASES = {
     SAVE_FAILED: (state, event) => thenGo(to(state, { survey: "ended", stop: null },
       [{ kind: "keepFailed", address: shownOf(state), leg: event.leg }])),
   },
-  keptPaused: { PRIMARY: reopen, RESTART: fromSeed, SELECT: select, DATA_OPENED: select },
-  keptFinished: { PRIMARY: reopen, RESTART: fromSeed, SELECT: select, DATA_OPENED: select },
-  readonly: { RESTART: fromSeed, SELECT: select, DATA_OPENED: select },
-  ended: { PRIMARY: illuminate, SELECT: select, DATA_OPENED: select },
+  keptPaused: { PRIMARY: reopen, RESTART: fromSeed, SELECT: select },
+  keptFinished: { PRIMARY: reopen, RESTART: fromSeed, SELECT: select },
+  readonly: { RESTART: fromSeed, SELECT: select },
+  ended: { PRIMARY: illuminate, SELECT: select },
+};
+
+/**
+ * The end of a load of data files.  The data region goes back to its state
+ * before the load.  When the load gives an address, the page then takes it
+ * as a selection of that address.
+ * @type {Move<"DATA_OPENED">}
+ */
+const dataOpened = (state, event) => {
+  if (state.data !== "building" || state.target !== null) return null;
+  const loaded = to(state, { data: state.shown === null ? "empty" : "held" });
+  if (event.address === null) return loaded;
+  const move = /** @type {ToAddress|undefined} */ (PHASES[state.survey].SELECT);
+  return move?.(loaded.state, { address: event.address }) ?? loaded;
 };
 
 /** @type {Record<ShownPhase, PageState["stop"]>} */
@@ -323,12 +346,16 @@ const STOP_OF = { none: null, keptPaused: "paused", keptFinished: "finished", re
 /** The moves that do not depend on the phase. @type {Moves} */
 const ANY = {
   DEVICE_LOST: (state) => (state.device === "lost" ? null : to(state, { device: "lost" })),
-  OPEN_DATA: (state, event) => to(state, {}, [{ kind: "loadData", files: event.files, key: event.key }]),
-  BUILT: (state, event) => (state.data !== "building" ? null
+  // A load holds the data region until DATA_OPENED.  A build has a target,
+  // and a load has none.
+  OPEN_DATA: (state, event) => to(state, { data: "building" },
+    [{ kind: "loadData", files: event.files, key: event.key }]),
+  DATA_OPENED: dataOpened,
+  BUILT: (state, event) => (state.data !== "building" || state.target === null ? null
     : to(state, { data: "held", target: event.address }, [{ kind: "show", address: event.address }])),
   // The data region goes back to its state before the build, and the
   // address shown before shows again.
-  BUILD_FAILED: (state) => (state.data !== "building" ? null
+  BUILD_FAILED: (state) => (state.data !== "building" || state.target === null ? null
     : to(state, { data: state.shown === null ? "empty" : "held", target: null },
       state.shown === null ? [] : [{ kind: "restore", address: state.shown }])),
   SHOWN: (state, event) => (state.target === null || state.data !== "held" || LIVE.has(state.survey) ? null

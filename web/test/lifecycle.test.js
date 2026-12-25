@@ -176,6 +176,7 @@ describe("events of the reader", () => {
     ["saving", at("saving", { tree: "asked" })],
     ["building", at("keptPaused", { data: "building", target: C, tree: "asked" })],
     ["showing", at("keptPaused", { target: B, tree: "asked" })],
+    ["loading", at("keptPaused", { data: "building", tree: "asked" })],
   ];
 
   test("every reader event in a transient state is dropped, except SELECT in leaving", () => {
@@ -207,10 +208,26 @@ describe("events of the reader", () => {
 
   test("a load of files carries its files and key to the effect", () => {
     const files = [{ name: "a.fasta", bytes: new Uint8Array(1) }];
-    const state = at("none");
-    const step = transition(state, { type: "OPEN_DATA", files, key: "primates" });
+    const step = transition(at("none"), { type: "OPEN_DATA", files, key: "primates" });
     expect(step.effects).toEqual([{ kind: "loadData", files, key: "primates" }]);
-    expect(step.state).toEqual(state);
+    expect(step.state.data).toBe("building");
+  });
+
+  test("a press during a load is dropped, and the end of the load goes to its address", () => {
+    const loading = transition(at("keptPaused"), { type: "OPEN_DATA", files: [], key: null }).state;
+    expect(transition(loading, PRIMARY).state).toBe(loading);
+    // A load that gives an address goes there.
+    const went = transition(loading, { type: "DATA_OPENED", address: C });
+    expect(went.state).toMatchObject({ data: "building", target: C });
+    expect(went.effects).toEqual([{ kind: "build", address: C }]);
+    // A load of the data set that is open goes nowhere, and the controls work again.
+    const stayed = transition(loading, { type: "DATA_OPENED", address: null });
+    expect(stayed.state).toEqual(at("keptPaused"));
+    expect(stayed.effects).toEqual([]);
+    // A load during a run leaves the run at the end of the load.
+    const live = play(at("running"), [{ type: "OPEN_DATA", files: [], key: null },
+      { type: "DATA_OPENED", address: C }]);
+    expect(live.state).toMatchObject({ survey: "leaving", target: C, data: "held" });
   });
 
   test("a lost device takes no press of the primary button or of Restart, and a kept survey still shows", () => {
@@ -225,7 +242,7 @@ describe("events of the reader", () => {
 describe("the races of a leave", () => {
   test("a Stop and then a leave during the finish of a leg saves the survey", () => {
     const { state, effects } = play(initialState(), [
-      { type: "DATA_OPENED", address: A }, { type: "BUILT", address: A },
+      { type: "OPEN_DATA", files: [], key: null }, { type: "DATA_OPENED", address: A }, { type: "BUILT", address: A },
       { type: "SHOWN", address: A, phase: "none" },
       PRIMARY, { type: "OPENED", leg: 1 }, PRIMARY, SELECT_B,
       { type: "LEG_ENDED", leg: 1, carried: true, resumable: true, why: "budget" }]);
@@ -287,12 +304,24 @@ describe("the races of a leave", () => {
 });
 
 describe("the ends of a leg", () => {
-  test("a failed open ends the survey shown, and a kept entry stays as it was", () => {
-    const opening = transition(at("keptPaused"), PRIMARY).state;
-    const failed = transition(opening, { type: "OPEN_FAILED", leg: LEG + 1 });
-    expect(failed.state.survey).toBe("ended");
-    // keepFailed changes only an entry that is live, and this entry is kept.
-    expect(failed.effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG + 1 }]);
+  test("a failed reopen goes back to the kept phase, and the reader can try again", () => {
+    for (const kept of /** @type {const} */ (["keptPaused", "keptFinished"])) {
+      const opening = transition(at(kept), PRIMARY).state;
+      const failed = transition(opening, { type: "OPEN_FAILED", leg: LEG + 1 });
+      expect(failed.state).toEqual(at(kept, { leg: LEG + 1 }));
+      expect(failed.effects).toEqual([]);
+      expect(transition(failed.state, PRIMARY).effects).toEqual([{ kind: "open", leg: LEG + 2, from: "saved" }]);
+    }
+  });
+
+  test("a failed open from the seed ends the survey, and a kept entry stays as it was", () => {
+    for (const start of [at("none"), at("keptPaused")]) {
+      const opening = transition(start, start.survey === "none" ? PRIMARY : RESTART).state;
+      const failed = transition(opening, { type: "OPEN_FAILED", leg: LEG + 1 });
+      expect(failed.state.survey).toBe("ended");
+      // keepFailed changes only an entry that is live, so a kept entry stays.
+      expect(failed.effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG + 1 }]);
+    }
   });
 
   test("a leg that ends and cannot go on releases its backend and is kept ended at once", () => {
@@ -309,10 +338,12 @@ describe("the controls", () => {
       restart: false, download: false, selectors: false });
   });
 
-  test("a build or a show turns off the primary button and the selectors", () => {
-    for (const state of [at("keptPaused", { data: "building", target: C }), at("keptPaused", { target: B })]) {
+  test("a load, a build or a show turns off the primary button, Restart and the selectors", () => {
+    for (const state of [at("keptPaused", { data: "building", target: C }), at("keptPaused", { target: B }),
+      at("keptPaused", { data: "building" })]) {
       const c = controlsOf(state);
       expect(c.primary).toEqual({ label: "Resume", enabled: false, animated: false });
+      expect(c.restart).toBe(false);
       expect(c.selectors).toBe(false);
     }
   });
