@@ -3,7 +3,7 @@
 [![CI](https://github.com/ryneches/hifuku/actions/workflows/ci.yml/badge.svg)](https://github.com/ryneches/hifuku/actions/workflows/ci.yml)
 [![Docs](https://github.com/ryneches/hifuku/actions/workflows/docs.yml/badge.svg)](https://hifuku.vort.org/)
 [![codecov](https://codecov.io/gh/ryneches/hifuku/branch/main/graph/badge.svg)](https://codecov.io/gh/ryneches/hifuku)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
 
 GPU-accelerated mapping of the phylogenetic likelihood landscape over tree space.

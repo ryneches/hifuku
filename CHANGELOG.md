@@ -262,6 +262,10 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Changed
+- Hifuku needs Python 3.12 or later (`requires-python = ">=3.12"`).
+  Python 3.11 reached its end of life in 2026-12, and CI does not test it.
+  The 3.11 classifier is removed. The README badge, the requirements in
+  the documentation and `environment.yml` give 3.12.
 - The precision facts and the rounding bounds are in the package
   `hifuku.precision`, and `hifuku.constants` holds only the values that
   someone can reasonably change. These names are no longer in
