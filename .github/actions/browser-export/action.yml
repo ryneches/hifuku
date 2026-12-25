@@ -19,9 +19,12 @@ runs:
     - name: Make the cache key of the export
       # make export-key hashes the files that the Makefile's export stamp
       # follows (EXPORT_INPUTS), so the cache and the stamp cannot follow
-      # different files.  The export also records each survey's setup on this
-      # runner's WebGPU device, which depends on the runner image (its Mesa or
-      # macOS version) and on the wgpu package, so the key names both.  The
+      # different files.  Of the version file, it hashes only the release
+      # part, which is all of the version that the export records, so a
+      # commit that changes no export input hits the cache.  The export also
+      # records each survey's setup on this runner's WebGPU device, which
+      # depends on the runner image (its Mesa or macOS version) and on the
+      # wgpu package, so the key names both.  The
       # installs are not pinned, so the key also names the Python version and
       # each installed package whose results reach the export: numpy and
       # scipy (the host float64 values, the chart search, the quartet metric),

@@ -49,7 +49,9 @@ $(EXPORT_STAMP): $(EXPORT_INPUTS)
 	@touch $@
 
 # The CI workflows key their cache of the export on this hash, so the cache
-# and the stamp above follow the same files.
+# and the stamp above follow the same files.  Of src/hifuku/_version.py, the
+# hash covers only the release part of the version, not the commit that
+# hatch-vcs writes into it: the export records only the release part.
 export-key: ## Print a hash of the names and contents of the files the export reads.
 	@$(PYTHON) scripts/export_key.py $(EXPORT_INPUTS)
 

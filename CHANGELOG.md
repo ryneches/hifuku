@@ -294,8 +294,12 @@ describe only what is current.
     Thus, when a push changes the export inputs, the documentation build
     writes its own export. It restores the export from the cache only when
     the CI export job finished first, or on a later build of the same
-    inputs. Only one Python version measures coverage. The per-test
-    timeout is 300 s, 7.5 times the slowest default test (40 s).
+    inputs. The cache key uses only the release part of the version
+    (`0.30.1`, not `0.30.1.dev152+g3c0eed06f`). Thus a commit that changes
+    no export input uses the cached export. For the same reason, the export
+    now records only the release part in `hifuku_version`. The page used
+    only that part before. Only one Python version measures coverage. The
+    per-test timeout is 300 s, 7.5 times the slowest default test (40 s).
   - Order: `tests/durations.json` holds the duration of each test from
     fresh runs only. The suite starts the longest tests first.
 - The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of

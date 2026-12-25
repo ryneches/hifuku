@@ -74,6 +74,14 @@ def _exporter():
     return module
 
 
+def test_the_export_embeds_only_the_release_part_of_the_version(monkeypatch):
+    # The CI cache of the export is keyed on the release part alone
+    # (scripts/export_key.py), so the export must not hold the commit.
+    import hifuku.walker_probe
+    monkeypatch.setattr(hifuku.walker_probe, "_version", lambda: "0.30.1.dev152+g3c0eed06f")
+    assert _exporter()._release() == "0.30.1"
+
+
 def _words(b64: str) -> np.ndarray:
     import base64
     return np.frombuffer(base64.b64decode(b64), dtype="<u4")
