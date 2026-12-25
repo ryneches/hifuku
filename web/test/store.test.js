@@ -148,10 +148,66 @@ test("entryBytes and storeBytes add up their parts", () => {
   expect(eb.output).toBe(sizeOf(e.session.output));
   expect(eb.history).toBe(sizeOf([e.session.traces, e.session.history, e.session.trees]));
   expect(eb.saved).toBe(sizeOf(e.saved));
-  expect(eb.total).toBe(eb.output + eb.history + eb.saved);
+  expect(eb.charts).toBe(sizeOf([e.framework, e.task]));
+  expect(eb.total).toBe(eb.output + eb.history + eb.saved + eb.charts);
   expect(eb.output).toBeGreaterThan(10);
   const db = datasetBytes(d, store);
   expect(db).toEqual({ alignments: d.files[0].bytes.byteLength, frameworks: 0, total: d.files[0].bytes.byteLength });
   const sb = storeBytes(store);
   expect(sb).toEqual({ input: db.total, output: eb.total, total: db.total + eb.total });
+});
+
+test("views on one buffer count that buffer once, and a small view counts the whole buffer", () => {
+  const buf = new ArrayBuffer(16);
+  expect(sizeOf({ a: new Float32Array(buf), b: new Uint8Array(buf) })).toBe(2 + 16 + 2);
+  expect(sizeOf(new Uint8Array(buf, 0, 4))).toBe(16);
+  expect(sizeOf([buf, new Uint8Array(buf)])).toBe(16);
+});
+
+test("sizeOf ends on a cycle", () => {
+  /** @type {any} */
+  const a = { next: null };
+  a.next = a;
+  expect(sizeOf(a)).toBe(2 * 4 + 0);
+});
+
+test("a rejected build reaches every caller that shares it", async () => {
+  const store = new SurveyStore();
+  let builds = 0;
+  const build = async () => {
+    builds++;
+    throw new Error("no");
+  };
+  const results = await Promise.allSettled([
+    store.frameworkOf("A", "quartet", build),
+    store.frameworkOf("A", "quartet", build),
+  ]);
+  expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+  expect(builds).toBe(1);
+  await expect(
+    store.frameworkOf("A", "quartet", () => {
+      throw new Error("sync");
+    }),
+  ).rejects.toThrow("sync");
+  expect(store.hasFramework("A", "quartet")).toBe(false);
+});
+
+test("datasetBytes counts the built frameworks, and the chart count leaves out the base framework", async () => {
+  const store = new SurveyStore();
+  const d = dataset("A");
+  store.addDataset(d);
+  const base = { table: new Float32Array(25) };
+  await store.frameworkOf("A", "branch_score", async () => base);
+  expect(store.frameworksOf("A")).toEqual([base]);
+  const db = datasetBytes(d, store);
+  expect(db.frameworks).toBe(sizeOf([base]));
+  expect(db.frameworks).toBeGreaterThan(100);
+  const e = entry(address("A"), { framework: { base, own: new Uint8Array(8) } });
+  store.put(e);
+  const sb = storeBytes(store);
+  expect(sb.output).toBe(entryBytes(e).total - db.frameworks);
+});
+
+test("a data set of no files has no id", async () => {
+  await expect(datasetId([])).rejects.toThrow("a data set needs at least one alignment file");
 });

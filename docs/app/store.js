@@ -42,6 +42,7 @@ const UTF8 = new TextEncoder();
  * @returns {Promise<string>}
  */
 export async function datasetId(files) {
+  if (files.length === 0) throw new Error("a data set needs at least one alignment file");
   /** @type {Map<string, Uint8Array>} */
   const byStem = new Map();
   for (const f of files) {
@@ -104,7 +105,7 @@ export class SurveyStore {
     const key = JSON.stringify([id, metric]);
     let promise = this._building.get(key);
     if (!promise) {
-      promise = build().then(
+      promise = Promise.resolve().then(build).then(
         (framework) => {
           this._built.set(key, framework);
           return framework;
@@ -130,7 +131,7 @@ export class SurveyStore {
    * @returns {any[]}
    */
   frameworksOf(id) {
-    return (/** @type {Metric[]} */ (["branch_score", "quartet"]))
+    return (/** @type {Metric[]} */ (Object.keys(METRIC_LABELS)))
       .map((m) => this._built.get(JSON.stringify([id, m])))
       .filter((f) => f !== undefined);
   }
@@ -139,7 +140,9 @@ export class SurveyStore {
    * Go to an address.  The base framework of the data set and metric is
    * built when it is not held.  For a kept address, the framework is the
    * entry's and no chart is made; for another address, chart makes the
-   * chart framework from the base and the anchors.
+   * chart framework from the base and the anchors.  An entry that another
+   * caller puts at the address while chart runs is not returned: the result
+   * has no entry, and the caller gets the address again before it puts one.
    * @param {Address} address
    * @param {{build: () => Promise<any>, chart: (base: any, anchors: string[]) => Promise<any>}} makers
    * @returns {Promise<{base: any, framework: any, entry: SurveyEntry|undefined}>}
@@ -184,8 +187,10 @@ export class SurveyStore {
  * The size of a value in bytes, as the page counts it: a typed array or an
  * ArrayBuffer by its byte length, a string as 2 bytes for each code unit, a
  * number or a bigint as 8, a boolean as 4, and an array, plain object, Map
- * or Set as the sum of its keys and values.  An object that is reached twice
- * is counted once.
+ * or Set as the sum of its keys and values.  A typed array is counted by the
+ * whole buffer it views, so views on one buffer count that buffer once.  An
+ * object that is reached twice is counted once.  Calls that share one seen
+ * set count an object once between them.
  * @param {any} value
  * @param {Set<object>} [seen]
  * @returns {number}
@@ -206,7 +211,12 @@ export function sizeOf(value, seen = new Set()) {
   }
   if (value === null || seen.has(value)) return 0;
   seen.add(value);
-  if (ArrayBuffer.isView(value)) return value.byteLength;
+  if (ArrayBuffer.isView(value)) {
+    const buffer = value.buffer;
+    if (seen.has(buffer)) return 0;
+    seen.add(buffer);
+    return buffer.byteLength;
+  }
   if (value instanceof ArrayBuffer) return value.byteLength;
   let n = 0;
   if (value instanceof Map) {
@@ -223,34 +233,43 @@ export function sizeOf(value, seen = new Set()) {
 
 /**
  * The bytes a survey holds: its output, its history (the traces, the history
- * of each niche, and the trees), and its saved device state.
+ * of each niche, and the trees), its saved device state, and its charts (its
+ * chart framework and task).  The parts are counted against one seen set, so
+ * an object that two parts share counts once.  A caller that has counted the
+ * data set's base framework in the same seen set gets the charts without the
+ * base framework.
  * @param {SurveyEntry} e
+ * @param {Set<object>} [seen]
  */
-export function entryBytes(e) {
-  const output = sizeOf(e.session.output);
-  const history = sizeOf([e.session.traces, e.session.history, e.session.trees]);
-  const saved = sizeOf(e.saved);
-  return { output, history, saved, total: output + history + saved };
+export function entryBytes(e, seen = new Set()) {
+  const output = sizeOf(e.session.output, seen);
+  const history = sizeOf([e.session.traces, e.session.history, e.session.trees], seen);
+  const saved = sizeOf(e.saved, seen);
+  const charts = sizeOf([e.framework, e.task], seen);
+  return { output, history, saved, charts, total: output + history + saved + charts };
 }
 
 /**
  * The bytes a data set holds: its alignment files, and its frameworks that
- * are built.
- * @param {Dataset} d @param {SurveyStore} store
+ * are built.  The frameworks are counted against the seen set.
+ * @param {Dataset} d @param {SurveyStore} store @param {Set<object>} [seen]
  */
-export function datasetBytes(d, store) {
+export function datasetBytes(d, store, seen = new Set()) {
   const alignments = d.files.reduce((n, f) => n + f.bytes.byteLength, 0);
-  const frameworks = sizeOf(store.frameworksOf(d.id));
+  const frameworks = sizeOf(store.frameworksOf(d.id), seen);
   return { alignments, frameworks, total: alignments + frameworks };
 }
 
 /**
  * The bytes the store holds: the input of its data sets, and the output of
- * its surveys.
+ * its surveys.  One seen set covers the whole store, so an object shared
+ * between data sets, between surveys, or between a survey and its data set
+ * counts once.  The data sets are counted first.
  * @param {SurveyStore} store
  */
 export function storeBytes(store) {
-  const input = store.datasets().reduce((n, d) => n + datasetBytes(d, store).total, 0);
-  const output = store.entries().reduce((n, e) => n + entryBytes(e).total, 0);
+  const seen = new Set();
+  const input = store.datasets().reduce((n, d) => n + datasetBytes(d, store, seen).total, 0);
+  const output = store.entries().reduce((n, e) => n + entryBytes(e, seen).total, 0);
   return { input, output, total: input + output };
 }
