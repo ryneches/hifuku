@@ -15,6 +15,7 @@ survey for real.
 """
 import dataclasses
 import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
@@ -29,35 +30,14 @@ from hifuku.seal import params_dict, record_task_digest, seal_record
 from hifuku.survey_io import Run, Survey, SurveyRecord
 
 
+#: The file that names the opt-in groups, each with its description.  The
+#: browser tests read the same file (web/test/optional.js).
+OPTIONAL_GROUPS_FILE = Path(__file__).with_name("optional_groups.json")
+
 #: The opt-in groups.  A test marked with a group name skips unless pytest runs
-#: with --optional naming that group (or "all").  Each name is also a marker in
-#: pyproject.toml.
-OPTIONAL_GROUPS: dict[str, str] = {
-    "milestone": "tests written to reach a construction milestone, which no "
-                 "longer exercise a likely failure",
-    "export_full": "the full browser export written and checked from Python, "
-                   "and the NCLDV quartet build against the exported example",
-    "platform_pins": "digits pinned on one platform, libm or device",
-    "quartet_full": "full-size quartet surveys and builds on the NCLDV markers "
-                    "(Python and web)",
-    "bench": "wall-clock and speed-ratio assertions, the smoke-size "
-             "scripts/bench.py survey level, and the browser 2 s GPU task "
-             "bound on hardware",
-    "docs_full": "the documented quick starts at their documented budgets",
-    "nested": "tests implied by a default sibling on the same or a larger "
-              "input, or by the same check in a cheaper form",
-    "survey_statistics": "statistical properties of whole real surveys (halt "
-                         "calibration, coherence, CPU against GPU in "
-                         "distribution)",
-    "arithmetic_variants": "each_arithmetic items in a float-float variant "
-                           "other than the one production chooses",
-    "wgsl_full": "the full parametrized products of the WGSL kernel tests and "
-                 "the 20-state incremental walk",
-    "engines_agree": "CUDA against WGSL or host comparisons beyond one "
-                     "representative per component (CUDA machines only)",
-    "scale_full": "the largest taxon counts of scale tests whose default "
-                  "cases reach the same branch",
-}
+#: with --optional naming that group (or "all").  pytest_configure registers
+#: each name as a marker.
+OPTIONAL_GROUPS: dict[str, str] = json.loads(OPTIONAL_GROUPS_FILE.read_text(encoding="utf-8"))
 
 
 def pytest_addoption(parser):
@@ -74,8 +54,13 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """Refuse an unknown group name before any test is collected, and limit
-    the CPU threads of the process that runs the tests."""
+    """Register a marker for each optional group, refuse an unknown group name
+    before any test is collected, and limit the CPU threads of the process
+    that runs the tests."""
+    for name, description in OPTIONAL_GROUPS.items():
+        config.addinivalue_line(
+            "markers", f"{name}: {description}; skipped unless pytest runs with "
+                       f"--optional={name} or --optional=all")
     _optional_groups(config)
     _limit_threads(config)
 

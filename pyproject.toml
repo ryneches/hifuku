@@ -135,21 +135,12 @@ testpaths = ["tests"]
 # not build it again.  Pass "-n 0" for a serial run when reading interleaved
 # output would be worse than waiting.
 addopts = ["-n", "4", "--dist", "worksteal"]
+# The markers of the optional test groups are not listed here.  tests/conftest.py
+# registers one for each group in tests/optional_groups.json, the list that the
+# browser tests also read.
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "datasets: tests the example data distributed with hifuku (stored surveys): that the files are intact and that this commit reads and writes them; run with --datasets",
-    "milestone: a test written to reach a construction milestone, which no longer exercises a likely failure; skipped unless pytest runs with --optional=milestone or --optional=all (the groups are listed in tests/conftest.py)",
-    "export_full: the full browser export written and checked from Python, and the NCLDV quartet build against the exported example; skipped unless pytest runs with --optional=export_full or --optional=all",
-    "platform_pins: digits pinned on one platform, libm or device; skipped unless pytest runs with --optional=platform_pins or --optional=all",
-    "quartet_full: full-size quartet surveys and builds on the NCLDV markers (Python and web); skipped unless pytest runs with --optional=quartet_full or --optional=all",
-    "bench: wall-clock and speed-ratio assertions, the smoke-size scripts/bench.py survey level, and the browser 2 s GPU task bound on hardware; skipped unless pytest runs with --optional=bench or --optional=all",
-    "docs_full: the documented quick starts at their documented budgets; skipped unless pytest runs with --optional=docs_full or --optional=all",
-    "nested: tests implied by a default sibling on the same or a larger input, or by the same check in a cheaper form; skipped unless pytest runs with --optional=nested or --optional=all",
-    "survey_statistics: statistical properties of whole real surveys (halt calibration, coherence, CPU against GPU in distribution); skipped unless pytest runs with --optional=survey_statistics or --optional=all",
-    "arithmetic_variants: each_arithmetic items in a float-float variant other than the one production chooses; tests/conftest.py adds the marker at collection; skipped unless pytest runs with --optional=arithmetic_variants or --optional=all",
-    "wgsl_full: the full parametrized products of the WGSL kernel tests and the 20-state incremental walk; skipped unless pytest runs with --optional=wgsl_full or --optional=all",
-    "engines_agree: CUDA against WGSL or host comparisons beyond one representative per component (CUDA machines only); skipped unless pytest runs with --optional=engines_agree or --optional=all",
-    "scale_full: the largest taxon counts of scale tests whose default cases reach the same branch; skipped unless pytest runs with --optional=scale_full or --optional=all",
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",

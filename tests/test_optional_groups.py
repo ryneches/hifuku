@@ -3,7 +3,13 @@
 Each case runs an inner pytest on a small test file, without xdist, so the
 cases stay fast and deterministic.
 """
+import json
+import os
+from pathlib import Path
+
 import pytest
+
+from tests.conftest import OPTIONAL_GROUPS, OPTIONAL_GROUPS_FILE
 
 # Imported here, before any pytester snapshot of sys.modules, so that every
 # case pins the choice in the one module object that the inner runs import.
@@ -132,6 +138,32 @@ def test_the_order_does_not_depend_on_the_variant_choice(variants, monkeypatch):
     monkeypatch.setattr(likelihood, "choose_arithmetic", fails)
     assert _collected_order(variants) == chosen
     assert chosen == [f"test_inner.py::test_each[{a}]" for a in ARITHMETICS]
+
+
+def test_every_group_is_a_registered_marker(pytester, monkeypatch):
+    """The suite registers a marker for each group in the shared list, so a
+    project with no marker list of its own runs under --strict-markers.
+
+    The inner pytest runs in its own process: in this process, the markers
+    that this suite's configuration registers would be seen by it too.
+    """
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(root), str(root / "src")]))
+    pytester.makeconftest(
+        "from tests.conftest import (\n"
+        "    pytest_addoption, pytest_configure, pytest_collection_modifyitems)\n")
+    pytester.makepyfile(test_inner="import pytest\n" + "".join(
+        f"@pytest.mark.{group}\ndef test_{group}():\n    pass\n"
+        for group in OPTIONAL_GROUPS))
+    result = pytester.runpytest_subprocess(
+        "-p", "no:xdist", "-p", "no:cacheprovider", "--strict-markers", "--optional=all")
+    assert _outcomes(result) == {"passed": len(OPTIONAL_GROUPS)}
+
+
+def test_the_group_list_is_the_file_the_browser_tests_read():
+    assert OPTIONAL_GROUPS == json.loads(OPTIONAL_GROUPS_FILE.read_text())
+    assert OPTIONAL_GROUPS_FILE.parent.name == "tests"
+    assert all(isinstance(d, str) and d for d in OPTIONAL_GROUPS.values())
 
 
 def test_unknown_group_beside_all_is_a_usage_error(inner):

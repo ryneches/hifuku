@@ -30,6 +30,9 @@ _PLAIN = ("-p", "no:xdist", "-p", "no:cacheprovider", "-p", "no:benchmark")
 
 def _setup(pytester):
     pytester.makeconftest(_CONFTEST.read_text(encoding="utf-8"))
+    # The conftest reads the list of optional groups from beside itself.
+    groups = _CONFTEST.with_name("optional_groups.json")
+    pytester.makefile(".json", optional_groups=groups.read_text(encoding="utf-8"))
     pytester.makeini("[pytest]\nmarkers =\n    datasets: a test marker\n")
     pytester.makepyfile(test_marked=_TESTS)
 
