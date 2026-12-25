@@ -1,0 +1,256 @@
+// The data sets the page holds and the surveys made on them.  A survey is
+// kept under its address (data set, metric, gene, chart), so that a return to
+// an address shows the survey that was made there and nothing else.  This
+// module has no DOM and no GPU code.
+import { canonicalDigest } from "./digest.js";
+import { stemOf } from "./build.js";
+
+/** @typedef {"branch_score"|"quartet"} Metric */
+/** @typedef {{dataset: string, metric: Metric, gene: string, chart: string}} Address */
+/** @typedef {{name: string, bytes: Uint8Array}} NamedBytes */
+/** @typedef {{id: string, key: string, name: string, files: NamedBytes[]}} Dataset */
+/**
+ * @typedef {{address: Address, frameworkDigest: string, framework: any, task: any|null,
+ *   result: import("./driver.js").SurveyResult|null,
+ *   session: import("./session.js").Session,
+ *   view: {cells: Int32Array, values: Float32Array, places: Float32Array,
+ *     lastPlaces: Map<string, number[]>}|null,
+ *   saved: import("./backend.js").SavedState|null,
+ *   state: import("./controls.js").RunState, readOnly: string|null,
+ *   runSettings: import("./driver.js").RunSettings, raise: number,
+ *   seedUsed: number|null, fit: any}} SurveyEntry
+ */
+
+/** @type {Record<Metric, string>} */
+export const METRIC_LABELS = { branch_score: "Branch score", quartet: "Quartet" };
+
+/**
+ * The key of an address, to find its survey.
+ * @param {Address} a
+ */
+export function addressKey(a) {
+  return JSON.stringify([a.dataset, a.metric, a.gene, a.chart]);
+}
+
+const UTF8 = new TextEncoder();
+
+/**
+ * The identity of a data set: the digest of the stems of its files and their
+ * bytes, in the order of the stems by code unit.  The order of the files, their
+ * extensions and their folders do not change it.
+ * @param {NamedBytes[]} files
+ * @returns {Promise<string>}
+ */
+export async function datasetId(files) {
+  /** @type {Map<string, Uint8Array>} */
+  const byStem = new Map();
+  for (const f of files) {
+    const stem = stemOf(f.name);
+    if (!stem) throw new Error(`the file ${f.name} has no name to label its alignment with`);
+    if (byStem.has(stem)) throw new Error(`two files would both be labeled ${stem}; rename one`);
+    byStem.set(stem, f.bytes);
+  }
+  /** @type {Uint8Array[]} */
+  const parts = [];
+  for (const stem of [...byStem.keys()].sort()) {
+    parts.push(UTF8.encode(stem), /** @type {Uint8Array} */ (byStem.get(stem)));
+  }
+  return canonicalDigest("hifuku-web-dataset", parts);
+}
+
+export class SurveyStore {
+  constructor() {
+    /** @type {Map<string, Dataset>} */
+    this._datasets = new Map();
+    /** @type {Map<string, Promise<any>>} */
+    this._building = new Map();
+    /** @type {Map<string, any>} */
+    this._built = new Map();
+    /** @type {Map<string, SurveyEntry>} */
+    this._entries = new Map();
+  }
+
+  /**
+   * Hold a data set.  When the store holds its id already, the held data
+   * set is returned.
+   * @param {Dataset} d
+   * @returns {{dataset: Dataset, added: boolean}}
+   */
+  addDataset(d) {
+    const held = this._datasets.get(d.id);
+    if (held) return { dataset: held, added: false };
+    this._datasets.set(d.id, d);
+    return { dataset: d, added: true };
+  }
+
+  /** @param {string} id @returns {Dataset|undefined} */
+  dataset(id) {
+    return this._datasets.get(id);
+  }
+
+  /** The data sets in the order they were opened. @returns {Dataset[]} */
+  datasets() {
+    return [...this._datasets.values()];
+  }
+
+  /**
+   * The framework of a data set for a metric.  The build runs once; calls
+   * that come while it runs share its promise.  A build that fails is
+   * forgotten, so that the next call builds again.
+   * @param {string} id @param {Metric} metric @param {() => Promise<any>} build
+   * @returns {Promise<any>}
+   */
+  frameworkOf(id, metric, build) {
+    const key = JSON.stringify([id, metric]);
+    let promise = this._building.get(key);
+    if (!promise) {
+      promise = build().then(
+        (framework) => {
+          this._built.set(key, framework);
+          return framework;
+        },
+        (error) => {
+          this._building.delete(key);
+          throw error;
+        },
+      );
+      this._building.set(key, promise);
+    }
+    return promise;
+  }
+
+  /** @param {string} id @param {Metric} metric */
+  hasFramework(id, metric) {
+    return this._built.has(JSON.stringify([id, metric]));
+  }
+
+  /**
+   * The resolved frameworks of a data set, one for each metric built.
+   * @param {string} id
+   * @returns {any[]}
+   */
+  frameworksOf(id) {
+    return (/** @type {Metric[]} */ (["branch_score", "quartet"]))
+      .map((m) => this._built.get(JSON.stringify([id, m])))
+      .filter((f) => f !== undefined);
+  }
+
+  /**
+   * Go to an address.  The base framework of the data set and metric is
+   * built when it is not held.  For a kept address, the framework is the
+   * entry's and no chart is made; for another address, chart makes the
+   * chart framework from the base and the anchors.
+   * @param {Address} address
+   * @param {{build: () => Promise<any>, chart: (base: any, anchors: string[]) => Promise<any>}} makers
+   * @returns {Promise<{base: any, framework: any, entry: SurveyEntry|undefined}>}
+   */
+  async visit(address, { build, chart }) {
+    const base = await this.frameworkOf(address.dataset, address.metric, build);
+    const entry = this.get(address);
+    if (entry) return { base, framework: entry.framework, entry };
+    const framework = await chart(base, address.chart.split("+"));
+    return { base, framework, entry: undefined };
+  }
+
+  /** @param {Address} address @returns {SurveyEntry|undefined} */
+  get(address) {
+    return this._entries.get(addressKey(address));
+  }
+
+  /** Keep a survey at its address, in place of one kept there. @param {SurveyEntry} entry */
+  put(entry) {
+    this._entries.set(addressKey(entry.address), entry);
+  }
+
+  /** The surveys in the order they were first kept. @returns {SurveyEntry[]} */
+  entries() {
+    return [...this._entries.values()];
+  }
+
+  /**
+   * The data sets in the order opened, each with its surveys in the order made.
+   * @returns {{dataset: Dataset, entries: SurveyEntry[]}[]}
+   */
+  groups() {
+    const all = this.entries();
+    return this.datasets().map((dataset) => ({
+      dataset,
+      entries: all.filter((e) => e.address.dataset === dataset.id),
+    }));
+  }
+}
+
+/**
+ * The size of a value in bytes, as the page counts it: a typed array or an
+ * ArrayBuffer by its byte length, a string as 2 bytes for each code unit, a
+ * number or a bigint as 8, a boolean as 4, and an array, plain object, Map
+ * or Set as the sum of its keys and values.  An object that is reached twice
+ * is counted once.
+ * @param {any} value
+ * @param {Set<object>} [seen]
+ * @returns {number}
+ */
+export function sizeOf(value, seen = new Set()) {
+  switch (typeof value) {
+    case "string":
+      return 2 * value.length;
+    case "number":
+    case "bigint":
+      return 8;
+    case "boolean":
+      return 4;
+    case "object":
+      break;
+    default:
+      return 0;
+  }
+  if (value === null || seen.has(value)) return 0;
+  seen.add(value);
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  let n = 0;
+  if (value instanceof Map) {
+    for (const [k, v] of value) n += sizeOf(k, seen) + sizeOf(v, seen);
+  } else if (value instanceof Set) {
+    for (const v of value) n += sizeOf(v, seen);
+  } else if (Array.isArray(value)) {
+    for (const v of value) n += sizeOf(v, seen);
+  } else {
+    for (const [k, v] of Object.entries(value)) n += sizeOf(k, seen) + sizeOf(v, seen);
+  }
+  return n;
+}
+
+/**
+ * The bytes a survey holds: its output, its history (the traces, the history
+ * of each niche, and the trees), and its saved device state.
+ * @param {SurveyEntry} e
+ */
+export function entryBytes(e) {
+  const output = sizeOf(e.session.output);
+  const history = sizeOf([e.session.traces, e.session.history, e.session.trees]);
+  const saved = sizeOf(e.saved);
+  return { output, history, saved, total: output + history + saved };
+}
+
+/**
+ * The bytes a data set holds: its alignment files, and its frameworks that
+ * are built.
+ * @param {Dataset} d @param {SurveyStore} store
+ */
+export function datasetBytes(d, store) {
+  const alignments = d.files.reduce((n, f) => n + f.bytes.byteLength, 0);
+  const frameworks = sizeOf(store.frameworksOf(d.id));
+  return { alignments, frameworks, total: alignments + frameworks };
+}
+
+/**
+ * The bytes the store holds: the input of its data sets, and the output of
+ * its surveys.
+ * @param {SurveyStore} store
+ */
+export function storeBytes(store) {
+  const input = store.datasets().reduce((n, d) => n + datasetBytes(d, store).total, 0);
+  const output = store.entries().reduce((n, e) => n + entryBytes(e).total, 0);
+  return { input, output, total: input + output };
+}
