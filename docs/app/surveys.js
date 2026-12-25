@@ -115,7 +115,7 @@ export class SurveySizes {
     this._bases = new WeakMap();
     /** The size of each kept entry's row, with the base it was counted on. @type {WeakMap<SurveyEntry, {base: object, bytes: number}>} */
     this._rows = new WeakMap();
-    /** The total of the data sets and the kept entries. @type {{parts: object[], seen: Set<object>, bytes: number}|null} */
+    /** The total of the data sets and the kept entries. @type {{parts: object[], seen: Set<object>, bytes: number, input: number}|null} */
     this._kept = null;
   }
 
@@ -163,23 +163,35 @@ export class SurveySizes {
     const grows = before !== null && before.parts.every((p) => now.has(p));
     if (!grows) {
       const seen = new Set();
-      let bytes = datasets.reduce((n, d) => n + datasetBytes(d, store, seen, this.measure).total, 0);
-      bytes += kept.reduce((n, e) => n + entryBytes(e, seen, this.measure).total, 0);
-      this._kept = { parts, seen, bytes };
+      const input = datasets.reduce((n, d) => n + datasetBytes(d, store, seen, this.measure).total, 0);
+      const bytes = input + kept.reduce((n, e) => n + entryBytes(e, seen, this.measure).total, 0);
+      this._kept = { parts, seen, bytes, input };
     } else if (parts.length > held.size) {
       // Only new parts are counted, on top of the seen set of the total before.
       const k = /** @type {NonNullable<typeof before>} */ (before);
-      let bytes = k.bytes;
+      let input = k.input;
       for (const d of datasets) {
-        if (!held.has(d)) bytes += d.files.reduce((n, f) => n + f.bytes.byteLength, 0);
+        if (!held.has(d)) input += d.files.reduce((n, f) => n + f.bytes.byteLength, 0);
       }
       const newFrameworks = frameworks.filter((f) => !held.has(f));
-      if (newFrameworks.length) bytes += this.measure(newFrameworks, k.seen);
+      if (newFrameworks.length) input += this.measure(newFrameworks, k.seen);
+      let bytes = k.bytes + (input - k.input);
       for (const e of kept) if (!held.has(e)) bytes += entryBytes(e, k.seen, this.measure).total;
-      this._kept = { parts, seen: k.seen, bytes };
+      this._kept = { parts, seen: k.seen, bytes, input };
     }
     const k = /** @type {NonNullable<typeof this._kept>} */ (this._kept);
     return k.bytes + (live ? entryBytes(live, seenOver(k.seen), this.measure).total : 0);
+  }
+
+  /**
+   * The input and output bytes of the whole store, equal to storeBytes(store).
+   * The input is the data sets and their frameworks, and the output is the rest.
+   * @param {SurveyStore} store @param {SurveyEntry|null} live  the entry of the leg that runs, or null
+   */
+  split(store, live) {
+    const total = this.total(store, live);
+    const input = /** @type {NonNullable<typeof this._kept>} */ (this._kept).input;
+    return { input, output: total - input, total };
   }
 }
 

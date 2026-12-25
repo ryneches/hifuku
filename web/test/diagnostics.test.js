@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeFit, formatBytes, formatRate, mstText, pairProgressText, probeMessage, rateRows }
+import { browserHeap, describeFit, formatBytes, formatRate, mstText, pageBytes, pairProgressText, probeMessage,
+  rateRows }
   from "../../docs/app/diagnostics.js";
 import { probeWalkers } from "../../docs/app/gpu/probe.js";
 
@@ -75,5 +76,29 @@ describe("the probe's report", () => {
     expect(events).toHaveLength(1);
     expect([events[0].kind, events[0].walkers, events[0].how, events[0].from[0].rates])
       .toEqual(["cached", 16, "measured", { 8: 800, 16: 1600, 32: 1600 }]);
+  });
+});
+
+describe("the memory accounting", () => {
+  it("pageBytes puts each file in its class and counts the files of size 0 apart", () => {
+    const entries = [
+      { name: "http://h/app/main.js?v=1", decodedBodySize: 1000 },
+      { name: "http://h/app/gpu/walk.mjs", decodedBodySize: 200 },
+      { name: "http://h/app/data/kernels-abc.json", decodedBodySize: 5000 },
+      { name: "http://h/app/data/ncldv/genes.json", decodedBodySize: 700 },
+      { name: "http://h/app/data/loader.js", decodedBodySize: 30 },
+      { name: "http://h/app/index.html", decodedBodySize: 40 },
+      { name: "http://h/app/style.css", decodedBodySize: 0 },
+      { name: "http://h/app/other.js", decodedBodySize: 0 },
+    ];
+    expect(pageBytes(entries)).toEqual({ scripts: 1200, kernels: 5000, data: 730, other: 40, total: 6970, unreported: 2 });
+    expect(pageBytes([])).toEqual({ scripts: 0, kernels: 0, data: 0, other: 0, total: 0, unreported: 0 });
+  });
+
+  it("browserHeap uses measureUserAgentSpecificMemory when isolated, else performance.memory, else null", async () => {
+    const both = { measureUserAgentSpecificMemory: async () => ({ bytes: 123 }), memory: { usedJSHeapSize: 45 } };
+    expect(await browserHeap(both, true)).toEqual({ bytes: 123, source: "measureUserAgentSpecificMemory" });
+    expect(await browserHeap(both, false)).toEqual({ bytes: 45, source: "performance.memory" });
+    expect(await browserHeap({}, true)).toBeNull();
   });
 });

@@ -208,6 +208,19 @@ test("the cached total equals storeBytes when a survey joins the store and when 
   expect(surveysView(store, null, null, sizes).totalBytes).toBe(storeBytes(store).total);
 });
 
+test("the cached input and output equal storeBytes, with a leg that runs and after a survey joins", async () => {
+  const { store, halted, paused } = await twoDatasets();
+  const sizes = new SurveySizes();
+  expect(sizes.split(store, null)).toEqual(storeBytes(store));
+  const live = { ...paused, state: /** @type {const} */ ("running") };
+  store.put(live);
+  expect(sizes.split(store, live)).toEqual(storeBytes(store));
+  const joined = entry(at("B", "quartet", "g3"), ["0,0"]);
+  joined.session.output = halted.session.output;
+  store.put(joined);
+  expect(sizes.split(store, live)).toEqual(storeBytes(store));
+});
+
 test("the row of a leg that runs gives the page's state, and a failed leg reads as a kept one does", async () => {
   const { store, paused } = await twoDatasets();
   const live = { ...paused, state: /** @type {const} */ ("running") };

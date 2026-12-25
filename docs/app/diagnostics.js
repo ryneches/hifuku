@@ -108,6 +108,48 @@ export function rateRows(rates, chosen) {
 }
 
 /**
+ * The bytes that the page's own files take, by class, from the resource
+ * entries of the browser.  A file whose decoded size is 0 is one that the
+ * browser did not report (a file of another origin sends no size), and it
+ * is counted apart.
+ * @param {{name: string, decodedBodySize: number}[]} entries
+ */
+export function pageBytes(entries) {
+  const sums = { scripts: 0, kernels: 0, data: 0, other: 0, total: 0, unreported: 0 };
+  for (const { name, decodedBodySize: size } of entries) {
+    if (size === 0) { sums.unreported += 1; continue; }
+    const cls = /\/kernels-[^/]*\.json(\?|$)/.test(name) ? "kernels"
+      : name.includes("/data/") ? "data"
+        : /\.m?js(\?|$)/.test(name) ? "scripts" : "other";
+    sums[cls] += size;
+    sums.total += size;
+  }
+  return sums;
+}
+
+/**
+ * The browser's own figure for the memory that the page uses: the whole
+ * page when the browser allows it (a cross-origin isolated page), else the
+ * JavaScript heap, else nothing.
+ * @param {any} [perf]
+ * @param {boolean} [isolated]
+ * @returns {Promise<{bytes: number, source: string}|null>}
+ */
+export async function browserHeap(perf = performance, isolated = globalThis.crossOriginIsolated) {
+  if (isolated && typeof perf.measureUserAgentSpecificMemory === "function") {
+    return { bytes: (await perf.measureUserAgentSpecificMemory()).bytes, source: "measureUserAgentSpecificMemory" };
+  }
+  if (perf.memory) return { bytes: perf.memory.usedJSHeapSize, source: "performance.memory" };
+  return null;
+}
+
+/**
+ * A byte count, or "none" for a count that is 0 or not known.
+ * @param {number|null} bytes
+ */
+const bytesOrNone = (bytes) => (bytes ? formatBytes(bytes) : "none");
+
+/**
  * @param {string} tag
  * @param {Record<string, string>} [attrs]
  * @param {(Node|string)[]} [children]
@@ -128,7 +170,7 @@ export function createDiagnostics() {
   /** @type {Record<string, HTMLElement>} */
   const value = {};
   const names = [["device", "GPU"], ["arithmetic", "Arithmetic"], ["limit", "Largest buffer"],
-    ["state", "Status"], ["walkers", "Walkers"], ["memory", "Device memory"], ["pool", "Elite pool"],
+    ["state", "Status"], ["walkers", "Walkers"], ["pool", "Elite pool"],
     ["grid", "Niche grid"], ["throughput", "Throughput"], ["mst", "MST extension"]];
   // The line of the tree holds its text and a Stop button, which shows only
   // while the GPU finds the quartet distances (offerMstStop).
@@ -143,7 +185,17 @@ export function createDiagnostics() {
     return [el("dt", {}, [label]), dd];
   }).flat();
   const rates = el("table", { class: "rates", hidden: "" });
-  const panel = el("div", { class: "diagnostics" }, [el("dl", {}, rows), rates]);
+  const memoryNames = [["page", "Page and code"], ["input", "Input data"], ["output", "Survey output"],
+    ["memoryTotal", "Total"], ["memory", "Device (this survey)"], ["heap", "Browser heap"]];
+  const memoryRows = memoryNames.map(([key, label]) => {
+    value[key] = el("dd", {}, ["none"]);
+    return [el("dt", {}, [label]), value[key]];
+  }).flat();
+  const memorySection = el("section", { class: "memory" }, [
+    el("h3", {}, ["Memory"]),
+    el("p", {}, ["The page's own accounting of the data it holds. The browser heap is the browser's own figure."]),
+    el("dl", {}, memoryRows)]);
+  const panel = el("div", { class: "diagnostics" }, [el("dl", {}, rows), rates, memorySection]);
   /** @param {string} key @param {string} text */
   const set = (key, text) => { value[key].textContent = text; };
 
@@ -166,13 +218,11 @@ export function createDiagnostics() {
     /**
      * The fit of a survey that has opened.
      * @param {NonNullable<import("./backend.js").Backend["fit"]>} fit
-     * @param {number} deviceBytes
      * @param {{n_side: number}} grid
      * @param {number} cell
      */
-    setFit(fit, deviceBytes, grid, cell) {
+    setFit(fit, grid, cell) {
       set("walkers", describeFit(fit));
-      set("memory", formatBytes(deviceBytes));
       set("pool", `${fit.capacity.toLocaleString("en-US")} trees`);
       set("grid", `${grid.n_side} × ${grid.n_side} niches, cell ${Number(cell.toPrecision(3))}`);
       set("throughput", "none yet");
@@ -209,9 +259,26 @@ export function createDiagnostics() {
       onMstStop = stop;
       mstStop.hidden = stop === null;
     },
+    /**
+     * The memory section: what the page's files take, the input and the
+     * output of the store, the device memory of the survey shown, and the
+     * browser's own figure.
+     * @param {{page: ReturnType<typeof pageBytes>, input: number, output: number, device: number|null,
+     *   heap: {bytes: number, source: string}|null}} m
+     */
+    setMemory({ page, input, output, device, heap }) {
+      const files = page.unreported === 0 ? ""
+        : `, ${page.unreported} ${page.unreported === 1 ? "file did not report its size" : "files did not report their size"}`;
+      set("page", `${bytesOrNone(page.total)}${files}`);
+      set("input", bytesOrNone(input));
+      set("output", bytesOrNone(output));
+      set("memoryTotal", bytesOrNone(input + output));
+      set("memory", bytesOrNone(device));
+      set("heap", heap ? `${formatBytes(heap.bytes)} (${heap.source})` : "not reported by this browser");
+    },
     /** Forget the last survey's fit. */
     clearFit() {
-      for (const key of ["walkers", "memory", "pool", "grid", "throughput", "mst"]) set(key, "none");
+      for (const key of ["walkers", "pool", "grid", "throughput", "mst"]) set(key, "none");
       rates.hidden = true;
       rates.replaceChildren();
     },

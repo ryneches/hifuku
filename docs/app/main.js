@@ -8,7 +8,8 @@ import { adapterIdentity, Backend, restoreRefusal, SAVED_STATE_FORMAT, SAVED_STA
   SavedStateRefused } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { continueSettings, controlsFor, nextState, openKept } from "./controls.js";
-import { createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pairProgressText, probeMessage } from "./diagnostics.js";
+import { browserHeap, createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pageBytes, pairProgressText, probeMessage }
+  from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { downloadName, downloadStem, elitesNewick, loadFramework, surveyJson } from "./format.js";
@@ -430,6 +431,7 @@ async function main() {
   ], { defaults: ["trace", "tree"], storage: settings.storage,
        onPress: (id) => onRail(id), onChange: (open) => onTools(open), onAlone: (id) => onAlone(id) });
   const surveysPanel = /** @type {HTMLElement} */ (side.querySelector("#panel-surveys"));
+  const diagnosticsPanel = /** @type {HTMLElement} */ (side.querySelector("#panel-diagnostics"));
   // The help is a dialog, opened by a button at the end of the rail.
   const helpButton = el("button", { class: "rail-button help-button", type: "button", title: "Help",
     "aria-label": "Help", "aria-haspopup": "dialog" }, [icon(ICONS.help)]);
@@ -980,6 +982,7 @@ async function main() {
     }
     store.addDataset({ id, key: key ?? "",
                        name: key ? EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)] : READER_NAME, files });
+    void showMemory();
     await goTo({ dataset: id, metric, gene: "", chart: "" });
   }
 
@@ -1265,6 +1268,25 @@ async function main() {
   // A panel that shows changes size from none, in any layout, so the tool
   // is drawn when it opens.
   new ResizeObserver(() => { if (surveysStale) showSurveys(); }).observe(surveysPanel);
+
+  /**
+   * Fill the memory section of the Diagnostics tool: the page's files, the
+   * input and the output of the store (from the sizes kept for the Surveys
+   * tool), the device memory of the survey that has a backend, and the
+   * browser's own figure.  It runs when a data set loads, at each change of
+   * address, at a pause and at the end of a run, and when the tool opens;
+   * it does not run at a checkpoint.
+   */
+  async function showMemory() {
+    const entry = shown ? store.get(shown) : null;
+    const { input, output } = surveySizes.split(store, entry?.state === "running" ? entry : null);
+    diagnostics.setMemory({
+      page: pageBytes(/** @type {PerformanceResourceTiming[]} */ (performance.getEntriesByType("resource"))),
+      input, output, device: backend?.deviceBytes() ?? null, heap: await browserHeap() });
+  }
+  new ResizeObserver(() => {
+    if (diagnosticsPanel.getClientRects().length > 0) void showMemory();
+  }).observe(diagnosticsPanel);
 
   /**
    * The parts of the names of an address's downloads: the key of its data
@@ -1902,6 +1924,8 @@ async function main() {
       store.put({ ...live, session, view: viewNow(), result: null, saved: null, state: "ended" });
     }
     move("select");
+    // The survey left is kept and its device memory is released.
+    void showMemory();
     const target = /** @type {import("./store.js").Dataset} */ (store.dataset(address.dataset));
     const metric = address.metric;
     const build = async () => {
@@ -1973,6 +1997,7 @@ async function main() {
       readout.textContent += ` ${whole.replaced} is not usable with ${METRIC_PHRASES[metric]}, so the page ` +
         `shows ${shown.gene}.`;
     }
+    void showMemory();
   }
 
   /**
@@ -2073,7 +2098,7 @@ async function main() {
       if ("note" in mst) setMstNote(mst.note);
       else setMst(mst.factor, mst.elites, mst.iters, mst.leftOut);
     }
-    if (fitShown) diagnostics.setFit(fitShown.fit, fitShown.bytes, fitShown.grid, fitShown.cell);
+    if (fitShown) diagnostics.setFit(fitShown.fit, fitShown.grid, fitShown.cell);
     /** @type {"paused"|"finished"|"ended"|"readonly"} */
     const kind = entry.readOnly !== null ? "readonly"
       : entry.state === "paused" || entry.state === "finished" ? entry.state : "ended";
@@ -2251,7 +2276,7 @@ async function main() {
         progress.setAttribute("aria-valuemax", String(ofBudget()));
         if (!from && backend?.fit) {
           fitShown = { fit: backend.fit, bytes: backend.deviceBytes(), grid: task.grid, cell: task.inputs.requested.cell };
-          diagnostics.setFit(fitShown.fit, fitShown.bytes, fitShown.grid, fitShown.cell);
+          diagnostics.setFit(fitShown.fit, fitShown.grid, fitShown.cell);
         }
         diagnostics.setState("running");
         // The throughput counts the time between checkpoints while the run
@@ -2325,6 +2350,7 @@ async function main() {
             // A leave ends the run with no pause; the state is "saving".
             if (asked !== generation || thisPause.leaving) return;
             keep(task, r);
+            void showMemory();
             diagnostics.setState("paused");
             readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${ofBudget()}. ` +
               "Resume goes on with the survey, with the budget and tau of the run settings; " +
@@ -2353,6 +2379,7 @@ async function main() {
         diagnostics.setState(reason.replace(/\.$/, "").toLowerCase());
         announce.urgent(`${reason} ${result.elites.length} elites.`);
         keep(task, result);
+        void showMemory();
         lastResult = carried ? result : null;
         move(carried ? "finished" : "ended");
         return { task, result };

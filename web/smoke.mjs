@@ -233,6 +233,18 @@ try {
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
+  // The memory section of the diagnostics counts the survey's output and its
+  // device memory once the survey has ended.
+  const memoryRow = (/** @type {string} */ label) => page.evaluate((l) => [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === l)?.nextElementSibling?.textContent ?? "", label);
+  await page.waitForFunction(() => [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === "Survey output")?.nextElementSibling?.textContent !== "none",
+  null, { timeout: 10000 }).catch(() => {});
+  const [memoryOutput, memoryDevice] = [await memoryRow("Survey output"), await memoryRow("Device (this survey)")];
+  console.log(`     memory: survey output ${memoryOutput}, device ${memoryDevice}`);
+  check(memoryOutput !== "none" && memoryDevice !== "none",
+    "after the first survey the memory section gives the survey output and the device memory");
+
   // The minimum spanning tree of the elites: found during the run and at its
   // end, drawn on the chart by its button, and its extension factor shown in
   // the diagnostics.
