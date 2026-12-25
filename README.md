@@ -293,13 +293,78 @@ the documentation from stored survey data:
 ## Tests
 
 ```
-pytest tests/
-pytest tests/ --datasets -m datasets
+pytest tests/                               # the default suite
+pytest tests/ --datasets -m datasets        # the example data
+pytest tests/ --optional=bench,nested       # also two optional groups
+pytest tests/ --optional=all                # also every optional group
+make test-web                               # the browser tests
+HIFUKU_OPTIONAL=all make test-web           # the browser tests, every group
+scripts/release_check.sh                    # before a release, on a CUDA machine
 ```
 
-The GPU tests need a CUDA device.
+The GPU tests need a CUDA device. Without one, they skip.
 
-The second command tests the example data distributed with hifuku: the stored
+### Optional test groups
+
+The default suite skips the tests of the optional groups. To run a group,
+give its name to `pytest --optional`, or to the variable `HIFUKU_OPTIONAL`
+for the browser tests. Separate two or more names with commas. The name
+`all` turns on every group. An unknown name stops the run with an error
+that lists the groups. The file `tests/optional_groups.json` holds the list
+for both suites.
+
+| Group | The tests |
+|---|---|
+| `milestone` | tests written to reach a construction milestone, which no longer exercise a likely failure |
+| `export_full` | the full browser export written and checked from Python, and the NCLDV quartet build against the exported example |
+| `platform_pins` | digits pinned on one platform, libm or device |
+| `quartet_full` | full-size quartet surveys and builds on the NCLDV markers (Python and web) |
+| `bench` | wall-clock and speed-ratio assertions, the smoke-size `scripts/bench.py` survey level, and the browser 2 s GPU task bound on hardware |
+| `docs_full` | the documented quick starts at their documented budgets |
+| `nested` | tests implied by a default sibling on the same or a larger input, or by the same check in a cheaper form |
+| `survey_statistics` | statistical properties of whole real surveys (halt calibration, coherence, CPU against GPU in distribution) |
+| `arithmetic_variants` | `each_arithmetic` items in a float-float variant other than the one production chooses |
+| `wgsl_full` | the full parametrized products of the WGSL kernel tests and the 20-state incremental walk |
+| `engines_agree` | CUDA against WGSL or host comparisons beyond one representative per component (CUDA machines only) |
+| `scale_full` | the largest taxon counts of scale tests whose default cases reach the same branch |
+
+When to run a group:
+
+- Before a release, run every group.
+- For an ordinary commit, run a group only if the change can break what
+  the group tests. For example, run `wgsl_full` after a change to a WGSL
+  kernel, and `bench` after a change that can make a survey slower.
+
+CI runs the default suite on each push and pull request. It runs every
+group once a week, and on a pull request with the label `optional-tests`.
+The CI runners have no CUDA device, so the CUDA tests skip there.
+
+### The release check
+
+Do these steps on a machine with a CUDA device, before you publish a
+release:
+
+1. Check out the commit to release. Do not change any file.
+2. Run `scripts/release_check.sh`.
+3. If the script passes, run `git push origin refs/notes/release-checks`.
+4. Tag the commit and publish the release.
+
+The script writes the browser export on the device of the machine. Then it
+runs the Python suite with `--optional=all --datasets` and the browser
+suite with `HIFUKU_OPTIONAL=all`. It keeps a record of the run as a git
+note on the commit: the commit, the date, the machine, the test counts,
+and whether the run passed. A run passes when no test fails and each skip
+is for a missing or unsupported device. The release workflow does not
+publish a release whose commit has no passing record.
+
+The default suite skips the groups because their tests cost much time
+and find few faults that the default tests do not find. A git note
+attaches the record to the commit without a change to the commit, so the
+tagged commit and the commit that the record names are the same.
+
+### The example data
+
+The command with `--datasets` tests the example data distributed with hifuku: the stored
 synthetic and *Nucleocytoviricota* surveys. It checks that every record matches
 its seal, and that this commit reads each file and writes it again with the
 same contents. These surveys take more than a few minutes to make again, so

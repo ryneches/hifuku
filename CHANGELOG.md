@@ -198,6 +198,35 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Changed
+- The default test suite takes less time.
+  - Measurements: four cores of an NVIDIA GB10 host (aarch64), with no
+    CUDA and with WebGPU on Mesa's llvmpipe. These are the conditions of
+    the CI runners. The Python suite took 4590 s (76.5 min) of wall time
+    before the change. Now it takes 79 s from an empty Numba cache. The
+    browser suite took 380 s to 404 s. Now it takes 143 s. The budgets are
+    10 min for the Python job and 5 min for the browser job. On the GB10
+    with CUDA and 12 workers, the Python suite takes 53 s.
+  - Optional groups: 12 groups hold tests that cost much time and find
+    few faults that the default tests do not find. The default suite skips
+    them. `pytest --optional=<group>[,<group>...]` or `--optional=all` runs
+    them in the Python suite. The variable `HIFUKU_OPTIONAL` does the same
+    in the browser suite. The file `tests/optional_groups.json` holds the
+    names and descriptions for both suites. Both suites stop with an error
+    for an unknown name. The README lists the groups and tells when to run
+    them.
+  - Releases: `scripts/release_check.sh` runs every group on a machine with
+    a CUDA device. It keeps a record of the run as a git note on the
+    commit, in `refs/notes/release-checks`. The release workflow does not
+    publish a release whose commit has no passing record.
+  - CI: the default suite runs on each push and pull request. The new
+    workflow `optional.yml` runs every group once a week, and on a pull
+    request with the label `optional-tests`. One job writes the browser
+    export for the Linux browser tests. The documentation build gets the
+    same export from the cache. Only one Python version measures coverage.
+    The per-test timeout is 300 s, 7.5 times the slowest default test
+    (40 s).
+  - Order: `tests/durations.json` holds the duration of each test from
+    fresh runs only. The suite starts the longest tests first.
 - The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
   `hifuku run` and `hifuku survey`) is 2,000,000 variations, up from
   60,000. The halt rule ends a survey, and the budget is a cap for one

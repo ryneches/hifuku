@@ -166,6 +166,15 @@ def test_the_group_list_is_the_file_the_browser_tests_read():
     assert all(isinstance(d, str) and d for d in OPTIONAL_GROUPS.values())
 
 
+def test_the_readme_describes_each_group_as_the_list_does():
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    rows = {line for line in readme.splitlines() if line.startswith("| `")}
+    for name, description in OPTIONAL_GROUPS.items():
+        described = description.replace("scripts/bench.py", "`scripts/bench.py`").replace(
+            "each_arithmetic", "`each_arithmetic`")
+        assert f"| `{name}` | {described} |" in rows, name
+
+
 def test_unknown_group_beside_all_is_a_usage_error(inner):
     result = inner.runpytest("-p", "no:xdist", "--optional=all,bogus")
     assert result.ret != 0

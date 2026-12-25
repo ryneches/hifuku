@@ -148,7 +148,12 @@ archives land in one common frame.
   CUDA 13, NVIDIA Blackwell (sm_12x)
 - Run tests: `pytest tests/`. The tests of the example data distributed with
   hifuku (the stored synthetic and *Nucleocytoviricota* surveys) run with
-  `pytest tests/ --datasets -m datasets`.
+  `pytest tests/ --datasets -m datasets`. The optional test groups run with
+  `pytest tests/ --optional=<group>[,<group>...]` or `--optional=all`, and the
+  browser tests with the variable `HIFUKU_OPTIONAL`. Before a release, run
+  every group with `scripts/release_check.sh` on a machine with a CUDA device.
+  For an ordinary commit, run a group only if the change can break what the
+  group tests. The README lists the groups.
 
 ## License
 
