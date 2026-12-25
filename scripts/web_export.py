@@ -9,25 +9,32 @@ targets ``docs``, ``serve``, ``test-web`` and ``smoke`` run ``export`` first.
 writes ``docs/app/data/`` and ``web/fixtures/``.  ``docs/app/data/`` holds
 the page's data:
 
-- the framework file of each example dataset: the FASTA text of each
-  alignment, the chart's anchors, the run's parameters and the constants;
-- the framework file of each quartet example (:data:`QUARTET_EXAMPLES`),
-  which also holds the constants of the quartet metric and the size N_g of
-  the placement sample of each gene;
+- the alignment files of each example dataset, copied byte for byte from
+  the study, in ``examples/<key>/``, and the manifest
+  ``examples/index.json``, which gives the name and the files of each
+  example (:func:`write_examples`);
 - one kernel file for each arithmetic variant, which serves every dataset;
+- the defaults that the page uses to build a framework;
 - the probe, profile and benchmark files.
 
-The page makes everything else from the FASTA texts: the trees, the chart,
-each gene's task and its digest, and the setup on the device.
+The page opens an example as it opens the files of a reader.  The page
+makes everything else from the alignments: the trees, the chart, each
+gene's task and its digest, and the setup on the device.
 ``web/fixtures/`` holds what Python made from the same data, which the
-JavaScript tests compare with.  For each task, that includes the task
+JavaScript tests compare with.  ``web/fixtures/frameworks/`` holds the
+framework file of each dataset under the branch score metric, and the
+framework file of each quartet framework (:data:`QUARTET_FRAMEWORKS`).  A
+framework file holds the FASTA text of each alignment, the chart's
+anchors, the run's parameters and the constants.  A quartet framework file
+also holds the constants of the quartet metric and the size N_g of the
+placement sample of each gene.  For each task, the fixtures hold the task
 itself and its recorded setup: every buffer allocation, write and kernel
 run of ``DeviceBackend.prepare`` and ``seed``, recorded with
 :func:`hifuku.wgsl.resident.recording`.  ``quartet.json`` holds the
 setups, the anchor distances on the placement taxa of each gene, the anchor
 distances of the chart search and one pass
-of the quartet example.  ``quartet_build.json`` holds the quartet framework
-build of the example's alignments (:func:`quartet_build_record`): k_F, the
+of the quartet framework.  ``quartet_build.json`` holds the quartet framework
+build of the same alignments (:func:`quartet_build_record`): k_F, the
 assessment of every anchor pair, the chosen charts, the misfits, N_g, the
 bound on two float64 readings of each value and the margin of each decision.
 Everything comes from the Python code of this checkout, run on this
@@ -56,11 +63,16 @@ DATASETS = {
     "ncldv_markers": (ROOT / "studies" / "ncldv-markers" / "results_core"
                       / "20261211T084338Z", "*.faa", "auto"),
 }
-#: The examples with the quartet metric: example -> the dataset whose
-#: alignments it reads.  Each is the framework that ``hifuku run --metric
-#: quartet`` chooses for the dataset.  The page opens and runs an example
-#: of each metric.
-QUARTET_EXAMPLES = {"ncldv_markers_quartet": "ncldv_markers"}
+#: The name that the page shows for each example dataset.
+EXAMPLE_NAMES = {
+    "synthetic_2d": "Three simulated genes (8 taxa)",
+    "ncldv_markers": "Ten Nucleocytoviricota marker genes (49 taxa)",
+}
+#: The framework fixtures with the quartet metric: fixture -> the dataset
+#: whose alignments it reads.  Each is the framework that ``hifuku run
+#: --metric quartet`` chooses for the dataset.  The JavaScript tests compare
+#: the page's quartet framework with it.
+QUARTET_FRAMEWORKS = {"ncldv_markers_quartet": "ncldv_markers"}
 #: The survey seed of every exported task.
 SEED = 0
 #: The roles whose kernels use the float-float arithmetic.
@@ -227,7 +239,7 @@ def bench_kernels() -> dict:
 
 # -- frameworks and prepared surveys -------------------------------------------
 
-def framework_for(dataset: str, metric: str = "branch_score"):
+def framework_for(dataset: str, metric: str):
     """The framework, spec and batch that ``hifuku run`` chooses for the
     dataset, with the tree metric ``metric``."""
     from hifuku.cli import _labels_for, _select_charts, build_parser
@@ -438,16 +450,44 @@ def kernel_template(role: str, source: str) -> str:
     return template
 
 
-def defaults_file(app: Path) -> dict:
+def write_examples(app: Path) -> None:
+    """Write the alignment files of each example dataset and the manifest
+    ``examples/index.json`` into ``app``.
+
+    The function copies each file of the study byte for byte, with its own
+    name.  Thus the page gives an example the same dataset id as a drop of
+    the study's folder.  The manifest gives the name of each example and
+    its files.  The files are in the order of their stems, which is the
+    order of the genes on the page.  The function first removes the folder
+    of the examples, so no file of an earlier export stays."""
+    import shutil
+
+    root = app / "examples"
+    shutil.rmtree(root, ignore_errors=True)
+    manifest = {"schema": 1, "examples": {}}
+    for key, (folder, pattern, _model) in DATASETS.items():
+        paths = sorted(folder.glob(pattern), key=lambda p: (p.stem, p.name))
+        if not paths:
+            raise FileNotFoundError(f"no alignments match {folder / pattern}")
+        (root / key).mkdir(parents=True)
+        for path in paths:
+            shutil.copyfile(path, root / key / path.name)
+        manifest["examples"][key] = {"name": EXAMPLE_NAMES[key],
+                                     "files": [p.name for p in paths]}
+    _dump(root / "index.json", manifest)
+
+
+def defaults_file(frameworks: Path) -> dict:
     """What the page needs to build a framework from a reader's alignments:
     the settings ``hifuku charts`` takes by default (model, metric weight,
     occupancy floor), the default run parameters, and the constants and
     layout, which are the same for every dataset apart from the occupancy
-    floor.  An export whose datasets differ in anything else is refused."""
+    floor.  The function reads them from the framework file of each dataset
+    in ``frameworks``.  An export whose datasets differ in anything else is
+    refused."""
     from hifuku.constants import METRIC_W, MIN_TAXON_OCCUPANCY
 
-    files = {d: json.loads((app / "examples" / d / "framework.json").read_text())
-             for d in DATASETS}
+    files = {d: json.loads((frameworks / f"{d}.json").read_text()) for d in DATASETS}
     shared = {}
     for part in ("constants", "layout", "requested"):
         values = {d: {k: v for k, v in f[part].items() if k != "min_occupancy"}
@@ -670,17 +710,18 @@ def _unsized(record: dict) -> dict:
     return out
 
 
-def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
-                   example: str | None = None) -> tuple:
+def export_dataset(dataset: str, frameworks: Path, metric: str,
+                   fixture: str | None = None) -> tuple:
     """Write the framework file, and return the kernels of each variant and,
     by gene, what Python made at the export's walker count: the task as the
     page makes it (inputs.js, makeTask), the walker count, the recorded
     setup, and the digest of each kernel in each variant.
 
-    ``metric`` is the tree metric of the framework, and ``example`` names the
-    folder of the framework file, by default the dataset.  The framework
-    file of a quartet framework also holds the constants of the metric and
-    N_g of each gene (:func:`quartet_fields`)."""
+    ``metric`` is the tree metric of the framework.  The function writes the
+    framework file to ``frameworks/<fixture>.json``, and ``fixture`` is by
+    default the dataset.  The framework file of a quartet framework also
+    holds the constants of the metric and N_g of each gene
+    (:func:`quartet_fields`)."""
     from hifuku.constants import (
         ARCHIVE_N_ITERS_QUICK, ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
@@ -713,7 +754,7 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
 
     from hifuku.batch import WorkSpec
 
-    example = example or dataset
+    fixture = fixture or dataset
     framework, _spec, batch = framework_for(dataset, metric)
     # The genes that the chart choice assigns to chart 0.  Any gene of the
     # dataset can be surveyed on any chart, so every gene gets a task on
@@ -903,9 +944,9 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
     if any(r["inputs"]["requested"] != framework_file["requested"] for r in records):
         raise RuntimeError(f"{dataset}: the tasks ask for different run parameters")
     if framework.metric == "quartet":
-        framework_file["dataset"] = example
+        framework_file["dataset"] = fixture
         framework_file.update(quartet_fields(framework, records))
-    _dump(out / "examples" / example / "framework.json", framework_file)
+    _dump(frameworks / f"{fixture}.json", framework_file)
     return kernels, recorded
 
 
@@ -1051,8 +1092,9 @@ def selection_record(framework) -> dict:
 
 
 def chart_vertices(dataset: str) -> list:
-    """The vertices of chart 0 of ``dataset``'s framework, as Python builds it."""
-    framework, _spec, _batch = framework_for(dataset)
+    """The vertices of chart 0 of ``dataset``'s branch score framework, as
+    Python builds it."""
+    framework, _spec, _batch = framework_for(dataset, "branch_score")
     tri = framework.charts[0].triangle
     return [[float(v) for v in np.asarray(p).ravel()[:2]] for p in (tri.P1, tri.P2, tri.P3)]
 
@@ -1166,7 +1208,7 @@ def archives_fixture() -> dict:
     import tarfile
     import zipfile
 
-    framework, _spec, _batch = framework_for("synthetic_2d")
+    framework, _spec, _batch = framework_for("synthetic_2d", "branch_score")
     texts = {f"aln/{a.label}.fasta": a.source for a in framework.alignments}
     extra = {"aln/README.txt": b"Three simulated genes.\n",
              "__MACOSX/aln/._geneA.fasta": b"\x00\x05\x16\x07",
@@ -1281,7 +1323,7 @@ def host_math_tasks(dataset: str) -> dict:
     from hifuku.survey_io import SurveyRun
     from hifuku.wgsl.backend import WgslBackend
 
-    framework, _spec, batch = framework_for(dataset)
+    framework, _spec, batch = framework_for(dataset, "branch_score")
     batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
     batch.params = {**batch.params, "seed": SEED}
     run = SurveyRun.prepare(batch, framework, device="wgsl")
@@ -1453,7 +1495,7 @@ def app_task():
     and ``scripts/bench.py``'s ``app_survey`` workload and the browser
     benchmark both time it."""
     from hifuku.survey_io import SurveyRun
-    framework, _spec, batch = framework_for("synthetic_2d")
+    framework, _spec, batch = framework_for("synthetic_2d", "branch_score")
     batch.work = [w for w in batch.work if w.chart == 0]
     batch.params = {**batch.params, "seed": SEED}
     run = SurveyRun.prepare(batch, framework, device="wgsl")
@@ -1546,14 +1588,14 @@ def pass_at(run, task, walkers: int) -> dict:
             "flag": cand["flag"].reshape(-1).tolist(), "best": float(best)}
 
 
-#: The gene of the quartet example whose pass the page compares with
+#: The gene of the quartet framework whose pass the page compares with
 #: Python's.  It is not an anchor of chart 0, so its trees are not at a
 #: vertex.
 QUARTET_GENE = "primase"
 
 
 def quartet_pass(dataset: str) -> dict:
-    """One pass of the quartet example's task of QUARTET_GENE from its seeded
+    """One pass of the quartet framework's task of QUARTET_GENE from its seeded
     pool, with every walker's parent the seed: the niche, the flag and the
     place (lambda1, lambda2) of each candidate, and the bound on the
     difference of each place between two device readings.  Each device
@@ -1726,7 +1768,7 @@ def _surveyed_gene(framework, batch, gene: str):
 def quartet_fixtures(dataset: str) -> tuple:
     """The fixtures of the quartet tools: ``(pairs, layers)``.
 
-    A short survey of one gene of the quartet example gives the elites.  The
+    A short survey of one gene of the quartet framework gives the elites.  The
     gene is QUARTET_GENE, or else the first gene of the dataset with at least
     ``_PAIR_FIXTURE_MIN_ELITES`` elites and a subset of them with no
     near-tie (:func:`mst_has_no_near_tie`).  ``pairs["skipped"]`` names each
@@ -2323,22 +2365,26 @@ def main(argv=None) -> None:
         _dump(args.app / "probe.json", probe())
         _dump(args.app / "profile.json", profile_probes())
         _dump(args.app / "bench.json", bench_kernels())
-        exported = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
-        quartet = {example: export_dataset(dataset, args.app, "quartet", example)
-                   for example, dataset in QUARTET_EXAMPLES.items()}
+        write_examples(args.app)
+        frameworks = args.fixtures / "frameworks"
+        exported = {dataset: export_dataset(dataset, frameworks, "branch_score")
+                    for dataset in DATASETS}
+        quartet = {fixture: export_dataset(dataset, frameworks, "quartet", fixture)
+                   for fixture, dataset in QUARTET_FRAMEWORKS.items()}
         kernels = shared_kernels({d: e[0] for d, e in exported.items()})
-        for example, (by_variant, _recorded) in quartet.items():
-            add_kernels(kernels, by_variant, example)
+        for fixture, (by_variant, _recorded) in quartet.items():
+            add_kernels(kernels, by_variant, fixture)
         for name, k in kernels.items():
             _dump(args.app / f"kernels-{name}.json", k)
         _dump(args.fixtures / "setup.json", {d: e[1] for d, e in exported.items()})
         # The setups and the anchor distances on the placement taxa of each
-        # gene of the quartet examples, the anchor distances of the chart
-        # search of the first example's chart, and one pass of that example.
-        dataset = next(iter(QUARTET_EXAMPLES.values()))
+        # gene of the quartet frameworks, the anchor distances of the chart
+        # search of the first framework's chart, and one pass of that
+        # framework.
+        dataset = next(iter(QUARTET_FRAMEWORKS.values()))
         chart = framework_for(dataset, "quartet")[0].charts[0].triangle
         _dump(args.fixtures / "quartet.json",
-              {"setup": {example: e[1] for example, e in quartet.items()},
+              {"setup": {fixture: e[1] for fixture, e in quartet.items()},
                "chart": triangle_record(chart), "pass": quartet_pass(dataset)})
         pairs, layers = quartet_fixtures(dataset)
         _dump(args.fixtures / "quartet_pairs.json", pairs)
@@ -2346,12 +2392,10 @@ def main(argv=None) -> None:
         # The quartet framework build of the example's alignments, which the
         # page's quartet build is compared with.
         _dump(args.fixtures / "quartet_build.json", quartet_build_fixture(dataset))
-        _dump(args.app / "defaults.json", defaults_file(args.app))
-        synthetic = json.loads((args.app / "examples" / "synthetic_2d"
-                                / "framework.json").read_text())
+        _dump(args.app / "defaults.json", defaults_file(frameworks))
+        synthetic = json.loads((frameworks / "synthetic_2d.json").read_text())
         _dump(args.fixtures / "params.json", params_fixture(synthetic["requested"]))
-        constants = json.loads((args.app / "examples" / "synthetic_2d"
-                                / "framework.json").read_text())["constants"]
+        constants = synthetic["constants"]
         # The charts of the exported datasets, and two thin triangles whose
         # determinants cancel.
         vertex_sets = {dataset: chart_vertices(dataset) for dataset in DATASETS}

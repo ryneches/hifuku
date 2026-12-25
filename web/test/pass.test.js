@@ -36,7 +36,7 @@ async function expectSeed(archive, seed) {
 
 test("one pass from the seeded pool agrees with Python's", async () => {
   const F = read("../fixtures/pass.json");
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, F.gene);
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
@@ -64,7 +64,7 @@ test("one pass from the seeded pool agrees with Python's", async () => {
 
 test("one pass at another walker count, from a setup the page builds, agrees with Python's", async () => {
   const F = read("../fixtures/pass_m96.json");
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, F.gene);
   expect(F.M).not.toBe(read("../fixtures/pass.json").M);
   const { device } = await openDevice({ allowSoftware: true });

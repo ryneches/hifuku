@@ -46,7 +46,7 @@ test("the arithmetic carries the runtime group of the export", async () => {
 });
 
 test("the survey JSON gives the shape of the move tally", async () => {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   // A task sized to a walker count, as a backend holds it.
   const first = await makeTask(fw, Object.keys(fw.alignments)[0]);
   const task = sizedTask(buildSetup(fw, first, { M: 64, limits: fw.constants.export_limits }));

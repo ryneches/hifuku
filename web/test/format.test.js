@@ -37,7 +37,7 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
  * the machine's speed, and these tests are not about the probe.
  */
 async function setup() {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, "geneB");
   const opened = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(opened.device, read("../../docs/app/data/probe.json"));

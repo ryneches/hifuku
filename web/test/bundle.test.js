@@ -28,7 +28,7 @@ test("posted the NCLDV example's files, the bundle posts its progress and Python
   scope.postMessage = (/** @type {any} */ m) => posted.push(m);
   try {
     await import(`${pathToFileURL(OUT).href}?test`);
-    const example = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+    const example = read("../fixtures/frameworks/ncldv_markers.json");
     const encoder = new TextEncoder();
     const files = Object.entries(example.alignments).map(([label, text]) =>
       ({ name: `${label}.fasta`, bytes: encoder.encode(/** @type {string} */ (text)) }));
@@ -75,7 +75,7 @@ test("posted elites, the minimum spanning tree's bundle posts what mst.js comput
 
 test("posted elites and the quartet fields, the minimum spanning tree's bundle posts the inputs of the device", async () => {
   const Q = read("../fixtures/quartet_pairs.json");
-  const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+  const fw = read("../fixtures/frameworks/ncldv_markers_quartet.json");
   const { prepareFramework } = await import("../../docs/app/inputs.js");
   const { globalIndex } = prepareFramework(fw);
   const elites = Q.newick.map((/** @type {string} */ newick, /** @type {number} */ k) =>

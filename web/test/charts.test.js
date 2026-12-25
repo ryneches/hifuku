@@ -34,7 +34,7 @@ function close(a, b, rel) {
 
 for (const [dataset, D] of Object.entries(F.datasets)) {
   /** @type {any} */
-  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${dataset}.json`);
   /** @type {any} */
   const S = D.selection;
 

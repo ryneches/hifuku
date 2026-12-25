@@ -174,7 +174,7 @@ jobs:
   export:
     name: browser export (Linux)
     # scripts/web_export.py writes what the browser application runs (the
-    # frameworks, the kernels, the probe) and the fixtures its tests compare
+    # example alignments, the kernels, the probe) and the fixtures its tests compare
     # with, from the code of this commit.  The export is not in the
     # repository, so it cannot fall behind the code.  The cache holds the
     # export of the files it reads; docs.yml restores the same cache.

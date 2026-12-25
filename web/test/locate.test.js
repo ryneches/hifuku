@@ -15,7 +15,7 @@ const F = read("../fixtures/host_math.json");
 
 for (const [dataset, D] of Object.entries(F.datasets)) {
   /** @type {any} */
-  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${dataset}.json`);
   describe(`${dataset}: a tree's place is locate_tree's`, () => {
     const prepared = prepareFramework(fw);
     for (const c of /** @type {any[]} */ (D.located)) {
@@ -33,7 +33,7 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
 }
 
 test("a tree with a taxon outside the alignments has no place, and says why", () => {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const { anchors, chart, metric } = prepareFramework(fw);
   const { tree } = readNewick("((T01:0.1,T02:0.1):0.1,(T03:0.1,Stranger:0.1):0.1,T04:0.1);");
   const place = locateTree(tree, anchors, chart.vertices, metric);

@@ -2,7 +2,7 @@
 // against those of hifuku.digest.  The page builds every part from the
 // FASTA texts: the alignments' SHA-256, the neighbor-joining trees as
 // as_newick writes them and each chart's geometry.  Python's parts are in
-// host_math.json, and its digests in framework.json.
+// host_math.json, and its digests in the framework fixture.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { writeNewick } from "@hifuku/phylo/newick.js";
@@ -17,7 +17,7 @@ const UTF8 = new TextEncoder();
 
 for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
   /** @type {any} */
-  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${dataset}.json`);
   const want = F.datasets[dataset].digest;
   const c = fw.constants;
   const labels = Object.keys(fw.alignments);

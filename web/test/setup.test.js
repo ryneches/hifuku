@@ -38,12 +38,12 @@ const VARIANTS = ["fast-fma", "fast-split", "int-split"];
 const RECORDED = read("../fixtures/setup.json");
 /** Each example's framework, and the tasks the page makes for it. */
 const EXAMPLES = Object.fromEntries(await Promise.all(["synthetic_2d", "ncldv_markers"].map(async (dataset) => {
-  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${dataset}.json`);
   return [dataset, { fw, tasks: await makeTasks(fw) }];
 })));
 
 test("the fitted parameters and the budget are Python's, over every field the fit reads", () => {
-  const { constants } = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const { constants } = read("../fixtures/frameworks/synthetic_2d.json");
   const { cases } = read("../fixtures/params.json");
   expect(cases.length).toBeGreaterThan(100);
   for (const c of cases) {
