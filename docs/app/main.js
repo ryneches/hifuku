@@ -19,7 +19,7 @@ import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
-import { Session } from "./session.js";
+import { readCheckpoint, Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
 import { addressKey, attachRefusal, datasetId, datasetKeyOf, METRIC_LABELS, newSurveyEntry, SurveyStore }
   from "./store.js";
@@ -1694,29 +1694,6 @@ async function main() {
   opened.lost.then(() => { deviceLost = true; apply(); });
 
   /**
-   * The filled niches of a checkpoint map, as the simplex widget's fields,
-   * and each niche's value by key.
-   * @param {{r0: number, c0: number, rows: number, cols: number, values: Float64Array}} map
-   * @param {number} nOff
-   */
-  function cellsOf(map, nOff) {
-    /** @type {number[]} */
-    const ij = [];
-    /** @type {Map<string, number>} */
-    const byKey = new Map();
-    for (let r = 0; r < map.rows; r++) {
-      for (let c = 0; c < map.cols; c++) {
-        const v = map.values[r * map.cols + c];
-        if (Number.isNaN(v)) continue;
-        const i = map.r0 + r - nOff, j = map.c0 + c - nOff;
-        ij.push(i, j);
-        byKey.set(`${i},${j}`, v);
-      }
-    }
-    return { cells: Int32Array.from(ij), values: Float32Array.from(byKey.values()), byKey };
-  }
-
-  /**
    * The tree's caption: when the tree is from, and its log-likelihood.  The
    * headings of the trace and the tree name the niche.
    * @param {string} when  "Latest", or the variations of a checkpoint
@@ -2302,11 +2279,10 @@ async function main() {
             // submission, which the driver holds until this returns.
             const places = cp.map ? await /** @type {Backend} */ (backend).readPlaces() : null;
             if (asked !== generation) return;
-            const mapped = cp.map ? cellsOf(cp.map, task.grid.n_off) : null;
-            // The trees of the niches whose elite changed, for the trace's
-            // playhead, read at the same point.
-            const changed = mapped ? session.changed(mapped.byKey) : [];
-            const trees = changed.length ? await /** @type {Backend} */ (backend).readTrees(changed) : null;
+            // The filled niches, and the trees of the niches whose elite
+            // changed, for the trace's playhead, read at the same point.
+            const mapped = cp.map ? await readCheckpoint(session, cp.map, task.grid.n_off,
+              (keys) => /** @type {Backend} */ (backend).readTrees(keys)) : null;
             if (asked !== generation) return;
             const now = performance.now();
             const seconds = (now - clock) / 1000;
@@ -2330,8 +2306,7 @@ async function main() {
               chartModel.set("places", placed);
               chartModel.set("cells", cells);
               chartModel.set("values", values);
-              session.recordCheckpoint(cp.iters, byKey);
-              if (trees) session.recordTrees(cp.iters, trees);
+              session.recordRead(cp.iters, mapped);
               requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1), true);
               traceModel.receive({ kind: "extend",
                 points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });

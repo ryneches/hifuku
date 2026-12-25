@@ -262,7 +262,8 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 - The browser application has a **Metric** selector, with the values
   Branch score and Quartet. The page builds the charts of a data set one
-  time for each metric, when the reader first chooses that metric.
+  time for each metric. It builds them when the reader first chooses that
+  metric.
   - The example list does not show the quartet example. To survey the
     NCLDV example with the quartet metric, choose Quartet. The page then
     builds the quartet charts from the alignments.
@@ -278,9 +279,11 @@ describe only what is current.
   restores it into a new backend (`Backend.saveState`, `Backend.restore`
   and `Backend.reopen` in `docs/app/backend.js`). Resume and Continue on a
   kept survey reopen its device state.
-  - The saved state holds the claimed slots of the pool, the buffers
-    `slot_map`, `stats` and `walk_rng`, and the host fields that a run
-    reads. Its header gives the adapter, the arithmetic, the walker count,
+  - The saved state holds the claimed slots of the pool, and the buffers
+    `slot_map`, `stats` and `walk_rng`. It also holds the host fields that
+    a run reads.
+  - The header of the saved state gives its format and the format
+    version. It also gives the adapter, the arithmetic, the walker count,
     the pool capacity, the task digest and the framework digest.
   - `web/test/restore.test.js` saves a survey of the synthetic gene B at
     checkpoint 2, and restores it into a new backend on a new device. At
@@ -288,9 +291,10 @@ describe only what is current.
     The comparison includes the history, the landscape, the QD score, the
     moves, the elites and the host generator. The test passes on an NVIDIA
     GB10 and on Mesa llvmpipe.
-  - If the header of a saved state differs from the header of the new
-    backend, the survey opens read-only, and the page gives the reason.
-    Restart then makes a new survey.
+  - `restoreRefusal` compares each field of the header with the header of
+    the new backend. If one field differs, the survey opens read-only. The
+    page gives the first field that differs, with the two values. Restart
+    then makes a new survey.
   - A survey shows only under its own data set, its own metric and the
     digest of its own base framework.
 - The browser application has a **Surveys** tool. It lists the kept
@@ -301,31 +305,43 @@ describe only what is current.
     row that its address refuses has only **JSON**.
   - The download button is a split button. Its **▾** opens a menu of
     every kept survey, each with **JSON** and **Trees (Newick)**.
-  - The name of a download is `<dataset>-<metric>-<gene>-<chart>`. The
-    chart is its anchors, joined by `+`. The name of a paused survey ends
-    with `-paused`.
+  - The name of a download is `<dataset>-<metric>-<gene>-<chart>`, with
+    `.json` for the survey and `.nwk` for the trees. The chart is its
+    anchors, joined by `+`. The name of a paused survey ends with
+    `-paused`, before the extension.
   - The survey JSON has schema version 6. The new field `dataset_id` gives
     the identity of the data set of the survey. The other fields do not
     change.
 - The Diagnostics tool of the browser application has a **Memory**
-  section. It gives the bytes of the page and its code, the input data,
-  the survey output, and their total. It also gives the device memory of
-  the survey shown, or "not open on the device" when no backend is open.
-  The browser heap is the figure that the browser reports.
+  section. It gives the bytes of the page and its code, of the input data
+  and of the survey output.
+  - The Total is the input data plus the survey output. It does not
+    include the page and its code.
+  - The section also gives the device memory of the survey shown. When no
+    backend is open, it gives "not open on the device".
+  - The browser heap is the figure that the browser reports.
 - The host bytes of one kept survey were measured with
-  `web/test/store-size.test.js`, in the optional group `bench`. The survey
-  is of `rnapol1`, the NCLDV gene with the most taxa and sites, at the
-  Quick budget. Both runs used one machine with an NVIDIA GB10.
+  `web/test/store-size.test.js`, in the optional group `bench`. The
+  figures are for the Quick budget only.
+  - The survey is of `rnapol1`, the NCLDV gene with the most taxa and
+    sites. Both runs used one machine with an NVIDIA GB10.
   - On the GB10, with 253 walkers, the survey holds 11.6 MiB. Of this,
-    the saved device state is 0.39 MiB. At the full pool capacity, the
-    saved device state is 88.9 MiB.
+    the saved device state is 0.39 MiB. With the pool at its full
+    capacity, the saved device state is 88.9 MiB.
   - On Mesa llvmpipe, with 31 walkers, the survey holds 42.3 MiB. Of
-    this, the saved device state is 0.37 MiB. At the full pool capacity,
-    the saved device state is 90.5 MiB. Fewer walkers give more
-    checkpoints, and thus more trees.
-  - Ten such surveys, each at the full pool capacity, hold 1.0 GiB on the
-    GB10 and 1.3 GiB on llvmpipe. This is less than 2 GiB, so the page
-    gives no warning about the size of the kept surveys.
+    this, the saved device state is 0.37 MiB. With the pool at its full
+    capacity, the saved device state is 90.5 MiB.
+  - Fewer walkers give more checkpoints in the same budget. More
+    checkpoints keep more trees.
+  - At the Quick budget, ten such surveys hold 1.0 GiB on the GB10. They
+    hold 1.3 GiB on llvmpipe. Each of these surveys has the saved device
+    state of a pool at its full capacity.
+  - This upper limit applies to the saved device state only. The pool
+    capacity and the storage buffer limit of the GPU cap it. The trees
+    grow with the number of checkpoints, and have no such cap.
+  - At the Quick budget, ten surveys hold less than 2 GiB. Thus the page
+    gives no warning about the size of the kept surveys. A session of long
+    surveys at the Full budget was not measured.
 
 ### Changed
 - Hifuku needs Python 3.12 or later (`requires-python = ">=3.12"`).

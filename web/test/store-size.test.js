@@ -11,7 +11,7 @@ import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
 import { makeTasks, makeTask } from "../../docs/app/inputs.js";
 import { surveyJson } from "../../docs/app/format.js";
-import { Session } from "../../docs/app/session.js";
+import { readCheckpoint, Session } from "../../docs/app/session.js";
 import { entryBytes, sizeOf } from "../../docs/app/store.js";
 import { optional } from "./optional.js";
 
@@ -20,24 +20,6 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 
 /** The buffers of a saved state (backend.js, saveState). */
 const PERSISTENT = ["pool", "pool_state", "slot_map", "stats", "walk_rng"];
-
-/**
- * Each niche's value by key, from a checkpoint map, as the page records it
- * (main.js, cellsOf).
- * @param {{r0: number, c0: number, rows: number, cols: number, values: Float64Array}} map
- * @param {number} nOff
- */
-function byKeyOf(map, nOff) {
-  /** @type {Map<string, number>} */
-  const byKey = new Map();
-  for (let r = 0; r < map.rows; r++) {
-    for (let c = 0; c < map.cols; c++) {
-      const v = map.values[r * map.cols + c];
-      if (!Number.isNaN(v)) byKey.set(`${map.r0 + r - nOff},${map.c0 + c - nOff}`, v);
-    }
-  }
-  return byKey;
-}
 
 /** @param {number} n */
 const mib = (n) => `${n} bytes (${(n / 2 ** 20).toFixed(2)} MiB)`;
@@ -59,17 +41,15 @@ test.skipIf(!optional("bench"))("the host bytes of one saved NCLDV survey", { ti
   const b = await Backend.open(device, kernels, arithmetic, fw, exported, { adapterInfo, storage: null });
   const task = b.task;
 
-  // The session as the page fills it at each checkpoint and at the end (keep).
+  // The session as the page fills it at each checkpoint (readCheckpoint and
+  // recordRead) and at the end (keep).
   const session = new Session();
   const result = await runSurvey(b, fw, {
     settings: { budget: task.params.n_iters, tau: task.params.qd_tau, halt: task.asks_for_a_halt },
     onCheckpoint: async (cp) => {
       if (!cp.map) return;
-      const byKey = byKeyOf(cp.map, task.grid.n_off);
-      const changed = session.changed(byKey);
-      const trees = changed.length ? await b.readTrees(changed) : null;
-      session.recordCheckpoint(cp.iters, byKey);
-      if (trees) session.recordTrees(cp.iters, trees);
+      session.recordRead(cp.iters, await readCheckpoint(session, cp.map, task.grid.n_off,
+        (keys) => b.readTrees(keys)));
     } });
   session.finish(result.elites, surveyJson(fw, task, result,
     { engine: "wgsl-browser", adapter: b.identity.adapter, arithmetic: arithmetic.name }, null, "dataset"));
@@ -93,8 +73,8 @@ test.skipIf(!optional("bench"))("the host bytes of one saved NCLDV survey", { ti
       `${result.history.at(-1)?.[0] ?? 0} variations, stop reason ${result.stopReason}`,
     `output ${mib(parts.output)}, history ${mib(parts.history)}, saved ${mib(parts.saved)}, ` +
       `charts ${mib(parts.charts)}, total ${mib(parts.total)}`,
-    `saved state at the full pool capacity ${mib(worstSaved)}`,
-    `one survey at the full pool capacity ${mib(worstSurvey)}; ten ${mib(10 * worstSurvey)}`,
+    `saved state with the pool at its full capacity ${mib(worstSaved)}`,
+    `one survey with that saved state ${mib(worstSurvey)}; ten ${mib(10 * worstSurvey)}`,
     `the data set's base framework ${mib(framework)}`,
   ].join("\n"));
   expect(parts.saved).toBeGreaterThan(0);

@@ -60,15 +60,16 @@ hide:
     download button opens a menu of every survey that the page holds, each
     with **JSON** and **Trees (Newick)**. The file names give the data set,
     the metric, the gene and the chart, joined by hyphens:
-    `<data set>-<metric>-<gene>-<chart>.json`. The chart is its three
-    anchors, joined by `+`. The name of a paused survey ends with
-    `-paused`.
+    `<data set>-<metric>-<gene>-<chart>.json` for the survey, and the same
+    name with `.nwk` for its trees. The chart is its three anchors, joined
+    by `+`. The name of a paused survey ends with `-paused`, before the
+    extension.
 
     The **▾** beside **Illuminate** opens the run settings: the budget in
-    variations, the tau of the halt rule, the checkpoint size, and the seed (the
-    default, a random one, or your own). The budget is **Quick** at first:
-    a first look at the chart, which ends before the halt rule can stop a
-    survey of real data. **Full** is the budget of `hifuku run`, at which
+    variations, the tau of the halt rule, the checkpoint size, and the
+    seed (the default, a random one, or your own). The budget is **Quick**
+    at first: a first look at the chart, which ends before the halt rule
+    can stop a survey of real data. **Full** is the budget of `hifuku run`, at which
     most surveys of data of the examples' size end at the halt rule.
     **Custom** is a budget that you type. The budget and tau can change
     during a pause, and the survey records each change as a new leg. The
@@ -99,15 +100,19 @@ hide:
     that it was made on, its row is marked refused, and the row offers only
     **JSON**.
 
-    A survey goes on only on the GPU that saved it, with the same
-    arithmetic and the same walker count. Thus each pass gives the same
-    words as the survey that never stopped. If the GPU differs, or the page
-    measured a different walker count, the survey opens read-only, and the
-    page gives the reason. **Restart** then makes a new survey on this GPU.
+    A survey goes on only where its saved state matches the new backend:
+    the format of the saved state and its version, the GPU, the
+    arithmetic, the walker count, the capacity of the pool, the task digest
+    and the framework digest. In the tests, a survey that went on in this
+    way was bit for bit the survey that never stopped. If one of these
+    differs, the survey opens read-only, and the page gives the reason.
+    **Restart** then makes a new survey on this GPU.
 
     The **Memory** section of the diagnostics gives the bytes that the page
-    holds: the page and its code, the input data, the survey output, their
-    total, and the device memory of the survey shown. When no survey is
+    holds: the page and its code, the input data, the survey output, the
+    total of the input data and the survey output, and the device memory
+    of the survey shown. The total does not include the page and its
+    code. When no survey is
     open on the GPU, the device line says "not open on the device". The
     browser heap is the figure that the browser reports, where it reports
     one.
@@ -115,15 +120,18 @@ hide:
     A saved survey holds its trace, the trees of each niche at each
     checkpoint where its elite changed, its download, and its saved device
     state. The saved device state holds the slots of the pool that the
-    survey filled, and is at most the size of the full pool. The capacity
-    of the pool grows with the budget, to the largest buffer that the GPU
-    can bind. A larger budget also has more checkpoints, and thus more
-    trees. The page gives no warning about the size of the surveys. For
-    one survey of `rnapol1`, the gene of the ten
-    Nucleocytoviricota marker genes with the most taxa and sites, at the
-    Quick budget:
+    survey filled. Its largest size is that of the pool at its full
+    capacity. The capacity of the pool grows with the budget, up to the
+    largest storage buffer that the GPU can bind (128 MiB on llvmpipe).
+    The trees have no such limit: they grow with the number of
+    checkpoints, and a larger budget has more checkpoints.
 
-    | GPU | Walkers | Survey held | Device state saved | Device state at the full pool |
+    The page gives no warning about the size of the surveys. The figures
+    below are for the Quick budget only. They are for one survey of
+    `rnapol1`, the gene of the ten Nucleocytoviricota marker genes with
+    the most taxa and sites:
+
+    | GPU | Walkers | Survey held | Device state saved | Device state, pool at full capacity |
     |---|---|---|---|---|
     | NVIDIA GB10 | 253 | 11.6 MiB | 0.39 MiB | 88.9 MiB |
     | Mesa llvmpipe | 31 | 42.3 MiB | 0.37 MiB | 90.5 MiB |
@@ -132,10 +140,14 @@ hide:
     ran on Mesa's llvmpipe, a software GPU on the CPU of that machine. The
     walker count is the count that the page measured on each GPU. The
     survey held is the sum of the download, the trace and trees, and the
-    saved device state. A survey with fewer walkers has more
-    checkpoints in the same budget, and thus more trees. Ten such surveys,
-    each with the device state of its full pool, hold 1.0 GiB on the GB10
-    and 1.3 GiB on llvmpipe.
+    saved device state. A survey with fewer walkers has more checkpoints
+    in the same budget, and thus more trees.
+
+    At the Quick budget, ten such surveys, each with the device state of
+    a pool at full capacity, hold 1.0 GiB on the GB10 and 1.3 GiB on
+    llvmpipe. Of these figures, only the saved device state has an upper
+    limit; the trees do not. A session of long surveys at the Full budget
+    was not measured.
 
     ### Read the chart
 
