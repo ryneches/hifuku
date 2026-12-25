@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests.scheduling import shared_object
 from tests.wgsl_support import device_reason
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +72,14 @@ def _exporter():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_the_export_embeds_only_the_release_part_of_the_version(monkeypatch):
+    # The CI cache of the export is keyed on the release part alone
+    # (scripts/export_key.py), so the export must not hold the commit.
+    import hifuku.walker_probe
+    monkeypatch.setattr(hifuku.walker_probe, "_version", lambda: "0.30.1.dev152+g3c0eed06f")
+    assert _exporter()._release() == "0.30.1"
 
 
 def _words(b64: str) -> np.ndarray:
@@ -206,10 +215,7 @@ def test_every_task_and_run_gives_one_template_of_each_kernel():
     assert sources > len(templates)
 
 
-@pytest.fixture(scope="module")
-def quartet_task():
-    """The quartet example's task of QUARTET_GENE, prepared and recorded as
-    the export prepares it, with its framework, run and roles."""
+def _quartet_task():
     from hifuku.batch import WorkSpec
     from hifuku.survey_io import SurveyRun
     from hifuku.wgsl.arithmetic import ARITHMETICS
@@ -222,8 +228,20 @@ def quartet_task():
     task = [t for t in run.tasks if t.chart == 0][0]
     record, roles, handle, _backend = web.prepare_task(run, task, ARITHMETICS[0])
     handle.archive.resident.release()
-    return {"web": web, "framework": framework, "run": run, "task": task,
+    return {"framework": framework, "run": run, "task": task,
             "record": record, "roles": roles, "placement": handle.placement}
+
+
+@pytest.fixture
+def quartet_task(tmp_path_factory):
+    """The quartet example's task of QUARTET_GENE, prepared and recorded as
+    the export prepares it, with its framework, run and roles, and the export
+    script as ``web``.
+
+    The task is prepared once per suite run; each test gets its own copy.  A
+    module does not pickle, so each test loads the export script again."""
+    task = shared_object(tmp_path_factory, "test_web_export-quartet_task", _quartet_task)
+    return {"web": _exporter(), **task}
 
 
 def test_a_quartet_task_writes_the_tables_of_its_placement(quartet_task):
@@ -314,7 +332,7 @@ def test_a_quartet_task_exports_the_pair_kernel_beside_its_own(quartet_task):
     assert web.exported_roles(quartet_task["roles"], None) == quartet_task["roles"]
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def short_quartet_survey(quartet_task):
     """A survey of QUARTET_GENE on the CPU backend, short enough for a fast
     test, as ``(archive, quartet_n)``."""
@@ -562,7 +580,13 @@ def test_a_pair_quality_within_its_bound_of_its_floor_is_refused(monkeypatch):
 
 
 @pytest.mark.slow
+@pytest.mark.export_full
 def test_the_quartet_build_of_the_example_is_the_exported_framework():
+    """The quartet framework build of the NCLDV example gives the charts,
+    the genes, k and N_g of the exported framework.
+
+    This test is in the group export_full.  The build logic is checked on 40
+    synthetic taxa by test_the_quartet_build_record_holds_the_build_and_its_bounds."""
     web = _exporter()
     dataset = web.QUARTET_EXAMPLES["ncldv_markers_quartet"]
     record = web.quartet_build_fixture(dataset)
@@ -584,7 +608,15 @@ def test_the_quartet_build_of_the_example_is_the_exported_framework():
 
 
 @pytest.mark.slow
+@pytest.mark.export_full
 def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
+    """The export writes each file that the page and its tests read, and the
+    files hold what the page expects.
+
+    This test is in the group export_full.  The web job of CI writes the
+    export with ``make export`` and then runs the JavaScript tests, which read
+    each exported file.  The other tests of this file check the functions of
+    the export on the synthetic example and on one quartet task."""
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.wgsl.device import buffer_limit, storage_limit, workgroup_limit
     own = {"storage": storage_limit(), "buffer": buffer_limit(),

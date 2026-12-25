@@ -4,7 +4,8 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.constants import FF_LOW_PART_MIN, FF_MUL_RELATIVE_ERROR, UNIT_ROUNDOFF
+from hifuku.constants import FF_LOW_PART_MIN
+from hifuku.precision import FF_MUL_RELATIVE_ERROR, UNIT_ROUNDOFF
 
 
 def test_a_walker_product_carries_every_weight_and_one_tree():

@@ -31,11 +31,6 @@ def test_the_default_device_is_auto(command):
     assert args.device == "auto"
 
 
-def test_auto_takes_cuda_when_it_is_there(monkeypatch):
-    _cuda(monkeypatch, True)
-    assert cli._resolve_device("auto") == "cuda"
-
-
 def _reads_as_normal(text: str) -> bool:
     """A message of a normal run names what it uses, and nothing it lacks."""
     lowered = text.lower()

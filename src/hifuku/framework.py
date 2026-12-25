@@ -36,8 +36,9 @@ import h5py
 import numpy as np
 
 from hifuku.constants import (DIGEST_SCHEME, MIN_TAXON_OCCUPANCY, QUARTET_N,
-                              QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR)
+                              QUARTET_RHO, QUARTET_SALT)
 from hifuku.digest import framework_digest
+from hifuku.precision.metric import QUARTET_X_STAR
 from hifuku.provenance import as_str as _s
 from hifuku.provenance import git_sha as _git_sha
 

@@ -33,8 +33,7 @@ import hifuku.anchor_triangle as anchor_triangle_module
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
 from hifuku.chain_tree import nni_device_2d, spr_device_2d
-from hifuku.constants import (_N_THREADS, ARCHIVE_CELL, QUARTET_N,
-                              UNIT_ROUNDOFF)
+from hifuku.constants import _N_THREADS, ARCHIVE_CELL, QUARTET_N
 from hifuku.cpu_backend import QuartetPlacement
 from hifuku.metric import QuartetMetric
 from hifuku.metric.quartet import _leaf_nodes, quartet_columns
@@ -42,9 +41,8 @@ from hifuku.metric.quartet_device import (quartet_column_device,
                                           quartet_column_pass_device)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (_gamma, quartet_distance_error,
-                              quartet_lambda_error,
-                              quartet_squared_distance_error)
+from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
+                              quartet_squared_distance_error, sum_difference_error)
 from hifuku.substitution import jc69, lg
 from hifuku.taxa import TaxonTable
 
@@ -162,14 +160,16 @@ def walk_candidates(s, n_walkers=16, K=6, seed=3, placement=None, chart=None):
 
 #: The digest of the elites of the CUDA survey of
 #: test_cuda_branch_score_survey_does_not_change, recorded from the code
-#: before the quartet phase existed.
+#: before the CUDA walk could place trees with the quartet metric.
 CUDA_BRANCH_SCORE_SURVEY_DIGEST = "6f7b876ab2ebd152"
 
 
 @needs_synthetic
+@pytest.mark.platform_pins
 def test_cuda_branch_score_survey_does_not_change(three_gene_anchors):
-    """A short CUDA branch-score survey gives the elites it gave before the
-    quartet phase."""
+    """A short CUDA branch-score survey of the synthetic gene A under JC69
+    gives the digest of its elites that the code gave before the CUDA walk
+    could place trees with the quartet metric."""
     from hifuku.gpu_walk import run_archive_gpu
     s = three_gene_anchors
     result = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["alns"]["A"], jc69(),
@@ -182,14 +182,17 @@ def test_cuda_branch_score_survey_does_not_change(three_gene_anchors):
 
 #: The digest of the elites of the CUDA survey of
 #: test_cuda_protein_branch_score_survey_does_not_change.  The same digest
-#: comes from the code at commit 96db0b6, before the quartet phase.
+#: comes from the code at commit 96db0b6, before the CUDA walk could place
+#: trees with the quartet metric.
 CUDA_PROTEIN_BRANCH_SCORE_SURVEY_DIGEST = "f6f0dec88bf63a44"
 
 
 @needs_markers
+@pytest.mark.platform_pins
 def test_cuda_protein_branch_score_survey_does_not_change():
     """A short CUDA branch-score survey of the primase marker under LG gives
-    the elites it gave before the quartet phase."""
+    the digest of its elites that the code gave before the CUDA walk could
+    place trees with the quartet metric."""
     from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.gpu_walk import run_archive_gpu
     tt = TaxonTable()
@@ -243,7 +246,7 @@ def assert_columns_match(tree, quartets, top, cen, pen):
     want_top, want_c, want_p = quartet_columns(tree, quartets)
     assert np.array_equal(top, want_top)
     k = path_edges(tree)
-    rel = _gamma(k, UNIT_ROUNDOFF["float32"]) + _gamma(k, UNIT_ROUNDOFF["float64"])
+    rel = sum_difference_error(k)
     assert np.all(np.abs(cen - want_c) <= rel * want_c)
     assert np.all(np.abs(pen - want_p) <= rel * want_p)
 

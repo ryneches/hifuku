@@ -130,11 +130,7 @@ def _make_5taxon(tmp_path):
 
 class TestGPUAvailability:
     @cuda_required
-    def test_cuda_available(self):
-        from numba import cuda
-        assert cuda.is_available()
-
-    @cuda_required
+    @pytest.mark.milestone
     def test_device_is_gb10(self):
         from numba import cuda
         name = cuda.get_current_device().name

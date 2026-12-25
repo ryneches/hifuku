@@ -8,12 +8,19 @@ _present = pytest.mark.skipif(
 
 @_present
 def test_survey_writes_loadable_file(tmp_path):
+    """The flag form writes a file that loads.  The assertions read what the
+    file holds, not how long the survey ran.  500 variations are one
+    checkpoint, the shortest survey the command makes.  Each of the three
+    records then fills 11, 16 or 22 niches on the host engine of a GB10,
+    with 12 threads and with one.  The bound is 4, not 11, because the walk
+    can take another path on another libm (macOS CI does).  Four niches
+    still ask for a walk and not only a seed."""
     out = tmp_path / "survey.h5"
     main(["survey",
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(out),
           "--device", "cpu", "--model", "jc69", "--seed", "0",
-          "--n-iters", "3000", "--no-halt",
+          "--n-iters", "500", "--no-halt",
           "--description", "smoke", "--author", "t"])
     assert out.exists()
     from hifuku.survey_io import Survey
@@ -21,7 +28,8 @@ def test_survey_writes_loadable_file(tmp_path):
     assert len(s.alignments) == 3 and len(s.charts) == 1
     assert s.description == "smoke"
     assert len(s.runs) == 1
-    assert all(rec.archive.n_filled > 0 for _run, rec in s.records())
+    filled = [rec.archive.n_filled for _run, rec in s.records()]
+    assert all(n >= 4 for n in filled), filled
 
 
 def test_resolve_model_accepts_uppercase():

@@ -20,7 +20,10 @@ enters the distance.
   1. The scale constant.  x* is the value of x where a relative change of
      length moves pi the most.  The sensitivity is the Fisher information of
      pi with respect to ln x, which sets the second-order term of the JSD
-     (endres2003metric, Eq. 7).  With
+     (endres2003metric, Eq. 7).  x* is the positive root of
+     (x - 2) e^x + 4/3 = 0, which is x* = 2 + W_0(-4 / (3 e^2)) with W_0 the
+     principal branch of the Lambert W function.  hifuku.precision computes
+     x* in float64 from this equation.  With
          k_F = x* r_F,   r_F = the geometric mean over the anchor trees A of
                                F of s_A / cbar_A,
      where cbar_A is the mean central length of anchor A over its sample, a
@@ -108,7 +111,25 @@ assert sp.simplify(series - I_u * eps ** 2 / 8) == 0
 assert sp.limit(I_u, x, 0) == 0
 assert sp.limit(I_u, x, sp.oo) == 0
 dI = sp.diff(I_u, x)
+# dI_u/dx = -6 x h(x) / (3 e^x - 2)^2 with h(x) = (x - 2) e^x + 4/3, so for
+# x > 0 its sign is the opposite of the sign of h.  h' = (x - 1) e^x and
+# h'' = x e^x > 0, and h(0) = -2/3 < 0 < h(2) = 4/3, so h has one root on
+# (0, oo) and it lies in (1, 2).
+h = (x - 2) * sp.exp(x) + sp.Rational(4, 3)
+assert sp.simplify(dI - (-6 * x * h / (3 * sp.exp(x) - 2) ** 2)) == 0
+assert sp.diff(h, x, 2) == x * sp.exp(x)
+assert h.subs(x, 0) < 0 < h.subs(x, 2) and h.subs(x, 1) < 0
+# The root in closed form: with x = 2 + w, h = e^2 w e^w + 4/3, which is zero
+# where w e^w = -4 / (3 e^2).  That argument is above -1/e, and the root in
+# (1, 2) has w in (-1, 0), so w = W_0(-4 / (3 e^2)).
+w = sp.symbols("w", real=True)
+z = -sp.Rational(4, 3) * sp.exp(-2)
+assert sp.simplify(h.subs(x, 2 + w) - (sp.exp(2) * w * sp.exp(w) + sp.Rational(4, 3))) == 0
+assert sp.simplify(sp.exp(2) * z + sp.Rational(4, 3)) == 0
+assert z > -sp.exp(-1)
+x_star_closed = 2 + sp.LambertW(z)
 x_star = sp.nsolve(dI, x, 1.8, prec=30)
+assert abs(sp.N(x_star_closed - x_star, 30)) < sp.Rational(1, 10**25)
 # The sign of dI/dx changes once, from + to -, on a grid over (0, 20].
 signs = [sp.sign(dI.subs(x, sp.Rational(k, 50)).evalf(40)) for k in range(1, 1001)]
 changes = [k for k in range(1, len(signs)) if signs[k] != signs[k - 1]]

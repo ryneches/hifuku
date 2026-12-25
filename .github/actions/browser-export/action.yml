@@ -1,0 +1,69 @@
+name: Browser export
+description: >
+  Restore the browser export (docs/app/data and web/fixtures) from the cache,
+  or write it with make export and cache it.  The steps before this action
+  must check out the repository with its history, install Python, the package
+  with its wgsl extra, and on Linux the Mesa Vulkan driver.
+
+outputs:
+  key:
+    description: The cache key of the export.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: Whether the export came from the cache.
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Make the cache key of the export
+      # make export-key hashes the files that the Makefile's export stamp
+      # follows (EXPORT_INPUTS), so the cache and the stamp cannot follow
+      # different files.  Of the version file, it hashes only the release
+      # part, which is all of the version that the export records, so a
+      # commit that changes no export input hits the cache.  The export also
+      # records each survey's setup on this runner's WebGPU device, which
+      # depends on the runner image (its Mesa or macOS version) and on the
+      # wgpu package, so the key names both.  The
+      # installs are not pinned, so the key also names the Python version and
+      # each installed package whose results reach the export: numpy and
+      # scipy (the host float64 values, the chart search, the quartet metric),
+      # numba and llvmlite (the compiled host code), and dendropy (it reads
+      # the alignments and the trees).  The
+      # other dependencies (h5py, polars, contourpy, threadpoolctl) do not
+      # reach the export files.  The docs build installs more packages, so
+      # the key names these packages alone, not the whole environment.
+      id: key
+      shell: bash
+      run: |
+        packages=$(python -c "import importlib.metadata as m, platform; print('-'.join(['py' + platform.python_version()] + [n + m.version(n) for n in ('wgpu', 'numpy', 'scipy', 'numba', 'llvmlite', 'dendropy')]))")
+        inputs=$(make -s export-key)
+        echo "key=browser-export-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-local}-${ImageVersion:-local}-${packages}-${inputs}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the export from the cache
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          docs/app/data
+          web/fixtures
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Write the export
+      # The workflows set HIFUKU_THREADS=1 and OPENBLAS_NUM_THREADS=1, so
+      # that each pytest-xdist worker uses one CPU thread.  The export is one
+      # process, so this step sets both variables to the CPU count of the
+      # runner, and BLAS and Numba use all the cores.
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        cpus=$(python -c "import os; print(os.cpu_count())")
+        HIFUKU_THREADS=$cpus OPENBLAS_NUM_THREADS=$cpus make export
+
+    - name: Mark the restored export as current
+      # The checkout gives every source file the time of the checkout, which
+      # is later than the time of the restored stamp.  Without this, make
+      # would write the export again.
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: touch docs/app/data/.exported

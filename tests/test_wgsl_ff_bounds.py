@@ -6,7 +6,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from hifuku.constants import FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR
+from hifuku.precision import FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR
 from hifuku.wgsl.arithmetic import ARITHMETICS, wgsl_source
 from tests.wgsl_support import needs_device, skip_unsupported
 

@@ -1,0 +1,14 @@
+{
+ "milestone": "tests written to reach a construction milestone, which no longer exercise a likely failure",
+ "export_full": "the full browser export written and checked from Python, and the NCLDV quartet build against the exported example",
+ "platform_pins": "digits pinned on one platform, libm or device",
+ "quartet_full": "full-size quartet surveys and builds on the NCLDV markers (Python and web)",
+ "bench": "wall-clock and speed-ratio assertions, the smoke-size scripts/bench.py survey level, and the browser 2 s GPU task bound on hardware",
+ "docs_full": "the documented quick starts at their documented budgets",
+ "nested": "tests implied by a default sibling on the same or a larger input, or by the same check in a cheaper form",
+ "survey_statistics": "statistical properties of whole real surveys (halt calibration, coherence, CPU against GPU in distribution)",
+ "arithmetic_variants": "each_arithmetic items in a float-float variant other than the one production chooses",
+ "wgsl_full": "the full parametrized products of the WGSL kernel tests and the 20-state incremental walk",
+ "engines_agree": "CUDA against WGSL or host comparisons beyond one representative per component (CUDA machines only)",
+ "scale_full": "the largest taxon counts of scale tests whose default cases reach the same branch"
+}

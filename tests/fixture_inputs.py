@@ -18,3 +18,8 @@ NCLDV_MARKERS = FIXTURES / "ncldv_markers"
 
 #: Records of older schemas, which the current code cannot make.
 OLD_SCHEMA = FIXTURES / "old_schema"
+
+#: A shipped branch-score survey of the move-mix study, eight records of one
+#: gene.  The pins of the record measure and of the extension factor read it.
+STORED_BRANCH_SCORE_SURVEY = (Path(__file__).resolve().parents[1] / "studies" / "move-mix"
+                              / "results_survey" / "20261217T065140Z" / "geneB__m0-s0.h5")

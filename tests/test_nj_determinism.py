@@ -18,6 +18,7 @@ Ref: saitou1987nj.  The identities are verified in
 from __future__ import annotations
 
 import itertools
+import os
 import subprocess
 import sys
 import textwrap
@@ -158,7 +159,12 @@ def test_nj_tree_repeats_exactly_within_one_process():
 
 
 def test_nj_tree_repeats_exactly_across_processes():
-    """A worker on another host must rebuild the same anchor tree."""
+    """A worker on another host must rebuild the same anchor tree.
+
+    The second process runs with a string hash seed other than this one's, so
+    a tree that depends on set or dict order of strings differs between them.
+    """
+    path = str(_SYNTH / "geneA.fasta")
     script = textwrap.dedent(f"""
         import sys
         sys.path[:0] = {sys.path!r}
@@ -166,13 +172,19 @@ def test_nj_tree_repeats_exactly_across_processes():
         from hifuku.nj import nj_tree
         from hifuku.taxa import TaxonTable
         tt = TaxonTable()
-        aln = load_alignment({str(_SYNTH / "geneA.fasta")!r}, tt)
+        aln = load_alignment({path!r}, tt)
+        print(hash({path!r}))
         print(nj_tree(aln, tt).as_newick())
     """)
-    out = {subprocess.run([sys.executable, "-c", script], capture_output=True,
-                          text=True, check=True).stdout.strip()
-           for _ in range(3)}
-    assert len(out) == 1
+    seed = os.environ.get("PYTHONHASHSEED", "")
+    other = str((int(seed) + 1) % 2**32) if seed.isdigit() else "1"
+    child = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True,
+        check=True, env={**os.environ, "PYTHONHASHSEED": other},
+    ).stdout.split("\n")
+    assert int(child[0]) != hash(path), "the two processes hash strings alike"
+    tt = TaxonTable()
+    assert child[1] == nj_tree(load_alignment(path, tt), tt).as_newick()
 
 
 def test_relabeling_taxa_does_not_change_the_topology():

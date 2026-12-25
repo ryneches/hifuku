@@ -89,60 +89,6 @@ def cartesian_to_barycentric(x, y, anchors):
     return lam1, lam2
 
 
-def out_of_plane_residual(s1, s2, s3, anchors):
-    """Return the out-of-plane residual ``z`` from tree distances to the anchors.
-
-    ``z`` is the perpendicular distance of the query tree from the anchor plane,
-    the part the two-dimensional chart cannot represent.  It is recovered by
-    trilateration and is not obtainable from ``(lambda1, lambda2)`` alone, which
-    is the in-plane projection.  ``s1, s2, s3`` are the tree distances (not squared)
-    to ``r1, r2, r3`` and broadcast against each other.
-
-    Returns
-    -------
-    z : numpy array
-        ``z >= 0``; zero when the three distances are planar-consistent.
-    """
-    s1 = np.asarray(s1, dtype=float)
-    s2 = np.asarray(s2, dtype=float)
-    s3 = np.asarray(s3, dtype=float)
-    (p1, p2, p3) = _anchor_points(anchors)
-    a_inv = np.linalg.inv(2.0 * np.array([p2 - p1, p3 - p1]))
-    r1 = (p2 @ p2 - p1 @ p1) - (s2 * s2 - s1 * s1)
-    r2 = (p3 @ p3 - p1 @ p1) - (s3 * s3 - s1 * s1)
-    xx = a_inv[0, 0] * r1 + a_inv[0, 1] * r2
-    xy = a_inv[1, 0] * r1 + a_inv[1, 1] * r2
-    c = (xx - p1[0]) ** 2 + (xy - p1[1]) ** 2 - s1 * s1
-    return np.sqrt(np.maximum(0.0, -c))
-
-
-def usable_mask(logL, z=None, *, logl_margin=None, logl_floor=None, z_max=None):
-    """Boolean mask of elites inside the usable domain, for offline clipping.
-
-    The survey explores a region safely larger than the usable one.  This clips it
-    to a closed contour: a log-likelihood floor (relative margin below the best
-    in ``logL``, or an absolute ``logl_floor``) and an optional out-of-plane
-    residual ceiling ``z_max``.  Any combination is allowed and is applied as a
-    conjunction.  Vectorized over arrays, lists, and pandas or polars columns;
-    returns a NumPy bool array.
-    """
-    logL = np.asarray(logL, dtype=float)
-    # A non-finite elite is outside the domain by itself, and it must not carry
-    # the others out with it.  The margin is measured against the best finite
-    # value, because plain max() returns NaN if any entry is NaN and would then
-    # empty the whole mask.
-    mask = np.isfinite(logL)
-    if logl_floor is not None:
-        mask &= logL >= logl_floor
-    if logl_margin is not None and mask.any():
-        mask &= logL >= (logL[mask].max() - logl_margin)
-    if z_max is not None:
-        if z is None:
-            raise ValueError("z_max requires z")
-        mask &= np.asarray(z, dtype=float) <= z_max
-    return mask
-
-
 def _shepard_weight(d: np.ndarray, r: float) -> np.ndarray:
     """Shepard's compact-support weight ``s(d)`` for radius ``r``.
 

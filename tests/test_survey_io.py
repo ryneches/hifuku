@@ -483,6 +483,36 @@ def _write_one_record(spec, framework, path):
     return record
 
 
+def _write_shared_record(folder):
+    """The file of :func:`one_record`, its alignments, and the record as
+    surveyed, in ``folder``."""
+    import pickle
+
+    from hifuku.framework import Framework
+    from tests.conftest import four_taxon_spec
+
+    spec = four_taxon_spec(folder)
+    record = _write_one_record(spec, Framework.build(spec), folder / "one.h5")
+    (folder / "record.pickle").write_bytes(pickle.dumps(record))
+
+
+@pytest.fixture
+def one_record(tmp_path_factory, tmp_path):
+    """A file holding one sealed record of gA, and the record as surveyed.
+
+    The record is surveyed once per suite run.  Each test gets its own copy
+    of the file, so a test that edits the file edits only its copy.
+    """
+    import pickle
+
+    from tests.scheduling import copy_of, shared_folder
+
+    folder = shared_folder(tmp_path_factory, "test_survey_io-one_record",
+                           _write_shared_record)
+    path = copy_of(folder / "one.h5", tmp_path / "one.h5")
+    return path, pickle.loads((folder / "record.pickle").read_bytes())
+
+
 def _record_group(f):
     run = next(iter(f["runs"].values()))
     return next(iter(run["surveys"].values()))
@@ -490,11 +520,9 @@ def _record_group(f):
 
 class TestARecordHoldsItsLandscapeAndTally:
 
-    def test_a_record_round_trips_landscape_and_moves(
-            self, tmp_path, synthetic_spec, framework):
+    def test_a_record_round_trips_landscape_and_moves(self, one_record):
         from hifuku.constants import LANDSCAPE_WIDTH, MOVE_COUNTERS
-        path = tmp_path / "one.h5"
-        written = _write_one_record(synthetic_spec, framework, path)
+        path, written = one_record
         rec = Survey.load(path).runs[0].surveys[0]
         assert rec.landscape.shape == (rec.history.shape[0], LANDSCAPE_WIDTH)
         assert rec.moves.shape == (rec.history.shape[0], 4,
@@ -506,39 +534,30 @@ class TestARecordHoldsItsLandscapeAndTally:
                               written.snapshot.moves_total)
         assert rec.checkpoint_seconds == written.checkpoint_seconds
 
-    def test_a_record_states_the_seconds_of_each_checkpoint(
-            self, tmp_path, synthetic_spec, framework):
-        rec = _write_one_record(synthetic_spec, framework, tmp_path / "one.h5")
+    def test_a_record_states_the_seconds_of_each_checkpoint(self, one_record):
+        _path, rec = one_record
         assert len(rec.checkpoint_seconds) == rec.history.shape[0] - 1
 
-    def test_changing_one_tally_count_breaks_the_seal(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+    def test_changing_one_tally_count_breaks_the_seal(self, one_record):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             _record_group(f)["moves"][1, 0, 0] += 1
         assert Survey.load(path, verify=False).verify() != []
 
-    def test_changing_one_landscape_value_breaks_the_seal(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+    def test_changing_one_landscape_value_breaks_the_seal(self, one_record):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             _record_group(f)["landscape"][1, 0] += 1.0
         assert Survey.load(path, verify=False).verify() != []
 
-    def test_changing_the_cumulative_tally_breaks_the_seal(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+    def test_changing_the_cumulative_tally_breaks_the_seal(self, one_record):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             _record_group(f)["snapshot/moves_total"][0, 0] += 1
         assert Survey.load(path, verify=False).verify() != []
 
-    def test_changing_a_checkpoint_time_breaks_the_seal(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+    def test_changing_a_checkpoint_time_breaks_the_seal(self, one_record):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             _record_group(f)["checkpoint_seconds"][0] += 1.0
         assert Survey.load(path, verify=False).verify() != []
@@ -546,10 +565,8 @@ class TestARecordHoldsItsLandscapeAndTally:
     @pytest.mark.parametrize("name", ["landscape", "moves",
                                       "checkpoint_seconds", "qd",
                                       "snapshot/moves_total"])
-    def test_a_record_without_a_dataset_is_refused(
-            self, tmp_path, synthetic_spec, framework, name):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+    def test_a_record_without_a_dataset_is_refused(self, one_record, name):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             del _record_group(f)[name]
         with pytest.raises(ValueError, match=name.split("/")[-1]):
@@ -560,10 +577,8 @@ class TestARecordHoldsItsLandscapeAndTally:
 
 class TestARecordStatesItsSchema:
 
-    def test_a_new_record_is_of_schema_17(self, tmp_path, synthetic_spec,
-                                          framework):
-        path = tmp_path / "one.h5"
-        written = _write_one_record(synthetic_spec, framework, path)
+    def test_a_new_record_is_of_schema_17(self, one_record):
+        path, written = one_record
         assert written.schema_version == 17
         with h5py.File(path, "r") as f:
             group = _record_group(f)
@@ -571,12 +586,10 @@ class TestARecordStatesItsSchema:
             assert "halted" in group.attrs and "converged" not in group.attrs
         assert Survey.load(path).runs[0].surveys[0].schema_version == 17
 
-    def test_each_elite_keeps_its_place_through_the_file(self, tmp_path, synthetic_spec,
-                                                         framework):
+    def test_each_elite_keeps_its_place_through_the_file(self, one_record):
         """The chart coordinates the engine gave each elite are written, read
         back unchanged, and covered by the seal."""
-        path = tmp_path / "one.h5"
-        written = _write_one_record(synthetic_spec, framework, path)
+        path, written = one_record
         read = Survey.load(path).runs[0].surveys[0]
         places = {k: written.archive.elites[k].lam for k in written.archive.keys}
         assert all(p is not None for p in places.values())
@@ -592,31 +605,26 @@ class TestARecordStatesItsSchema:
         (13, "08b855182747"), (14, "08b855182747"), (15, "f2eb532eb719"),
         (16, "731c50c9c2ba")])
     def test_an_earlier_file_is_refused_with_the_commit_that_reads_it(
-            self, tmp_path, synthetic_spec, framework, version, commit):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+            self, one_record, version, commit):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             f.attrs["schema_version"] = version
         with pytest.raises(ValueError, match=f"schema version {version}.*"
                                              f"{commit}"):
             Survey.load(path, verify=False)
 
-    def test_an_earlier_record_in_a_current_file_is_refused(
-            self, tmp_path, synthetic_spec, framework):
+    def test_an_earlier_record_in_a_current_file_is_refused(self, one_record):
         """Appending a run stamps the file and leaves its older records as
         they were, so a file of the current version can hold an earlier one."""
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             _record_group(f).attrs["schema_version"] = 14
         with pytest.raises(ValueError, match="the record .* schema version 14"):
             Survey.load(path, verify=False)
 
-    def test_a_record_that_states_no_version_is_refused(
-            self, tmp_path, synthetic_spec, framework):
+    def test_a_record_that_states_no_version_is_refused(self, one_record):
         """Such a record was written at version 11 or before."""
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             del _record_group(f).attrs["schema_version"]
         with pytest.raises(ValueError, match="schema version 11"):
@@ -627,28 +635,22 @@ class TestARecordStatesItsSchema:
 
 class TestARecordHoldsItsQdRows:
 
-    def test_a_record_round_trips_its_qd_rows(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        written = _write_one_record(synthetic_spec, framework, path)
+    def test_a_record_round_trips_its_qd_rows(self, one_record):
+        path, written = one_record
         rec = Survey.load(path).runs[0].surveys[0]
         assert rec.qd.shape == (rec.landscape.shape[0], 3)
         assert np.array_equal(rec.qd, written.qd)
         assert np.array_equal(rec.snapshot.qd, written.qd)
 
-    def test_changing_one_qd_value_breaks_the_seal(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+    def test_changing_one_qd_value_breaks_the_seal(self, one_record):
+        path, _ = one_record
         with h5py.File(path, "r+") as f:
             _record_group(f)["qd"][1, 0] += 1.0
         assert Survey.load(path, verify=False).verify() != []
 
-    def test_a_record_without_qd_rows_is_not_written(
-            self, tmp_path, synthetic_spec, framework):
+    def test_a_record_without_qd_rows_is_not_written(self, one_record, tmp_path):
         import dataclasses
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
+        path, _ = one_record
         survey = Survey.load(path)
         rec = survey.runs[0].surveys[0]
         survey.runs[0].surveys[0] = dataclasses.replace(rec, qd=None)

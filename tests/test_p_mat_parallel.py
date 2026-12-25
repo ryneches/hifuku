@@ -88,6 +88,7 @@ class TestRecomputeAllPMat:
             best = min(best, time.perf_counter() - start)
         return best
 
+    @pytest.mark.nested
     def test_matches_the_host_reference(self):
         got, edge_len, model = self._run(M=4, n_nodes=63)
         want = _serial_reference(edge_len, *model)
@@ -104,6 +105,7 @@ class TestRecomputeAllPMat:
         for m in range(8):
             assert np.allclose(got[m], want[m], rtol=1e-5, atol=1e-6)
 
+    @pytest.mark.bench
     def test_the_block_shares_the_work(self):
         """Launched with one thread a block, the same kernel is the regression.
 

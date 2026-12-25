@@ -9,6 +9,33 @@ on:
   workflow_dispatch:
 
 jobs:
+  release-check:
+    name: Find the passing release check of the tagged commit
+    # Every optional test group, the CUDA tests among them, runs before a
+    # release on a machine with a CUDA device (scripts/release_check.sh).  The
+    # hosted runners have no CUDA device, so this job does not run the tests.
+    # It reads the record that the script keeps as a git note on the commit,
+    # in refs/notes/release-checks, and fails unless the record names the
+    # tagged commit and says that the run passed.
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Fetch the release check records
+        # The checkout does not fetch notes.  A repository with no record at
+        # all has no notes ref, and the check below then fails with the
+        # steps to make one.
+        run: git fetch origin "refs/notes/release-checks:refs/notes/release-checks" || true
+
+      - name: Check the record of the tagged commit
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: python3 scripts/release_record.py check "$(git rev-parse "$TAG^{commit}")"
+
   build:
     name: Build the distribution
     runs-on: ubuntu-latest
@@ -42,8 +69,9 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: build
-    # Publish only for a real release.  A manual dispatch stops after the build.
+    needs: [release-check, build]
+    # Publish only for a real release, and only after release-check finds a
+    # passing record.  A manual dispatch stops after the build.
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     environment:

@@ -38,7 +38,8 @@ float32 values p = 24 and e_min = -126 are substituted only at the end.
 Ref: joldes2017tight (p. 3, the condition on e_a + e_b under an unlimited
 exponent range).  The flush of subnormal values to zero is permitted by the
 WGSL specification (section 15.7).
-Implemented in hifuku.constants.FF_TWO_SUM_MIN and FF_TWO_PROD_MIN.
+Implemented in hifuku.precision.FF_TWO_SUM_MIN and FF_TWO_PROD_MIN, which
+compute the two thresholds from e_min and p of numpy.finfo(numpy.float32).
 """
 import sympy as sp
 

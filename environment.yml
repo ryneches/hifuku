@@ -12,13 +12,14 @@ name: hifuku
 channels:
   - conda-forge
 dependencies:
-  - python>=3.11
+  - python>=3.12
   - numpy
   - scipy
   - contourpy
   - numba
   - h5py
   - polars
+  - threadpoolctl>=3
   - wgpu-py>=0.33
   - pip
   - pip:

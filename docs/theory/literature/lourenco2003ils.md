@@ -57,8 +57,8 @@ the comparison.
 The larger difference is that ILS follows a single walk toward one optimum,
 whereas Hifuku keeps a diverse archive and maps the whole landscape
 (illumination, not optimization). The survey places elites by a keep-if-better
-rule across many niches, not along one iterated-local-search trajectory. The
-code also contains a heavy-tailed relocation, `levy_jump_move`, which would
-play the part of a strong ILS perturbation. The archive does not use it. See also
+rule across many niches, not along one iterated-local-search trajectory. A
+heavy-tailed relocation would play the part of a strong ILS perturbation, and
+the survey has none. See also
 [Basin Hopping (Wales & Doye 1997)](wales1997basinhopping.md) and
 [Lévy Flights (Viswanathan et al. 1999)](viswanathan1999levy.md).

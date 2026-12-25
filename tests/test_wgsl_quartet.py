@@ -28,15 +28,15 @@ import pytest
 import hifuku.anchor_triangle as anchor_triangle_module
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.constants import (ARCHIVE_CELL, ARCHIVE_GPU_EXTENT, QUARTET_N, UNIT_ROUNDOFF,
+from hifuku.constants import (ARCHIVE_CELL, ARCHIVE_GPU_EXTENT, QUARTET_N,
                               WGSL_WORKGROUP_SIZE)
 from hifuku.cpu_backend import QuartetPlacement
 from hifuku.metric import QuartetMetric
 from hifuku.metric.quartet import AnchorTable, quartet_columns
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (_gamma, quartet_distance_error, quartet_lambda_error,
-                              quartet_squared_distance_error)
+from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
+                              quartet_squared_distance_error, sum_difference_error)
 from hifuku.substitution import jc69, lg
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
@@ -150,7 +150,7 @@ def assert_columns_match(tree, quartets, columns, m):
     want_top, want_c, want_p = quartet_columns(tree, quartets)
     assert np.array_equal(columns.topology[m], want_top)
     k = path_edges(tree)
-    rel = _gamma(k, UNIT_ROUNDOFF["float32"]) + _gamma(k, UNIT_ROUNDOFF["float64"])
+    rel = sum_difference_error(k)
     assert np.all(np.abs(columns.central[m] - want_c) <= rel * want_c)
     want_t = want_c + want_p
     assert np.all(np.abs(columns.total[m] - want_t) <= rel * want_t)
@@ -510,11 +510,18 @@ def test_wgsl_quartet_survey_is_deterministic(synthetic):
 
 
 @needs_markers
-def test_wgsl_quartet_survey_on_the_markers(markers):
+@pytest.mark.parametrize("n_iters, checkpoint_every", [
+    pytest.param(2048, 512, id="short"),
+    pytest.param(8192, 2048, id="full", marks=pytest.mark.quartet_full),
+])
+def test_wgsl_quartet_survey_on_the_markers(markers, n_iters, checkpoint_every):
     """A short survey of the primase marker places each elite within the
     bound of the host reading of its tree.  The walker count is 64, or as
     many as one storage binding of the device holds: 64 walkers on this
-    protein gene need more than the 128 MiB that Mesa llvmpipe grants."""
+    protein gene need more than the 128 MiB that Mesa llvmpipe grants.
+
+    The short survey gives more than 10 elites.  The full survey, in the
+    group quartet_full, gives more elites through the same kernels."""
     from hifuku.anchor_triangle import quartet_sample_size
     from hifuku.wgsl.backend import _walker_bytes
     from hifuku.wgsl.device import storage_limit
@@ -523,8 +530,8 @@ def test_wgsl_quartet_survey_on_the_markers(markers):
     walk_steps = 4
     per_walker = max(_walker_bytes(ctx, walk_steps).values())
     n_walkers = min(64, storage_limit() // per_walker)
-    result = wgsl_survey(ctx, n_iters=8192, seed=4, n_walkers=n_walkers,
-                         walk_steps=walk_steps, checkpoint_every=2048)
+    result = wgsl_survey(ctx, n_iters=n_iters, seed=4, n_walkers=n_walkers,
+                         walk_steps=walk_steps, checkpoint_every=checkpoint_every)
     n = quartet_sample_size(ARCHIVE_CELL, s["chart"], s["trees"][2], s["tt"], warn=False)
     assert result.quartet_n == n == s["placement"].n
     archive = result.archive

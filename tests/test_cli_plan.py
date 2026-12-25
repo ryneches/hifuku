@@ -171,22 +171,32 @@ def test_a_flag_overrides_a_batch_file_value(tmp_path):
     assert survey.runs[0].surveys[0].n_iters == 1000
 
 
-def test_the_batch_file_value_is_used_without_a_flag(tmp_path):
-    path = _batch_file(tmp_path)
-    out = tmp_path / "out.h5"
-    main(["survey", str(path), str(out), "--device", "cpu"])
-    survey = Survey.load(out)
+def _survey_the_batch(folder):
+    """Survey the batch of :func:`_batch_file` in ``folder``, with no
+    ``--n-iters``, so the survey length comes from the batch file."""
+    main(["survey", str(_batch_file(folder)), str(folder / "out.h5"),
+          "--device", "cpu", "--description", "four genes, two charts"])
+
+
+@pytest.fixture
+def batch_survey(tmp_path_factory, tmp_path):
+    """The survey file of the batch, written by the survey command once per
+    suite run.  Each test gets its own copy."""
+    from tests.scheduling import copy_of, shared_folder
+    folder = shared_folder(tmp_path_factory, "test_cli_plan-batch_survey",
+                           _survey_the_batch)
+    return copy_of(folder / "out.h5", tmp_path / "out.h5")
+
+
+def test_the_batch_file_value_is_used_without_a_flag(batch_survey):
+    survey = Survey.load(batch_survey)
     assert survey.runs[0].surveys[0].n_iters == 2000
 
 
 # ---- the batch-file entry point --------------------------------------------
 
-def test_a_batch_file_with_two_charts_produces_both(tmp_path):
-    path = _batch_file(tmp_path)
-    out = tmp_path / "out.h5"
-    main(["survey", str(path), str(out), "--device", "cpu",
-          "--description", "four genes, two charts"])
-    survey = Survey.load(out)
+def test_a_batch_file_with_two_charts_produces_both(batch_survey):
+    survey = Survey.load(batch_survey)
     assert len(survey.alignments) == 4
     assert len(survey.charts) == 2
     placed = {(rec.chart, rec.gene) for _run, rec in survey.records()}
@@ -194,22 +204,15 @@ def test_a_batch_file_with_two_charts_produces_both(tmp_path):
     assert survey.description == "four genes, two charts"
 
 
-def test_the_run_is_named_by_the_batch(tmp_path):
+def test_the_run_is_named_by_the_batch(batch_survey):
     """The label is what makes two runs in one file readable."""
-    path = _batch_file(tmp_path)
-    out = tmp_path / "out.h5"
-    main(["survey", str(path), str(out), "--device", "cpu"])
-    survey = Survey.load(out)
+    survey = Survey.load(batch_survey)
     assert survey.runs[0].label == "two-charts"
     assert survey.runs[0].group_name.startswith("two-charts-")
 
 
-def test_inspect_lists_both_charts(tmp_path, capsys):
-    path = _batch_file(tmp_path)
-    out = tmp_path / "out.h5"
-    main(["survey", str(path), str(out), "--device", "cpu"])
-    capsys.readouterr()
-    main(["inspect", str(out)])
+def test_inspect_lists_both_charts(batch_survey, capsys):
+    main(["inspect", str(batch_survey)])
     printed = capsys.readouterr().out
     # Each chart is listed by position and by the name it is selected by.
     assert "chart 0 geneA+geneB+geneC:" in printed
@@ -218,8 +221,10 @@ def test_inspect_lists_both_charts(tmp_path, capsys):
 
 # ---- the flag form ---------------------------------------------------------
 
+@pytest.mark.milestone
 def test_four_alignments_are_accepted(tmp_path):
-    """The three-alignment guard is gone."""
+    """The three-alignment guard is gone.  The same four alignments are
+    surveyed with two charts in test_the_chart_flag_repeats_for_more_charts."""
     import shutil
     d = tmp_path / "geneD.fasta"
     shutil.copy(_SYNTH / "geneA.fasta", d)

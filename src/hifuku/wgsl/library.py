@@ -12,8 +12,8 @@ from hifuku.constants import (
     FF_EXPM1_FLOOR,
     FF_EXPM1_TERMS,
     FF_RSQRT_NEWTON_STEPS,
-    _UNIT_FLOAT32_SCALE,
 )
+from hifuku.precision.formats import UNIT_FLOAT32_SCALE
 from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 
 # Each file and the files whose functions it calls.
@@ -37,7 +37,7 @@ def wgsl_f32(value: float) -> str:
 def _constants(name: str) -> str:
     """The WGSL constants that file ``name`` reads, from hifuku.constants."""
     if name == "xoroshiro":
-        return f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(_UNIT_FLOAT32_SCALE)};\n"
+        return f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(UNIT_FLOAT32_SCALE)};\n"
     return ""
 
 

@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from hifuku import substitution
-from hifuku.precision import model_transition_error
+from hifuku.precision import UNIT_ROUNDOFF, gamma_bound, model_transition_error
 
 TIMES = (0.0, 1e-3, 0.1, 1.0, 10.0)
 
@@ -81,8 +81,14 @@ def test_the_jacobi_eigensystem_converges_in_order(name):
     assert abs(m.eigvals[-1]) < 1e-14
 
 
+#: WAG and JTT differ from LG only in their exchangeabilities, and the bound is
+#: derived for any reversible model, so their cases repeat the LG check.
+_SAME_AS_LG = ("wag", "jtt")
+
+
 @pytest.mark.parametrize("form", ["exp", "expm1"])
-@pytest.mark.parametrize("name", list(MODELS))
+@pytest.mark.parametrize("name", [
+    pytest.param(n, marks=pytest.mark.nested) if n in _SAME_AS_LG else n for n in MODELS])
 def test_each_transition_matrix_is_within_its_bound_of_the_models_exp_qt(name, form):
     """Every entry, at every branch length, within model_transition_error of
     exp(Qt) of the model as given."""
@@ -136,8 +142,8 @@ def _exact_inverse(a, b, c, d):
 
 def _inverse_error(kappa: float) -> float:
     """e_inv of docs/theory/algebra/higham2002accuracy-two-by-two-inverse.py."""
-    u = 2.0 ** -53
-    g4 = 4 * u / (1 - 4 * u)
+    u = UNIT_ROUNDOFF["float64"]
+    g4 = gamma_bound(4, u)
     return ((1 + u) ** 2 - 1 + g4 * kappa) / (1 - g4 * kappa)
 
 

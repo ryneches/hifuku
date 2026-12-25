@@ -13,7 +13,6 @@ keys against an anchor's table; it does not decide what they are.
 from hifuku.metric.splits import (
     SplitRef,
     build_split_ref,
-    clade_hash,
     compute_shared,
     init_ref_len_by_node,
 )
@@ -44,7 +43,6 @@ __all__ = [
     "SplitRef",
     "require_branch_score_metric",
     "build_split_ref",
-    "clade_hash",
     "compute_shared",
     "init_ref_len_by_node",
     "BranchScoreMetric",

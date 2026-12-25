@@ -36,9 +36,10 @@ import pytest
 
 from hifuku.anchor_triangle import (AnchorTriangle, barycentric_from_squared,
                                     embed_anchor_triangle)
-from hifuku.constants import ARITHMETIC_ERROR, QUARTET_SALT, UNIT_ROUNDOFF
+from hifuku.constants import QUARTET_SALT
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
+from hifuku.precision import (ARITHMETIC_ERROR, UNIT_ROUNDOFF, quartet_distance_error,
+                              quartet_lambda_error,
                               quartet_reduction_depth, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree

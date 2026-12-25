@@ -476,12 +476,14 @@ def test_quartet_framework_computes_k_before_the_search_and_stores_it(markers,
                                                                       monkeypatch):
     import hifuku.metric.quartet as qm
     tt, trees, labels = markers
-    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    # 2000 quartets, not the default 16 384: the search still places every
+    # gene, and this test checks where k comes from, not the sample size.
+    metric = QuartetMetric.from_anchors(trees, n=2000, labels=labels)
     result = search_frameworks(trees, labels, metric, k=4, draws=3, seed=0)
     spec = FrameworkSpec(
         alignments={l: str(NCLDV_MARKERS / f"{l}.faa") for l in labels},
         charts=result.anchors, model="LG", metric="quartet",
-        quartet_k=metric.k)
+        quartet_k=metric.k, quartet_n=metric.n)
 
     def refuse(*args, **kwargs):
         raise AssertionError("the build computed k_F again")
@@ -564,7 +566,9 @@ def test_a_search_with_no_usable_pool_names_the_unplaced_genes():
     of any chart, leaves every pool unusable, and the error names it."""
     # A namespace of its own, because the test adds taxa to it.
     tt, trees, labels = load_markers()
-    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    # 2000 quartets, not the default 16 384: the pool check reads taxon
+    # counts, which do not depend on the sample size.
+    metric = QuartetMetric.from_anchors(trees, n=2000, labels=labels)
     rng = np.random.default_rng(3)
     # 30 taxa of the namespace that the anchors hold, and 30 that no anchor
     # holds, so the gene shares at most 30 taxa with any anchor triple.
@@ -590,7 +594,9 @@ def test_a_search_with_no_usable_pool_names_the_unplaced_genes():
 @needs_markers
 def test_quartet_search_runs_end_to_end(markers):
     _tt, trees, labels = markers
-    metric = QuartetMetric.from_anchors(trees, labels=labels)
+    # 2000 quartets, not the default 16 384: the search still places every
+    # gene, and this test checks placement and repeatability, not the sample.
+    metric = QuartetMetric.from_anchors(trees, n=2000, labels=labels)
     result = search_frameworks(trees, labels, metric, k=4, draws=4, seed=3)
     placed = sorted(g for genes in result.genes for g in genes)
     assert placed == sorted(labels)

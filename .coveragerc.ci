@@ -9,7 +9,6 @@ source = hifuku
 branch = true
 omit =
     */_version.py
-    */_cuda_probe.py
     */gpu_pruning.py
     */gpu_walk.py
     */gpu_archive.py

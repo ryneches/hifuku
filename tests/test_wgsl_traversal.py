@@ -65,25 +65,27 @@ def _host_orders(states, n_leaves):
     return orders
 
 
-def _cuda_orders(states, n_leaves):
+if _CUDA:
     from hifuku.chain_tree import _rebuild_node_order_dfs_device
 
     @cuda.jit
-    def order(left, right, node_order, node_order_pos, n_leaves, n_nodes, nd, ph):
+    def _order_kernel(left, right, node_order, node_order_pos, n_leaves, n_nodes, nd, ph):
         m = cuda.grid(1)
         if m < left.shape[0]:
             _rebuild_node_order_dfs_device(m, left, right, node_order, node_order_pos,
                                            n_leaves, n_nodes, nd, ph)
 
+
+def _cuda_orders(states, n_leaves):
     M, n_nodes = len(states), states.shape[1] // 4
     left = np.rint(states[:, n_nodes:2 * n_nodes]).astype(np.int32)
     right = np.rint(states[:, 2 * n_nodes:3 * n_nodes]).astype(np.int32)
     d_order = cuda.device_array((M, n_leaves - 1, 3), dtype=np.int32)
-    order[-(-M // 64), 64](cuda.to_device(left), cuda.to_device(right), d_order,
-                           cuda.device_array((M, n_nodes), dtype=np.int32),
-                           np.int32(n_leaves), np.int32(n_nodes),
-                           cuda.device_array((M, n_nodes), dtype=np.int32),
-                           cuda.device_array((M, n_nodes), dtype=np.int32))
+    _order_kernel[-(-M // 64), 64](cuda.to_device(left), cuda.to_device(right), d_order,
+                                   cuda.device_array((M, n_nodes), dtype=np.int32),
+                                   np.int32(n_leaves), np.int32(n_nodes),
+                                   cuda.device_array((M, n_nodes), dtype=np.int32),
+                                   cuda.device_array((M, n_nodes), dtype=np.int32))
     return d_order.copy_to_host()
 
 
@@ -95,7 +97,9 @@ def test_orders_match_the_host_search(n_taxa):
 
 
 @pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
-@pytest.mark.parametrize("n_taxa", [4, 32, 300])
+@pytest.mark.parametrize("n_taxa", [
+    # test_orders_match_the_host_search checks 300 taxa on every machine.
+    4, 32, pytest.param(300, marks=pytest.mark.engines_agree)])
 def test_orders_match_cuda_after_relabeling(n_taxa):
     from hifuku.wgsl.walker import walker_orders
     states = _shuffled(_states(n_taxa, 20, seed=7), n_taxa, seed=3)

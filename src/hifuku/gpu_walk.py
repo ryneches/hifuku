@@ -38,6 +38,7 @@ batched, parallel variant of Section 9.2).
 """
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass
 
@@ -174,12 +175,15 @@ def _recompute_all_p_mat_device(ti, n_threads, m, edge_len, P_mat, U, eigvals,
                                 U, eigvals, inv_sqrt_pi, sqrt_pi, n_states)
 
 
+@functools.cache
 def _recompute_p_mat_rows_kernel_for(n_states: int):
     """A kernel that rebuilds the listed matrices for one block each.
 
     The walk kernel reaches the same work through
     :func:`_recompute_all_p_mat_device` with a node list.  This wrapper gives it
     a launchable form, so a test can compare it against a rebuild of every node.
+    The kernel closes over the state count.  Each state count gets one kernel,
+    which Numba compiles once per process.
     """
     N = n_states
 
@@ -195,11 +199,14 @@ def _recompute_p_mat_rows_kernel_for(n_states: int):
     return kernel
 
 
+@functools.cache
 def _recompute_all_p_mat_kernel_for(n_states: int):
     """A kernel that runs :func:`_recompute_all_p_mat_device` for one block each.
 
     The walk kernel calls the device function inline.  This wrapper gives the
     same work a launchable form, so a test can compare it against the host.
+    The kernel closes over the state count.  Each state count gets one kernel,
+    which Numba compiles once per process.
     """
     N = n_states
 

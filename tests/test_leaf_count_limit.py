@@ -360,10 +360,6 @@ class TestTheWalkerCountIsAWholeNumberOfWaves:
     def test_the_wave_is_the_multiprocessors_times_their_blocks(self):
         assert walker_wave(**GB10) == GB10_WAVE
 
-    def test_the_measured_device_gives_the_measured_wave(self):
-        """The arithmetic reproduces the count the timings peaked at."""
-        assert walker_wave(**GB10) == 48 * 4
-
     def test_a_count_over_a_wave_rounds_down_to_it(self):
         assert round_down_to_wave(GB10_WAVE + 1, GB10_WAVE) == GB10_WAVE
         assert round_down_to_wave(240, GB10_WAVE) == GB10_WAVE

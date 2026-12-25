@@ -51,7 +51,8 @@ from numba import njit, prange
 
 from hifuku.constants import (QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N,
                               QUARTET_QUALITY_DELTA, QUARTET_RHO, QUARTET_SALT,
-                              QUARTET_SERIAL_MAX_QUARTETS, QUARTET_X_STAR)
+                              QUARTET_SERIAL_MAX_QUARTETS)
+from hifuku.precision.metric import QUARTET_X_STAR
 from hifuku.metric import quartet_reference as _reference
 
 #: The topology code of each 4-bit value with two bits set, as in the

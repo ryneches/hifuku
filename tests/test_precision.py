@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.precision import coarser, shared_precision
+from hifuku.precision import coarser
 
 
 def test_float32_is_coarser_than_float64():
@@ -39,27 +39,26 @@ def test_an_unknown_float_type_is_refused():
         coarser("float16", "float64")
 
 
-def test_two_records_compare_at_the_coarser_precision(framework):
-    from tests.conftest import make_record
-
-    device = make_record(framework, "gA")
-    device.precision = {"logL": "float32", "z": "float32", "edge_len": "float32"}
-    host = make_record(framework, "gA")
-    host.precision = {"logL": "float32", "z": "float64", "edge_len": "float64"}
-    assert shared_precision(device, host, "z") == "float32"
-    assert shared_precision(host, host, "edge_len") == "float64"
+def test_the_restriction_bound_is_refused_where_it_does_not_hold():
+    """2 gamma_m holds when m (m - 2) u <= 2.  m = 2^27 is inside that limit
+    and m = 2^28 is outside it."""
+    from hifuku.precision import quartet_restriction_error
+    assert quartet_restriction_error(2 ** 27) > 0.0
+    with pytest.raises(ValueError, match="n \\(n - 2\\) u"):
+        quartet_restriction_error(2 ** 28)
 
 
-def test_a_record_without_a_precision_is_named_when_it_is_refused(framework):
-    """The error says which record lacks it, so a reader knows which file to
-    rewrite."""
-    from tests.conftest import make_record
-
-    recorded = make_record(framework, "gA")
-    recorded.precision = {"z": "float32"}
-    unrecorded = make_record(framework, "gB")
-    with pytest.raises(ValueError, match="gB"):
-        shared_precision(recorded, unrecorded, "z")
+def test_the_quartet_exp_bounds_are_refused_outside_the_exp_domain():
+    """The distribution, baseline and floor bounds use HOST_EXP_ERROR, which
+    holds only for 0 <= x <= HOST_EXP_DOMAIN."""
+    from hifuku.precision import (HOST_EXP_DOMAIN, quartet_baseline_difference_error,
+                                  quartet_distribution_difference_error)
+    assert quartet_baseline_difference_error(100, 0.0, 1.0, HOST_EXP_DOMAIN) > 0.0
+    with pytest.raises(ValueError, match="HOST_EXP_ERROR"):
+        quartet_baseline_difference_error(100, 0.0, 1.0, 2.0 * HOST_EXP_DOMAIN)
+    assert quartet_distribution_difference_error(100, HOST_EXP_DOMAIN) > 0.0
+    with pytest.raises(ValueError, match="HOST_EXP_ERROR"):
+        quartet_distribution_difference_error(100, 2.0 * HOST_EXP_DOMAIN)
 
 
 @pytest.fixture(scope="module")
@@ -201,8 +200,7 @@ def test_the_scale_constant_bound_is_positive_and_grows_with_the_sample():
 
 
 def test_the_scale_constant_bound_covers_two_summation_orders():
-    from hifuku.constants import QUARTET_X_STAR
-    from hifuku.precision import quartet_scale_constant_error
+    from hifuku.precision import QUARTET_X_STAR, quartet_scale_constant_error
     rng = np.random.default_rng(1013)
     n, edges = 4096, 60
     logs_a, logs_b = [], []

@@ -173,16 +173,6 @@ def _masked_split_arrays(t1: HifukuTree, shared: set):
     return keys[:n], lengths[:n]
 
 
-def _masked_split_lengths(t1: HifukuTree, shared: set) -> dict[int, float]:
-    """The split-length map of ``t1`` read on the taxa in ``shared``.
-
-    The dictionary form of :func:`_masked_split_arrays`, in ascending key order.
-    Kept for readers that want a map; the metric itself works on the arrays.
-    """
-    keys, lengths = _masked_split_arrays(t1, shared)
-    return dict(zip(keys.tolist(), lengths.tolist()))
-
-
 def _reference_parts(t2: HifukuTree, keep, cache):
     """``(split_lengths, C)`` for the second tree, cut to ``keep``, remembered.
 
@@ -290,38 +280,6 @@ def _parts_of(split1, t2: HifukuTree, n_shared: int, keep, cache):
     n_pairs = int(matched.sum())
     rf = keys1.size + keys2.size - 2 * n_pairs
     return float(A), float(B), float(C), float(rf), n_shared
-
-
-def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, float]:
-    """Raw branch-score pieces: ``(branch_score_sq, rf, b_frac)``.
-
-    ``branch_score_sq`` = A - 2B + C is the squared branch score distance of
-    kuhner1994branch, not normalized; ``rf`` is the
-    Robinson-Foulds count of splits present in exactly one tree; ``b_frac`` =
-    2B / (A + C) in [0, 1] is the length-overlap quality (near 0 = saturation).
-    Both trees must have ``global_leaf_indices`` set on a shared namespace.
-    """
-    sl1 = t1.split_lengths()
-    sl2 = t2.split_lengths()
-    # ``split_lengths`` returns its keys in ascending order, so iterating the
-    # mappings adds the terms in split-key order and not in node order.  The
-    # sums are then a function of the unrooted tree alone.  Walking ``sl1`` and
-    # testing membership in ``sl2`` also avoids building a set, whose iteration
-    # order is hash order.
-    # All three sums are math.fsum, correctly rounded, as in _parts_of.
-    A = math.fsum(l * l for l in sl1.values())
-    C = math.fsum(l * l for l in sl2.values())
-    shared = [(l1, l2) for k, l1 in sl1.items()
-              if (l2 := sl2.get(k)) is not None]
-    B = math.fsum(l1 * l2 for l1, l2 in shared)
-    n_shared = len(shared)
-    AC = A + C
-    branch_score_sq = A - 2.0 * B + C
-    if branch_score_sq <= _BRANCH_SCORE_SNAP * AC:
-        branch_score_sq = 0.0
-    rf = len(sl1) + len(sl2) - 2 * n_shared
-    b_frac = (2.0 * B / AC) if AC > 0.0 else 1.0
-    return float(branch_score_sq), float(rf), float(b_frac)
 
 
 def _branch_score_dist_quality(

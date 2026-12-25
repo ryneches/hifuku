@@ -178,16 +178,6 @@ class TestEveryTransitionMatrixBuilder:
 
 class TestNaNPoisonedReductions:
 
-    def test_usable_mask_margin_survives_a_nan(self):
-        """One NaN must not empty the mask for every other elite."""
-        from hifuku.utils import usable_mask
-
-        logL = np.array([-100.0, -101.0, np.nan, -103.0])
-        mask = usable_mask(logL, logl_margin=5.0)
-        assert not bool(mask[2]), "a NaN elite is not usable"
-        assert mask[:2].all(), "a NaN must not drop the elites near the best"
-        assert bool(mask[3]), "-103 is within 5 nats of -100"
-
     def test_best_logL_does_not_depend_on_elite_order(self):
         """max() over a generator returns the NaN or not, by position alone."""
         from hifuku.archive import Elite, EliteArchive

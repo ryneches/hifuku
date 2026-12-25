@@ -60,6 +60,8 @@ diagnostics.
 
 ::: hifuku.fidelity.distance_pairs
 
+::: hifuku.fidelity.sampled_rows
+
 ::: hifuku.fidelity.measure_record
 
 ::: hifuku.fidelity.ChartFidelity

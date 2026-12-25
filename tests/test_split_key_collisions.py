@@ -98,18 +98,21 @@ class TestDistinctSplitsGetDistinctKeys:
     and is included so a passing result is not about one shape.
     """
 
-    @pytest.mark.parametrize("n", [128, 512, 2048])
+    @pytest.mark.parametrize(
+        "n", [128, 512, pytest.param(2048, marks=pytest.mark.scale_full)])
     def test_a_balanced_tree_has_no_colliding_splits(self, n):
         assert _collisions("balanced", n) == 0
 
-    @pytest.mark.parametrize("n", [128, 512, 2048])
+    @pytest.mark.parametrize(
+        "n", [128, 512, pytest.param(2048, marks=pytest.mark.scale_full)])
     def test_a_caterpillar_has_no_colliding_splits(self, n):
         assert _collisions("caterpillar", n) == 0
 
 
 class TestTheLeafValuesAreWellSpread:
 
-    @pytest.mark.parametrize("n", [71, 256, 2339])
+    @pytest.mark.parametrize(
+        "n", [71, 256, pytest.param(2339, marks=pytest.mark.scale_full)])
     def test_no_two_leaf_pairs_combine_to_the_same_value(self, n):
         """A pair of leaves is the smallest clade, and the commonest.
 

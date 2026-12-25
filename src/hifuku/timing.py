@@ -109,13 +109,6 @@ class HostWork:
         return 0.0
 
 
-def work_timer_for(device: str):
-    """The timer that suits *device*: CUDA events on a CUDA device, and
-    otherwise a timer that measures nothing, so that a host or WebGPU run
-    needs no CUDA."""
-    return CudaWork() if device in ("cuda", "gpu") else HostWork()
-
-
 @dataclass
 class Span:
     """What one named piece of work cost.

@@ -32,8 +32,9 @@ chains of one to eight operations.
 
 Ref: joldes2017tight (Theorem 3.1); muller2022formalization (Theorems 2.7
 and 2.8).
-Implemented in tests/test_wgsl_ff_bounds.py with the constants
-hifuku.constants.FF_ADD_RELATIVE_ERROR and FF_MUL_RELATIVE_ERROR.
+Implemented in tests/test_wgsl_ff_bounds.py with the values
+hifuku.precision.FF_ADD_RELATIVE_ERROR and FF_MUL_RELATIVE_ERROR, which
+compute the two closed forms above from the float32 unit roundoff.
 """
 import sympy as sp
 

@@ -1,4 +1,6 @@
 """The WGSL generator draws the same words and uniforms as the CUDA engine."""
+import functools
+
 import numpy as np
 import pytest
 
@@ -18,6 +20,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 """
+
+
+@functools.cache
+def _draw_kernel():
+    """A CUDA kernel that writes each walker's next uniforms, built once."""
+    from numba import cuda
+
+    from hifuku.chain_tree import _uniform_float
+
+    @cuda.jit
+    def draw(states, out, steps):
+        m = cuda.grid(1)
+        if m < states.shape[0]:
+            for k in range(steps):
+                out[m, k] = _uniform_float(states, m)
+
+    return draw
 
 
 def _numba_states(n, seed):
@@ -64,9 +83,9 @@ def test_seeds_beyond_numbas_range_wrap_as_the_reference_does():
 
 
 def test_the_library_draws_with_the_engines_scale():
-    from hifuku.constants import _UNIT_FLOAT32_SCALE
+    from hifuku.precision import UNIT_FLOAT32_SCALE
     from hifuku.wgsl.library import library, wgsl_f32
-    assert f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(_UNIT_FLOAT32_SCALE)};" in library("xoroshiro")
+    assert f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(UNIT_FLOAT32_SCALE)};" in library("xoroshiro")
     assert "0x1p-24f" not in (library("xoroshiro").split("const UNIT_FLOAT32_SCALE")[1]
                               .split(";", 1)[1])
 
@@ -124,15 +143,7 @@ def test_device_states_round_trip_as_cuda_saves_them():
         pytest.skip("CUDA required")
     from numba.cuda.random import create_xoroshiro128p_states
 
-    from hifuku.chain_tree import _uniform_float
-
-    @cuda.jit
-    def draw(states, out, steps):
-        m = cuda.grid(1)
-        if m < states.shape[0]:
-            for k in range(steps):
-                out[m, k] = _uniform_float(states, m)
-
+    draw = _draw_kernel()
     n, steps = 64, 16
     d_states = create_xoroshiro128p_states(n, seed=21)
     burn = cuda.device_array((n, 37), dtype=np.float32)
@@ -153,16 +164,9 @@ def test_device_uniforms_equal_the_cuda_engines():
         pytest.skip("CUDA required")
     from numba.cuda.random import create_xoroshiro128p_states
 
-    from hifuku.chain_tree import _uniform_float
     from hifuku.wgsl.xoroshiro import initial_states
 
-    @cuda.jit
-    def draw(states, out, steps):
-        m = cuda.grid(1)
-        if m < states.shape[0]:
-            for k in range(steps):
-                out[m, k] = _uniform_float(states, m)
-
+    draw = _draw_kernel()
     n, steps, seed = 64, 32, 5
     d_states = create_xoroshiro128p_states(n, seed=seed)
     out = cuda.device_array((n, steps), dtype=np.float32)

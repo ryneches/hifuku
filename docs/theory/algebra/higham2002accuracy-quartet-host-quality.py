@@ -68,7 +68,7 @@ labels).  This covers the case of one group for each distinct length and the
 case of groups by quantiles.  The condition is checked by a comparison of the
 labels of the two readings, not derived here.
 
-Free symbols (underived here; hifuku.constants.ARITHMETIC_ERROR gives their
+Free symbols (underived here; hifuku.precision.ARITHMETIC_ERROR gives their
 values and sources): u, u_d, u_s, e0, e1, a_l, r_l, as in the rounding script.
 Also free: N, n, k_e, the counts of the groups, and the trees.
 

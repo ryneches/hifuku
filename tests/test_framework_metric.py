@@ -11,8 +11,8 @@ from pathlib import Path
 import h5py
 import pytest
 
-from hifuku.constants import (QUARTET_N, QUARTET_RHO, QUARTET_SALT,
-                              QUARTET_X_STAR)
+from hifuku.constants import QUARTET_N, QUARTET_RHO, QUARTET_SALT
+from hifuku.precision import QUARTET_X_STAR
 from hifuku.digest import framework_digest, task_digest
 from hifuku.framework import Framework
 from hifuku.metric import BranchScoreMetric, QuartetMetric

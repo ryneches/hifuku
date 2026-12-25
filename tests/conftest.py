@@ -15,6 +15,7 @@ survey for real.
 """
 import dataclasses
 import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
@@ -29,12 +30,70 @@ from hifuku.seal import params_dict, record_task_digest, seal_record
 from hifuku.survey_io import Run, Survey, SurveyRecord
 
 
+#: The file that names the opt-in groups, each with its description.  The
+#: browser tests read the same file (web/test/optional.js).
+OPTIONAL_GROUPS_FILE = Path(__file__).with_name("optional_groups.json")
+
+#: The opt-in groups.  A test marked with a group name skips unless pytest runs
+#: with --optional naming that group (or "all").  pytest_configure registers
+#: each name as a marker.
+OPTIONAL_GROUPS: dict[str, str] = json.loads(OPTIONAL_GROUPS_FILE.read_text(encoding="utf-8"))
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--datasets", action="store_true", default=False,
         help="also run the tests of the example data distributed with hifuku "
              "(the stored synthetic and NCLDV surveys): that the files are "
              "intact, and that this commit reads and writes them")
+    parser.addoption(
+        "--optional", action="store", default="", metavar="GROUPS",
+        help="also run the optional test groups named here, separated by "
+             "commas, or 'all'.  Groups: "
+             + "; ".join(f"{n} ({d})" for n, d in OPTIONAL_GROUPS.items()))
+
+
+def pytest_configure(config):
+    """Register a marker for each optional group, refuse an unknown group name
+    before any test is collected, and limit the CPU threads of the process
+    that runs the tests."""
+    for name, description in OPTIONAL_GROUPS.items():
+        config.addinivalue_line(
+            "markers", f"{name}: {description}; skipped unless pytest runs with "
+                       f"--optional={name} or --optional=all")
+    _optional_groups(config)
+    _limit_threads(config)
+
+
+def _limit_threads(config) -> None:
+    """Run the tests of each process on one CPU thread.
+
+    Each xdist worker runs on one thread, because the workers share the CPUs
+    and more threads only compete for them.  A serial run also runs on one
+    thread, unless HIFUKU_THREADS sets the count.  The xdist controller runs
+    no tests and keeps its count.
+    """
+    import os
+
+    from hifuku import set_threads
+    from hifuku.constants import THREADS_VARIABLE
+    worker = hasattr(config, "workerinput")
+    serial = not worker and not config.getoption("numprocesses", None)
+    if worker or (serial and not os.environ.get(THREADS_VARIABLE, "").strip()):
+        set_threads(1)
+
+
+def _optional_groups(config) -> set[str]:
+    """The groups that ``--optional`` names, or every group for ``all``."""
+    named = {n.strip() for n in config.getoption("--optional").split(",") if n.strip()}
+    unknown = sorted(named - set(OPTIONAL_GROUPS) - {"all"})
+    if unknown:
+        listing = "\n".join(f"  {n}: {d}" for n, d in OPTIONAL_GROUPS.items())
+        raise pytest.UsageError(
+            f"unknown optional group {', '.join(unknown)}; the groups are:\n{listing}")
+    if "all" in named:
+        return set(OPTIONAL_GROUPS)
+    return named
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -58,18 +117,74 @@ def pytest_report_header(config):
     return device_report()
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """Skip the tests of the example data unless pytest runs with --datasets.
+    """Skip the tests of the example data unless pytest runs with --datasets,
+    and the tests of an optional group unless it runs with --optional naming
+    the group.  Then queue the tests longest first.
 
     The example data are surveys distributed with hifuku, not part of it, and
-    they take more than a few minutes to make again.
+    they take more than a few minutes to make again.  A test marked with a
+    group and with ``datasets`` needs both options.
+
+    The order comes from the recorded durations in ``tests/durations.json``
+    (see ``tests/scheduling.py``).  This hook runs after the others, so that
+    deselection with ``-k`` or ``-m`` and the fixture grouping of pytest do not
+    change the order after it is set.  The tests that this hook skips come
+    last, except the items of arithmetic_variants, which keep their place.
     """
-    if config.getoption("--datasets"):
+    on = _optional_groups(config)
+    _mark_arithmetic_variants(items)
+    skip_data = None
+    if not config.getoption("--datasets"):
+        skip_data = pytest.mark.skip(
+            reason="a test of the example data; run pytest --datasets")
+    skipped = set()
+    for position, item in enumerate(items):
+        if skip_data is not None and item.get_closest_marker("datasets") is not None:
+            item.add_marker(skip_data)
+            skipped.add(position)
+        for group in OPTIONAL_GROUPS:
+            if group not in on and item.get_closest_marker(group) is not None:
+                item.add_marker(pytest.mark.skip(
+                    reason=f"an optional test of the group {group}; "
+                           f"run pytest --optional={group}"))
+                if group != "arithmetic_variants":
+                    skipped.add(position)
+    # A test that this hook skips takes no time, so it goes to the back of
+    # the queue and does not start a worker.  The arithmetic_variants marks
+    # are the exception: each xdist worker sets them from its own device
+    # self-tests, and xdist stops the session when two workers collect
+    # different orders, so these marks do not move an item.
+    from tests.scheduling import longest_first, read_durations
+    workers = getattr(config, "workerinput", {}).get("workercount", 1)
+    order = longest_first([item.nodeid for item in items], read_durations(), workers,
+                          last=skipped)
+    items[:] = [items[i] for i in order]
+
+
+def _mark_arithmetic_variants(items) -> None:
+    """Put each item of the fixture ``each_arithmetic`` whose variant is not
+    the one production chooses on this device in the group
+    arithmetic_variants.
+
+    The choice comes from ``choose_arithmetic()``, the function production
+    calls.  When the device has no usable variant, or no device is present,
+    no item is marked: the WGSL tests then skip for that reason.
+    """
+    variants = [(item, item.callspec.params["each_arithmetic"]) for item in items
+                if "each_arithmetic" in getattr(getattr(item, "callspec", None),
+                                                "params", {})]
+    if not variants:
         return
-    skip = pytest.mark.skip(reason="a test of the example data; run pytest --datasets")
-    for item in items:
-        if item.get_closest_marker("datasets") is not None:
-            item.add_marker(skip)
+    try:
+        from hifuku.wgsl.likelihood import choose_arithmetic
+        chosen = choose_arithmetic()
+    except Exception:  # noqa: BLE001 - wgpu and the device raise many types
+        return
+    for item, arithmetic in variants:
+        if arithmetic != chosen:
+            item.add_marker(pytest.mark.arithmetic_variants)
 
 
 def four_taxon_spec(folder: Path) -> FrameworkSpec:
@@ -297,10 +412,12 @@ def _arithmetic_params():
 def each_arithmetic(request, monkeypatch):
     """Run the test once for each float-float variant this device supports.
 
-    The fixture pins the process's choice, so that every call of
-    ``choose_arithmetic()`` in the test, in the test's helpers and in the
-    production code it calls, returns this variant.  A variant the device
-    does not support is skipped, with the reason.
+    By default only the variant that production chooses runs; the items of
+    the other variants are in the group arithmetic_variants (see
+    ``_mark_arithmetic_variants``).  The fixture pins the process's choice,
+    so that every call of ``choose_arithmetic()`` in the test, in the test's
+    helpers and in the production code it calls, returns this variant.  A
+    variant the device does not support is skipped, with the reason.
     """
     from hifuku.wgsl import likelihood
     from tests.wgsl_support import skip_unsupported

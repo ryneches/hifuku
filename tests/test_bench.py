@@ -86,7 +86,12 @@ def test_an_error_in_one_workload_is_recorded_and_the_run_goes_on(bench, tmp_pat
                if line["workload"] != "submission")
 
 
-@pytest.mark.parametrize("level", ["kernel", "engine", "survey"])
+@pytest.mark.parametrize("level", [
+    "kernel", "engine",
+    # The survey level runs every survey workload on every engine present.
+    # test_the_checkpoint_time_says_what_it_holds runs the survey workload by
+    # default.
+    pytest.param("survey", marks=pytest.mark.bench)])
 def test_every_workload_of_a_level_runs_at_the_smallest_size(bench, tmp_path, level):
     out = tmp_path / "run.jsonl"
     # The problem classes, at their smallest: one class, a short horizon and
@@ -275,6 +280,9 @@ def test_a_failed_arithmetic_probe_skips_the_wgsl_engine(bench, tmp_path, monkey
     def broken(*a, **k):
         raise RuntimeError("no variant passed its self-test")
     monkeypatch.setattr(likelihood, "choose_arithmetic", broken)
+    # The process keeps the support of each variant once it is measured.  A
+    # measurement made with the broken probe must not outlive this test.
+    monkeypatch.setattr(likelihood, "_CHOSEN", {})
     lines = _run(bench, tmp_path, "--workload", "submission")
     wgsl = [line for line in lines if line["engine"] == "wgsl"]
     assert wgsl and all(line["status"] == "skipped" for line in wgsl)
@@ -592,6 +600,7 @@ def test_a_class_that_does_not_fit_is_recorded_and_the_run_goes_on(bench, tmp_pa
     assert all(line["params"]["outcome"] == "does not fit" for line in lines)
 
 
+@pytest.mark.bench
 @pytest.mark.skipif(not (_CLASSES / _SMALLEST).exists(),
                     reason="the benchmark classes are not present")
 def test_the_first_class_of_each_data_type_is_not_timed_with_the_compile(bench, tmp_path):

@@ -102,10 +102,27 @@ def _random_pair(seed, max_drop=8):
             return random_tree(keep_a), random_tree(keep_b)
 
 
-def _device_parts(walk, anchor):
-    """``(A, B, shared, n_splits)`` from one masked sweep on the device."""
+if _CUDA:
     from hifuku.metric.device import masked_parts_device
 
+    @cuda.jit
+    def _parts_kernel(order, parent, lc, rc, edge, leafval, xor, run, rh, rl,
+                      n_ref, n_leaves, n_nodes, out):
+        m = numba.int32(0)
+        if cuda.threadIdx.x != 0:
+            return
+        A, B, shared_ct, n_split = masked_parts_device(
+            m, order, parent, lc, rc, edge, leafval, xor, run,
+            rh, rl, numba.int32(n_ref), numba.int32(n_leaves),
+            numba.int32(n_nodes))
+        out[0] = A
+        out[1] = B
+        out[2] = numba.float64(shared_ct)
+        out[3] = numba.float64(n_split)
+
+
+def _device_parts(walk, anchor):
+    """``(A, B, shared, n_splits)`` from one masked sweep on the device."""
     shared = sorted(set(walk.leaf_labels) & set(anchor.leaf_labels))
     ref = build_split_ref(anchor.restrict(shared))
     order, _pos = _build_node_order(walk)
@@ -127,24 +144,9 @@ def _device_parts(walk, anchor):
         out=cuda.to_device(np.zeros(4, dtype=np.float64)),
     )
 
-    @cuda.jit
-    def kernel(order, parent, lc, rc, edge, leafval, xor, run, rh, rl,
-               n_ref, n_leaves, n_nodes, out):
-        m = numba.int32(0)
-        if cuda.threadIdx.x != 0:
-            return
-        A, B, shared_ct, n_split = masked_parts_device(
-            m, order, parent, lc, rc, edge, leafval, xor, run,
-            rh, rl, numba.int32(n_ref), numba.int32(n_leaves),
-            numba.int32(n_nodes))
-        out[0] = A
-        out[1] = B
-        out[2] = numba.float64(shared_ct)
-        out[3] = numba.float64(n_split)
-
-    kernel[1, 32](d["order"], d["parent"], d["lc"], d["rc"], d["edge"],
-                  d["leafval"], d["xor"], d["run"], d["rh"], d["rl"],
-                  len(ref.ref_hashes), n_leaves, n_nodes, d["out"])
+    _parts_kernel[1, 32](d["order"], d["parent"], d["lc"], d["rc"], d["edge"],
+                         d["leafval"], d["xor"], d["run"], d["rh"], d["rl"],
+                         len(ref.ref_hashes), n_leaves, n_nodes, d["out"])
     cuda.synchronize()
     A, B, shared_ct, n_split = d["out"].copy_to_host()
     return float(A), float(B), int(shared_ct), int(n_split), len(shared)
@@ -155,6 +157,13 @@ class TestTheSweepReadsWhatTheHostReads:
 
     @pytest.mark.parametrize("pair", list(itertools.permutations(NAMES, 2)))
     def test_the_branch_score_parts_agree(self, trees, pair):
+        """The device parts equal the host parts on the shared taxa.
+
+        The run heads are the splits of the restricted tree, so they count.  A
+        binary tree on ``n`` leaves holds ``2n - 3`` unrooted splits.  Reading
+        that count off the run heads is what lets the Robinson-Foulds maximum
+        come from the shared taxon count alone.
+        """
         _tt, t = trees
         walk, anchor = t[pair[0]], t[pair[1]]
         want = _shared_parts(walk, anchor)
@@ -164,25 +173,12 @@ class TestTheSweepReadsWhatTheHostReads:
 
         A, B, shared_ct, n_split, n_shared_got = _device_parts(walk, anchor)
         assert n_shared_got == n_shared
+        assert n_split == 2 * n_shared - 3
         # float32 edge lengths and a float32 reference table set the tolerance.
         assert A == pytest.approx(A_want, rel=1e-5)
         assert B == pytest.approx(B_want, rel=1e-5)
         rf = 2.0 * n_split - 2.0 * shared_ct
         assert rf == rf_want
-
-    def test_a_restricted_tree_holds_the_splits_a_binary_tree_holds(self, trees):
-        """The run heads are the splits of the restricted tree, so they count.
-
-        A binary tree on ``n`` leaves holds ``2n - 3`` unrooted splits.  Reading
-        that count off the run heads is what lets the Robinson-Foulds maximum
-        come from the shared taxon count alone.
-        """
-        _tt, t = trees
-        for a, b in itertools.permutations(NAMES, 2):
-            if _shared_parts(t[a], t[b]) is None:
-                continue
-            *_rest, n_split, n_shared = _device_parts(t[a], t[b])
-            assert n_split == 2 * n_shared - 3, (a, b)
 
     @pytest.mark.parametrize("seed", range(6))
     def test_the_parts_agree_on_random_trees(self, seed):

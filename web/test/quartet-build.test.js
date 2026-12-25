@@ -17,6 +17,7 @@ import { assignGenes, chartTable, selectCharts, unplaced } from "../../docs/app/
 import { PlacementFloorError, quartetSampleSize } from "../../docs/app/chart.js";
 import { geneTree } from "../../docs/app/inputs.js";
 import { sha256Hex } from "../../docs/app/digest.js";
+import { optional } from "./optional.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -95,8 +96,12 @@ describe("the pair assessment", { timeout: 600000 }, () => {
     }
   });
 
-  test("of each pair is Python's distance, quality and floor within their bounds", () => {
-    for (const p of F.pairs) {
+  /**
+   * Checks the distance, quality and floor of each pair against Python's.
+   * @param {any[]} pairs
+   */
+  const checkPairs = (pairs) => {
+    for (const p of pairs) {
       const [i, j] = p.pair;
       const got = assessPair(trees[i], trees[j], pairOptions);
       const name = `the pair ${p.labels}`;
@@ -110,7 +115,26 @@ describe("the pair assessment", { timeout: 600000 }, () => {
       }
       expect(got.qual > got.floor, name).toBe(p.passes);
     }
+  };
+
+  // The pairs share one algorithm, and the cost grows with the number of
+  // pairs, so the default test takes four pairs at the ends and the middle of
+  // the label order, and the pairs of the first chosen chart's anchors.
+  const ends = [[0, 1], [0, 9], [4, 5], [8, 9]];
+  const [a, b, c] = F.triples.anchors[0].map((/** @type {string} */ l) => F.labels.indexOf(l));
+  const chosen = [[a, b], [a, c], [b, c]].map(([i, j]) => [Math.min(i, j), Math.max(i, j)]);
+  const some = F.pairs.filter((/** @type {any} */ p) =>
+    [...ends, ...chosen].some(([i, j]) => p.pair[0] === i && p.pair[1] === j));
+
+  test("of some pairs is Python's distance, quality and floor within their bounds", () => {
+    expect(some.length).toBe(6);
+    checkPairs(some);
   });
+
+  test.skipIf(!optional("quartet_full"))(
+    "of each pair is Python's distance, quality and floor within their bounds", () => {
+      checkPairs(F.pairs);
+    });
 
   /**
    * A copy of a tree that holds only its first `keep` taxa under their own

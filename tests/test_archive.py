@@ -22,6 +22,7 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.scheduling import shared_object
 
 
 @pytest.fixture(scope="module")
@@ -252,18 +253,24 @@ class TestLogLGate:
             cell=0.125, n_iters=8000, seed=0, halt=False, **kw,
         ).archive
 
-    def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup):
+    @pytest.fixture
+    def ungated(self, synthetic_setup, tmp_path_factory):
+        """The ungated baseline that both gate tests compare against.  It is
+        surveyed once per suite run, and each test gets its own copy."""
+        return shared_object(tmp_path_factory, "test_archive-ungated",
+                             lambda: self._run(synthetic_setup, logl_margin=None))
+
+    def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup, ungated):
         s = synthetic_setup
-        ungated = self._run(s, logl_margin=None)
         gated = self._run(s, logl_margin=30.0)
         assert gated.n_filled < ungated.n_filled
         ug = np.array([e.logL for e in ungated.elites.values()])
         gd = np.array([e.logL for e in gated.elites.values()])
         assert np.percentile(gd, 10) > np.percentile(ug, 10)
 
-    def test_absolute_floor_bounds_walk_niches(self, synthetic_setup):
+    def test_absolute_floor_bounds_walk_niches(self, synthetic_setup, ungated):
         s = synthetic_setup
-        base = self._run(s, logl_margin=None)
+        base = ungated
         floor = base.best_logL() - 30.0
         gated = self._run(s, logl_floor=floor)
         assert gated.n_filled < base.n_filled
@@ -300,8 +307,10 @@ def _lag1_autocorr(grid) -> float:
     return float(np.corrcoef(a, b)[0, 1])
 
 
-@pytest.fixture(scope="module")
-def repro_pair(synthetic_setup):
+@pytest.fixture
+def repro_pair(synthetic_setup, tmp_path_factory):
+    """Two archives of gene A from two seeds, surveyed once per suite run;
+    each test gets its own copy."""
     s = synthetic_setup
 
     def build(seed):
@@ -312,10 +321,15 @@ def repro_pair(synthetic_setup):
             cell=0.125, logl_margin=None, n_iters=2500, seed=seed, halt=False,
         ).archive
 
-    return build(0), build(1)
+    return shared_object(tmp_path_factory, "test_archive-repro_pair",
+                         lambda: (build(0), build(1)))
 
 
+@pytest.mark.survey_statistics
 class TestArchiveReliability:
+    """Statistical properties of the host survey surface, measured with
+    correlation thresholds on real surveys of one gene."""
+
     def test_spatially_coherent(self, repro_pair):
         # Adjacent niches track each other, so the map is a real surface (~0.71).
         a0, _ = repro_pair
@@ -342,18 +356,26 @@ class TestArchiveReliability:
 # ---------------------------------------------------------------------------
 # Auto-halt on discovery saturation
 
-@pytest.fixture(scope="module")
-def halted_result(synthetic_setup):
+@pytest.fixture
+def halted_result(synthetic_setup, tmp_path_factory):
+    """A survey of gene A that halts on discovery saturation, surveyed once
+    per suite run; each test gets its own copy."""
     s = synthetic_setup
-    return run_archive(
+    return shared_object(tmp_path_factory, "test_archive-halted_result", lambda: run_archive(
         r1=s["r1"], r2=s["r2"], r3=s["r3"],
         alignment=s["alns"]["A"], model=jc69(),
         start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
         cell=0.125, logl_margin=15.0, seed=0, halt_rule="rate",
-    )
+    ))
 
 
+@pytest.mark.survey_statistics
 class TestArchiveConvergence:
+    """The rate halt rule with the shipped thresholds, on a real host survey
+    of up to 60 000 variations.  ``test_driver.py`` tests the halt decision,
+    ``force_full_run`` and the short-budget warning on scripted streams.
+    These tests calibrate the rule on one data set."""
+
     def test_auto_halts_before_budget(self, halted_result):
         r = halted_result
         assert r.halted is True

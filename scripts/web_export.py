@@ -78,6 +78,19 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _release() -> str:
+    """The release part of the installed version (scripts/export_key.py,
+    release_of).  The CI cache of the export is keyed on this part, so the
+    export embeds no more of the version than this."""
+    import importlib.util
+    from hifuku.walker_probe import _version
+    spec = importlib.util.spec_from_file_location("hifuku_export_key",
+                                                  ROOT / "scripts" / "export_key.py")
+    export_key = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(export_key)
+    return export_key.release_of(_version())
+
+
 def _finite(x):
     """A float for JSON, with NaN and the infinities written as None."""
     x = float(x)
@@ -679,9 +692,9 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
         WENDLAND_SUPPORT_FACTOR,
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE,
         ARCHIVE_CELL, QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N, QUARTET_QUALITY_DELTA,
-        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE, QUARTET_X_STAR,
+        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE,
         QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS, WGSL_QUARTET_COLUMN_GROUPS)
-    from hifuku.walker_probe import _version
+    from hifuku.precision import QUARTET_X_STAR
     from hifuku.device_backend import _OCCUPIED
     from hifuku.params import SelectionParams
     from hifuku.precision import anchor_snap
@@ -864,7 +877,7 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
                            "S_BEST": warchive._S_BEST, "S_MIN": warchive._S_MIN,
                            "GAIN_PAIR": warchive._GAIN_PAIR, "MOVES_PAIR": warchive._MOVES_PAIR},
             # The walker probe's rule (hifuku.walker_probe), its buckets, and
-            # the version whose release part keys its cache.
+            # the release that keys its cache.
             "walker_probe_fraction": WALKER_PROBE_FRACTION,
             "walker_probe_smallest": WALKER_PROBE_SMALLEST,
             "walker_probe_bucket_octaves": WALKER_PROBE_BUCKET_OCTAVES,
@@ -877,7 +890,7 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
             # The budget of the page's quick survey.  The full survey's
             # budget is the run's own n_iters, the cap of hifuku run.
             "budget_quick": ARCHIVE_N_ITERS_QUICK,
-            "hifuku_version": _version()},
+            "hifuku_version": _release()},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
         "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],

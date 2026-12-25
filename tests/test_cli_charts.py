@@ -128,26 +128,6 @@ def test_a_pool_of_two_alignments_exits(tmp_path, capsys):
 
 # ---- run collapses the two steps -------------------------------------------
 
-def test_run_produces_a_survey(tmp_path):
-    out = tmp_path / "s.h5"
-    main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-halt"])
-    survey = Survey.load(out)
-    assert survey.charts
-    assert survey.runs[0].surveys
-
-
-def test_save_plan_records_the_selection(tmp_path):
-    out = tmp_path / "s.h5"
-    plan_path = tmp_path / "plan.toml"
-    main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-halt",
-          "--save-plan", str(plan_path)])
-    assert plan_path.exists()
-    assert FrameworkSpec.from_toml(plan_path).charts
-    assert Batch.from_toml(_batch_beside(plan_path)).work
-
-
 def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
     """A run nobody can reconstruct is not a result."""
     first = tmp_path / "a.h5"
@@ -160,6 +140,7 @@ def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
           "--device", "cpu"])
 
     a, b = Survey.load(first), Survey.load(second)
+    assert a.charts and _placed(a)
     assert [c.anchors for c in a.charts] == [c.anchors for c in b.charts]
     assert _placed(a) == _placed(b)
     # The charts are the same charts, not merely the same anchors.
@@ -186,34 +167,17 @@ def test_run_equals_the_two_step_path(tmp_path):
           "--no-halt"])
 
     a, b = Survey.load(one), Survey.load(two)
+    assert a.charts and _placed(a)
     assert a.framework.digest() == b.framework.digest()
+    # The framework digests and the parameters agree, so the two paths ask
+    # the same questions.  That makes the two archives comparable rather
+    # than merely similar.
+    assert sorted(a.index()["task_digest"]) == sorted(b.index()["task_digest"])
     assert _placed(a) == _placed(b)
     for chart, gene in _placed(a):
         ea, eb = a.archive(gene, chart), b.archive(gene, chart)
         assert sorted(ea.elites) == sorted(eb.elites)
         assert ea.best_logL() == pytest.approx(eb.best_logL())
-
-
-def test_the_two_paths_agree_on_the_task_digest(tmp_path):
-    """One command and two commands ask the same questions.
-
-    The framework digests agree, the parameters agree, so the task digests
-    agree. That is what makes the two archives comparable rather than merely
-    similar.
-    """
-    one = tmp_path / "one.h5"
-    main(["run", *_ALNS, str(one), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
-          "--no-halt"])
-    plan_path = tmp_path / "plan.toml"
-    main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
-    two = tmp_path / "two.h5"
-    main(["survey", str(_batch_beside(plan_path)), str(two), "--device", "cpu",
-          "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
-          "--no-halt"])
-
-    a, b = Survey.load(one), Survey.load(two)
-    assert sorted(a.index()["task_digest"]) == sorted(b.index()["task_digest"])
 
 
 def test_run_accepts_a_selection_threshold(tmp_path):
@@ -285,7 +249,10 @@ def test_selection_measures_the_trees_the_framework_builds(tmp_path,
 
 
 @pytest.mark.skipif(not (NCLDV_MARKERS / "capsid.faa").exists(), reason="NCLDV markers absent")
-@pytest.mark.parametrize("order", ["reversed", "shuffled"])
+@pytest.mark.parametrize("order", [
+    # A shuffle of the eleven files moves every position that the reversal
+    # moves, so the reversal finds no fault of its own.
+    pytest.param("reversed", marks=pytest.mark.nested), "shuffled"])
 def test_the_charts_do_not_depend_on_the_order_of_the_files(tmp_path, order):
     """One set of alignments gives the same framework and batch files in any
     order.  The selection and the assignment break ties by position, and a

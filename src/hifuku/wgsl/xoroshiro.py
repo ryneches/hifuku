@@ -16,12 +16,12 @@ import operator
 
 import numpy as np
 
-from hifuku.constants import _UNIT_FLOAT32_SCALE
+from hifuku.precision.formats import UNIT_FLOAT32_SCALE
 
 _MASK = (1 << 64) - 1
 # The jump polynomial that advances a state 2^64 steps, as Numba holds it.
 _JUMP = (0xBEAC0467EBA5FACB, 0xD86B048B86AA9922)
-_UNIT = np.float32(_UNIT_FLOAT32_SCALE)
+_UNIT = np.float32(UNIT_FLOAT32_SCALE)
 
 
 def _rotl(x: int, k: int) -> int:

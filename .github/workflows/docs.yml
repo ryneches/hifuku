@@ -45,11 +45,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[docs,notebook,wgsl]"
 
-      - name: Write the browser application's export
+      - name: Restore or write the browser application's export
         # The page "Try It in Your Browser" runs what this writes into
         # docs/app/data.  It is not in the repository, so the site always
-        # runs the code it is built from.
-        run: make export
+        # runs the code it is built from.  The export job of ci.yml caches
+        # the export under the same key, so a docs build of a commit whose
+        # CI export has finished restores it instead of writing it again.
+        # This workflow and CI start together on a push to main.  So when a
+        # push changes the export inputs, the cache does not yet hold the
+        # export, and this build writes its own.
+        uses: ./.github/actions/browser-export
 
       - name: Set up Node
         # make docs bundles the framework build's worker with esbuild

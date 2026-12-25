@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from tests.conftest import make_archive, make_record, make_run
+from tests.scheduling import shared_object
 
 from hifuku.digest import AB_INITIO
 from hifuku.survey_io import Survey
@@ -259,13 +260,26 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
     """
 
     @pytest.fixture
-    def three_ways(self, synthetic_spec, framework, tmp_path):
+    def three_ways(self, tmp_path_factory):
+        """The three surveys, run once per suite run.  Each test gets its own
+        copy."""
+        return shared_object(tmp_path_factory, "test_lineage-host-three_ways",
+                             lambda: self._three_ways(tmp_path_factory))
+
+    @staticmethod
+    def _three_ways(tmp_path_factory):
         from dataclasses import replace
 
         from hifuku.batch import Batch, WorkSpec
         from hifuku.driver import run_survey
-        from hifuku.survey_io import Run, Survey, SurveyRecord, SurveyRun
+        from hifuku.framework import Framework
+        from hifuku.survey_io import SurveyRun
 
+        from tests.conftest import four_taxon_spec
+
+        folder = tmp_path_factory.mktemp("host-three-ways")
+        synthetic_spec = four_taxon_spec(folder)
+        framework = Framework.build(synthetic_spec)
         batch = Batch(framework=synthetic_spec, label="leg",
                       work=[WorkSpec(chart=0, genes=["gA"])],
                       params=dict(cell=0.05, seed=0, force_full_run=True,
@@ -282,7 +296,7 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
                                resume=first.snapshot)
         _, from_disk = _two_sealed_legs(
             synthetic_spec, framework, "gA", {**batch.params, "n_iters": 1000},
-            "cpu", tmp_path / "legs.h5")
+            "cpu", folder / "legs.h5")
         return whole, in_memory, from_disk
 
     def test_the_second_leg_started_where_the_first_ended(
@@ -298,29 +312,9 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
         whole, _, _ = three_ways
         assert whole.archive.n_filled > 1
 
-    def test_carrying_on_in_memory_lands_where_never_stopping_does(
-            self, three_ways):
-        whole, in_memory, _ = three_ways
-        assert set(in_memory.archive.keys) == set(whole.archive.keys)
-
-    def test_carrying_on_from_a_file_lands_there_too(self, three_ways):
-        whole, _, from_disk = three_ways
-        assert set(from_disk.archive.keys) == set(whole.archive.keys)
-
-    def test_every_route_agrees_on_every_elite(self, three_ways):
-        whole, in_memory, from_disk = three_ways
-        for key in whole.archive.keys:
-            assert in_memory.archive.elites[key].logL == \
-                whole.archive.elites[key].logL
-            assert from_disk.archive.elites[key].logL == \
-                whole.archive.elites[key].logL
-
-    def test_every_route_agrees_on_the_history(self, three_ways):
-        whole, in_memory, from_disk = three_ways
-        assert np.allclose(in_memory.history, whole.history, equal_nan=True)
-        assert np.allclose(from_disk.history, whole.history, equal_nan=True)
-
     def test_every_route_agrees_on_every_tree(self, three_ways):
+        """The result digest holds every niche, tree and log-likelihood bit,
+        so it also covers the niche sets and the elite log-likelihoods."""
         _assert_same_trees(*three_ways)
 
     def test_every_route_agrees_on_the_history_exactly(self, three_ways):
@@ -443,8 +437,15 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
     found 32.
     """
 
-    @pytest.fixture(scope="class")
+    @pytest.fixture
     def three_ways(self, tmp_path_factory):
+        """The three surveys, run once per suite run; each test gets its own
+        copy."""
+        return shared_object(tmp_path_factory, "test_lineage-device-three_ways",
+                             lambda: self._three_ways(tmp_path_factory))
+
+    @staticmethod
+    def _three_ways(tmp_path_factory):
         from dataclasses import replace
 
         from hifuku.batch import Batch, WorkSpec

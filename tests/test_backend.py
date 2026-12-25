@@ -43,6 +43,7 @@ from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.scheduling import shared_object  # noqa: E402
 
 _BACKENDS = ["cpu"]
 if _CUDA:
@@ -131,7 +132,7 @@ def test_every_engine_declares_the_precision_of_what_it_stores(backend):
     """A record copies these, and a comparison between records reads them."""
     precision = backend.caps.precision
     assert set(precision) == {"logL", "z", "lam", "edge_len"}
-    from hifuku.constants import FLOAT_TYPES
+    from hifuku.precision import FLOAT_TYPES
     assert set(precision.values()) <= set(FLOAT_TYPES)
 
 
@@ -397,23 +398,16 @@ def _reproducibility_params(backend, ctx):
                    n_iters=_RACING_BUDGET[backend.caps.name])
 
 
-def test_the_same_seed_gives_the_same_archive(backend, ctx):
+def test_the_same_seed_gives_the_same_archive(racing_pair):
     """A survey is a function of its inputs.
 
     The plan builds a task key from the run parameters and expects a worker on
     another host to rebuild the same result from the same plan.  A survey that
     varies between runs cannot support that.
     """
-    def run():
-        fresh = type(backend)()
-        result = run_survey(fresh, ctx, _reproducibility_params(fresh, ctx),
-                            monitor=False)
-        return result.archive, _archive_digest(result.archive)
-
-    first, first_digest = run()
-    _second, second_digest = run()
-    assert first.n_filled >= _MIN_NICHES_TO_RACE, first.n_filled
-    assert first_digest == second_digest
+    first, second = racing_pair
+    assert first["n_filled"] >= _MIN_NICHES_TO_RACE, first["n_filled"]
+    assert first["digest"] == second["digest"]
 
 
 class _RecordsKeys:
@@ -450,7 +444,28 @@ def _record_a_survey(backend, ctx):
     return recorder, result
 
 
-def test_the_key_list_the_driver_holds_is_ordered(backend, ctx):
+@pytest.fixture
+def racing_pair(backend, ctx, tmp_path_factory):
+    """Two racing-budget surveys on the engine of ``backend``, each on a
+    fresh backend and recorded by :class:`_RecordsKeys`.
+
+    The two surveys run once per suite run for each engine.  Each test gets
+    its own copy of what they gave: the key slices, the key list, the archive
+    digest and the niche count of each run.
+    """
+    def build():
+        runs = []
+        for _ in range(2):
+            recorder, result = _record_a_survey(backend, ctx)
+            runs.append(dict(slices=recorder.slices, key_list=recorder.key_list,
+                             digest=_archive_digest(result.archive),
+                             n_filled=result.archive.n_filled))
+        return runs
+    return shared_object(tmp_path_factory,
+                         f"test_backend-racing-{backend.caps.name}", build)
+
+
+def test_the_key_list_the_driver_holds_is_ordered(racing_pair):
     """Parent selection indexes this list, so its order steers the search.
 
     A device appends a key from whichever thread wins the slot counter, so the
@@ -460,13 +475,13 @@ def test_the_key_list_the_driver_holds_is_ordered(backend, ctx):
     of a survey holds the seed alone, and one key is sorted whatever the device
     did.
     """
-    recorder, result = _record_a_survey(backend, ctx)
-    assert result.archive.n_filled >= _MIN_NICHES_TO_RACE
-    for i, keys in enumerate(recorder.slices):
+    first, _second = racing_pair
+    assert first["n_filled"] >= _MIN_NICHES_TO_RACE
+    for i, keys in enumerate(first["slices"]):
         assert np.array_equal(keys, np.sort(keys)), f"slice {i} is unsorted"
 
 
-def test_the_key_list_is_the_same_on_every_run(backend, ctx):
+def test_the_key_list_is_the_same_on_every_run(racing_pair):
     """The list parent selection indexes is a function of the run parameters.
 
     The archive digest sorts before it compares, so two runs can agree on it
@@ -476,10 +491,9 @@ def test_the_key_list_is_the_same_on_every_run(backend, ctx):
     returns keys has to keep this true or the search stops being reproducible,
     whatever the final archive looks like.
     """
-    first, first_result = _record_a_survey(backend, ctx)
-    second, _second_result = _record_a_survey(backend, ctx)
-    assert first_result.archive.n_filled >= _MIN_NICHES_TO_RACE
-    assert np.array_equal(first.key_list, second.key_list)
+    first, second = racing_pair
+    assert first["n_filled"] >= _MIN_NICHES_TO_RACE
+    assert np.array_equal(first["key_list"], second["key_list"])
 
 
 # ---- what replaced the whole-survey comparison -----------------------------

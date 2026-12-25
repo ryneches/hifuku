@@ -21,6 +21,11 @@ _DEVICE_HELP = (
     "the engine (default %(default)s: CUDA when it is there, then a GPU "
     "through WebGPU, then the CPU)")
 
+_THREADS_HELP = (
+    "the most CPU threads that BLAS and Numba each use (default: each CPU "
+    "that the process can run on, or the environment variable "
+    "HIFUKU_THREADS). Give 1 when many processes share the CPUs")
+
 _DATA_HELP = (
     "a folder to search for an alignment that the survey file does not hold "
     "and that is not at its recorded path; the file is found by its digest. "
@@ -918,10 +923,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Phylogenetic tree-space survey by likelihood.",
     )
     sub = parser.add_subparsers(dest="command", metavar="<command>")
+    # Each command takes --threads.
+    threads = argparse.ArgumentParser(add_help=False)
+    threads.add_argument("--threads", type=int, default=None, metavar="N",
+                         help=_THREADS_HELP)
 
     from hifuku.constants import METRIC_W, MIN_TAXON_OCCUPANCY
     p = sub.add_parser(
-        "survey",
+        "survey", parents=[threads],
         help="Survey genes onto charts, from a plan file or from alignments.")
     p.add_argument("alignments", nargs="+",
                    help="a batch file (.toml), or the FASTA alignments to pool")
@@ -959,7 +968,7 @@ def build_parser() -> argparse.ArgumentParser:
     from hifuku.params import ArchiveParams, GpuParams, SelectionParams
 
     pc = sub.add_parser(
-        "charts",
+        "charts", parents=[threads],
         help="Choose anchor charts from a pool of alignments and write a plan.")
     pc.add_argument("alignments", nargs="+", help="the FASTA alignments to pool")
     pc.add_argument("--out", required=True, metavar="FRAMEWORK.toml",
@@ -984,7 +993,8 @@ def build_parser() -> argparse.ArgumentParser:
     pc.set_defaults(func=_cmd_charts)
 
     pr = sub.add_parser(
-        "run", help="Choose charts and survey them in one step.")
+        "run", parents=[threads],
+        help="Choose charts and survey them in one step.")
     pr.add_argument("alignments", nargs="+", help="the FASTA alignments to pool")
     pr.add_argument("output", help="output survey file (.h5)")
     pr.add_argument("--model", default="auto",
@@ -1029,7 +1039,8 @@ def build_parser() -> argparse.ArgumentParser:
     pf_sub = pf.add_subparsers(dest="framework_command", metavar="<verb>")
 
     pfw = pf_sub.add_parser(
-        "write", help="Write a framework recipe from a pool of alignments.")
+        "write", parents=[threads],
+        help="Write a framework recipe from a pool of alignments.")
     pfw.add_argument("alignments", nargs="+",
                      help="the FASTA alignments to pool")
     pfw.add_argument("--out", required=True, metavar="FRAMEWORK.toml")
@@ -1051,7 +1062,7 @@ def build_parser() -> argparse.ArgumentParser:
     pfw.set_defaults(func=_cmd_framework_write)
 
     pfb = pf_sub.add_parser(
-        "build",
+        "build", parents=[threads],
         help="Build a framework recipe into a project file holding no runs.")
     pfb.add_argument("spec", metavar="FRAMEWORK.toml")
     pfb.add_argument("--out", required=True, metavar="PROJECT.h5")
@@ -1063,7 +1074,8 @@ def build_parser() -> argparse.ArgumentParser:
     pfb.set_defaults(func=_cmd_framework_build)
 
     pm = sub.add_parser(
-        "merge", help="Combine survey files that share a framework.")
+        "merge", parents=[threads],
+        help="Combine survey files that share a framework.")
     pm.add_argument("output", metavar="OUT.h5")
     pm.add_argument("inputs", nargs="+", metavar="IN.h5")
     pm.add_argument("--link", action="store_true",
@@ -1079,17 +1091,19 @@ def build_parser() -> argparse.ArgumentParser:
     pm.set_defaults(func=_cmd_merge)
 
     p_info = sub.add_parser(
-        "info", help="Print this machine, the engines that can run on it, and "
-                     "the installed packages.")
+        "info", parents=[threads],
+        help="Print this machine, the engines that can run on it, and the "
+             "installed packages.")
     p_info.set_defaults(func=_cmd_info)
 
     p_inspect = sub.add_parser(
-        "inspect", help="Print a summary of a survey file.")
+        "inspect", parents=[threads],
+        help="Print a summary of a survey file.")
     p_inspect.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
     p_inspect.set_defaults(func=_cmd_inspect)
 
     p_verify = sub.add_parser(
-        "verify",
+        "verify", parents=[threads],
         help="Check every seal, run id and link of a survey file, and replay "
              "the legs named.")
     p_verify.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
@@ -1113,6 +1127,11 @@ def main(argv: "list[str] | None" = None) -> None:
     if func is None:
         parser.print_help(sys.stderr)
         sys.exit(1)
+    if args.threads is not None:
+        if args.threads < 1:
+            parser.error(f"--threads must be at least 1, not {args.threads}")
+        from hifuku.threads import set_threads
+        set_threads(args.threads)
     import warnings
     with warnings.catch_warnings():
         warnings.showwarning = _show_warning

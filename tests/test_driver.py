@@ -1165,8 +1165,9 @@ class TestScaledGate:
     def test_the_default_reproduces_the_old_fixed_margin_at_400_sites(self):
         from hifuku.driver import _floor
 
-        assert -_floor(ArchiveParams(), 0.0, 400) == pytest.approx(
-            constants.ARCHIVE_LOGL_MARGIN)
+        from tests.tolerances import ARCHIVE_LOGL_MARGIN
+
+        assert -_floor(ArchiveParams(), 0.0, 400) == pytest.approx(ARCHIVE_LOGL_MARGIN)
 
     def test_an_explicit_margin_overrides_the_scaling(self):
         from hifuku.driver import _floor

@@ -23,10 +23,8 @@ from hifuku.utils import (
     density_radius,
     elite_arrays,
     elite_frame,
-    out_of_plane_residual,
     shepard_grid,
     triangle_path,
-    usable_mask,
     wendland_grid,
     wendland_weight,
 )
@@ -164,25 +162,6 @@ class TestConversions:
             barycentric_to_cartesian(0.3, 0.3, np.zeros((2, 2)))
 
 
-class TestResidual:
-    def test_recovers_perpendicular_lift(self):
-        # In-plane point plus a known out-of-plane height h.
-        rng = np.random.default_rng(1)
-        xq = rng.uniform(0, 2, 200)
-        yq = rng.uniform(0, 1.5, 200)
-        h = rng.uniform(0, 0.4, 200)
-        s = []
-        for p in _PTS:
-            s.append(np.sqrt((xq - p[0]) ** 2 + (yq - p[1]) ** 2 + h ** 2))
-        z = out_of_plane_residual(s[0], s[1], s[2], _TRI)
-        assert np.allclose(z, h, atol=1e-9)
-
-    def test_planar_point_has_zero_residual(self):
-        s = [np.hypot(0.7 - p[0], 0.6 - p[1]) for p in _PTS]
-        z = out_of_plane_residual(s[0], s[1], s[2], _TRI)
-        assert float(z) < 1e-9
-
-
 class TestOverlays:
     def test_anchor_corners_cartesian_and_barycentric(self):
         assert np.allclose(anchor_corners(_TRI, "cartesian"), _PTS)
@@ -197,31 +176,6 @@ class TestOverlays:
     def test_bad_space_raises(self):
         with pytest.raises(ValueError):
             anchor_corners(_TRI, "polar")
-
-
-class TestUsableMask:
-    def test_absolute_floor(self):
-        m = usable_mask(np.array([-100.0, -90.0, -80.0, -70.0]), logl_floor=-85.0)
-        assert list(m) == [False, False, True, True]
-
-    def test_relative_margin(self):
-        m = usable_mask(np.array([-100.0, -90.0, -80.0, -70.0]), logl_margin=15.0)
-        assert list(m) == [False, False, True, True]   # best -70, floor -85
-
-    def test_z_ceiling(self):
-        m = usable_mask(np.zeros(3), np.array([0.1, 0.5, 0.9]), z_max=0.6)
-        assert list(m) == [True, True, False]
-
-    def test_z_max_requires_z(self):
-        with pytest.raises(ValueError):
-            usable_mask(np.zeros(3), z_max=0.5)
-
-    def test_combined_on_series(self):
-        import pandas as pd
-        df = pd.DataFrame({"logL": [-100.0, -80.0, -72.0, -70.0],
-                           "z": [0.1, 0.2, 0.9, 0.1]})
-        m = usable_mask(df["logL"], df["z"], logl_margin=15.0, z_max=0.5)
-        assert list(m) == [False, True, False, True]
 
 
 class TestEliteExtractors:

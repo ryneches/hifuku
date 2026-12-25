@@ -48,6 +48,7 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.backend`](backend.md) | `Backend`, `Capabilities`, `Stats`, `RunContext` |
 | [`hifuku.device_backend`](backend.md#device-engines) | `DeviceBackend`, `DeviceHandle` |
 | [`hifuku.walk_state`](backend.md#walk-state) | `flatten_host`, `canonical_flat`, `relabel_to`, `tree_from_state`, `device_grid` |
+| [`hifuku.threads`](system.md#cpu-threads) | `set_threads`, `get_threads` |
 | [`hifuku.driver`](driver.md) | `run_survey`, `fit_survey`, `ArchiveResult` |
 | [`hifuku.halt`](halt.md) | `qd_halts`, `growth_exponent`, `fit_models`, `budget_message` |
 | [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |
@@ -58,3 +59,4 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.batch`](batch.md) | `Batch`, `WorkSpec`, `SurveyTask` |
 | [`hifuku.survey_io`](survey_io.md) | `Survey`, `Run`, `SurveyRecord`, `SurveyRun`, `Ordination` |
 | [`hifuku.analysis`](analysis.md) | `load`, `run_chain`, `qd_history`, `hypsometric_curve`, `explored_edge` |
+| [`hifuku.precision`](precision.md) | `ASSUMPTIONS`, `UNIT_ROUNDOFF`, `gamma_bound`, `quartet_jsd_error` |

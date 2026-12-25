@@ -106,13 +106,30 @@ class TestTheTreeIsTheOnlyState:
             assert name not in fields, name
 
 
+if _CUDA:
+    from hifuku.metric.device import masked_parts_device
+
+    @cuda.jit
+    def _parts_kernel(order, parent, lc, rc, edge, leafval, xor, run, rh, rl,
+                      n_ref, n_leaves, n_nodes, out):
+        if cuda.threadIdx.x != 0:
+            return
+        A, B, shared, n_split = masked_parts_device(
+            numba.int32(0), order, parent, lc, rc, edge, leafval, xor, run,
+            rh, rl, numba.int32(n_ref), numba.int32(n_leaves),
+            numba.int32(n_nodes))
+        out[0] = A
+        out[1] = B
+        out[2] = numba.float64(shared)
+        out[3] = numba.float64(n_split)
+
+
 @cuda_required
 class TestTheSweepReadsWhatTheHostComputes:
     """One taxon set, so no restriction: the plain branch-score scalars."""
 
     def parts(self, walk, anchor):
         from hifuku.chain_tree import _build_node_order
-        from hifuku.metric.device import masked_parts_device
 
         ref = build_split_ref(anchor)
         order, _pos = _build_node_order(walk)
@@ -133,24 +150,11 @@ class TestTheSweepReadsWhatTheHostComputes:
             out=cuda.to_device(np.zeros(4, dtype=np.float64)),
         )
 
-        @cuda.jit
-        def kernel(order, parent, lc, rc, edge, leafval, xor, run, rh, rl,
-                   n_ref, n_leaves, n_nodes, out):
-            if cuda.threadIdx.x != 0:
-                return
-            A, B, shared, n_split = masked_parts_device(
-                numba.int32(0), order, parent, lc, rc, edge, leafval, xor, run,
-                rh, rl, numba.int32(n_ref), numba.int32(n_leaves),
-                numba.int32(n_nodes))
-            out[0] = A
-            out[1] = B
-            out[2] = numba.float64(shared)
-            out[3] = numba.float64(n_split)
-
-        kernel[1, 32](args["order"], args["parent"], args["lc"], args["rc"],
-                      args["edge"], args["leafval"], args["xor"], args["run"],
-                      args["rh"], args["rl"], len(ref.ref_hashes), n_leaves,
-                      n_nodes, args["out"])
+        _parts_kernel[1, 32](args["order"], args["parent"], args["lc"],
+                             args["rc"], args["edge"], args["leafval"],
+                             args["xor"], args["run"], args["rh"], args["rl"],
+                             len(ref.ref_hashes), n_leaves, n_nodes,
+                             args["out"])
         cuda.synchronize()
         A, B, shared, n_split = args["out"].copy_to_host()
         return float(A), float(B), int(shared), int(n_split), ref

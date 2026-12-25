@@ -509,6 +509,7 @@ def treespace_fixture() -> dict:
     from hifuku.fidelity import minimum_spanning_tree, mst_extension
     from hifuku.metric.branch_score import BranchScoreMetric
     from hifuku.ordination import split_coordinates
+    from hifuku.precision import HOST_TRIG_DOMAIN
     from hifuku.taxa import TaxonTable
     from hifuku.tree_io import read_tree
     rng = random.Random(2031)
@@ -530,7 +531,13 @@ def treespace_fixture() -> dict:
         trees = [read_tree(t, tt, from_string=True) for t in texts]
         for w in (METRIC_W, 0.0, 1.0):
             V = split_coordinates(trees, BranchScoreMetric(w=w))
-            # A map: the first two coordinates, with a fixed perturbation.
+            # A map: the first two coordinates, with a fixed perturbation.  The
+            # fixture's tolerance uses HOST_TRIG_ERROR, which holds only up to
+            # HOST_TRIG_DOMAIN.
+            if 5 * (len(V) - 1) > HOST_TRIG_DOMAIN:
+                raise ValueError(
+                    f"a cloud of {len(V)} trees passes arguments up to {5 * (len(V) - 1)} "
+                    f"to sin and cos, past HOST_TRIG_DOMAIN = {HOST_TRIG_DOMAIN}.")
             xy = V[:, :2] + np.array([[math.sin(3 * i), math.cos(5 * i)] for i in range(len(V))]) * 0.01
             cases.append({"trees": texts, "w": w, "width": int(V.shape[1]),
                           "coords": [float(x) for x in V.ravel()],

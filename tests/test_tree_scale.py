@@ -4,10 +4,26 @@ A neighbor-joining tree over a few thousand taxa can be almost fully
 unbalanced, so its depth grows with the taxon count.  These tests use a
 caterpillar tree, which is the deepest shape a given taxon count allows.
 """
+import sys
+
 import numpy as np
 import pytest
 
 from hifuku.synthetic_trees import caterpillar
+
+#: The recursion limit CPython starts with.
+_DEFAULT_RECURSION_LIMIT = 1000
+
+
+def _depth(tree):
+    """The largest count of edges from a leaf to the root."""
+    deepest = 0
+    for leaf in range(tree.n_leaves):
+        edges, node = 0, leaf
+        while tree.parent[node] >= 0:
+            edges, node = edges + 1, int(tree.parent[node])
+        deepest = max(deepest, edges)
+    return deepest
 
 
 class TestDeepTreeRestriction:
@@ -49,11 +65,26 @@ class TestDeepTreeMoves:
             tt.require(label)
         return tt
 
-    def test_spr_move_survives_deep_tree(self):
+    @pytest.mark.parametrize(
+        "n", [1100, pytest.param(2339, marks=pytest.mark.scale_full)])
+    def test_spr_move_survives_deep_tree(self, n):
+        """The tree is deeper than the default recursion limit, so a recursive
+        walk fails on it.
+
+        A test that runs before this one in the same process can raise the
+        limit, so this test sets the default limit for the move.
+        """
         from hifuku.moves import spr_move
-        tree = caterpillar(2339)
+        tree = caterpillar(n)
+        assert _depth(tree) > _DEFAULT_RECURSION_LIMIT
         rng = np.random.default_rng(0)
-        result, _log_hastings = spr_move(tree, self._table(tree), rng)
+        table = self._table(tree)
+        restore = sys.getrecursionlimit()
+        sys.setrecursionlimit(_DEFAULT_RECURSION_LIMIT)
+        try:
+            result, _log_hastings = spr_move(tree, table, rng)
+        finally:
+            sys.setrecursionlimit(restore)
         assert result.n_leaves == tree.n_leaves
 
     def test_nni_move_survives_deep_tree(self):

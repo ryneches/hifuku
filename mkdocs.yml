@@ -112,6 +112,7 @@ nav:
     - Survey IO: api/survey_io.md
     - Survey Analysis: api/analysis.md
     - WGSL Kernels: api/wgsl.md
+    - Precision and Rounding Bounds: api/precision.md
   - Theory:
     - theory/index.md
     - "Stopping a Survey: Settings and Trade-offs": theory/halt.md

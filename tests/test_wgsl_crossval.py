@@ -1,9 +1,8 @@
 """The WGSL and CUDA engines agree within the bounds their precisions give."""
-import numpy as np
 import pytest
 
-from hifuku.constants import UNIT_ROUNDOFF, WGSL_WORKGROUP_SIZE
-from hifuku.precision import _gamma, coarser, pruning_log_error, weighted_product_log_error
+from hifuku.constants import WGSL_WORKGROUP_SIZE
+from hifuku.precision import coarser, engine_total_difference_error
 from hifuku.substitution import jc69, wag
 from tests.likelihood_cases import MODELS as LIKELIHOOD_MODELS
 from tests.likelihood_cases import random_case
@@ -22,13 +21,8 @@ MODELS = {**LIKELIHOOD_MODELS, "wag": (wag, "AA")}
 
 def _bound(tree, aln, model, patterns, kind):
     """Both engines' pruning bounds, the product bound and the CUDA sum."""
-    weights = aln.weights.astype(np.float64)
-    per = [2 * pruning_log_error(tree.n_leaves, model.n_states, kind, abs(x)) for x in patterns]
-    summed = float(np.dot(weights, np.abs(patterns)))
-    return (float(np.dot(weights, per))
-            + weighted_product_log_error(aln.weights.astype(np.uint32), np.abs(patterns),
-                                         WGSL_WORKGROUP_SIZE)
-            + _gamma(len(patterns) + 1, UNIT_ROUNDOFF["float64"]) * summed)
+    return engine_total_difference_error(tree.n_leaves, model.n_states, kind, aln.weights,
+                                         patterns, WGSL_WORKGROUP_SIZE)
 
 
 @pytest.mark.parametrize("name", MODELS)

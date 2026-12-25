@@ -1,9 +1,13 @@
 """
 Centralized constants for the elite-archive tree-space survey.
 
-Every fixed numeric value used across the survey lives here, grouped by purpose.
-Some are STRUCTURAL (compile-time literals baked into device-kernel array shapes)
-and cannot change without editing the kernels; the rest are tuning defaults.
+Every value here is one that someone can reasonably change: a tuning knob, a
+default, a declared margin or a threshold, each with its reason.  The values are
+grouped by purpose.  Some are STRUCTURAL (compile-time literals baked into
+device-kernel array shapes) and cannot change without editing the kernels.
+
+Fixed facts are in :mod:`hifuku.precision`: the facts of the number formats, the
+error rates of hifuku's own arithmetic, and the platform assumptions.
 """
 from __future__ import annotations
 
@@ -25,43 +29,20 @@ JACOBI_MAX_SWEEPS: int = 50
 # Per-node rescaling floor for float32 partials (never switch partials to f64).
 _RESCALE_THRESHOLD: float = 1e-20
 
-# ---- Random draws ----
-# Scale that turns the top 24 bits of a 64-bit draw into a float32 in [0, 1).
-# A float32 significand holds 24 bits, so taking 24 gives a largest value of
-# (2**24 - 1) * 2**-24, the largest float32 below one, and both operands of the
-# product are exactly representable.  Keeping more bits than the significand
-# holds rounds the top of the range up to exactly 1.0.
-# Ref: goualard2022drawing.
-_UNIT_FLOAT32_SCALE: float = 2.0 ** -24
-
-# ---- Rounding error ----
-# The float types that a recorded precision can name, coarsest first.
-# "float-float" is a value held as two float32 parts (the WGSL engine).
-FLOAT_TYPES: tuple = ("float32", "float-float", "float64")
-# The unit roundoff of each float type: half its machine epsilon, and the largest
-# relative error of rounding a real number in range to the nearest float.  It
-# shares a magnitude with _UNIT_FLOAT32_SCALE, which is a draw scale and moves
-# independently.
-# Ref: higham2002accuracy (Theorem 2.2).
-UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
-# The compensated sum Python uses for floats, which accumulates its corrections
-# separately (the variant of Kielbasinski and of Neumaier), keeps each term within
-# this many unit roundoffs of its exact value, provided that n^2 u is at most the
-# limit.
-# Ref: higham2002accuracy (section 4.3, p. 85, eq. 4.10).
-_COMPENSATED_SUM_TERM: float = 2.1
-_COMPENSATED_SUM_LIMIT: float = 0.1
+# ---- WebGPU engine ----
 # The bind group that holds the runtime zero of the WGSL float-float library.
 # Group 0 belongs to each kernel's own buffers, so the library's binding cannot
 # collide with them.
 WGSL_RUNTIME_GROUP: int = 1
 
-#: The limits that the WebGPU specification grants every device unless a
-#: page asks for more: the largest storage buffer that one binding holds, the
-#: largest buffer, the largest workgroup count of one dispatch dimension, and
-#: the largest workgroup memory of one kernel, in bytes.
-#: A survey exported for the browser is sized to these, so that it runs on
-#: any WebGPU device.
+#: The device limits that hifuku requests for a survey exported for the
+#: browser: the largest storage buffer that one binding holds, the largest
+#: buffer, the largest workgroup count of one dispatch dimension, and the
+#: largest workgroup memory of one kernel, in bytes.  The export is sized to
+#: these, so that it runs on any WebGPU device.  hifuku chooses to request the
+#: default limits.  The values are the default limits of the W3C WebGPU
+#: specification (its table of limits), which every device grants unless a
+#: page asks for more.
 WEBGPU_DEFAULT_LIMITS: dict = {"storage": 134217728, "buffer": 268435456,
                                "workgroups": 65535, "workgroup_storage": 16384}
 
@@ -98,140 +79,57 @@ QUARTET_PAIR_THREADS: int = 64
 # 16,384, and 0.29 s and 0.060 s at 65,536; on llvmpipe 9.8 s and 0.11 s,
 # 8.4 s and 0.34 s, and 15.0 s and 2.1 s.
 QUARTET_PAIR_SUBMIT: int = 16384
-# The largest value of path_edges + N + 1 for which the float32 bound of the
-# WGSL quartet pair kernel holds, with N the quartet count of the sample.  It
-# is u / (2 w) for the float32 unit roundoff u = 2^-24 and the float64
-# division error w = 2^-53 (section 1d of
-# docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py).
-QUARTET_PAIR_SIZE_LIMIT: int = 2 ** 28
 # The compiled WGSL pipelines kept for reuse, least recently used first out.
 # A kernel whose source holds per-call sizes or offsets compiles once for each
 # distinct source, so the cache needs a bound.  A survey runs a few dozen
 # distinct kernels, which this holds with room to spare.
 WGSL_PIPELINE_CACHE_SIZE: int = 256
-# The WGSL pruning kernel returns each pattern's exponent to the host as an f32,
-# and the product kernel takes it back as one.  An f32 holds every integer below
-# 2^24 exactly, so the host refuses a tree whose exponent could reach this.
-WGSL_EXPONENT_TRANSFER_LIMIT: int = 2 ** 24
 # Every exponent inside the WGSL product kernel is an i32, whose range ends at
 # 2^31.  The host refuses an input whose exponents could reach this smaller
 # limit, which leaves a factor of two for the sums of the tree reduction.
 WGSL_PRODUCT_EXPONENT_LIMIT: int = 2 ** 30
-# The domains on which the WGSL TwoSum and TwoProduct are exact.  A WGSL
-# implementation may flush a subnormal operand, result or error to zero, so
-# each must be zero or normal.  TwoSum: each operand zero or at least
-# FF_TWO_SUM_MIN = 2^(e_min + p - 1) in magnitude, so that every value is a
-# multiple of 2^e_min.  TwoProduct: normal factors with |a b| at least
-# FF_TWO_PROD_MIN = 2^(e_min + 2p - 1), so that the error is a multiple of
-# 2^e_min.  For float32, e_min = -126 and p = 24.  With gradual underflow the
-# product bound would be 2^(e_min + p); flushing raises it by p - 1.
-# Ref: joldes2017tight (p. 3); derived in
-# docs/theory/algebra/joldes2017tight-error-free-domain.py.
-FF_TWO_SUM_MIN: float = 2.0 ** -103
-FF_TWO_PROD_MIN: float = 2.0 ** -79
-# The relative error bound of one float-float addition, ff_add, which is
-# AccurateDWPlusDW with its 2Sums done as a comparison and Fast2Sum.  The
-# bound holds for p >= 3 and is asymptotically optimal.
-# Ref: joldes2017tight (Theorem 3.1, p. 7; p. 3 for the Fast2Sum form);
-# muller2022formalization (Property 2.2, p. 5).
-FF_ADD_RELATIVE_ERROR: float = (
-    3 * UNIT_ROUNDOFF["float32"] ** 2 / (1 - 4 * UNIT_ROUNDOFF["float32"]))
-# The relative error bound of one float-float multiplication, ff_mul, which is
-# DWTimesDW1, or DWTimesDW2 when a compiler contracts it to an fma.  Both
-# bounds assume rounding to nearest, which the WGSL specification does not
-# promise and hifuku.wgsl.device.rounds_to_nearest checks; the specification
-# also names no tie-breaking rule, so this is the larger of the two bounds
-# that hold for any rule: 11u^2 / (2 (1 + u)^2)
-# for DWTimesDW1 (p >= 6) and 5u^2 / (1 + u)^2 for DWTimesDW2 (p >= 5).
-# Ref: muller2022formalization (Theorems 2.7 and 2.8, p. 9).
-# The chain bounds that use both constants are derived in
-# docs/theory/algebra/joldes2017tight-ff-chain-bounds.py.
-FF_MUL_RELATIVE_ERROR: float = (
-    11 * UNIT_ROUNDOFF["float32"] ** 2 / (2 * (1 + UNIT_ROUNDOFF["float32"]) ** 2))
-# The unit roundoff of float-float arithmetic: the larger of the bounds of its
-# sum and product, so that each satisfies the standard model with it.
-# Derived in docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
-UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
-# The error of the operations and library functions that a computation at each
-# precision uses, beyond the unit roundoff of +, - and *.  One unit in the last
-# place (ULP) of a result y is at most 2u |y|.
-#   "division": the relative error of a division.
-#   "sqrt": the relative error of a square root.
-#   "exp": (e0, e1); the computed exp(-x) has relative error at most e0 + e1 x
-#       for a normal result.
-#   "log": (a_l, r_l); the computed log(y) has error at most a_l + r_l |log y|.
-#       At float64 a computed log1p also has relative error at most r_l.  At
-#       float32 the figures have no source for log1p, because WGSL has none,
-#       so a device log1p needs its own sourced figure.
-#   "min_normal": the smallest normal number.
-# float64 is the host.  Division and sqrt are correctly rounded (IEEE 754).
-# exp, log, log1p, log2 and cosh are taken as 2 ULP (4u): the largest maximum
-# known error that the GNU C Library manual lists for these functions in
-# double precision on x86_64 and AArch64 (its table of known maximum errors of
-# the math functions).  The list holds measured errors, not guarantees, and
-# it does not list log2.  So the value is an assumption.
-# float32 is a device, with the figures of the WGSL specification for f32
-# (section 15.7.4.1): a division within 2.5 ULP, sqrt inherited from
-# 1 / inverseSqrt (inverseSqrt within 2 ULP, then the division), exp within
-# 3 + 2|x| ULP, and log within an absolute 2^-21 on [0.5, 2] and 3 ULP outside.
-# The CUDA guide (section 5.6) gives, for the float32 functions that numba
-# calls without fastmath, the largest observed distance from the correctly
-# rounded result: 0 ULP for a division and for sqrtf (IEEE 754), 2 ULP for
-# expf and 1 ULP for logf.  With the half ULP of the correct rounding, each is
-# within the WGSL figure above, so the same figures cover the CUDA engine.
-# The guide states that these are measured errors, not guarantees.  The fast
-# intrinsics (__logf: 3 ULP outside [0.5, 2] from the correctly rounded
-# result) are not covered, so a CUDA kernel of this bound must not use
-# fastmath.
-# Ref: w3c2026wgsl (section 15.7.4.1); glibc_manual (known maximum errors of
-# the math functions); cuda_math_accuracy (section 5.6, the accuracy tables);
-# higham2002accuracy (Theorem 2.2).
-ARITHMETIC_ERROR: dict = {
-    "float64": {
-        "division": UNIT_ROUNDOFF["float64"],
-        "sqrt": UNIT_ROUNDOFF["float64"],
-        "exp": (4 * UNIT_ROUNDOFF["float64"], 0.0),
-        "log": (0.0, 4 * UNIT_ROUNDOFF["float64"]),
-        "min_normal": 2.0 ** -1022,
-    },
-    "float32": {
-        "division": 5 * UNIT_ROUNDOFF["float32"],
-        "sqrt": ((1 + 5 * UNIT_ROUNDOFF["float32"])
-                 / (1 - 4 * UNIT_ROUNDOFF["float32"]) - 1),
-        "exp": (6 * UNIT_ROUNDOFF["float32"], 4 * UNIT_ROUNDOFF["float32"]),
-        "log": (2.0 ** -21, 6 * UNIT_ROUNDOFF["float32"]),
-        "min_normal": 2.0 ** -126,
-    },
-}
-# The relative error of the host hypot of two float64 numbers, in Python
-# (math.hypot) and in JavaScript (Math.hypot).  Neither language specifies the
-# accuracy of its hypot, so the value is an assumption, not a sourced value:
-# 2 ULP, the figure that ARITHMETIC_ERROR gives the float64 exp.  The bound on
-# two readings of the chart misfit uses it
-# (hifuku.precision.quartet_misfit_error).
-HOST_HYPOT_ERROR: float = 4 * UNIT_ROUNDOFF["float64"]
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand
 # in a product is then a multiple of 2^e_min, whether or not the compiler
 # fuses the cross terms, so every TwoSum is exact on a device that flushes
 # subnormal values.  The relative change is below 2 FF_LOW_PART_MIN = 2^-78
-# for each product.  It shares a magnitude with FF_TWO_PROD_MIN and moves
-# independently.
+# for each product.  It shares a magnitude with FF_TWO_PROD_MIN
+# (hifuku.precision) and moves independently.
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
 # Ref: joldes2017tight (p. 3).
 FF_LOW_PART_MIN: float = 2.0 ** -79
+# The relative error that the derivations of the WGSL float-float expm1 and
+# reciprocal square root choose as their target: the truncation error of the
+# Taylor polynomial of the expm1, and the exact-arithmetic error after the
+# Newton steps of the reciprocal square root, are each below it.  The value is
+# chosen near the float-float precision.  A change to it needs the two
+# derivations run again, which can change FF_EXPM1_TERMS and
+# FF_RSQRT_NEWTON_STEPS.
+# Used in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py and
+# docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+FF_TRUNCATION_TARGET: float = 2.0 ** -48
 # The degree of the Taylor polynomial of the float-float expm1 of the WGSL
 # engine: the smallest N whose relative truncation error,
-# |r|^N e^(2|r|) / (N+1)!, is below 2^-48 for |r| up to ln 2 / 2.
+# |r|^N e^(2|r|) / (N+1)!, is below FF_TRUNCATION_TARGET for |r| up to
+# ln 2 / 2.
 # The argument at or below which that expm1 returns -1: the largest integer L
 # with e^L <= 2^-50.
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
 FF_EXPM1_TERMS: int = 12
 FF_EXPM1_FLOOR: float = -35.0
+# The margin beyond the largest reduced argument r_max for which the
+# derivation chooses FF_EXPM1_TERMS.  The error of the reduction
+# r = x - k ln 2 must stay within it, and hifuku.precision.ff_expm1_error
+# checks that it does.  The value is a declared margin, not derived.  A
+# larger margin can need a higher degree, and a smaller one can fall below
+# the reduction error.  A change to it needs the derivation run again with
+# the new value.
+# Used in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
+FF_EXPM1_REDUCTION_MARGIN: float = 1e-11
 # The Newton steps of the float-float reciprocal square root of the WGSL
 # engine: the fewest that bring the exact-arithmetic error of a start from
-# WGSL's inverseSqrt (2 ULP) below 2^-48.  Derived in
+# WGSL's inverseSqrt (2 ULP) below FF_TRUNCATION_TARGET.  Derived in
 # docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
 FF_RSQRT_NEWTON_STEPS: int = 2
 
@@ -242,8 +140,6 @@ FF_RSQRT_NEWTON_STEPS: int = 2
 #
 # Smallest uniform draw passed to log() in the Box-Muller transform.
 _BOX_MULLER_U_FLOOR: float = 1e-20
-# Smallest uniform draw passed to the Levy inverse transform v**(-1/(mu-1)).
-_LEVY_U_FLOOR: float = 1e-12
 # Smallest site likelihood passed to log() in the Felsenstein root reduction.
 _SITE_L_FLOOR: float = 1e-300
 # Smallest half-edge written when an SPR splits a graft edge in two.
@@ -391,12 +287,6 @@ _WALK_MAX_REGISTERS: int = 128
 # Branch-slide step std (log-scale) and branch-scale half-width.
 DEFAULT_SIGMA_SLIDE: float = 0.01
 DEFAULT_SCALE_WIDTH: float = 0.2
-
-# ---- Levy relocation move ----
-# Heavy-tailed relocation: flight exponent and per-move step cap.
-# Ref: viswanathan1999levy.
-INTEREST_LEVY_MU: float = 2.0
-INTEREST_LEVY_MAX_MOVES: int = 50
 
 # ---- Elite-archive survey (MAP-Elites) ----
 # Niche side in barycentric units (the grid is unbounded; the log-likelihood
@@ -599,12 +489,11 @@ WALKER_PROBE_WARMUP: int = 2
 # value is the ratio the tuned constants above give: 4096 over 512 walkers.
 DEVICE_PASSES_PER_CHECKPOINT: int = ARCHIVE_CHECKPOINT_EVERY // (
     ARCHIVE_WALK_M * ARCHIVE_WALK_K)
-# Relative log-likelihood gate: a variation makes a niche only within this many
-# nats of the best tree found.  Set explicitly, this is a fixed number of nats
-# whatever the alignment.
-ARCHIVE_LOGL_MARGIN: float = 100.0
-# The default gate instead scales with the alignment, as this coefficient times
-# the square root of the site count.  A log-likelihood is a sum over sites, so a
+# Relative log-likelihood gate: a variation makes a niche only within a margin
+# of nats of the best tree found.  A margin set explicitly (logl_margin) is a
+# fixed number of nats whatever the alignment.  The default gate instead scales
+# with the alignment, as this coefficient times the square root of the site
+# count.  A log-likelihood is a sum over sites, so a
 # fixed margin is a loose gate on a short alignment and a tight one on a long
 # alignment: over the ten NCLDV genes, 73 to 1128 patterns, a flat 100 nats
 # spans 2.1% of the total log-likelihood at one end and 0.15% at the other.
@@ -737,16 +626,6 @@ QUARTET_SERIAL_MAX_QUARTETS: int = 4096
 # also a non-negative int64.  A change to it changes every sample, and so every
 # quartet distance.
 QUARTET_SALT: int = 0x2F6A9C35D1E84B07
-# The scaled length x* where the Fisher information of the quartet
-# distribution with respect to ln x has its maximum, so where a relative change
-# of length moves the distribution most.  The tree-scaled length is
-# x = k_F c / s, with s the mean total quartet length of the tree and
-# k_F = x* r_F a constant of each framework.  r_F is the geometric mean of
-# s_A / cbar_A over the anchor trees, computed from the anchors and not stored
-# here.  So a quartet of an anchor at its mean central length cbar_A gets x
-# near x*.  Derived in docs/theory/algebra/
-# endres2003metric-tavare1986-quartet-scale-and-rate.py, section 1.
-QUARTET_X_STAR: float = 1.7737363239205020
 # The default weight of the rate term in the squared quartet distance,
 # d^2 = (1 - rho) d_shape^2 + rho H^2.  At 0 the distance compares the shapes
 # of the trees only.  The two terms have different scales, so rho is not the
@@ -960,3 +839,9 @@ FIDELITY_BLOCK_ROWS: int = 256
 # outcomes: the variations made, and beta at each checkpoint.  A survey carried
 # on with another budget or tau then asks the same question.
 DIGEST_SCHEME: str = "hifuku-digest-4"
+
+# ---- CPU threads ----
+# The environment variable that sets the CPU thread limit at import.  Its
+# value is a whole number of threads, at least 1.  hifuku.set_threads and the
+# --threads option of the command line set the same limit.
+THREADS_VARIABLE: str = "HIFUKU_THREADS"

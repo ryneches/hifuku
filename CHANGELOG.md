@@ -10,6 +10,70 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- A limit on the CPU threads of one hifuku process, for the BLAS library
+  of NumPy and SciPy and for the Numba thread pool. Use it when many
+  processes share the CPUs, for example jobs on one cluster node.
+  - `hifuku.set_threads(n)` sets the limit, and `hifuku.get_threads()`
+    gives the count in force. The BLAS limit applies to the process. The
+    Numba limit applies to the calling thread. hifuku runs its Numba work
+    on the main thread.
+  - The environment variable `HIFUKU_THREADS` sets the limit when hifuku
+    is imported. The option `--threads N` of each `hifuku` command sets it
+    for that command, and overrides `HIFUKU_THREADS`.
+  - The default is all available threads. Without a limit, hifuku does not
+    change the thread counts of the libraries, and each library uses all
+    the CPUs in the CPU affinity of the process. `set_threads(None)` sets
+    this count, at most `numba.config.NUMBA_NUM_THREADS`.
+  - A count less than 1 gives a `ValueError`. A count larger than the
+    Numba thread pool gives a `UserWarning`, and hifuku uses the size of
+    the pool.
+  - New core dependency: `threadpoolctl>=3`.
+  - In one measurement, four copies of a short quartet survey ran together
+    on the same 4 CPUs. Each copy took more than 5 minutes without a limit,
+    and 19.5 s with `HIFUKU_THREADS=1`.
+- `hifuku.precision` is a package with five submodules: `formats` (the
+  facts of the float32 and float64 formats, from `numpy.finfo`), `model`
+  (the error rates of hifuku's arithmetic as closed forms, and the WGSL
+  accuracy figures `WGSL_F32_ULP_ERROR` and `WGSL_F32_ABSOLUTE_ERROR`),
+  `assumptions`, `metric` and `bounds`. It needs no GPU package. The API
+  reference has a page for it.
+  - `hifuku.precision.ASSUMPTIONS` lists the platform properties that the
+    bounds take as given: the error of the host C library functions
+    (`HOST_LIBM_ERROR`), of `math.hypot`, of `math.sin` and `math.cos` for
+    |x| <= `HOST_TRIG_DOMAIN` (1024), of e^-x from `math.exp` and from
+    `numpy.exp` for 0 <= x <= `HOST_EXP_DOMAIN` (708, `HOST_EXP_ERROR`),
+    and of the CUDA float32 functions, and that a WebGPU device rounds to
+    nearest. Each entry gives its value, its basis and its check.
+    `tests/test_precision_assumptions.py` measures the host functions
+    against `mpmath` on the running machine. A test in the optional group
+    `platform_pins` records the error of `math.cos` far outside its domain:
+    14.7u at 6381956970095103 * 2^797 on an NVIDIA GB10.
+    `scripts/phylo_conformance.py` refuses a cloud whose sine and cosine
+    arguments pass `HOST_TRIG_DOMAIN`.
+  - New public bound functions: `gamma_bound`, `sum_difference_error`,
+    `engine_total_difference_error`, `barycentric_arithmetic_error`,
+    `anchor_reading` and `ff_rsqrt_start_error`.
+  - The first-order float64 bounds of the quartet reference against closed
+    forms and against the compiled kernels are public functions, for
+    example `quartet_jsd_error`, `quartet_scaled_length_error` and
+    `quartet_scale_constant_difference_error`. They are derived in
+    `docs/theory/algebra/higham2002accuracy-quartet-reference-bounds.py`
+    and in the scripts that each function names. `quartet_restriction_error`
+    refuses a node count where its bound does not hold.
+  - `quartet_floor_difference_error` bounds the difference of the quality
+    floor of the compiled kernels, which evaluate the trace through the Gram
+    matrices 2 H'H, and of the reference, which evaluates it through
+    G = H1 Delta H2'. It includes the rounding of the histogram terms and of
+    each matrix product. `quartet_baseline_difference_error` bounds the
+    difference of the two values of E0, and takes the exp of the kernels
+    (`numpy.exp`) and of the reference (`math.exp`) as two separate errors.
+    The tolerances of the two tests that compare these values are larger:
+    by 12 % and 15 % for the floor, and by 44u (4.9e-15) for E0.
+  - `hifuku.constants` has two new named values that the float-float
+    bounds use: `FF_TRUNCATION_TARGET` (2^-48) and
+    `FF_EXPM1_REDUCTION_MARGIN`.
+- `hifuku.fidelity.sampled_rows` returns the rows that a fidelity measure
+  samples.
 - `hifuku.precision` bounds the difference of two readings of the quartet
   framework values. Two programs that compute in float64 on the same edge
   lengths can add in different orders and use library functions that differ
@@ -198,6 +262,75 @@ describe only what is current.
     `docs/theory/algebra/bergstra2012random-sample-confidence.py`.
 
 ### Changed
+- Hifuku needs Python 3.12 or later (`requires-python = ">=3.12"`).
+  Python 3.11 reached its end of life in 2026-12, and CI does not test it.
+  The 3.11 classifier is removed. The README badge, the requirements in
+  the documentation and `environment.yml` give 3.12.
+- The precision facts and the rounding bounds are in the package
+  `hifuku.precision`, and `hifuku.constants` holds only the values that
+  someone can reasonably change. These names are no longer in
+  `hifuku.constants`, and no alias remains there:
+  - `FLOAT_TYPES` and `WGSL_EXPONENT_TRANSFER_LIMIT` are in
+    `hifuku.precision.formats`. `_UNIT_FLOAT32_SCALE` is
+    `hifuku.precision.formats.UNIT_FLOAT32_SCALE`, computed from
+    `numpy.finfo`.
+  - `UNIT_ROUNDOFF`, `ARITHMETIC_ERROR`, `FF_ADD_RELATIVE_ERROR`,
+    `FF_MUL_RELATIVE_ERROR`, `FF_TWO_SUM_MIN`, `FF_TWO_PROD_MIN` and
+    `QUARTET_PAIR_SIZE_LIMIT` are in `hifuku.precision.model`.
+    `_COMPENSATED_SUM_TERM` and `_COMPENSATED_SUM_LIMIT` are
+    `hifuku.precision.model.COMPENSATED_SUM_TERM` and
+    `COMPENSATED_SUM_LIMIT`.
+  - `HOST_HYPOT_ERROR` and `HOST_TRIG_ERROR` are in
+    `hifuku.precision.assumptions`.
+  - `QUARTET_X_STAR` is in `hifuku.precision.metric`. Its value is the
+    root of `(x - 2) e^x + 4/3`, which is equal to `2 + W_0(-4 / (3 e^2))`.
+    Newton's iteration in 40-digit decimal arithmetic finds the root.
+  - `ARCHIVE_LOGL_MARGIN` is a test tolerance, in `tests/tolerances.py`.
+  - The package `hifuku.precision` exports each of these names. The
+    values do not change: a dump of every moved value and of the bounds at
+    fixed inputs, by `float.hex`, is the same before and after.
+- The default test suite takes less time.
+  - Measurements: four cores of an NVIDIA GB10 host (aarch64), with no
+    CUDA and with WebGPU on Mesa's llvmpipe. These are the conditions of
+    the CI runners. The Python suite took 4590 s (76.5 min) of wall time
+    before the change. Now it takes 79 s from an empty Numba cache. The
+    browser suite took 380 s to 404 s. Now it takes 143 s. The budgets are
+    10 min for the Python job and 5 min for the browser job. On the GB10
+    with CUDA and 12 workers, the Python suite takes 53 s.
+  - Optional groups: 12 groups hold tests that cost much time and find
+    few faults that the default tests do not find. The default suite skips
+    them. `pytest --optional=<group>[,<group>...]` or `--optional=all` runs
+    them in the Python suite. The variable `HIFUKU_OPTIONAL` does the same
+    in the browser suite. The file `tests/optional_groups.json` holds the
+    names and descriptions for both suites. Both suites stop with an error
+    for an unknown name. The README lists the groups and tells when to run
+    them.
+  - Releases: `scripts/release_check.sh` runs every group on a machine with
+    a CUDA device. It keeps a record of the run as a git note on the
+    commit, in `refs/notes/release-checks`. The release workflow does not
+    publish a release whose commit has no passing record. A skip passes
+    only when the device does not support a float-float variant. A skip for
+    a missing CUDA device, WebGPU adapter or study data fails the run. Run
+    the check in the checkout that holds the study results.
+  - CI: the default suite runs on each push and pull request. The new
+    workflow `optional.yml` runs every group once a week, and on a pull
+    request with the label `optional-tests`. One job writes the browser
+    export for the Linux browser tests. The documentation build and CI
+    share a cache of the export. The two start together on a push to main.
+    Thus, when a push changes the export inputs, the documentation build
+    writes its own export. It restores the export from the cache only when
+    the CI export job finished first, or on a later build of the same
+    inputs. The cache key uses only the release part of the version
+    (`0.30.1`, not `0.30.1.dev152+g3c0eed06f`). Thus a commit that changes
+    no export input uses the cached export. For the same reason, the export
+    now records only the release part in `hifuku_version`. The page used
+    only that part before. The test steps run each pytest-xdist worker on
+    one CPU thread (`HIFUKU_THREADS=1`). The step that writes the export
+    uses all the CPUs of the runner. Only one Python version measures
+    coverage. The per-test timeout is 300 s, 7.5 times the slowest default
+    test (40 s).
+  - Order: `tests/durations.json` holds the duration of each test from
+    fresh runs only. The suite starts the longest tests first.
 - The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
   `hifuku run` and `hifuku survey`) is 2,000,000 variations, up from
   60,000. The halt rule ends a survey, and the budget is a cap for one
@@ -206,6 +339,35 @@ describe only what is current.
 - The package `@hifuku/phylo` has the module `treespace.js`
   (`splitCoordinates`, `minimumSpanningTree`, `mstExtension`), which
   conformance fixtures check against Python.
+- The file lock that lets one process at a time fill Numba's on-disk cache
+  applies only to functions that use the disk cache. Processes that compile
+  CUDA kernels, or functions without a disk cache, do not wait for each
+  other. One process fills the cache, and the others load it.
+- The README and the documentation home page say that hifuku is intended
+  to run on a GPU. The CPU engine is the reference that the GPU engines
+  are checked against. The Python quick start uses `CudaBackend`. The
+  quick starts give a GPU timing: about 4 s on an NVIDIA GB10 with the
+  CUDA engine.
+
+### Removed
+- `hifuku.metric.clade_hash`. It hashed the clade below a node. The metric
+  keys splits with `HifukuTree.split_key`, and no code called
+  `clade_hash`.
+- The module `hifuku._cuda_probe`. It held a vector-add kernel and a
+  device query from the start of the project. `hifuku info` reports the
+  CUDA status.
+- The Levy jump move `hifuku.moves.levy_jump_move`, its constants
+  `INTEREST_LEVY_MU`, `INTEREST_LEVY_MAX_MOVES` and `_LEVY_U_FLOOR`, and
+  the derivation script
+  `docs/theory/algebra/viswanathan1999levy-flight-length.py`. The survey
+  move mix did not use the move.
+- `hifuku.utils.usable_mask` and `hifuku.utils.out_of_plane_residual`. No
+  code called them.
+- `hifuku.timing.work_timer_for`. `CudaBackend` makes its own timer.
+- `hifuku.precision.shared_precision`. Code that compares two precisions
+  calls `hifuku.precision.coarser`.
+- `hifuku.wgsl.profile.Probe.with_expression`. A test can use
+  `dataclasses.replace` to get the same copy.
 
 ### Fixed
 - The walker probe merges a sweep with an earlier sweep of the same gene

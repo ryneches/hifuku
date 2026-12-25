@@ -93,8 +93,7 @@ from hifuku.archive import _set_global_leaf_indices
 from hifuku.backend import RunContext
 from hifuku.chain_tree import masked_sweep_device, resident_blocks_per_sm
 from hifuku.constants import (_N_THREADS, _RESCALE_THRESHOLD, _SITE_L_FLOOR,
-                              _WALK_MAX_REGISTERS, ARITHMETIC_ERROR, UNIT_ROUNDOFF,
-                              WGSL_WORKGROUP_SIZE)
+                              _WALK_MAX_REGISTERS, WGSL_WORKGROUP_SIZE)
 from hifuku.gpu_backend import CudaBackend
 from hifuku.metric import (masked_parts_strided_device, normalized_s_sq_device,
                            restricted_root_children_device)
@@ -102,7 +101,9 @@ from hifuku.metric.quartet import (_anchor_divergences_kernel, quartet_columns,
                                    sample_rows, scale_constant, scaled_lengths)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import _gamma, _scale_errors, quartet_squared_distance_error
+from hifuku.precision import (ARITHMETIC_ERROR, UNIT_ROUNDOFF, quartet_squared_distance_error,
+                              sum_difference_error)
+from hifuku.precision.bounds import _scale_errors
 from hifuku.substitution import jc69, lg
 from hifuku.synthetic_trees import caterpillar
 from hifuku.taxa import TaxonTable
@@ -811,7 +812,7 @@ def host_d2(top, central, pendant, k, anchor_top, anchor_x):
 def column_bound(n_nodes):
     """The relative bound on a device c_q or p_q against the float64 host value."""
     ke = n_nodes - 1
-    return _gamma(ke, UNIT_ROUNDOFF["float32"]) + _gamma(ke, UNIT_ROUNDOFF["float64"])
+    return sum_difference_error(ke)
 
 
 def check_columns(name, ref, top, cen, pen, s, d2, n_nodes, n_quartets, ref_s, ref_d2):
@@ -1561,8 +1562,7 @@ def measure_wgsl(size, n_states, states, ctx, results):
                                                            / np.maximum(ref[1], 1e-300))),
                            "total_rel_err": float(np.max(np.abs(tot - ref_t) / ref_t)),
                            "column_bound": bound,
-                           "total_bound": _gamma(n_nodes, UNIT_ROUNDOFF["float32"])
-                           + _gamma(n_nodes, UNIT_ROUNDOFF["float64"])}
+                           "total_bound": sum_difference_error(n_nodes)}
                     row["ok"] = (row["topology_equal"] and row["central_rel_err"] <= bound
                                  and row["total_rel_err"] <= row["total_bound"])
                     if label == "fused":

@@ -9,6 +9,7 @@ effort is insufficient.  CUDA required; skipped otherwise.
 """
 from __future__ import annotations
 
+import warnings
 
 import numpy as np
 import pytest
@@ -30,6 +31,7 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.scheduling import shared_object
 
 
 @pytest.fixture(scope="module")
@@ -48,10 +50,17 @@ def setup():
 def gpu_result(setup):
     from hifuku.gpu_walk import run_archive_gpu
     s = setup
-    return run_archive_gpu(
-        s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
-        s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0, n_iters=250000,
-    )
+    # The tests ask that the walk left its seed niche, that the curves are
+    # monotone over several checkpoints and that the stored trees are the
+    # elites.  None of these depends on the length past a few checkpoints.
+    # A survey this short has not settled, and says so.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "The QD-score is still growing",
+                                RuntimeWarning)
+        return run_archive_gpu(
+            s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
+            s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0,
+            n_iters=20000)
 
 
 # ---------------------------------------------------------------------------
@@ -220,21 +229,33 @@ class TestRunArchiveGpu:
 # Parity with the CPU archive at K = 1.
 
 @cuda_required
+@pytest.mark.survey_statistics
 class TestParity:
-    @pytest.fixture(scope="class")
-    def both(self, setup):
+    """Whole CPU and GPU surveys agree in coverage and elite values within
+    tolerance bands.  The components they share are tested one by one in
+    ``test_masked_sweep``, ``test_branch_score_from_scratch``,
+    ``test_pairwise_leaf_sets`` and ``test_gpu_archive``."""
+
+    @pytest.fixture
+    def both(self, setup, tmp_path_factory):
+        """The CPU and GPU archives, surveyed once per suite run; each test
+        gets its own copy."""
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
-        # A larger gated domain, so the soft contour boundary is a small fraction
-        # of the niches and the CPU/GPU niche sets agree well.
-        cpu = run_archive(r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["aln"],
-                          model=s["model"], start_trees=[s["r1"]],
-                          triangle=s["triangle"], taxon_table=s["tt"],
-                          cell=0.08, logl_margin=40.0, seed=0, n_iters=150000)
-        gpu = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"],
-                              cell=0.08, logl_margin=40.0, seed=0, n_iters=600000)
-        return cpu.archive, gpu.archive
+
+        def build():
+            # A larger gated domain, so the soft contour boundary is a small
+            # fraction of the niches and the CPU/GPU niche sets agree well.
+            cpu = run_archive(r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["aln"],
+                              model=s["model"], start_trees=[s["r1"]],
+                              triangle=s["triangle"], taxon_table=s["tt"],
+                              cell=0.08, logl_margin=40.0, seed=0, n_iters=150000)
+            gpu = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                                  [s["r1"]], s["triangle"], s["tt"],
+                                  cell=0.08, logl_margin=40.0, seed=0, n_iters=600000)
+            return cpu.archive, gpu.archive
+
+        return shared_object(tmp_path_factory, "test_gpu_walk-parity-both", build)
 
     def test_coverage_comparable(self, both):
         ca, ga = both
