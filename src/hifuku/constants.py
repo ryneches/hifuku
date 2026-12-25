@@ -242,8 +242,6 @@ FF_RSQRT_NEWTON_STEPS: int = 2
 #
 # Smallest uniform draw passed to log() in the Box-Muller transform.
 _BOX_MULLER_U_FLOOR: float = 1e-20
-# Smallest uniform draw passed to the Levy inverse transform v**(-1/(mu-1)).
-_LEVY_U_FLOOR: float = 1e-12
 # Smallest site likelihood passed to log() in the Felsenstein root reduction.
 _SITE_L_FLOOR: float = 1e-300
 # Smallest half-edge written when an SPR splits a graft edge in two.
@@ -391,12 +389,6 @@ _WALK_MAX_REGISTERS: int = 128
 # Branch-slide step std (log-scale) and branch-scale half-width.
 DEFAULT_SIGMA_SLIDE: float = 0.01
 DEFAULT_SCALE_WIDTH: float = 0.2
-
-# ---- Levy relocation move ----
-# Heavy-tailed relocation: flight exponent and per-move step cap.
-# Ref: viswanathan1999levy.
-INTEREST_LEVY_MU: float = 2.0
-INTEREST_LEVY_MAX_MOVES: int = 50
 
 # ---- Elite-archive survey (MAP-Elites) ----
 # Niche side in barycentric units (the grid is unbounded; the log-likelihood
