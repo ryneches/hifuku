@@ -441,6 +441,16 @@ describe("the ends of a leg", () => {
     expect(effects).toEqual([{ kind: "askTree", leg: LEG, at: "stop" }, { kind: "release" },
       { kind: "keep", address: A, leg: LEG, phase: "ended" }]);
   });
+
+  test("a left leg that ends and cannot go on asks for the tree of its end, and a resumable one does not", () => {
+    const ended = play(at("leaving"), [END]);
+    expect(ended.state).toMatchObject({ survey: "saving", tree: "asked", stop: null });
+    expect(ended.effects).toEqual([{ kind: "askTree", leg: LEG, at: "stop" },
+      { kind: "saveAndRelease", leg: LEG }]);
+    const left = play(at("leaving"), [LEFT]);
+    expect(left.state).toMatchObject({ survey: "saving", tree: "none", stop: "paused" });
+    expect(left.effects).toEqual([{ kind: "saveAndRelease", leg: LEG }]);
+  });
 });
 
 describe("the controls", () => {

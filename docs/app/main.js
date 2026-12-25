@@ -1988,7 +1988,11 @@ async function main() {
     const asked = surveyKey();
     const entry = await entryFor(key);
     // A read that ends after the survey shown changed is the last survey's.
-    if (asked !== surveyKey()) return;
+    // The request clears, so that the widget can ask for the key again.
+    if (asked !== surveyKey()) {
+      if (treeModel.get("requested") === key) treeModel.set("requested", null);
+      return;
+    }
     treeModel.set("trees", { ...treeModel.get("trees"), [key]: entry });
     // A cleared request lets the widget ask for the same key again.
     treeModel.set("requested", null);

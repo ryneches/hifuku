@@ -3,7 +3,7 @@
 // and no device.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { MST_STOPPED } from "../../docs/app/diagnostics.js";
-import { initialState } from "../../docs/app/lifecycle.js";
+import { initialState, transition } from "../../docs/app/lifecycle.js";
 import { Session } from "../../docs/app/session.js";
 import { SurveyStore } from "../../docs/app/store.js";
 import { createTree } from "../../docs/app/tree.js";
@@ -145,6 +145,78 @@ describe("the spanning-tree region", () => {
     expect(model.links).toEqual(new Int32Array(0));
     expect(lines.shown).toEqual([]);
     expect(events).toEqual([]);
+  });
+
+  test("a tree of the same leg at another address does not draw, and goes in the kept entry", () => {
+    const { tree, store, workers, events, model, lines, page } = setup();
+    tree.runners.askTree({ kind: "askTree", leg: 1, at: "stop" }, () => {});
+    // The survey is kept at A, and the page shows B with no go under way.
+    // The leg of the page state is still the leg of the request.
+    store.put(keptAt(A, 1));
+    page.state = { ...page.state, survey: "none", entry: "none", shown: B, target: null };
+    const links = new Int32Array([0, 1, 1, 2]);
+    workers[0].reply({ id: 1, links, extension: 1.25, elites: 3 });
+    expect(store.get(A)?.view?.links).toBe(links);
+    expect(model.links).toEqual(new Int32Array(0));
+    expect(lines.shown).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  test("a left leg that ends and cannot go on gets the tree of its end in its kept entry", () => {
+    const { tree, store, workers, model, page } = setup();
+    /** @param {import("../../docs/app/lifecycle.js").PageEvent} event */
+    const take = (event) => {
+      const step = transition(page.state, event);
+      page.state = step.state;
+      for (const effect of step.effects) if (effect.kind === "askTree") tree.runners.askTree(effect, () => {});
+      return step.effects;
+    };
+    // The reader leaves the survey at A for B, and the leg ends with no
+    // state to go on from.
+    page.state = { ...page.state, survey: "leaving", target: B };
+    take({ type: "LEG_ENDED", leg: 1, carried: false, resumable: false, why: "other" });
+    expect(workers[0].posted).toHaveLength(1);
+    // The save keeps the survey ended at A, and the page goes to B.
+    store.put(keptAt(A, 1, { state: "ended" }));
+    take({ type: "SAVED", leg: 1, saved: false });
+    expect(page.state).toMatchObject({ survey: "ended", target: B });
+    const links = new Int32Array([0, 1, 1, 2]);
+    workers[0].reply({ id: 1, links, extension: 1.25, elites: 3 });
+    expect(store.get(A)?.view).toMatchObject({ links, mst: { factor: 1.25, elites: 3, iters: 200, leftOut: 0 } });
+    expect(model.links).toEqual(new Int32Array(0));
+  });
+
+  test("after a Resume, the tree of the pause does not draw, and the next pause finds the tree again", async () => {
+    const { tree, workers, events, model, lines, pairs, page } = setup({ metric: "quartet" });
+    const inputs = { elites: [{ key: "0,0" }, { key: "0,1" }, { key: "1,0" }], columns: { top: [] },
+      xy: new Float32Array(6), leftOut: 0 };
+    /** Find the tree of a pause up to the post to the tree worker, and give the tree worker. */
+    const pause = async () => {
+      page.state = { ...page.state, survey: "paused", tree: "asked" };
+      tree.runners.askTree({ kind: "askTree", leg: 1, at: "stop" }, () => {});
+      pairs.signal = null;
+      workers.at(-1)?.reply({ inputs });
+      await vi.waitFor(() => expect(pairs.signal).not.toBeNull());
+      pairs.settle?.(new Float64Array(3));
+      await vi.waitFor(() => expect(workers.some((w) => w.posted.some((m) => m.d2))).toBe(true));
+      return /** @type {ReturnType<typeof fakeWorker>} */ (workers.find((w) => w.posted.some((m) => m.d2)));
+    };
+    const mst = await pause();
+    // Resume keeps the leg.  The tree of the pause comes after it.
+    page.state = { ...page.state, survey: "running", tree: "none" };
+    tree.goOn();
+    mst.reply({ id: mst.posted[0].id, links: new Int32Array([0, 1, 1, 2]), extension: 1.25, elites: 3 });
+    expect(model.links).toEqual(new Int32Array(0));
+    expect(lines.shown.at(-1)).toMatch(/next pause/);
+    expect(events).toEqual([]);
+    // The next pause reads the columns and finds the pair distances again.
+    const count = workers.length;
+    await pause();
+    expect(workers.length).toBe(count + 1);
+    const next = mst.posted.at(-1);
+    mst.reply({ id: next.id, links: new Int32Array([0, 2, 2, 1]), extension: 1.5, elites: 3 });
+    expect(model.links).toEqual(new Int32Array([0, 2, 2, 1]));
+    expect(events).toEqual([{ type: "TREE", leg: 1 }]);
   });
 
   test("stopTree stops the quartet pairs and the line reads stopped", async () => {

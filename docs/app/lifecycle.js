@@ -379,9 +379,13 @@ const PHASES = {
     CHECKPOINT: checkpoint,
     // A leg that can go on stopped at a pause, its halt or its budget.  The
     // guard on why keeps stop null if the two fields disagree.
+    // A leg that cannot go on has no saved state, and the page keeps the
+    // result of its end, so the page asks for the tree of that result.
     LEG_ENDED: (state, event) => to(state, { survey: "saving",
-      stop: !event.resumable || event.why === "other" ? null : event.why === "paused" ? "paused" : "finished" },
-    [{ kind: "saveAndRelease", leg: event.leg }]),
+      stop: !event.resumable || event.why === "other" ? null : event.why === "paused" ? "paused" : "finished",
+      ...(event.resumable ? {} : { tree: /** @type {const} */ ("asked") }) },
+    [...(event.resumable ? [] : [{ kind: /** @type {const} */ ("askTree"), leg: event.leg, at: /** @type {const} */ ("stop") }]),
+      { kind: "saveAndRelease", leg: event.leg }]),
     LEG_FAILED: (state, event) => thenGo(legFailed(state, event)),
   },
   saving: {
