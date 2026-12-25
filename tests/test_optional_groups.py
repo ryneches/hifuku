@@ -5,6 +5,11 @@ cases stay fast and deterministic.
 """
 import pytest
 
+# Imported here, before any pytester snapshot of sys.modules, so that every
+# case pins the choice in the one module object that the inner runs import.
+from hifuku.wgsl import likelihood
+from hifuku.wgsl.arithmetic import ARITHMETICS
+
 pytest_plugins = ["pytester"]
 
 _FILES = '''
@@ -80,6 +85,53 @@ def test_a_grouped_test_starts_the_queue_only_when_its_group_is_on(inner, monkey
     assert off.index("test_inner.py::test_grouped") > off.index("test_inner.py::test_plain")
     on = _collected_order(inner, "--optional=milestone")
     assert on[0] == "test_inner.py::test_grouped"
+
+
+@pytest.fixture
+def variants(pytester, monkeypatch):
+    """An inner project with one test of the fixture ``each_arithmetic``, on a
+    device where production chooses the second variant and supports all.
+
+    The choice and the support are pinned in the cache of
+    ``choose_arithmetic``, so the inner run needs no device.
+    """
+    monkeypatch.setitem(likelihood._CHOSEN, "choice", ARITHMETICS[1])
+    monkeypatch.setitem(likelihood._CHOSEN, "support",
+                        {str(a): "supported" for a in ARITHMETICS})
+    pytester.makeconftest(
+        "from tests.conftest import (\n"
+        "    pytest_addoption, pytest_configure, pytest_collection_modifyitems,\n"
+        "    each_arithmetic)\n")
+    pytester.makeini("[pytest]\nmarkers =\n    arithmetic_variants: a group\n")
+    pytester.makepyfile(test_inner="def test_each(each_arithmetic):\n    pass\n")
+    return pytester
+
+
+def test_only_the_production_variant_runs_by_default(variants):
+    result = variants.runpytest("-p", "no:xdist", "-v")
+    assert _outcomes(result) == {"passed": 1, "skipped": len(ARITHMETICS) - 1}
+    result.stdout.fnmatch_lines([f"*test_each?{ARITHMETICS[1]}? PASSED*"])
+
+
+def test_every_variant_runs_with_the_group(variants):
+    result = variants.runpytest("-p", "no:xdist", "--optional=arithmetic_variants")
+    assert _outcomes(result) == {"passed": len(ARITHMETICS)}
+
+
+def test_the_order_does_not_depend_on_the_variant_choice(variants, monkeypatch):
+    """Each xdist worker makes the choice on its own device and must collect
+    the same order.  A worker whose self-tests fail marks no variant, so the
+    marks must not move an item in the queue."""
+    import tests.scheduling
+    monkeypatch.setattr(tests.scheduling, "read_durations", lambda: {
+        f"test_inner.py::test_each[{a}]": 100.0 - k for k, a in enumerate(ARITHMETICS)})
+    chosen = _collected_order(variants)
+
+    def fails():
+        raise RuntimeError("no float-float variant is supported on this device.")
+    monkeypatch.setattr(likelihood, "choose_arithmetic", fails)
+    assert _collected_order(variants) == chosen
+    assert chosen == [f"test_inner.py::test_each[{a}]" for a in ARITHMETICS]
 
 
 def test_unknown_group_beside_all_is_a_usage_error(inner):

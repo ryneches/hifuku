@@ -146,6 +146,9 @@ markers = [
     "docs_full: the documented quick starts at their documented budgets; skipped unless pytest runs with --optional=docs_full or --optional=all",
     "nested: tests implied by a default sibling on the same or a larger input, or by the same check in a cheaper form; skipped unless pytest runs with --optional=nested or --optional=all",
     "survey_statistics: statistical properties of whole real surveys (halt calibration, coherence, CPU against GPU in distribution); skipped unless pytest runs with --optional=survey_statistics or --optional=all",
+    "arithmetic_variants: each_arithmetic items in a float-float variant other than the one production chooses; tests/conftest.py adds the marker at collection; skipped unless pytest runs with --optional=arithmetic_variants or --optional=all",
+    "wgsl_full: the full parametrized products of the WGSL kernel tests and the 20-state incremental walk; skipped unless pytest runs with --optional=wgsl_full or --optional=all",
+    "engines_agree: CUDA against WGSL or host comparisons beyond one representative per component (CUDA machines only); skipped unless pytest runs with --optional=engines_agree or --optional=all",
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",

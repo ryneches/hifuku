@@ -2,8 +2,11 @@
 
 The WGSL tests answer three questions, each in its own place:
 
-- Is the code correct?  The kernel tests (test_wgsl_*.py) run every
-  float-float variant that this device supports, against analytic bounds.
+- Is the code correct?  The kernel tests (test_wgsl_*.py) run against
+  analytic bounds, in the float-float variant that production chooses on
+  this device, and in every other supported variant with
+  --optional=arithmetic_variants.  The float-float library tests run every
+  supported variant by default.
 - Do the kernels support this device?  test_wgsl_support.py: the variant
   that production chooses is one the device supports, and every variant the
   device does not support is refused, for a reason that holds.

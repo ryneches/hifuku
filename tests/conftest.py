@@ -49,6 +49,12 @@ OPTIONAL_GROUPS: dict[str, str] = {
     "survey_statistics": "statistical properties of whole real surveys (halt "
                          "calibration, coherence, CPU against GPU in "
                          "distribution)",
+    "arithmetic_variants": "each_arithmetic items in a float-float variant "
+                           "other than the one production chooses",
+    "wgsl_full": "the full parametrized products of the WGSL kernel tests and "
+                 "the 20-state incremental walk",
+    "engines_agree": "CUDA against WGSL or host comparisons beyond one "
+                     "representative per component (CUDA machines only)",
 }
 
 
@@ -138,9 +144,10 @@ def pytest_collection_modifyitems(config, items):
     (see ``tests/scheduling.py``).  This hook runs after the others, so that
     deselection with ``-k`` or ``-m`` and the fixture grouping of pytest do not
     change the order after it is set.  The tests that this hook skips come
-    last.
+    last, except the items of arithmetic_variants, which keep their place.
     """
     on = _optional_groups(config)
+    _mark_arithmetic_variants(items)
     skip_data = None
     if not config.getoption("--datasets"):
         skip_data = pytest.mark.skip(
@@ -155,14 +162,42 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(pytest.mark.skip(
                     reason=f"an optional test of the group {group}; "
                            f"run pytest --optional={group}"))
-                skipped.add(position)
+                if group != "arithmetic_variants":
+                    skipped.add(position)
     # A test that this hook skips takes no time, so it goes to the back of
-    # the queue and does not start a worker.
+    # the queue and does not start a worker.  The arithmetic_variants marks
+    # are the exception: each xdist worker sets them from its own device
+    # self-tests, and xdist stops the session when two workers collect
+    # different orders, so these marks do not move an item.
     from tests.scheduling import longest_first, read_durations
     workers = getattr(config, "workerinput", {}).get("workercount", 1)
     order = longest_first([item.nodeid for item in items], read_durations(), workers,
                           last=skipped)
     items[:] = [items[i] for i in order]
+
+
+def _mark_arithmetic_variants(items) -> None:
+    """Put each item of the fixture ``each_arithmetic`` whose variant is not
+    the one production chooses on this device in the group
+    arithmetic_variants.
+
+    The choice comes from ``choose_arithmetic()``, the function production
+    calls.  When the device has no usable variant, or no device is present,
+    no item is marked: the WGSL tests then skip for that reason.
+    """
+    variants = [(item, item.callspec.params["each_arithmetic"]) for item in items
+                if "each_arithmetic" in getattr(getattr(item, "callspec", None),
+                                                "params", {})]
+    if not variants:
+        return
+    try:
+        from hifuku.wgsl.likelihood import choose_arithmetic
+        chosen = choose_arithmetic()
+    except Exception:  # noqa: BLE001 - wgpu and the device raise many types
+        return
+    for item, arithmetic in variants:
+        if arithmetic != chosen:
+            item.add_marker(pytest.mark.arithmetic_variants)
 
 
 def four_taxon_spec(folder: Path) -> FrameworkSpec:
@@ -390,10 +425,12 @@ def _arithmetic_params():
 def each_arithmetic(request, monkeypatch):
     """Run the test once for each float-float variant this device supports.
 
-    The fixture pins the process's choice, so that every call of
-    ``choose_arithmetic()`` in the test, in the test's helpers and in the
-    production code it calls, returns this variant.  A variant the device
-    does not support is skipped, with the reason.
+    By default only the variant that production chooses runs; the items of
+    the other variants are in the group arithmetic_variants (see
+    ``_mark_arithmetic_variants``).  The fixture pins the process's choice,
+    so that every call of ``choose_arithmetic()`` in the test, in the test's
+    helpers and in the production code it calls, returns this variant.  A
+    variant the device does not support is skipped, with the reason.
     """
     from hifuku.wgsl import likelihood
     from tests.wgsl_support import skip_unsupported
