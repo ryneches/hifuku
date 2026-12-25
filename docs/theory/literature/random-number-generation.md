@@ -233,10 +233,10 @@ The authors make no claim that the selected tests are independent or exhaustive.
 `chain_tree.py` converts a draw to a float32 with
 
 ```python
-numba.float32(r >> numba.uint64(40)) * numba.float32(_UNIT_FLOAT32_SCALE)
+numba.float32(r >> numba.uint64(40)) * numba.float32(UNIT_FLOAT32_SCALE)
 ```
 
-where `_UNIT_FLOAT32_SCALE` is \( 2^{-24} \). The two papers each fix one half of
+where `UNIT_FLOAT32_SCALE` (`hifuku.precision`) is \( 2^{-p} = 2^{-24} \). The two papers each fix one half of
 that expression. Goualard fixes the count: binary32 has \( p = 24 \), so the
 output set is \( \{k \cdot 2^{-24} \mid 0 \leq k < 2^{24}\} \), which is the
 largest equally spaced set the format supports. Blackman & Vigna fix which bits:

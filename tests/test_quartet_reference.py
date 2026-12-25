@@ -28,9 +28,9 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from hifuku.constants import QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
+from hifuku.constants import QUARTET_RHO, QUARTET_SALT
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (ARITHMETIC_ERROR, FLOAT64_UNIT_ROUNDOFF, gamma_bound,
+from hifuku.precision import (ARITHMETIC_ERROR, FLOAT64_UNIT_ROUNDOFF, QUARTET_X_STAR, gamma_bound,
                               quartet_distance_error, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import leaf_value, read_tree

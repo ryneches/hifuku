@@ -178,8 +178,7 @@ def test_the_scale_constant_bound_is_positive_and_grows_with_the_sample():
 
 
 def test_the_scale_constant_bound_covers_two_summation_orders():
-    from hifuku.constants import QUARTET_X_STAR
-    from hifuku.precision import quartet_scale_constant_error
+    from hifuku.precision import QUARTET_X_STAR, quartet_scale_constant_error
     rng = np.random.default_rng(1013)
     n, edges = 4096, 60
     logs_a, logs_b = [], []

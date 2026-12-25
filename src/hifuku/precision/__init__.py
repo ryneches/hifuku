@@ -16,15 +16,18 @@ bounds themselves.  This package exports the public names of each submodule:
 - :mod:`hifuku.precision.formats` - the facts of the float32 and float64
   formats, read from :func:`numpy.finfo`.
 - :mod:`hifuku.precision.model` - the error rates of hifuku's own arithmetic,
-  each computed from a unit roundoff by its closed form.
+  computed from a unit roundoff by closed forms, and the WGSL accuracy figures
+  that the specification states.
 - :mod:`hifuku.precision.assumptions` - the platform properties that the bounds
   take as given, each with its basis and the check that measures it.
+- :mod:`hifuku.precision.metric` - the mathematical constants of the tree
+  metrics, computed from their derivations.
 - :mod:`hifuku.precision.bounds` - the rounding-error bounds of hifuku's
   computations.
 
 The values that someone can reasonably change are in :mod:`hifuku.constants`.
-The package needs numpy and the standard library only, so that a test reads a
-tolerance without the GPU dependencies.
+The package needs no GPU package, so that a test reads a tolerance on a
+machine without the GPU dependencies.
 """
 from hifuku.precision.assumptions import (
     ASSUMPTIONS,
@@ -41,8 +44,10 @@ from hifuku.precision.formats import (
     FLOAT64_MIN_NORMAL,
     FLOAT64_UNIT_ROUNDOFF,
     FLOAT_TYPES,
+    UNIT_FLOAT32_SCALE,
     WGSL_EXPONENT_TRANSFER_LIMIT,
 )
+from hifuku.precision.metric import QUARTET_X_STAR
 from hifuku.precision.model import (
     ARITHMETIC_ERROR,
     COMPENSATED_SUM_LIMIT,
@@ -130,6 +135,8 @@ __all__ = [
     "HOST_LIBM_ERROR",
     "HOST_TRIG_ERROR",
     "QUARTET_PAIR_SIZE_LIMIT",
+    "QUARTET_X_STAR",
+    "UNIT_FLOAT32_SCALE",
     "UNIT_ROUNDOFF",
     "WGSL_EXPONENT_TRANSFER_LIMIT",
     "WGSL_F32_ABSOLUTE_ERROR",

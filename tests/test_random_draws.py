@@ -89,10 +89,10 @@ class TestTheDeviceUniformStaysInRange:
         Converting through float64 and narrowing gives exactly 1.0 here, which
         is why the conversion keeps only as many bits as the significand holds.
         """
-        from hifuku.constants import _UNIT_FLOAT32_SCALE
+        from hifuku.precision import UNIT_FLOAT32_SCALE
 
         worst = np.uint64(2 ** 64 - 1)
-        u = np.float32(worst >> np.uint64(40)) * np.float32(_UNIT_FLOAT32_SCALE)
+        u = np.float32(worst >> np.uint64(40)) * np.float32(UNIT_FLOAT32_SCALE)
         assert u < 1.0
         assert u == np.float32((2 ** 24 - 1) * 2.0 ** -24)
 

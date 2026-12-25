@@ -1601,7 +1601,7 @@ def quartet_scale_constant_error(anchor_sizes: list[tuple[int, int]], kind: str,
         reasons of :func:`quartet_mean_total_length_error`, or if a
         condition of section 1g fails.
     """
-    from hifuku.constants import QUARTET_X_STAR
+    from hifuku.precision.metric import QUARTET_X_STAR
 
     unit, figures = _quartet_arithmetic(kind)
     division = figures["division"]

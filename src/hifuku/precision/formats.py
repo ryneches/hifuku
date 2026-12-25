@@ -32,6 +32,14 @@ FLOAT32_MIN_EXPONENT: int = int(_FLOAT32.minexp)
 FLOAT32_MIN_NORMAL: float = float(_FLOAT32.smallest_normal)
 FLOAT64_MIN_NORMAL: float = float(_FLOAT64.smallest_normal)
 
+#: The scale 2^-p that turns the top p bits of a 64-bit random draw into a
+#: float32 in [0, 1).  A float32 significand holds p bits, so the largest value
+#: is (2^p - 1) 2^-p, the largest float32 below one, and both operands of the
+#: product are exactly representable.  Keeping more bits than the significand
+#: holds rounds the top of the range up to exactly 1.0.
+#: Ref: goualard2022drawing.
+UNIT_FLOAT32_SCALE: float = 2.0 ** -FLOAT32_PRECISION
+
 #: A float32 holds every integer below 2^p exactly.  The WGSL pruning kernel
 #: returns the exponent of each pattern to the host as an f32, and the product
 #: kernel takes it back as one, so the host refuses a tree whose exponent could

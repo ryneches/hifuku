@@ -679,8 +679,9 @@ def export_dataset(dataset: str, out: Path, metric: str = "branch_score",
         WENDLAND_SUPPORT_FACTOR,
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE,
         ARCHIVE_CELL, QUARTET_FLOOR_BINS, QUARTET_MIN_TAXA, QUARTET_N, QUARTET_QUALITY_DELTA,
-        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE, QUARTET_X_STAR,
+        QUARTET_RHO, QUARTET_SALT, QUARTET_SECOND_ORDER_TOLERANCE,
         QUARTET_PAIR_SUBMIT, QUARTET_PAIR_THREADS, WGSL_QUARTET_COLUMN_GROUPS)
+    from hifuku.precision import QUARTET_X_STAR
     from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
     from hifuku.params import SelectionParams

@@ -79,9 +79,12 @@ $$
 with $r_F$ the geometric mean over the anchor tree $A$ of every gene of the
 framework $F$, each on its own sample, of the ratio of its mean total quartet
 length $s_A$ to its mean central length $\bar c_A$. $x^* = 1.7737\ldots$
-(`QUARTET_X_STAR`) is the value of $x$ at which the Fisher information of the
-quartet distribution with respect to $\ln x$ is largest, so where a relative
-change of length moves the distribution most. With $k_F$, a quartet of an
+(`hifuku.precision.QUARTET_X_STAR`) is the value of $x$ at which the Fisher
+information of the quartet distribution with respect to $\ln x$ is largest, so
+where a relative change of length moves the distribution most. It is the
+positive root of $(x - 2) e^x + 4/3 = 0$, which is
+$2 + W_0(-4 / (3 e^2))$, with $W_0$ the principal branch of the Lambert $W$
+function. With $k_F$, a quartet of an
 anchor at its mean central length sits near $x^*$. $k_F$ is computed once,
 when the framework is built and before the chart search, and is stored in the
 framework and its digest. A framework with an anchor of $\bar c_A = 0$ is

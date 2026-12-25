@@ -40,7 +40,6 @@ from hifuku.alignment import Alignment
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 from hifuku.constants import (
     _BOX_MULLER_U_FLOOR,
-    _UNIT_FLOAT32_SCALE,
     _MIN_SPLIT_EDGE,
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
@@ -51,6 +50,7 @@ from hifuku.constants import (
     DEVICE_WALK_WAVES,
     DEVICE_WALKER_MEMORY_SHARE,
 )
+from hifuku.precision.formats import UNIT_FLOAT32_SCALE
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
 from hifuku.walk_state import state_dim
@@ -746,7 +746,7 @@ def _init_partials(
 def _uniform_float(states, m):
     """Draw a float32 uniform in [0, 1) and advance walker ``m``."""
     r = xoroshiro128p_next(states, m)
-    return numba.float32(r >> numba.uint64(40)) * numba.float32(_UNIT_FLOAT32_SCALE)
+    return numba.float32(r >> numba.uint64(40)) * numba.float32(UNIT_FLOAT32_SCALE)
 
 
 @cuda.jit(device=True)

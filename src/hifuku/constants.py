@@ -29,28 +29,20 @@ JACOBI_MAX_SWEEPS: int = 50
 # Per-node rescaling floor for float32 partials (never switch partials to f64).
 _RESCALE_THRESHOLD: float = 1e-20
 
-# ---- Random draws ----
-# Scale that turns the top 24 bits of a 64-bit draw into a float32 in [0, 1).
-# A float32 significand holds 24 bits, so taking 24 gives a largest value of
-# (2**24 - 1) * 2**-24, the largest float32 below one, and both operands of the
-# product are exactly representable.  Keeping more bits than the significand
-# holds rounds the top of the range up to exactly 1.0.  It shares a magnitude
-# with the float32 unit roundoff (hifuku.precision) and moves independently.
-# Ref: goualard2022drawing.
-_UNIT_FLOAT32_SCALE: float = 2.0 ** -24
-
 # ---- WebGPU engine ----
 # The bind group that holds the runtime zero of the WGSL float-float library.
 # Group 0 belongs to each kernel's own buffers, so the library's binding cannot
 # collide with them.
 WGSL_RUNTIME_GROUP: int = 1
 
-#: The limits that the WebGPU specification grants every device unless a
-#: page asks for more: the largest storage buffer that one binding holds, the
-#: largest buffer, the largest workgroup count of one dispatch dimension, and
-#: the largest workgroup memory of one kernel, in bytes.
-#: A survey exported for the browser is sized to these, so that it runs on
-#: any WebGPU device.
+#: The device limits that hifuku requests for a survey exported for the
+#: browser: the largest storage buffer that one binding holds, the largest
+#: buffer, the largest workgroup count of one dispatch dimension, and the
+#: largest workgroup memory of one kernel, in bytes.  The export is sized to
+#: these, so that it runs on any WebGPU device.  hifuku chooses to request the
+#: default limits.  The values are the default limits of the W3C WebGPU
+#: specification (its table of limits), which every device grants unless a
+#: page asks for more.
 WEBGPU_DEFAULT_LIMITS: dict = {"storage": 134217728, "buffer": 268435456,
                                "workgroups": 65535, "workgroup_storage": 16384}
 
@@ -634,16 +626,6 @@ QUARTET_SERIAL_MAX_QUARTETS: int = 4096
 # also a non-negative int64.  A change to it changes every sample, and so every
 # quartet distance.
 QUARTET_SALT: int = 0x2F6A9C35D1E84B07
-# The scaled length x* where the Fisher information of the quartet
-# distribution with respect to ln x has its maximum, so where a relative change
-# of length moves the distribution most.  The tree-scaled length is
-# x = k_F c / s, with s the mean total quartet length of the tree and
-# k_F = x* r_F a constant of each framework.  r_F is the geometric mean of
-# s_A / cbar_A over the anchor trees, computed from the anchors and not stored
-# here.  So a quartet of an anchor at its mean central length cbar_A gets x
-# near x*.  Derived in docs/theory/algebra/
-# endres2003metric-tavare1986-quartet-scale-and-rate.py, section 1.
-QUARTET_X_STAR: float = 1.7737363239205020
 # The default weight of the rate term in the squared quartet distance,
 # d^2 = (1 - rho) d_shape^2 + rho H^2.  At 0 the distance compares the shapes
 # of the trees only.  The two terms have different scales, so rho is not the

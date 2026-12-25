@@ -47,7 +47,8 @@ import math
 
 import numpy as np
 
-from hifuku.constants import QUARTET_N, QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
+from hifuku.constants import QUARTET_N, QUARTET_RHO, QUARTET_SALT
+from hifuku.precision.metric import QUARTET_X_STAR
 
 #: The topology code of each 4-bit value that has two bits set.  Bit j stands
 #: for the quartet's taxon j in ascending order (a, b, c, d).  A pair and its

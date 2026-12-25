@@ -83,9 +83,9 @@ def test_seeds_beyond_numbas_range_wrap_as_the_reference_does():
 
 
 def test_the_library_draws_with_the_engines_scale():
-    from hifuku.constants import _UNIT_FLOAT32_SCALE
+    from hifuku.precision import UNIT_FLOAT32_SCALE
     from hifuku.wgsl.library import library, wgsl_f32
-    assert f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(_UNIT_FLOAT32_SCALE)};" in library("xoroshiro")
+    assert f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(UNIT_FLOAT32_SCALE)};" in library("xoroshiro")
     assert "0x1p-24f" not in (library("xoroshiro").split("const UNIT_FLOAT32_SCALE")[1]
                               .split(";", 1)[1])
 

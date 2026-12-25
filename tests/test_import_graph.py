@@ -58,6 +58,7 @@ MODULES = [
     "hifuku.precision.assumptions",
     "hifuku.precision.bounds",
     "hifuku.precision.formats",
+    "hifuku.precision.metric",
     "hifuku.precision.model",
     "hifuku.pruning",
     "hifuku.substitution",
