@@ -81,6 +81,9 @@ export const SAVED_STATE_FORMAT = "hifuku-saved-state";
 /** The version of the saved device state's format. */
 export const SAVED_STATE_VERSION = 1;
 
+/** The buffers that a saved device state holds: those that a pass reads from an earlier pass. */
+const PERSISTENT_BUFFERS = ["pool", "pool_state", "slot_map", "stats", "walk_rng"];
+
 /**
  * The fields that a saved device state must share with the backend that
  * restores it, in the order in which restore compares them.
@@ -90,8 +93,8 @@ export const SAVED_STATE_VERSION = 1;
 
 /**
  * The device state of a survey and the host fields that a resumed run
- * reads.  Each buffer has a list of ranges, and each range holds words
- * from the word offset offset.
+ * reads.  Each buffer has a list of ranges.  A range holds the words that
+ * start at its word offset in the buffer.
  * @typedef {{header: SavedStateHeader, buffers: Record<string, {offset: number, words: Uint32Array}[]>,
  *   host: {rng: import("@hifuku/exact/pcg64.js").Pcg64State, knownNiche: Int32Array,
  *          knownSlot: Int32Array, lastBest: number}}} SavedState
@@ -190,6 +193,8 @@ export class Backend {
     this.lastBest = -Infinity;
     /** The longest submission of the last batch, in seconds. */
     this.lastSubmitSeconds = 0;
+    /** Whether submitBatch has run a pass, after which restore refuses. */
+    this.submitted = false;
     /**
      * How open chose the walker count: stated, the device's bound, a probe,
      * or the probe's cache (a sweep of this size, or interpolated or scaled
@@ -346,7 +351,8 @@ export class Backend {
 
   /**
    * A backend opened as open opens it, at the walker count and the pool's
-   * capacity of a saved state, with the saved state restored.
+   * capacity of a saved state, with the saved state restored.  Use reopen
+   * to continue a saved survey.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
@@ -385,6 +391,7 @@ export class Backend {
       ? this.framework.constants.parent_tier_top * (this.lastBest - loglFloor) : Infinity;
     const claimed = await this.archive.occupiedSlots();
     this.lastSubmitSeconds = 0;
+    this.submitted = true;
     for (let p = 0; p < passes; p++) {
       const s = slots.subarray(p * M, (p + 1) * M);
       const bad = s.findIndex((x) => x < 0 || x >= claimed);
@@ -619,9 +626,22 @@ export class Backend {
    * Write a saved state into this backend's buffers and host fields.  The
    * saved state must have the header of this backend.  If a field of the
    * header differs, restore throws an error that names the first such field.
+   * The saved state holds only the claimed slots of the pool.  The other
+   * slots must hold what the setup wrote, so restore throws on a backend
+   * that has run a pass.  Use reopen to continue a saved survey.  restore
+   * also throws for a buffer that saveState does not write.
    * @param {SavedState} saved
    */
   async restore(saved) {
+    if (this.submitted) {
+      throw new Error("this backend has run a pass, and a saved state can be restored only into a "
+        + "backend that has run no pass. Open a new backend with Backend.reopen.");
+    }
+    for (const name of Object.keys(saved.buffers)) {
+      if (!PERSISTENT_BUFFERS.includes(name)) {
+        throw new Error(`the saved state holds the buffer ${name}, which a saved state does not hold`);
+      }
+    }
     const here = this.stateHeader();
     for (const field of /** @type {(keyof SavedStateHeader)[]} */ (Object.keys(here))) {
       if (saved.header[field] !== here[field]) {

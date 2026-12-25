@@ -90,6 +90,16 @@ test("restore refuses a saved state whose header differs, and names the field", 
   s.device.destroy();
 });
 
+test("restore refuses a backend that has run a pass, and names reopen", { timeout: 600000 }, async () => {
+  const s = await setup();
+  const b = await Backend.open(s.device, s.kernels, s.arithmetic, s.fw, s.task, { M });
+  const saved = await b.saveState();
+  await runSurvey(b, s.fw, { settings: { budget: b.task.per_checkpoint, tau: TAU, halt: false } });
+  await expect(b.restore(saved)).rejects.toThrow(/Backend\.reopen/);
+  b.release();
+  s.device.destroy();
+});
+
 test("probeKey gives the same key as before the adapter identity was taken out of it", () => {
   const device = /** @type {any} */ ({ limits: { maxBufferSize: 268435456,
     maxStorageBufferBindingSize: 134217728, maxComputeWorkgroupStorageSize: 32768,
