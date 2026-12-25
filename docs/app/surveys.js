@@ -1,8 +1,10 @@
 // The Surveys tool of the application page: the surveys that the store
 // keeps, by data set, each with its state and size.  A press on a row goes to
-// its survey, and the buttons of a row download its JSON or show its elites'
-// trees as a layer on the chart.  surveysView makes the rows from the store
-// with no DOM, and createSurveysTool draws them.
+// its survey, and the buttons of a row download its JSON or its elites' trees,
+// or show the trees as a layer on the chart.  surveysView makes the rows from
+// the store with no DOM, and createSurveysTool draws them.  The downloads
+// menu of the page lists the same surveys (downloadsView,
+// createDownloadsMenu).
 import { formatBytes } from "./diagnostics.js";
 import { elitesNewick } from "./format.js";
 import { addressKey, attachRefusal, datasetBytes, entryBytes, METRIC_LABELS, seenOver, sizeOf } from "./store.js";
@@ -17,9 +19,10 @@ import { addressKey, attachRefusal, datasetBytes, entryBytes, METRIC_LABELS, see
  * One row of the tool.  label names the address.  elites is the number of
  * niches filled at the last checkpoint.  bytes is the size of the survey
  * without the base framework of its data set.  canGo is false for a survey
- * that its own address refuses (attachRefusal).
+ * that its own address refuses (attachRefusal).  canTrees and canLayer are
+ * true when the survey is not refused and its download holds a tree.
  * @typedef {{address: Address, label: string, elites: number, state: string, bytes: number,
- *   canGo: boolean, canDownload: boolean, canLayer: boolean, active: boolean}} SurveyRow
+ *   canGo: boolean, canDownload: boolean, canTrees: boolean, canLayer: boolean, active: boolean}} SurveyRow
  */
 
 /**
@@ -57,6 +60,23 @@ export function stateLabel(e, baseDigest) {
     return `ended: ${e.result ? e.result.stopReason.replaceAll("-", " ") : "failed"}`;
   }
   return e.state;
+}
+
+/**
+ * The digest of the base framework that the store holds for the data set
+ * and the metric of a survey, or undefined when it holds none.
+ * @param {SurveyStore} store @param {SurveyEntry} e
+ * @returns {string|undefined}
+ */
+const baseDigest = (store, e) => store.builtFramework(e.address.dataset, e.address.metric)?.framework_digest;
+
+/**
+ * Whether the download of a survey holds the tree of one elite or more.
+ * @param {SurveyEntry} e
+ */
+function hasTrees(e) {
+  const output = /** @type {{elites: {newick: string|null}[]}|null} */ (e.session.output);
+  return output !== null && elitesNewick(output.elites) !== "";
 }
 
 /**
@@ -188,12 +208,12 @@ export function surveysView(store, active, live = null, sizes = new SurveySizes(
     id: dataset.id,
     name: dataset.name,
     rows: entries.map((e) => {
-      const kept = stateLabel(e, store.builtFramework(e.address.dataset, e.address.metric)?.framework_digest);
+      const kept = stateLabel(e, baseDigest(store, e));
       const state = e === running && kept !== "refused"
         ? stateLabel({ ...e, state: /** @type {LiveLeg} */ (live).state, result: /** @type {LiveLeg} */ (live).result })
         : kept;
-      const output = /** @type {{elites: {newick: string|null}[]}|null} */ (e.session.output);
       const refused = state === "refused";
+      const trees = !refused && hasTrees(e);
       return {
         address: e.address,
         label: addressLabel(e.address),
@@ -201,8 +221,9 @@ export function surveysView(store, active, live = null, sizes = new SurveySizes(
         state,
         bytes: sizes.row(store, dataset, e, e === running),
         canGo: !refused,
-        canDownload: Boolean(output),
-        canLayer: !refused && output !== null && elitesNewick(output.elites) !== "",
+        canDownload: Boolean(e.session.output),
+        canTrees: trees,
+        canLayer: trees,
         active: addressKey(e.address) === activeKey,
       };
     }),
@@ -242,10 +263,11 @@ function arrange(parent, children) {
  * The Surveys tool.  render draws a view of surveysView.  It changes the
  * rows that it drew before in place, by address, so that the focus and a
  * press in progress stay across a render.  Each row is a button that calls
- * onGo, with a JSON button that calls onDownload and a Show as layer button
- * that calls onLayer.  A button that its row does not offer is disabled.
- * The footer gives the size of the whole store.
- * @param {{onGo: (address: Address) => void, onDownload: (address: Address, kind: "json") => void,
+ * onGo.  Its JSON button calls onDownload with "json", its Trees button
+ * calls onDownload with "newick", and its Show as layer button calls
+ * onLayer.  A button that its row does not offer is disabled.  The footer
+ * gives the size of the whole store.
+ * @param {{onGo: (address: Address) => void, onDownload: (address: Address, kind: "json"|"newick") => void,
  *   onLayer: (address: Address) => void}} handlers
  */
 export function createSurveysTool({ onGo, onDownload, onLayer }) {
@@ -255,7 +277,7 @@ export function createSurveysTool({ onGo, onDownload, onLayer }) {
   /**
    * The parts of each row drawn, by the key of its address.
    * @type {Map<string, {li: HTMLElement, go: HTMLButtonElement, label: HTMLElement, meta: HTMLElement,
-   *   json: HTMLButtonElement, layer: HTMLButtonElement, row: SurveyRow}>}
+   *   json: HTMLButtonElement, trees: HTMLButtonElement, layer: HTMLButtonElement, row: SurveyRow}>}
    */
   const rows = new Map();
   /** The parts of each data set drawn, by its id. @type {Map<string, {section: HTMLElement, name: HTMLElement, ul: HTMLElement, empty: HTMLElement}>} */
@@ -281,10 +303,11 @@ export function createSurveysTool({ onGo, onDownload, onLayer }) {
       const current = () => /** @type {NonNullable<typeof parts>} */ (rows.get(key)).row;
       const go = button("survey-go", [label, meta], (r) => onGo(r.address), current);
       const json = button("survey-action", ["JSON"], (r) => onDownload(r.address, "json"), current);
+      const trees = button("survey-action", ["Trees"], (r) => onDownload(r.address, "newick"), current);
       const layer = button("survey-action", ["Show as layer"], (r) => onLayer(r.address), current);
-      for (const b of [json, layer]) b.setAttribute("aria-describedby", id);
-      const li = el("li", { class: "survey-row" }, [go, el("span", { class: "survey-actions" }, [json, layer])]);
-      parts = { li, go, label, meta, json, layer, row };
+      for (const b of [json, trees, layer]) b.setAttribute("aria-describedby", id);
+      const li = el("li", { class: "survey-row" }, [go, el("span", { class: "survey-actions" }, [json, trees, layer])]);
+      parts = { li, go, label, meta, json, trees, layer, row };
       rows.set(key, parts);
     }
     parts.row = row;
@@ -293,6 +316,7 @@ export function createSurveysTool({ onGo, onDownload, onLayer }) {
       `${row.elites.toLocaleString()} ${row.elites === 1 ? "elite" : "elites"} · ${row.state} · ${formatBytes(row.bytes)}`;
     parts.go.disabled = !row.canGo;
     parts.json.disabled = !row.canDownload;
+    parts.trees.disabled = !row.canTrees;
     parts.layer.disabled = !row.canLayer;
     if (row.active) parts.go.setAttribute("aria-current", "true");
     else parts.go.removeAttribute("aria-current");
@@ -326,5 +350,160 @@ export function createSurveysTool({ onGo, onDownload, onLayer }) {
       arrange(list, view.groups.map(groupOf));
       total.textContent = `Total ${formatBytes(view.totalBytes)}`;
     },
+  };
+}
+
+/**
+ * One survey in the downloads menu.  canJson is true when the survey has a
+ * download.  canTrees is true when the survey is not refused at its own
+ * address and its download holds a tree.
+ * @typedef {{address: Address, label: string, canJson: boolean, canTrees: boolean}} DownloadEntry
+ */
+
+/**
+ * The surveys of the downloads menu: each data set of the store that has a
+ * survey, in the order opened, with its surveys in the order made.  The
+ * function counts no sizes and has no DOM.
+ * @param {SurveyStore} store
+ * @returns {{id: string, name: string, entries: DownloadEntry[]}[]}
+ */
+export function downloadsView(store) {
+  return store.groups().filter((g) => g.entries.length > 0).map(({ dataset, entries }) => ({
+    id: dataset.id,
+    name: dataset.name,
+    entries: entries.map((e) => ({
+      address: e.address,
+      label: addressLabel(e.address),
+      canJson: Boolean(e.session.output),
+      canTrees: stateLabel(e, baseDigest(store, e)) !== "refused" && hasTrees(e),
+    })),
+  }));
+}
+
+/** The count of downloads menus made, which makes the id of each menu unique. */
+let menus = 0;
+
+/**
+ * The downloads menu: a toggle button and the menu that it opens.  The menu
+ * is drawn from view each time it opens.  It has a group for each survey,
+ * with the name of the data set and the label of the survey, and two items:
+ * JSON calls onDownload with "json", and Trees (Newick) calls onDownload
+ * with "newick".  An item that the survey does not offer is disabled.
+ *
+ * A press on the toggle opens the menu and puts the focus on its first
+ * enabled item.  ArrowDown or ArrowUp on the toggle opens the menu at the
+ * first or the last enabled item.  In the menu, ArrowDown and ArrowUp move
+ * the focus to the next or the previous enabled item, and go round at the
+ * ends.  Home and End move it to the first and the last enabled item.
+ * Escape closes the menu and puts the focus on the toggle.  A choice of an
+ * item does the same, and then calls onDownload.  Tab, or a click outside
+ * the toggle and the menu, closes the menu.
+ * @param {{view: () => ReturnType<typeof downloadsView>,
+ *   onDownload: (address: Address, kind: "json"|"newick") => void}} handlers
+ */
+export function createDownloadsMenu({ view, onDownload }) {
+  const id = `hifuku-downloads-${menus++}`;
+  const toggle = /** @type {HTMLButtonElement} */ (el("button", { class: "md-button download-toggle", type: "button",
+    "aria-label": "Downloads", title: "Downloads", "aria-haspopup": "menu", "aria-expanded": "false",
+    "aria-controls": id }, ["▾"]));
+  const menu = el("div", { class: "download-menu", id, role: "menu", "aria-label": "Downloads" });
+  menu.hidden = true;
+  /** The enabled items of the menu, in order. */
+  const enabled = () => /** @type {HTMLButtonElement[]} */ (Array.from(menu.querySelectorAll("[role=menuitem]")))
+    .filter((b) => !b.disabled);
+  /**
+   * An item of the menu.
+   * @param {string} text @param {boolean} offered @param {() => void} choose
+   */
+  const item = (text, offered, choose) => {
+    const b = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem", tabindex: "-1" }, [text]));
+    b.disabled = !offered;
+    b.addEventListener("click", () => {
+      close(true);
+      choose();
+    });
+    return b;
+  };
+  /** Draw the menu from the view. */
+  const draw = () => {
+    const groups = view();
+    menu.replaceChildren(...groups.flatMap((g) => [
+      el("div", { class: "download-dataset", role: "presentation", "aria-hidden": "true" }, [g.name]),
+      ...g.entries.map((e) => el("div", { class: "download-entry", role: "group", "aria-label": `${g.name} · ${e.label}` }, [
+        el("div", { class: "download-label", role: "presentation", "aria-hidden": "true" }, [e.label]),
+        el("div", { class: "download-items", role: "none" }, [
+          item("JSON", e.canJson, () => onDownload(e.address, "json")),
+          item("Trees (Newick)", e.canTrees, () => onDownload(e.address, "newick"))]),
+      ])),
+    ]));
+    if (groups.length === 0) {
+      menu.append(el("p", { class: "note", role: "presentation" }, ["No surveys yet."]));
+    }
+  };
+  /**
+   * Open the menu, with the focus on its first or last enabled item.
+   * @param {"first"|"last"} at
+   */
+  const open = (at) => {
+    draw();
+    menu.hidden = false;
+    toggle.setAttribute("aria-expanded", "true");
+    const items = enabled();
+    (at === "first" ? items[0] : items.at(-1))?.focus();
+  };
+  /**
+   * Close the menu.
+   * @param {boolean} refocus  whether the focus goes back to the toggle
+   */
+  const close = (refocus) => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    if (refocus) toggle.focus();
+  };
+  toggle.addEventListener("click", () => {
+    if (menu.hidden) open("first");
+    else close(true);
+  });
+  toggle.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      open(e.key === "ArrowDown" ? "first" : "last");
+    } else if (e.key === "Escape") {
+      close(true);
+    }
+  });
+  menu.addEventListener("keydown", (e) => {
+    const items = enabled();
+    const at = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+    /** @type {HTMLButtonElement|undefined} */
+    let next;
+    if (e.key === "ArrowDown") next = items[(at + 1) % items.length];
+    else if (e.key === "ArrowUp") next = items[at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length];
+    else if (e.key === "Home") next = items[0];
+    else if (e.key === "End") next = items.at(-1);
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    } else if (e.key === "Tab") {
+      close(false);
+      return;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    next?.focus();
+  });
+  document.addEventListener("click", (e) => {
+    const target = /** @type {Node} */ (e.target);
+    if (!toggle.contains(target) && !menu.contains(target)) close(false);
+  });
+  return {
+    toggle,
+    menu,
+    /** Close the menu, and leave the focus where it is. */
+    close: () => close(false),
   };
 }

@@ -11,7 +11,7 @@ import { continueSettings, controlsFor, nextState, openKept } from "./controls.j
 import { createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pairProgressText, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
-import { elitesNewick, loadFramework, surveyJson } from "./format.js";
+import { downloadName, downloadStem, elitesNewick, loadFramework, surveyJson } from "./format.js";
 import { makeTask, parseTask, placementOfGene, prepareFramework } from "./inputs.js";
 import { DeviceLost, pairSquaredDistances } from "./gpu/pairs.js";
 import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
@@ -20,8 +20,10 @@ import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
-import { addressKey, attachRefusal, datasetId, METRIC_LABELS, newSurveyEntry, SurveyStore } from "./store.js";
-import { addressLabel, createSurveysTool, SurveySizes, surveysView } from "./surveys.js";
+import { addressKey, attachRefusal, datasetId, datasetKeyOf, METRIC_LABELS, newSurveyEntry, SurveyStore }
+  from "./store.js";
+import { addressLabel, createDownloadsMenu, createSurveysTool, downloadsView, SurveySizes, surveysView }
+  from "./surveys.js";
 import { checkpointsOf, METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
 /** @typedef {import("./store.js").Address} Address */
 /** @typedef {import("./store.js").Metric} Metric */
@@ -208,6 +210,10 @@ async function main() {
     { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", disabled: "" }, ["Download JSON"]));
+  // The ▾ of the download split button opens the menu of every survey that
+  // the store keeps, each with its JSON and its elites' trees.
+  const downloads = createDownloadsMenu({ view: () => downloadsView(store),
+    onDownload: (address, kind) => downloadKept(address, kind) });
   const readout = el("p", { class: "readout" }, ["Open alignments, or choose an example."]);
   const bar = el("div", { class: "bar" });
   const progress = el("div", { class: "progress", role: "progressbar", "aria-label": "Survey progress",
@@ -335,7 +341,8 @@ async function main() {
     "aria-expanded": "false", "aria-controls": "hifuku-menu" }, ["⋮"]);
   root.append(
     el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" },
-      [el("div", { class: "split" }, [go, runToggle]), runPanel, restart, save, more, menu])]),
+      [el("div", { class: "split" }, [go, runToggle]), runPanel, restart,
+        el("div", { class: "split downloads" }, [save, downloads.toggle]), downloads.menu, more, menu])]),
     progress,
     el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
     el("div", { class: "statusbar" }, [nicheLabel, readout, status]),
@@ -358,8 +365,18 @@ async function main() {
       menuSave.disabled = save.disabled;
     }
   };
-  picker.addEventListener("click", (e) => { e.stopPropagation(); showMenu(false); showPickers(!root.classList.contains("picking")); });
-  more.addEventListener("click", (e) => { e.stopPropagation(); showPickers(false); showMenu(!root.classList.contains("menu-open")); });
+  picker.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showMenu(false);
+    downloads.close();
+    showPickers(!root.classList.contains("picking"));
+  });
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showPickers(false);
+    downloads.close();
+    showMenu(!root.classList.contains("menu-open"));
+  });
   pickers.addEventListener("click", (e) => e.stopPropagation());
   for (const select of [metricSelect, gene, chartSelect]) select.addEventListener("change", () => showPickers(false));
   /** Show or hide the empty state's list of examples. @param {boolean} show */
@@ -398,7 +415,7 @@ async function main() {
     onGo: (address) => act(async () => {
       if (!shown || addressKey(address) !== addressKey(shown)) await goTo(address);
     }),
-    onDownload: (address) => downloadKept(address),
+    onDownload: (address, kind) => downloadKept(address, kind),
     onLayer: (address) => layerOfKept(address),
   });
   // The open tools are a setting, saved through the settings store.  The
@@ -1174,7 +1191,11 @@ async function main() {
     runToggle.setAttribute("aria-expanded", String(show));
     if (show) showRunSettings();
   };
-  runToggle.addEventListener("click", (e) => { e.stopPropagation(); showRunPanel(!root.classList.contains("run-open")); });
+  runToggle.addEventListener("click", (e) => {
+    e.stopPropagation();
+    downloads.close();
+    showRunPanel(!root.classList.contains("run-open"));
+  });
   runPanel.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("click", () => showRunPanel(false));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") showRunPanel(false); });
@@ -1188,8 +1209,6 @@ async function main() {
   const lastShown = new Map();
   /** The base framework of the data set and metric shown, with every chart it offers. @type {any} */
   let built = null;
-  /** The key of the data shown for the names of downloads. */
-  const downloadKey = () => dataset?.key || "your-alignments";
   /** defaults.json, read when the reader first gives alignments. @type {Promise<any>|null} */
   let defaults = null;
   const defaultsFile = () => (defaults ??= loadFramework(data("defaults.json")));
@@ -1248,29 +1267,48 @@ async function main() {
   new ResizeObserver(() => { if (surveysStale) showSurveys(); }).observe(surveysPanel);
 
   /**
-   * Save a survey's JSON, under the name of its data set and its gene.
-   * @param {object} output @param {string} key  the key of the data set @param {string} geneName
-   * @param {boolean} paused  whether the name ends with -paused
+   * The parts of the names of an address's downloads: the key of its data
+   * set (datasetKeyOf), its metric, its gene and its chart.
+   * @param {Address} address
    */
-  function saveJson(output, key, geneName, paused) {
-    const blob = new Blob([JSON.stringify(output)], { type: "application/json" });
-    const href = URL.createObjectURL(blob);
-    el("a", { href, download: `${key}-${geneName}${paused ? "-paused" : ""}.json` }).click();
+  function nameParts(address) {
+    const d = /** @type {import("./store.js").Dataset} */ (store.dataset(address.dataset));
+    return { dataset: datasetKeyOf(d), metric: address.metric, gene: address.gene, chart: address.chart };
+  }
+
+  /**
+   * Save text as a file.
+   * @param {string} text @param {string} type  the media type @param {string} name  the file name
+   */
+  function saveFile(text, type, name) {
+    const href = URL.createObjectURL(new Blob([text], { type }));
+    el("a", { href, download: name }).click();
     // Safari reads the file after the click returns, so the link outlives it.
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   }
 
   /**
-   * Save the JSON of the survey kept at an address, as the Download JSON
-   * button does for the survey shown.
-   * @param {Address} address
+   * Save the download of a survey at its address: its JSON, or the trees of
+   * its elites as a Newick file with one tree on each line.  The name of a
+   * paused survey ends with -paused.  The survey shown is paused when the
+   * page is paused.  A kept survey is paused when the store keeps it so.
+   * A survey with no download, or with no tree for the Newick file, saves
+   * nothing.
+   * @param {Address} address  the address of the survey
+   * @param {"json"|"newick"} kind
    */
-  function downloadKept(address) {
+  function downloadKept(address, kind) {
     const entry = store.get(address);
-    if (!entry?.session.output) return;
+    const output = /** @type {{elites: {newick: string|null}[]}|null|undefined} */ (entry?.session.output);
+    if (!entry || !output) return;
     const here = shown !== null && addressKey(address) === addressKey(shown);
-    saveJson(entry.session.output, store.dataset(address.dataset)?.key || "your-alignments", address.gene,
-      here ? state === "paused" : entry.state === "paused");
+    const paused = here ? state === "paused" : entry.state === "paused";
+    if (kind === "json") {
+      saveFile(JSON.stringify(output), "application/json", downloadName(nameParts(address), "json", paused));
+      return;
+    }
+    const text = elitesNewick(output.elites);
+    if (text) saveFile(text, "text/plain", downloadName(nameParts(address), "nwk", paused));
   }
 
   /**
@@ -1583,6 +1621,9 @@ async function main() {
     restart.hidden = !c.restart || deviceLost;
     restart.disabled = busy;
     save.disabled = !c.download || !session.output || busy;
+    // The downloads menu opens while a survey in the store has a download.
+    downloads.toggle.disabled = busy || !store.entries().some((e) => e.session.output);
+    if (downloads.toggle.disabled) downloads.close();
     gene.disabled = chartSelect.disabled = !c.selectors || busy || !framework;
     // The metric can be chosen before data is loaded, for the data set that opens next.
     metricSelect.disabled = !c.selectors || busy;
@@ -1670,14 +1711,15 @@ async function main() {
 
   /**
    * Keep a survey's download and its elites' trees in the session.  A
-   * quartet survey's JSON holds the placement of its gene.
+   * quartet survey's JSON holds the placement of its gene.  The JSON holds
+   * the id of the data set of the address shown, where the survey was made.
    * @param {any} task
    * @param {import("./driver.js").SurveyResult} result
    */
   function keepOutput(task, result) {
     session.finish(result.elites, surveyJson(framework, task, result,
       { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name },
-      framework.metric === "quartet" ? placementOfGene(framework, task.gene) : null));
+      framework.metric === "quartet" ? placementOfGene(framework, task.gene) : null, shown?.dataset ?? null));
   }
 
   /**
@@ -1724,8 +1766,9 @@ async function main() {
     // follows (parseTask), before its task is made.
     const task = { gene: gene.value, inputs: { requested: framework.requested } };
     genePin.textContent = task.gene;
-    // A tree saved from the tree tool is named by the data, the gene and the niche.
-    treeModel.set("download", `${downloadKey()}-${task.gene}`);
+    // A tree saved from the tree tool is named by the data set, the metric,
+    // the gene, the chart and the niche.
+    if (shown) treeModel.set("download", downloadStem(nameParts(shown)));
     pickerLabel.textContent = `${shown ? METRIC_LABELS[shown.metric] : ""} · ${task.gene} · ${framework.chart.label}`;
     // A new address or run starts a new survey: nothing of the last survey's
     // traces, trees or download may be shown or saved as this one's.  The
@@ -2457,7 +2500,10 @@ async function main() {
     if (address) await goTo(address);
   }));
   save.addEventListener("click", () => {
-    if (session.output) saveJson(session.output, downloadKey(), gene.value, state === "paused");
+    if (session.output && shown) {
+      saveFile(JSON.stringify(session.output), "application/json",
+        downloadName(nameParts(shown), "json", state === "paused"));
+    }
   });
   // The page opens empty: the reader opens alignments or chooses an example.
   root.classList.add("empty");

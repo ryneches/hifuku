@@ -45,6 +45,17 @@ export function newSurveyEntry({ address, framework, session, runSettings, raise
 export const METRIC_LABELS = { branch_score: "Branch score", quartet: "Quartet" };
 
 /**
+ * The key of a data set in the names of downloads: the key of an example,
+ * or "alignments-" and the first eight digits of the id for the reader's
+ * own alignments.
+ * @param {Dataset} d
+ * @returns {string}
+ */
+export function datasetKeyOf(d) {
+  return d.key || `alignments-${d.id.slice(0, 8)}`;
+}
+
+/**
  * The key of an address, to find its survey.
  * @param {Address} a
  */

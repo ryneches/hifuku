@@ -162,6 +162,29 @@
 .hifuku-app .controls .split .run-toggle[aria-expanded="true"] {
   background: color-mix(in srgb, var(--md-primary-fg-color) 12%, transparent); }
 .hifuku-app .controls .split .run-toggle[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
+/* The download split button: Download JSON, and the ▾ of the downloads menu
+   joined to it.  The menu lists each survey with its JSON and its trees. */
+.hifuku-app .controls .split.downloads > .md-button:first-child { border-top-right-radius: 0;
+  border-bottom-right-radius: 0; }
+.hifuku-app .controls .split .download-toggle { padding: 0.35em 0.5em; border-top-left-radius: 0;
+  border-bottom-left-radius: 0; border-left-width: 0; }
+.hifuku-app .controls .split .download-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--md-primary-fg-color) 12%, transparent); }
+.hifuku-app .download-menu:not([hidden]) { display: grid; position: absolute; top: 100%; right: 0.6rem; z-index: 5;
+  min-width: 14rem; max-width: calc(100% - 1.2rem); max-height: 60vh; overflow-y: auto; padding: 0.3rem 0;
+  background: var(--md-default-bg-color); border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); font-size: 0.75rem; }
+.hifuku-app .download-menu .download-dataset { padding: 0.4rem 0.9rem 0.1rem; font-weight: 700; color: var(--hf-muted); }
+.hifuku-app .download-menu .download-entry { display: grid; padding: 0.2rem 0.9rem; }
+.hifuku-app .download-menu .download-label { color: var(--md-default-fg-color); overflow-wrap: anywhere; }
+.hifuku-app .download-menu .download-items { display: flex; gap: 0.3rem; }
+.hifuku-app .download-menu button { font: inherit; text-align: left; padding: 0.3rem 0.5rem; border: 0; background: none;
+  cursor: pointer; color: var(--md-primary-fg-color); border-radius: 0.2rem; }
+.hifuku-app .download-menu button[disabled] { color: var(--hf-muted); opacity: 0.6; cursor: default; }
+.hifuku-app .download-menu button:hover:not([disabled]),
+.hifuku-app .download-menu button:focus-visible {
+  background: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent); }
+.hifuku-app .download-menu button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
+.hifuku-app .download-menu .note { margin: 0; padding: 0.3rem 0.9rem; color: var(--hf-muted); }
 .hifuku-app .run-settings { display: none; }
 .hifuku-app.run-open .run-settings { display: grid; gap: 0.6rem; position: absolute; top: 100%; right: 0.6rem; z-index: 5;
   width: min(20rem, calc(100% - 1.2rem)); padding: 0.8rem; background: var(--md-default-bg-color);
@@ -442,7 +465,9 @@
 .hifuku-app.empty[data-compact="true"] .pickers { display: flex; flex: 1 1 auto; }
 .hifuku-app[data-compact="true"] .controls .actions { margin-left: auto; flex: none; gap: 0.2rem; }
 .hifuku-app[data-compact="true"] .controls .md-button { padding: 0.3em 0.9em; font-size: 0.75rem; }
-.hifuku-app[data-compact="true"] .actions > .md-button:not(.md-button--primary) { display: none; }
+.hifuku-app[data-compact="true"] .actions > .md-button:not(.md-button--primary),
+.hifuku-app[data-compact="true"] .actions > .split.downloads,
+.hifuku-app[data-compact="true"] .actions > .download-menu { display: none; }
 /* One tool at a time, filling its space; its close button lowers the sheet
    or hides the column. */
 .hifuku-app[data-compact="true"] .tool { display: none; }

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // The Surveys tool (docs/app/surveys.js): the rows of the kept surveys by
-// data set, and the buttons of each row.
+// data set, and the buttons of each row; and the menu of the downloads.
 import { expect, test } from "vitest";
-import { SurveySizes, createSurveysTool, stateLabel, surveysView } from "../../docs/app/surveys.js";
+import { SurveySizes, createDownloadsMenu, createSurveysTool, downloadsView, stateLabel, surveysView }
+  from "../../docs/app/surveys.js";
 import { SurveyStore, datasetBytes, entryBytes, sizeOf, storeBytes } from "../../docs/app/store.js";
 import { formatBytes } from "../../docs/app/diagnostics.js";
 import { Session } from "../../docs/app/session.js";
@@ -113,12 +114,14 @@ test("a row's press goes to its address, and its buttons call the download and t
   expect(go.textContent).toContain("Branch score · g1 · p+q+r");
   expect(go.textContent).toContain("2 elites");
   expect(go.textContent).toContain("paused");
-  const [json, layer] = Array.from(rows[0].querySelectorAll("button:not(.survey-go)"));
-  expect([json.textContent, layer.textContent]).toEqual(["JSON", "Show as layer"]);
+  const [json, trees, layer] = Array.from(rows[0].querySelectorAll("button:not(.survey-go)"));
+  expect([json.textContent, trees.textContent, layer.textContent]).toEqual(["JSON", "Trees", "Show as layer"]);
   go.click();
   /** @type {HTMLButtonElement} */ (json).click();
+  /** @type {HTMLButtonElement} */ (trees).click();
   /** @type {HTMLButtonElement} */ (layer).click();
-  expect(calls).toEqual([["go", paused.address], ["download", paused.address, "json"], ["layer", paused.address]]);
+  expect(calls).toEqual([["go", paused.address], ["download", paused.address, "json"],
+    ["download", paused.address, "newick"], ["layer", paused.address]]);
 });
 
 test("a survey with no output offers no download, and a survey with no trees offers no layer", async () => {
@@ -126,17 +129,17 @@ test("a survey with no output offers no download, and a survey with no trees off
   const running = entry(at("B", "quartet", "g2"), ["0,0"], { state: "running" });
   store.put(running);
   const rows = surveysView(store, null).groups[1].rows;
-  expect(rows.map((r) => [r.state, r.canDownload, r.canLayer])).toEqual([
-    ["ended: device lost", true, false],
-    ["running", false, false],
+  expect(rows.map((r) => [r.state, r.canDownload, r.canTrees, r.canLayer])).toEqual([
+    ["ended: device lost", true, false, false],
+    ["running", false, false, false],
   ]);
   expect(rows[0].address).toBe(lost.address);
   const tool = createSurveysTool({ onGo: () => {}, onDownload: () => {}, onLayer: () => {} });
   tool.render(surveysView(store, null));
   const buttons = (/** @type {number} */ k) => Array.from(tool.element.querySelectorAll(".survey-row")[k]
     .querySelectorAll("button")).map((b) => /** @type {HTMLButtonElement} */ (b).disabled);
-  expect(buttons(2)).toEqual([false, false, true]);
-  expect(buttons(3)).toEqual([false, true, true]);
+  expect(buttons(2)).toEqual([false, false, true, true]);
+  expect(buttons(3)).toEqual([false, true, true, true]);
 });
 
 test("a survey refused at its own address offers only its download, and a read-only one offers all", async () => {
@@ -149,9 +152,9 @@ test("a survey refused at its own address offers only its download, and a read-o
   store.put(refused);
   store.put(readOnly);
   const rows = surveysView(store, null).groups[0].rows.slice(2);
-  expect(rows.map((r) => [r.state, r.canGo, r.canDownload, r.canLayer])).toEqual([
-    ["refused", false, true, false],
-    ["read-only", true, true, true],
+  expect(rows.map((r) => [r.state, r.canGo, r.canDownload, r.canTrees, r.canLayer])).toEqual([
+    ["refused", false, true, false, false],
+    ["read-only", true, true, true, true],
   ]);
   /** @type {string[]} */
   const calls = [];
@@ -159,7 +162,7 @@ test("a survey refused at its own address offers only its download, and a read-o
   tool.render(surveysView(store, null));
   const row = tool.element.querySelectorAll(".survey-row")[2];
   const disabled = Array.from(row.querySelectorAll("button")).map((b) => /** @type {HTMLButtonElement} */ (b).disabled);
-  expect(disabled).toEqual([true, false, true]);
+  expect(disabled).toEqual([true, false, true, true]);
   /** @type {HTMLButtonElement} */ (row.querySelector("button.survey-go")).click();
   expect(calls).toEqual([]);
 });
@@ -247,4 +250,114 @@ test("the footer gives the total size", async () => {
   tool.render(view);
   expect(tool.element.querySelector(".surveys-total")?.textContent).toBe(`Total ${formatBytes(view.totalBytes)}`);
   expect(view.totalBytes).toBeGreaterThan(0);
+});
+
+/** A store of two data sets, with a survey that its own address refuses. */
+async function withRefused() {
+  const two = await twoDatasets();
+  const refused = entry(at("A", "branch_score", "g3"), ["0,0"],
+    { framework: { framework_digest: "other", base: { framework_digest: "base-other" } } });
+  refused.session.output = output(["(a,(b,c));"]);
+  two.store.put(refused);
+  return { ...two, refused };
+}
+
+test("downloadsView lists each data set's surveys with the downloads that each offers", async () => {
+  const { store, paused, halted, lost, refused } = await withRefused();
+  const empty = new SurveyStore();
+  empty.addDataset(dataset("C", "Gamma"));
+  expect(downloadsView(empty)).toEqual([]);
+  const view = downloadsView(store);
+  expect(view.map((g) => [g.id, g.name])).toEqual([["A", "Alpha"], ["B", "Beta"]]);
+  expect(view.flatMap((g) => g.entries).map((e) => [e.address, e.label, e.canJson, e.canTrees])).toEqual([
+    [paused.address, "Branch score · g1 · p+q+r", true, true],
+    [halted.address, "Branch score · g2 · p+q+r", true, true],
+    [refused.address, "Branch score · g3 · p+q+r", true, false],
+    [lost.address, "Branch score · g1 · p+q+r", true, false],
+  ]);
+});
+
+/**
+ * The downloads menu of a store, in the document.
+ * @param {SurveyStore} store
+ */
+function downloadsMenu(store) {
+  /** @type {any[][]} */
+  const calls = [];
+  const downloads = createDownloadsMenu({ view: () => downloadsView(store),
+    onDownload: (address, kind) => calls.push([address, kind]) });
+  const outside = document.createElement("button");
+  document.body.append(downloads.toggle, downloads.menu, outside);
+  const items = () => /** @type {HTMLButtonElement[]} */ (Array.from(downloads.menu.querySelectorAll("[role=menuitem]")));
+  /** @param {Element} target @param {string} key */
+  const press = (target, key) => target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const remove = () => { for (const n of [downloads.toggle, downloads.menu, outside]) n.remove(); };
+  return { ...downloads, calls, outside, items, press, remove };
+}
+
+test("the downloads menu gives a group for each survey with its JSON and its trees", async () => {
+  const { store, paused, refused } = await withRefused();
+  const m = downloadsMenu(store);
+  expect([m.toggle.textContent, m.toggle.getAttribute("aria-label"), m.toggle.getAttribute("aria-haspopup"),
+    m.toggle.getAttribute("aria-expanded"), m.toggle.getAttribute("aria-controls")])
+    .toEqual(["▾", "Downloads", "menu", "false", m.menu.id]);
+  expect([m.menu.getAttribute("role"), m.menu.hidden]).toEqual(["menu", true]);
+  m.toggle.click();
+  expect([m.toggle.getAttribute("aria-expanded"), m.menu.hidden]).toEqual(["true", false]);
+  const groups = Array.from(m.menu.querySelectorAll("[role=group]"));
+  expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual(["Alpha · Branch score · g1 · p+q+r",
+    "Alpha · Branch score · g2 · p+q+r", "Alpha · Branch score · g3 · p+q+r", "Beta · Branch score · g1 · p+q+r"]);
+  expect(Array.from(groups[0].querySelectorAll("[role=menuitem]"), (b) => b.textContent)).toEqual(["JSON", "Trees (Newick)"]);
+  expect(m.items().map((b) => b.disabled)).toEqual([false, false, false, false, false, true, false, true]);
+  // A press on the toggle puts the focus on the first item.
+  expect(document.activeElement).toBe(m.items()[0]);
+  m.items()[1].click();
+  expect(m.calls).toEqual([[paused.address, "newick"]]);
+  expect([m.menu.hidden, m.toggle.getAttribute("aria-expanded"), document.activeElement])
+    .toEqual([true, "false", m.toggle]);
+  m.toggle.click();
+  m.items()[4].click();
+  expect(m.calls.at(-1)).toEqual([refused.address, "json"]);
+  // A click outside the menu closes it.
+  m.toggle.click();
+  m.outside.click();
+  expect(m.menu.hidden).toBe(true);
+  m.remove();
+});
+
+test("the downloads menu moves with the arrow keys over its enabled items, and Escape returns to the toggle", async () => {
+  const { store } = await withRefused();
+  const m = downloadsMenu(store);
+  m.press(m.toggle, "ArrowDown");
+  expect(m.menu.hidden).toBe(false);
+  const items = m.items();
+  expect(document.activeElement).toBe(items[0]);
+  m.press(items[0], "ArrowDown");
+  expect(document.activeElement).toBe(items[1]);
+  // The disabled Trees (Newick) of the refused survey is skipped.
+  m.press(items[1], "ArrowDown");
+  m.press(items[2], "ArrowDown");
+  m.press(items[3], "ArrowDown");
+  m.press(items[4], "ArrowDown");
+  expect(document.activeElement).toBe(items[6]);
+  // The last enabled item goes on to the first.
+  m.press(items[6], "ArrowDown");
+  expect(document.activeElement).toBe(items[0]);
+  m.press(items[0], "ArrowUp");
+  expect(document.activeElement).toBe(items[6]);
+  m.press(items[6], "Home");
+  expect(document.activeElement).toBe(items[0]);
+  m.press(items[0], "End");
+  expect(document.activeElement).toBe(items[6]);
+  expect(items.every((b) => b.tabIndex === -1)).toBe(true);
+  m.press(items[6], "Escape");
+  expect([m.menu.hidden, m.toggle.getAttribute("aria-expanded"), document.activeElement])
+    .toEqual([true, "false", m.toggle]);
+  // ArrowUp on the toggle opens the menu at its last enabled item.
+  m.press(m.toggle, "ArrowUp");
+  expect(document.activeElement).toBe(m.items()[6]);
+  // Tab leaves the menu and closes it.
+  m.press(m.items()[6], "Tab");
+  expect(m.menu.hidden).toBe(true);
+  m.remove();
 });

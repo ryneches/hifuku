@@ -6,9 +6,10 @@
 // Chart selectors are the address of a survey: a survey that the reader
 // leaves is kept, and shows again at its address.  The Surveys tool lists
 // the kept surveys, goes to one, and shows its elites as a layer on another
-// chart.  Under the quartet
-// metric, a paused survey draws its minimum spanning tree, downloads as
-// schema 5, and places a dropped Newick file.
+// chart.  A paused survey downloads under the name of its address.  Under the
+// quartet metric, a paused survey draws its minimum spanning tree, downloads
+// as schema 6, saves its elites' trees from the downloads menu, and places a
+// dropped Newick file.
 //
 //   mkdocs build -d /tmp/hifuku-site && cd web && npm run smoke -- /tmp/hifuku-site
 //
@@ -541,6 +542,12 @@ try {
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   check(/Paused/.test((await readout.textContent()) ?? ""), "Stop pauses an NCLDV run at a checkpoint");
+  const [ncldvFile] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download JSON" }).click()]);
+  const ncldvName = `ncldv_markers-branch_score-${await page.locator(GENE).inputValue()}-${charts[0][0]}-paused.json`;
+  console.log(`     download name: ${ncldvFile.suggestedFilename()}`);
+  check(ncldvFile.suggestedFilename() === ncldvName,
+    "a paused survey downloads under its data set, metric, gene and chart, with -paused");
 
   // The selectors are the address of a survey.  The quartet metric is a new
   // address, whose charts the page's chart search makes once for the data
@@ -977,7 +984,7 @@ try {
   // The NCLDV example under the quartet metric, whose charts the page's
   // chart search makes.  A survey that pauses gets the minimum spanning tree
   // of its elites' quartet distances, which the GPU finds; the download is
-  // schema 5 with the metric; and a dropped tree is placed with the
+  // schema 6 with the metric; and a dropped tree is placed with the
   // placement of the gene shown.
   /** What the page logs of the quartet columns and pair distances. @type {string[]} */
   const quartetLogs = [];
@@ -1025,9 +1032,21 @@ try {
   const quartetSurvey = JSON.parse(await readFile(await quartetFile.path(), "utf8"));
   console.log(`     quartet download: schema ${quartetSurvey.schema_version}, metric ${quartetSurvey.metric}, ` +
               `gene ${quartetSurvey.gene}, quartet_n ${quartetSurvey.quartet_n}, ${quartetSurvey.elites.length} elites`);
-  check(quartetSurvey.schema_version === 5 && quartetSurvey.metric === "quartet" && Number.isInteger(quartetSurvey.quartet_n)
+  check(quartetSurvey.schema_version === 6 && quartetSurvey.metric === "quartet" && Number.isInteger(quartetSurvey.quartet_n)
+    && /^[0-9a-f]{64}$/.test(quartetSurvey.dataset_id)
     && quartetSurvey.placement_anchors?.dist.length === 3 && quartetSurvey.elites.length > 0,
-  "the quartet survey downloads as schema 5 JSON with the metric and the placement");
+  "the quartet survey downloads as schema 6 JSON with the metric, the data set id and the placement");
+  // The downloads menu saves the quartet survey's elites' trees, one on each line.
+  await page.getByRole("button", { name: "Downloads", exact: true }).click();
+  const quartetEntry = page.getByRole("menu", { name: "Downloads" })
+    .getByRole("group", { name: new RegExp(` · Quartet · ${quartetSurvey.gene} · `) });
+  const [treesFile] = await Promise.all([page.waitForEvent("download"),
+    quartetEntry.getByRole("menuitem", { name: "Trees (Newick)" }).click()]);
+  const treeLines = (await readFile(await treesFile.path(), "utf8")).split("\n").filter((l) => l !== "");
+  const withTree = quartetSurvey.elites.filter((/** @type {any} */ e) => e.newick).length;
+  console.log(`     trees download: ${treesFile.suggestedFilename()}, ${treeLines.length} trees of ${withTree} elites with a tree`);
+  check(treeLines.length === withTree && withTree > 0 && treesFile.suggestedFilename().endsWith("-paused.nwk"),
+    "Trees (Newick) in the downloads menu saves a line for each of the quartet survey's elites that has a tree");
   const quartetTrees = `${quartetSurvey.elites[0].newick}\n((Q1:0.1,Q2:0.1):0.1,(Q3:0.1,Q4:0.1):0.1);\n`;
   await page.evaluate((text) => {
     const dt = new DataTransfer();
