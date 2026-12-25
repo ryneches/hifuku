@@ -4,6 +4,8 @@ import { describe, expect, test } from "vitest";
 import { runSurvey } from "../../docs/app/driver.js";
 import { createPage } from "../../docs/app/page.js";
 import { createRunner } from "../../docs/app/runner.js";
+import { Session } from "../../docs/app/session.js";
+import { liveEntry, SurveyStore } from "../../docs/app/store.js";
 import { fakeClock } from "./fake-clock.js";
 import { FAKE_FW, FAKE_TASK, stubOpener } from "./stub-backend.js";
 
@@ -36,29 +38,49 @@ async function until(check) {
  * A page whose leg effects go to a leg runner with a stub opener.  events
  * holds each event that the runner sends, and results each result that it
  * gives the view.  onCheckpoint runs at each checkpoint, with the page.
- * A run that carries a survey on fails when failCarry is true.
- * @param {{onCheckpoint?: (cp: any, page: Page) => void, failCarry?: boolean,
- *   kept?: any}} [options]
+ * A run that carries a survey on fails when failCarry is true, and each
+ * run fails while fail.run is true, which starts as failRun.  lost
+ * resolves when the device is lost.
+ * With a store, the runners of goLive and keepFailed change its entries as
+ * the page does, and each new entry has a framework of its own.
+ * @param {{onCheckpoint?: (cp: any, page: Page) => void, failCarry?: boolean, failRun?: boolean,
+ *   kept?: any, lost?: Promise<string>, store?: SurveyStore}} [options]
  */
-function setup({ onCheckpoint, failCarry = false, kept = null } = {}) {
+function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, lost, store } = {}) {
   const opener = stubOpener();
   /** @type {any[]} */
   const events = [];
   /** @type {any[]} */
   const results = [];
+  const fail = { run: failRun };
   const legs = createRunner({
     open: (task, saved) => opener.open(task, saved),
-    runSurvey: (b, fw, options) => (failCarry && options?.from
-      ? Promise.reject(new Error("the carried run failed")) : runSurvey(b, fw, { ...options, clock: fakeClock() })),
+    runSurvey: (b, fw, options) => (fail.run || (failCarry && options?.from)
+      ? Promise.reject(new Error("the run failed")) : runSurvey(b, fw, { ...options, clock: fakeClock() })),
     framework: () => FAKE_FW,
     task: () => FAKE_TASK,
     kept: () => kept,
+    lost,
     onCheckpoint: (cp) => {
       onCheckpoint?.(cp, page);
       return true;
     },
     onResult: (result) => { results.push(result); },
   });
+  let made = 0;
+  /** The runners of the store entries, as the page has them.  @type {Record<string, (effect: any) => void>} */
+  const entries = store ? {
+    goLive: (/** @type {any} */ effect) => {
+      made += 1;
+      store.put(liveEntry(effect, store.get(effect.address), { address: effect.address,
+        framework: { framework_digest: `f${made}` }, session: new Session(), runSettings: { budget: 1, tau: 0.5,
+          halt: false }, raise: 1 }));
+    },
+    keepFailed: (/** @type {any} */ effect) => {
+      const live = store.get(effect.address);
+      if (live?.state === "running") store.put({ ...live, result: null, saved: null, state: "ended" });
+    },
+  } : {};
   /**
    * The runner of a leg effect, with each event that it sends written in events.
    * @param {(effect: any, dispatch: (e: PageEvent) => void) => any} run
@@ -67,12 +89,13 @@ function setup({ onCheckpoint, failCarry = false, kept = null } = {}) {
     run(effect, (e) => { events.push(e); dispatch(e); });
   const runners = /** @type {import("../../docs/app/page.js").Runners} */ ({
     ...Object.fromEntries(OTHERS.map((kind) => [kind, () => {}])),
+    ...entries,
     ...Object.fromEntries(["open", "run", "askPause", "resume", "leave", "saveAndRelease", "release"].map((kind) =>
       [kind, recorded(/** @type {any} */ (legs)[kind])])),
   });
   /** @type {Page} */
   const page = createPage(runners, () => {});
-  return { opener, events, results, legs, page };
+  return { opener, events, results, legs, page, fail };
 }
 
 /**
@@ -126,8 +149,13 @@ describe("the leg runner", () => {
     await until(() => page.state.survey === "keptPaused");
     expect(events.find((e) => e.type === "LEG_ENDED")).toMatchObject({ leg: 1, resumable: true, why: "paused" });
     expect(events.at(-1)).toEqual({ type: "SAVED", leg: 1, saved: true });
-    expect(legs.outcome?.saved).toEqual({ header: {} });
-    expect(legs.outcome?.result.history.length).toBe(3);
+    // The keep runner read the outcome during the dispatch of SAVED.  The
+    // go then takes it as the survey left.
+    expect(legs.outcome).toBe(null);
+    const left = legs.takeLeft();
+    expect(left?.saved).toEqual({ header: {} });
+    expect(left?.result.history.length).toBe(3);
+    expect(legs.takeLeft()).toBe(null);
     expect(opener.released).toEqual(opener.opened);
     expect(legs.backend).toBe(null);
   });
@@ -203,5 +231,72 @@ describe("the leg runner", () => {
     page.dispatch({ type: "PRIMARY" });
     await until(() => page.state.survey === "readonly");
     expect(events).toEqual([{ type: "OPEN_REFUSED", leg: 1, reason: "another walker count" }]);
+  });
+
+  test("an open that does not settle after a device loss gives OPEN_FAILED", async () => {
+    /** @type {(message: string) => void} */
+    let lose = () => {};
+    const { opener, events, results, page } = setup({ lost: new Promise((resolve) => { lose = resolve; }) });
+    opener.how.open = "hold";
+    showA(page);
+    page.dispatch({ type: "PRIMARY" });
+    await until(() => opener.held.length === 1);
+    lose("destroyed");
+    await until(() => page.state.survey === "ended");
+    expect(events).toEqual([{ type: "OPEN_FAILED", leg: 1 }]);
+    expect(results.at(-1)).toMatchObject({ kind: "failed", step: "open" });
+    expect(String(results.at(-1).error)).toContain("the GPU was lost (destroyed)");
+  });
+
+  test("a save that does not settle after a device loss gives SAVE_FAILED", async () => {
+    /** @type {(message: string) => void} */
+    let lose = () => {};
+    const { opener, events, legs, page } = setup({ lost: new Promise((resolve) => { lose = resolve; }),
+      onCheckpoint: (cp, page) => {
+        if (cp.index === 2) page.dispatch({ type: "SELECT", address: B });
+      } });
+    opener.how.save = "hold";
+    showA(page);
+    page.dispatch({ type: "PRIMARY" });
+    await until(() => opener.held.length === 1);
+    lose("destroyed");
+    await until(() => events.at(-1)?.type === "SAVE_FAILED");
+    expect(events.at(-1)).toEqual({ type: "SAVE_FAILED", leg: 1 });
+    expect(opener.released).toEqual(opener.opened);
+    expect(legs.backend).toBe(null);
+  });
+
+  test("a leg that ends takes no pause, and its released outcome is cleared", async () => {
+    const { legs, page } = setup({ failRun: true });
+    showA(page);
+    page.dispatch({ type: "PRIMARY" });
+    await until(() => page.state.survey === "ended");
+    await until(() => legs.outcome === null);
+    // A pause asked of a leg that has ended changes nothing.
+    legs.askPause();
+    legs.resume();
+    legs.leave();
+    expect(page.state.survey).toBe("ended");
+  });
+
+  test("a new survey on a leg that ended on the page is a new running entry while it opens", async () => {
+    const store = new SurveyStore();
+    const { opener, page, fail } = setup({ failRun: true, store });
+    showA(page);
+    page.dispatch({ type: "PRIMARY" });
+    await until(() => page.state.survey === "ended");
+    expect(store.get(A)).toMatchObject({ frameworkDigest: "f1", state: "ended" });
+    // Illuminate again: the open waits, and the Surveys tool lists a new
+    // running survey with a new framework.
+    fail.run = false;
+    opener.how.open = "hold";
+    page.dispatch({ type: "PRIMARY" });
+    await until(() => opener.held.length === 1);
+    expect(page.state.survey).toBe("opening");
+    expect(store.get(A)).toMatchObject({ frameworkDigest: "f2", state: "running", result: null, task: null });
+    // A failed open keeps the new survey as failed.
+    opener.held[0].fail(new Error("the open failed"));
+    await until(() => page.state.survey === "ended");
+    expect(store.get(A)).toMatchObject({ frameworkDigest: "f2", state: "ended" });
   });
 });

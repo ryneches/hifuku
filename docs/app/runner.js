@@ -34,7 +34,8 @@ import { createPause } from "./driver.js";
  */
 /**
  * What the leg runner uses.  open opens a backend for a task, or reopens
- * one from a saved state when saved is not null.  task gives the task of an
+ * one from a saved state when saved is not null, for the leg of the open
+ * effect.  task gives the task of an
  * open: a new task for an open from the seed, or the task of the kept
  * survey.  kept gives the result and the saved state of the kept survey
  * shown, or null.  settings are the run settings, which the driver reads
@@ -42,7 +43,7 @@ import { createPause } from "./driver.js";
  * onCheckpoint draws a checkpoint, and it gives true when the checkpoint
  * read the elites.  onResult gives a result to the view.  The runner calls
  * them only for the live leg.
- * @typedef {{open(task: any, saved: SavedState|null): Promise<Backend>,
+ * @typedef {{open(task: any, saved: SavedState|null, leg: number): Promise<Backend>,
  *   runSurvey: typeof import("./driver.js").runSurvey, framework(): any,
  *   task(from: "seed"|"saved"): any, kept(): {result: SurveyResult, saved: SavedState}|null,
  *   settings?: import("./driver.js").RunSettings, lost?: Promise<string>,
@@ -96,17 +97,35 @@ export function createRunner(deps) {
   let outcome = null;
   /** The outcome of the last save, until takeLeft takes it.  @type {Outcome|null} */
   let left = null;
+  /** The message of the device loss, or null.  @type {string|null} */
+  let lostMessage = null;
+  /** The opens and saves that wait, each with its reject on a device loss.  @type {Set<(message: string) => void>} */
+  const waiting = new Set();
+  deps.lost?.then((message) => {
+    lostMessage = message;
+    for (const lose of waiting) lose(message);
+    waiting.clear();
+  });
 
   /**
-   * A promise that rejects when the device is lost first.
+   * A promise that rejects when the device is lost first.  The wait ends
+   * when the promise settles.
    * @template T
    * @param {Promise<T>} promise
    * @returns {Promise<T>}
    */
   function untilLost(promise) {
     if (!deps.lost) return promise;
-    const lost = deps.lost.then((message) => { throw new Error(`the GPU was lost (${message})`); });
-    return Promise.race([promise, lost]);
+    return new Promise((resolve, reject) => {
+      /** @param {string} message */
+      const lose = (message) => reject(new Error(`the GPU was lost (${message})`));
+      if (lostMessage !== null) {
+        lose(lostMessage);
+        return;
+      }
+      waiting.add(lose);
+      promise.then(resolve, reject).finally(() => waiting.delete(lose));
+    });
   }
 
   /**
@@ -127,7 +146,7 @@ export function createRunner(deps) {
     let b;
     try {
       if (from === "saved" && kept === null) throw new Error("the survey has no saved state to open");
-      opening = deps.open(await deps.task(from), kept ? kept.saved : null);
+      opening = deps.open(await deps.task(from), kept ? kept.saved : null, leg);
       b = await untilLost(opening);
     } catch (error) {
       // A backend that opens after the device is lost is not kept.
@@ -199,6 +218,12 @@ export function createRunner(deps) {
       } catch (error) {
         if (isLive()) deps.onResult({ kind: "failed", step: "run", error });
         dispatch({ type: "LEG_FAILED", leg });
+      } finally {
+        // A leg that has ended takes no pause, resume or leave.
+        if (pause === thisPause) {
+          pause = null;
+          control = null;
+        }
       }
     })();
     return running;
@@ -228,17 +253,24 @@ export function createRunner(deps) {
       b?.release();
     }
     if (got) outcome = left = { ...got, saved };
+    // The runner of the keep effect of SAVED reads the outcome during this
+    // dispatch.  The save runs after an await, so no other dispatch is under
+    // way, and the keep runs before the dispatch returns.
     dispatch({ type: "SAVED", leg, saved: saved !== null });
+    if (outcome === left) outcome = null;
   }
 
   /**
    * Release the backend.  A leg that runs or waits at a pause is aborted,
-   * and the backend is released after the leg has ended.
+   * and the backend is released after the leg has ended.  The outcome of
+   * the leg stays until then, because the keep effect that follows a
+   * release in the same transition reads it.
    */
   function release() {
     live = null;
     const b = backend;
     const ending = running;
+    const ended = outcome;
     backend = null;
     control?.abort();
     pause?.resume();
@@ -247,6 +279,7 @@ export function createRunner(deps) {
     releasing = (async () => {
       await ending;
       b?.release();
+      if (outcome === ended) outcome = null;
     })();
     return releasing;
   }

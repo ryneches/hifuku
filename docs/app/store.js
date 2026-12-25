@@ -41,6 +41,25 @@ export function newSurveyEntry({ address, framework, session, runSettings, raise
     seedUsed: null, fit: null };
 }
 
+/**
+ * The live entry of a leg that goes live at an address, by the goLive
+ * effect of the page state (lifecycle.js).  When onKept is true, the leg
+ * goes on in the kept entry at the address, with the session of the start.
+ * A Restart clears the result and the view of the kept entry, and a reopen
+ * keeps them.  The entry is then running, with no saved state, and it is
+ * not read-only.  When onKept is false, or the store holds no entry at the
+ * address, the entry of a new survey (newSurveyEntry) is the live entry.
+ * @param {{onKept: boolean, restart: boolean}} effect
+ * @param {SurveyEntry|undefined} kept  the entry at the address
+ * @param {Parameters<typeof newSurveyEntry>[0]} start  the start of a new survey
+ * @returns {SurveyEntry}
+ */
+export function liveEntry(effect, kept, start) {
+  if (!effect.onKept || !kept) return newSurveyEntry(start);
+  return { ...kept, session: start.session, saved: null, state: "running", readOnly: null,
+    ...(effect.restart ? { result: null, view: null } : {}) };
+}
+
 /** @type {Record<Metric, string>} */
 export const METRIC_LABELS = { branch_score: "Branch score", quartet: "Quartet" };
 

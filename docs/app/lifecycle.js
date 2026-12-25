@@ -27,10 +27,14 @@ import { controlsFor } from "./controls.js";
  * survey can go on from there: at a pause, or at its halt or budget
  * (finished).  It is null when the survey cannot go on, or when it runs.
  * entry is the kind of the store entry at the address shown: none, the
- * live entry of the leg, or a kept entry.
+ * live entry of the leg, a kept entry that the page shows, or ended.  An
+ * ended entry is the entry of a leg that ended or failed on the page, and
+ * that the store keeps.  A new survey from the seed replaces an ended entry
+ * with a new entry, as at an address with no survey.  A new survey from the
+ * seed on a kept entry goes on in that entry when its backend opens.
  * @typedef {{device: "ok"|"lost", data: "empty"|"building"|"held", shown: Address|null,
  *   target: Address|null, survey: SurveyPhase, leg: number, tree: "none"|"asked"|"drawn"|"stopped",
- *   stop: "paused"|"finished"|null, entry: "none"|"live"|"kept"}} PageState
+ *   stop: "paused"|"finished"|null, entry: "none"|"live"|"kept"|"ended"}} PageState
  */
 /** @typedef {{name: string, bytes: Uint8Array}[]} DataFiles */
 /**
@@ -55,7 +59,10 @@ import { controlsFor } from "./controls.js";
  */
 /**
  * An effect that the page runs after a transition.  goLive puts the live
- * entry of the leg in the store at the address.  keepFailed keeps the live
+ * entry of the leg in the store at the address.  When onKept is true, the
+ * leg goes on in the kept entry at the address: as a Restart of it when
+ * restart is true, else from its saved state.  When onKept is false, a new
+ * entry replaces the entry at the address.  keepFailed keeps the live
  * survey at the address as failed.  keepReadonly keeps the kept entry at
  * the address read-only, with the reason.  The runners use the address of
  * the effect, not the address shown, because the page can go to another
@@ -68,7 +75,7 @@ import { controlsFor } from "./controls.js";
  *   | {kind: "release"} | {kind: "keep", address: Address, leg: number, phase: "keptPaused"|"keptFinished"|"ended"}
  *   | {kind: "keepFailed", address: Address, leg: number}
  *   | {kind: "keepReadonly", address: Address, leg: number, reason: string}
- *   | {kind: "goLive", address: Address, leg: number, restart: boolean}
+ *   | {kind: "goLive", address: Address, leg: number, restart: boolean, onKept: boolean}
  *   | {kind: "build", address: Address} | {kind: "show", address: Address} | {kind: "restore", address: Address}
  *   | {kind: "askTree", leg: number} | {kind: "stopTree"} | {kind: "loadData", files: DataFiles, key: string|null}
  *   | {kind: "notice", event: "PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA", why: BusyReason}
@@ -247,8 +254,9 @@ const leave = (state, event) => to(state, { survey: "leaving", target: event.add
 /**
  * Open a backend for a new leg from the seed.  A live leg ends first, and
  * its backend is released.  A new survey, or a new leg in place of a live
- * one, goes in the store at once.  A kept survey stays in the store as it
- * is until the backend opens, so a failed open does not delete it.
+ * or an ended one, goes in the store at once as a new entry.  A kept survey
+ * that the page shows stays in the store as it is until the backend opens,
+ * so a failed open does not delete it.
  * @param {PageState} state
  * @returns {Step}
  */
@@ -257,7 +265,8 @@ function fromSeed(state) {
   /** @type {Effect[]} */
   const release = LIVE.has(state.survey) ? [{ kind: "release" }] : [];
   /** @type {Effect[]} */
-  const live = state.entry === "kept" ? [] : [{ kind: "goLive", address: shownOf(state), leg, restart: true }];
+  const live = state.entry === "kept" ? []
+    : [{ kind: "goLive", address: shownOf(state), leg, restart: true, onKept: false }];
   return to(state, { survey: "opening", leg, tree: "none", stop: null, entry: live.length ? "live" : state.entry },
     [...stopTree(state), ...release, ...live, { kind: "open", leg, from: "seed" }]);
 }
@@ -285,7 +294,7 @@ const legEnded = (state, event) => {
   /** @type {Effect[]} */
   const ask = [{ kind: "askTree", leg: event.leg }];
   if (event.carried) return to(state, { survey: "finished", stop: "finished", tree: "asked" }, ask);
-  return to(state, { survey: "ended", stop: null, tree: "asked", entry: "kept" },
+  return to(state, { survey: "ended", stop: null, tree: "asked", entry: "ended" },
     [...ask, { kind: "release" }, { kind: "keep", address: shownOf(state), leg: event.leg, phase: "ended" }]);
 };
 
@@ -295,7 +304,7 @@ const legEnded = (state, event) => {
  * @param {PageState} state @param {{leg: number}} event
  * @returns {Step}
  */
-const legFailed = (state, event) => to(state, { survey: "ended", stop: null, entry: "kept" },
+const legFailed = (state, event) => to(state, { survey: "ended", stop: null, entry: "ended" },
   [{ kind: "release" }, { kind: "keepFailed", address: shownOf(state), leg: event.leg }]);
 
 /**
@@ -313,15 +322,17 @@ const PHASES = {
     OPENED: (state, event) => to(state, { survey: "running", stop: null, entry: "live" }, [
       ...(state.entry === "live" ? []
         : [{ kind: /** @type {const} */ ("goLive"), address: shownOf(state), leg: event.leg,
-          restart: state.stop === null }]),
+          restart: state.stop === null, onKept: true }]),
       { kind: "run", leg: event.leg, from: state.stop === null ? "seed" : "carry" }]),
     // A reopen that fails goes back to the kept phase, with the store
     // entry as it was, so the reader can try again.  An open from the seed
-    // that fails ends the survey, and a live entry is kept as failed.
+    // that fails ends the survey, and a live entry is kept as failed.  A
+    // kept entry stays as it was.
     OPEN_FAILED: (state, event) => (state.stop !== null
       ? to(state, { survey: state.stop === "paused" ? "keptPaused" : "keptFinished" })
-      : to(state, { survey: "ended", entry: "kept" },
-        state.entry === "live" ? [{ kind: "keepFailed", address: shownOf(state), leg: event.leg }] : [])),
+      : state.entry === "live"
+        ? to(state, { survey: "ended", entry: "ended" }, [{ kind: "keepFailed", address: shownOf(state), leg: event.leg }])
+        : to(state, { survey: "ended" })),
     OPEN_REFUSED: (state, event) => to(state, { survey: "readonly", stop: null, entry: "kept" },
       [{ kind: "keepReadonly", address: shownOf(state), leg: event.leg, reason: event.reason }]),
   },
@@ -395,12 +406,14 @@ const dataOpened = (state, event) => {
 /**
  * The end of a go that failed in its build or its show.  The data region
  * goes back to its state before the go, and the address shown before
- * shows again.
+ * shows again.  The page shows its survey again from the store, so an
+ * ended entry is then a kept entry that the page shows.
  * @param {PageState} state
  * @returns {Step}
  */
-const goBack = (state) => to(state, { data: state.shown === null ? "empty" : "held", target: null },
-  state.shown === null ? [] : [{ kind: "restore", address: state.shown }]);
+const goBack = (state) => to(state, { data: state.shown === null ? "empty" : "held", target: null,
+  entry: state.entry === "ended" ? "kept" : state.entry },
+state.shown === null ? [] : [{ kind: "restore", address: state.shown }]);
 
 /** @type {Record<ShownPhase, PageState["stop"]>} */
 const STOP_OF = { none: null, keptPaused: "paused", keptFinished: "finished", readonly: null, ended: null };

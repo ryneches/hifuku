@@ -268,7 +268,7 @@ describe("the races of a leave", () => {
       { type: "LEG_ENDED", leg: 1, carried: true, resumable: true, why: "budget" }]);
     expect(state.survey).toBe("saving");
     expect(effects).toEqual([{ kind: "loadData", files: [], key: null }, { kind: "build", address: A },
-      { kind: "show", address: A }, { kind: "goLive", address: A, leg: 1, restart: true },
+      { kind: "show", address: A }, { kind: "goLive", address: A, leg: 1, restart: true, onKept: false },
       { kind: "open", leg: 1, from: "seed" }, { kind: "run", leg: 1, from: "seed" }, { kind: "askPause" },
       { kind: "leave" }, { kind: "saveAndRelease", leg: 1 }]);
     expect(runState(state)).toBe("saving");
@@ -300,7 +300,7 @@ describe("the races of a leave", () => {
     expect(opening.effects).toEqual([{ kind: "open", leg: LEG + 1, from: "saved" }]);
     const opened = transition(opening.state, { type: "OPENED", leg: LEG + 1 });
     expect(opened.state.survey).toBe("running");
-    expect(opened.effects).toEqual([{ kind: "goLive", address: A, leg: LEG + 1, restart: false },
+    expect(opened.effects).toEqual([{ kind: "goLive", address: A, leg: LEG + 1, restart: false, onKept: true },
       { kind: "run", leg: LEG + 1, from: "carry" }]);
   });
 
@@ -360,10 +360,10 @@ describe("the ends of a leg", () => {
 
   test("a new survey goes in the store when it starts, and a failed open keeps it ended", () => {
     const opening = transition(at("none"), PRIMARY);
-    expect(opening.effects).toEqual([{ kind: "goLive", address: A, leg: LEG + 1, restart: true },
+    expect(opening.effects).toEqual([{ kind: "goLive", address: A, leg: LEG + 1, restart: true, onKept: false },
       { kind: "open", leg: LEG + 1, from: "seed" }]);
     const failed = transition(opening.state, { type: "OPEN_FAILED", leg: LEG + 1 });
-    expect(failed.state).toMatchObject({ survey: "ended", entry: "kept" });
+    expect(failed.state).toMatchObject({ survey: "ended", entry: "ended" });
     expect(failed.effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG + 1 }]);
     // An open that does not fail puts no second entry in the store.
     expect(transition(opening.state, { type: "OPENED", leg: LEG + 1 }).effects)
@@ -372,7 +372,39 @@ describe("the ends of a leg", () => {
 
   test("a Restart of a live survey puts the new leg in the store when it starts", () => {
     expect(transition(at("paused"), RESTART).effects).toEqual([{ kind: "release" },
-      { kind: "goLive", address: A, leg: LEG + 1, restart: true }, { kind: "open", leg: LEG + 1, from: "seed" }]);
+      { kind: "goLive", address: A, leg: LEG + 1, restart: true, onKept: false },
+      { kind: "open", leg: LEG + 1, from: "seed" }]);
+  });
+
+  test("a new survey on a leg that ended or failed on the page is a new entry from the press", () => {
+    for (const end of [END, LEG_FAILED]) {
+      const ended = play(at("running"), [end]).state;
+      expect(ended.entry).toBe("ended");
+      const opening = transition(ended, PRIMARY);
+      expect(opening.state.entry).toBe("live");
+      // The end of a leg asks for its tree, so the press stops it first.
+      expect(opening.effects.filter((e) => e.kind !== "stopTree")).toEqual([
+        { kind: "goLive", address: A, leg: LEG + 1, restart: true, onKept: false },
+        { kind: "open", leg: LEG + 1, from: "seed" }]);
+      // A failed open keeps the new entry as failed.
+      expect(transition(opening.state, { type: "OPEN_FAILED", leg: LEG + 1 }).effects)
+        .toEqual([{ kind: "keepFailed", address: A, leg: LEG + 1 }]);
+    }
+  });
+
+  test("an address whose kept survey the page refuses is a new entry from the press", () => {
+    // The page shows the address with no survey (SHOWN none).
+    const shown = play(at("keptPaused"), [SELECT_B, SHOWN_NONE]).state;
+    expect(transition(shown, PRIMARY).effects).toEqual([
+      { kind: "goLive", address: B, leg: LEG + 1, restart: true, onKept: false },
+      { kind: "open", leg: LEG + 1, from: "seed" }]);
+  });
+
+  test("a failed go after a leg ended on the page shows that survey again as a kept survey", () => {
+    const ended = play(at("running"), [END]).state;
+    const back = play(ended, [{ type: "SELECT", address: C }, { type: "BUILD_FAILED" }]).state;
+    expect(back.entry).toBe("kept");
+    expect(transition(back, PRIMARY).effects).toEqual([{ kind: "open", leg: LEG + 1, from: "seed" }]);
   });
 
   test("a failed Restart of a kept survey ends the survey shown, and the kept entry stays as it was", () => {
@@ -383,12 +415,13 @@ describe("the ends of a leg", () => {
     expect(failed.effects).toEqual([]);
     // When the backend opens, the kept entry is replaced by the new survey.
     expect(transition(opening.state, { type: "OPENED", leg: LEG + 1 }).effects).toEqual([
-      { kind: "goLive", address: A, leg: LEG + 1, restart: true }, { kind: "run", leg: LEG + 1, from: "seed" }]);
+      { kind: "goLive", address: A, leg: LEG + 1, restart: true, onKept: true },
+      { kind: "run", leg: LEG + 1, from: "seed" }]);
   });
 
   test("a failed leg releases its backend and is kept failed at once", () => {
     const { state, effects } = play(at("running"), [LEG_FAILED]);
-    expect(state).toMatchObject({ survey: "ended", entry: "kept" });
+    expect(state).toMatchObject({ survey: "ended", entry: "ended" });
     expect(effects).toEqual([{ kind: "release" }, { kind: "keepFailed", address: A, leg: LEG }]);
   });
 

@@ -23,7 +23,7 @@ import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { readCheckpoint, Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
-import { addressKey, attachRefusal, datasetId, datasetKeyOf, METRIC_LABELS, newSurveyEntry, SurveyStore }
+import { addressKey, attachRefusal, datasetId, datasetKeyOf, liveEntry, METRIC_LABELS, SurveyStore }
   from "./store.js";
 import { addressLabel, createDownloadsMenu, createSurveysTool, downloadsView, isRefused, SurveySizes, surveysView }
   from "./surveys.js";
@@ -1282,7 +1282,7 @@ async function main() {
    * the outcome of the last leg (runner.js).
    */
   const legs = createRunner({
-    open: (task, saved) => openBackend(task, saved),
+    open: (task, saved, leg) => openBackend(task, saved, leg),
     runSurvey,
     framework: () => framework,
     task: (from) => taskOf(from),
@@ -1305,9 +1305,10 @@ async function main() {
   /**
    * Draw the Surveys tool from the store, with the survey shown as the
    * active row.  While a leg runs on the survey shown, the store keeps it
-   * as running (startOnKept), and its row gives the page's state with the
-   * result of the leg.  A hidden tool is not drawn: it is drawn when it
-   * shows again (the observer of its panel below).
+   * as running (goLive), and its row gives the page's state with the result
+   * of the leg.  The row of a survey that opens reads running.  A hidden
+   * tool is not drawn: it is drawn when it shows again (the observer of its
+   * panel below).
    */
   function showSurveys() {
     if (surveysPanel.getClientRects().length === 0) {
@@ -1315,9 +1316,11 @@ async function main() {
       return;
     }
     surveysStale = false;
+    const run = runState(page.state);
     // A row cannot go to its survey while the page state takes no
     // selection.
-    surveysTool.render(surveysView(store, shown, { state: runState(page.state), result: legs.outcome?.result ?? null },
+    surveysTool.render(surveysView(store, shown,
+      { state: run === "opening" ? "running" : run, result: legs.outcome?.result ?? null },
       surveySizes, !controlsOf(page.state).selectors));
   }
   // A panel that shows changes size from none, in any layout, so the tool
@@ -1809,8 +1812,11 @@ async function main() {
     release: legs.release,
     keep: (effect) => {
       const outcome = legs.outcome;
+      // A leg that ended and cannot go on has made its download already
+      // (showLegResult).  A leg left with a saved state makes it here.
       if (outcome) {
-        keepLeft(effect.address, { task: outcome.task, result: outcome.result, saved: outcome.saved ?? null });
+        const saved = outcome.saved ?? null;
+        keepLeft(effect.address, { task: outcome.task, result: outcome.result, saved }, saved !== null);
       }
     },
     keepFailed: (effect) => {
@@ -1828,16 +1834,15 @@ async function main() {
       store.put(readonly);
       await showKept(readonly);
     }),
+    // The page state tells whether the leg goes on in the kept entry at the
+    // address or in a new entry (liveEntry).  A leg on a kept entry goes on
+    // in a copy of the kept session, or in the new session of a Restart, so
+    // that the store's session is never changed in place.
     goLive: (effect) => {
       if (effect.restart) freshSurvey(effect.leg);
-      const entry = store.get(effect.address);
-      if (!effect.restart) {
-        if (entry) startOnKept(entry, false);
-      } else if (entry && entry.state !== "running") {
-        startOnKept(entry, true);
-      } else {
-        keepNew(effect.address);
-      }
+      else session = session.copy();
+      store.put(liveEntry(effect, store.get(effect.address),
+        { address: effect.address, framework, session, runSettings, raise }));
     },
     build: (effect) => goVia(effect.address),
     show: (effect) => goVia(effect.address),
@@ -2105,48 +2110,20 @@ async function main() {
    * its framework, its task, its result, its session and its chart view,
    * its saved device state, its run settings and its walker fit.  A survey
    * with a saved state is kept paused or finished, by why it stopped; one
-   * without is kept ended.
+   * without is kept ended.  When output is true, the download of the
+   * survey is made first.
    * @param {Address} address
    * @param {LeftSurvey} left
+   * @param {boolean} output
    */
-  function keepLeft(address, left) {
+  function keepLeft(address, left, output) {
     // A run left at a checkpoint ends with no pause, so its download is made here.
-    keepOutput(left.task, left.result);
+    if (output) keepOutput(left.task, left.result);
     /** @type {"paused"|"finished"|"ended"} */
     const state = left.saved === null ? "ended" : left.result.stopReason === "paused" ? "paused" : "finished";
     store.put({ address, frameworkDigest: framework.framework_digest, framework, task: exportedTask,
       result: left.result, session, view: viewNow(),
       saved: left.saved, state, readOnly: null, runSettings: { ...runSettings }, raise, seedUsed, fit: fitShown });
-  }
-
-  /**
-   * Start a leg on the kept survey shown (Resume, Continue or Restart),
-   * when its backend opens.  The survey shown goes on in a copy of the kept
-   * session, or in the new session of a Restart, so that the store's
-   * session is never changed in place.  The entry in the store is then
-   * live: running, with no saved state, and, for a Restart, with no result.
-   * A Restart of a read-only survey makes a new survey on this device, so
-   * the entry is no longer read-only.  A leg that is left is kept in its
-   * place (keepLeft), and a leg that fails is kept ended (keepFailed).
-   * @param {import("./store.js").SurveyEntry} entry  the kept entry
-   * @param {boolean} restart
-   */
-  function startOnKept(entry, restart) {
-    if (!restart) session = session.copy();
-    store.put({ ...entry, session, saved: null, state: "running", readOnly: null,
-      ...(restart ? { result: null, view: null } : {}) });
-  }
-
-  /**
-   * Keep the new survey that starts at an address, before its first leg
-   * runs: live, as startOnKept keeps a leg on a kept survey.  It has the
-   * framework shown and the page's session, and no task, result, view or
-   * saved state yet.  A leg that is left is kept in its place (keepLeft),
-   * and a leg that fails is kept ended (keepFailed).
-   * @param {Address} address
-   */
-  function keepNew(address) {
-    store.put(newSurveyEntry({ address, framework, session, runSettings, raise }));
   }
 
   /**
@@ -2250,11 +2227,12 @@ async function main() {
    * carries it on.  A backend that opens with another walker count or pool
    * capacity, as when the pool is halved for lack of memory, refuses the
    * saved state (SavedStateRefused).  The probe of a new backend gives its
-   * steps in the readout while the survey opens.
+   * steps in the readout while its leg is the leg of the page state.
    * @param {any} task @param {import("./backend.js").SavedState|null} saved
+   * @param {number} leg  the leg of the open
    * @returns {Promise<Backend>}
    */
-  function openBackend(task, saved) {
+  function openBackend(task, saved, leg) {
     diagnostics.setState("opening the survey");
     readout.textContent = "Opening the survey...";
     const options = { adapterInfo: opened.adapterInfo, storage: settings.storage };
@@ -2265,7 +2243,7 @@ async function main() {
     return Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, task,
       { ...options, report: (event) => {
         const message = probeMessage(event);
-        if (message === null || page.state.survey !== "opening") return;
+        if (message === null || page.state.leg !== leg) return;
         readout.textContent = message;
         diagnostics.setState(message);
       } });
