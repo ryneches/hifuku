@@ -232,7 +232,8 @@ def test_four_alignments_are_accepted(tmp_path):
     main(["survey",
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(d), str(out),
-          "--device", "cpu", "--model", "jc69", "--metric", "branch_score", "--cell", "0.125",
+          "--device", "cpu", "--model", "jc69", "--metric", "branch_score",
+          "--cell", "0.125",
           "--n-iters", "2000", "--no-halt",
           "--chart", "geneA,geneB,geneC"])
     survey = Survey.load(out)
@@ -248,7 +249,8 @@ def test_the_chart_flag_repeats_for_more_charts(tmp_path):
     main(["survey",
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(d), str(out),
-          "--device", "cpu", "--model", "jc69", "--metric", "branch_score", "--cell", "0.125",
+          "--device", "cpu", "--model", "jc69", "--metric", "branch_score",
+          "--cell", "0.125",
           "--n-iters", "2000", "--no-halt",
           "--chart", "geneA,geneB,geneC", "--chart", "geneB,geneC,geneD",
           "--gene", "geneA"])

@@ -92,7 +92,8 @@ are a run of the study [`synthetic-2d`](studies/synthetic-2d/README.md).
 
 ```
 GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
-hifuku run --metric branch_score $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
+hifuku run --metric branch_score \
+    $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
 hifuku inspect survey.h5
 ```
 

@@ -56,6 +56,15 @@ def test_a_framework_file_with_no_metric_reads_as_branch_score(framework,
     assert again.metric == "branch_score"
 
 
+def test_a_recipe_with_no_metric_key_reads_as_branch_score(tmp_path):
+    from hifuku.framework import FrameworkSpec
+    path = tmp_path / "recipe.toml"
+    path.write_text('[framework]\nmodel = "lg"\n\n[alignments]\n'
+                    'a = "a.faa"\nb = "b.faa"\nc = "c.faa"\n\n'
+                    '[[charts]]\nanchors = ["a", "b", "c"]\n')
+    assert FrameworkSpec.from_toml(path).metric == "branch_score"
+
+
 def test_a_new_framework_spec_defaults_to_the_quartet_metric():
     from hifuku.framework import FrameworkSpec
     assert FrameworkSpec(alignments={}, charts=[]).metric == "quartet"
