@@ -223,7 +223,7 @@ export class SurveyStore {
    * entry's and no chart is made; for another address, chart makes the
    * chart framework from the base and the anchors.  An entry that another
    * caller puts at the address while chart runs is not returned: the result
-   * has no entry, and the caller gets the address again before it puts one.
+   * has no entry, and the caller gets the entry again before it puts one.
    * @param {Address} address
    * @param {{build: () => Promise<any>, chart: (base: any, anchors: string[]) => Promise<any>}} makers
    * @returns {Promise<{base: any, framework: any, entry: SurveyEntry|undefined}>}
@@ -316,7 +316,8 @@ export function sizeOf(value, seen = new Set()) {
     seen.add(buffer);
     return buffer.byteLength;
   }
-  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (value instanceof ArrayBuffer
+    || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) return value.byteLength;
   let n = 0;
   if (value instanceof Map) {
     for (const [k, v] of value) n += sizeOf(k, seen) + sizeOf(v, seen);

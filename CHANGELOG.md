@@ -275,10 +275,10 @@ describe only what is current.
   - Files that the page holds already open the data set that holds them,
     with no chart search. Other files make a new data set, and the page
     keeps the earlier data sets.
-- The browser application saves the device state of a survey, and
-  restores it into a new backend (`Backend.saveState`, `Backend.restore`
-  and `Backend.reopen` in `docs/app/backend.js`). Resume and Continue on a
-  kept survey reopen its device state.
+- The browser application saves the device state of a survey. It
+  restores the state into a new backend (`Backend.saveState`,
+  `Backend.restore` and `Backend.reopen` in `docs/app/backend.js`). Resume
+  and Continue on a kept survey reopen its device state.
   - The saved state holds the claimed slots of the pool, and the buffers
     `slot_map`, `stats` and `walk_rng`. It also holds the host fields that
     a run reads.
@@ -286,8 +286,9 @@ describe only what is current.
     version. It also gives the adapter, the arithmetic, the walker count,
     the pool capacity, the task digest and the framework digest.
   - `web/test/restore.test.js` saves a survey of the synthetic gene B at
-    checkpoint 2, and restores it into a new backend on a new device. At
-    checkpoint 5, the survey is bit for bit the survey that never stopped.
+    checkpoint 2. It restores the survey into a new backend on a new
+    device. At checkpoint 5, the survey is bit for bit the survey that
+    never stopped.
     The comparison includes the history, the landscape, the QD score, the
     moves, the elites and the host generator. The test passes on an NVIDIA
     GB10 and on Mesa llvmpipe.
@@ -295,8 +296,8 @@ describe only what is current.
     the new backend. If one field differs, the survey opens read-only. The
     page gives the first field that differs, with the two values. Restart
     then makes a new survey.
-  - A survey shows only under its own data set, its own metric and the
-    digest of its own base framework.
+  - A survey shows only under its own data set and its own metric. It
+    also needs the digest of its own base framework.
 - The browser application has a **Surveys** tool. It lists the kept
   surveys by data set. Each row gives the metric, the gene, the chart, the
   number of elites, the state and the size.

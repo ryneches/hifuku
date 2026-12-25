@@ -29,7 +29,8 @@ hide:
     the **⋮** menu. Your files stay on your computer.
 
     The files that you open together are one data set. If you open more
-    files later, the page makes a new data set and keeps the earlier one.
+    files later, the page makes a new data set of the genes that are open
+    and the new files, and keeps the earlier data set.
     If you open the same files again, the page goes to the data set that it
     holds, with no new chart search.
 
@@ -69,11 +70,12 @@ hide:
     variations, the tau of the halt rule, the checkpoint size, and the
     seed (the default, a random one, or your own). The budget is **Quick**
     at first: a first look at the chart, which ends before the halt rule
-    can stop a survey of real data. **Full** is the budget of `hifuku run`, at which
-    most surveys of data of the examples' size end at the halt rule.
-    **Custom** is a budget that you type. The budget and tau can change
-    during a pause, and the survey records each change as a new leg. The
-    checkpoint size and the seed take effect when a survey starts.
+    can stop a survey of real data. **Full** is the budget of
+    `hifuku run`, at which most surveys of data of the examples' size end
+    at the halt rule. **Custom** is a budget that you type. The budget and
+    tau can change during a pause, and the survey records each change as a
+    new leg. The checkpoint size and the seed take effect when a survey
+    starts.
 
     When a survey ends, **Continue** carries it on. A survey that the halt
     rule stopped runs on with the halt off, to its budget. A survey that
@@ -112,10 +114,9 @@ hide:
     holds: the page and its code, the input data, the survey output, the
     total of the input data and the survey output, and the device memory
     of the survey shown. The total does not include the page and its
-    code. When no survey is
-    open on the GPU, the device line says "not open on the device". The
-    browser heap is the figure that the browser reports, where it reports
-    one.
+    code. When no survey is open on the GPU, the device line says "not
+    open on the device". The browser heap is the figure that the browser
+    reports, where it reports one.
 
     A saved survey holds its trace, the trees of each niche at each
     checkpoint where its elite changed, its download, and its saved device

@@ -23,7 +23,7 @@ import { readCheckpoint, Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
 import { addressKey, attachRefusal, datasetId, datasetKeyOf, METRIC_LABELS, newSurveyEntry, SurveyStore }
   from "./store.js";
-import { addressLabel, createDownloadsMenu, createSurveysTool, downloadsView, SurveySizes, surveysView }
+import { addressLabel, createDownloadsMenu, createSurveysTool, downloadsView, isRefused, SurveySizes, surveysView }
   from "./surveys.js";
 import { checkpointsOf, METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
 /** @typedef {import("./store.js").Address} Address */
@@ -1235,7 +1235,7 @@ async function main() {
   let mstShown = { note: "none" };
   /**
    * The walker fit of the survey shown, as diagnostics.setFit takes it, or null.
-   * @type {{fit: any, bytes: number, grid: {n_side: number}, cell: number}|null}
+   * @type {{fit: any, grid: {n_side: number}, cell: number}|null}
    */
   let fitShown = null;
   /**
@@ -1263,7 +1263,7 @@ async function main() {
       return;
     }
     surveysStale = false;
-    surveysTool.render(surveysView(store, shown, { state, result: legResult }, surveySizes));
+    surveysTool.render(surveysView(store, shown, { state, result: legResult }, surveySizes, busy));
   }
   // A panel that shows changes size from none, in any layout, so the tool
   // is drawn when it opens.
@@ -1274,8 +1274,8 @@ async function main() {
    * input and the output of the store (from the sizes kept for the Surveys
    * tool), the device memory of the survey that has a backend, and the
    * browser's own figure.  It runs when a data set loads, at each change of
-   * address, at a pause and at the end of a run, and when the tool opens;
-   * it does not run at a checkpoint.
+   * address, when a survey opens on the device, at a pause and at the end
+   * of a run, and when the tool opens.  It does not run at a checkpoint.
    */
   async function showMemory() {
     memoryCalls += 1;
@@ -1333,7 +1333,8 @@ async function main() {
     const output = /** @type {{elites: {newick: string|null}[]}|null|undefined} */ (entry?.session.output);
     if (!entry || !output) return;
     const here = shown !== null && addressKey(address) === addressKey(shown);
-    const paused = here ? state === "paused" : entry.state === "paused";
+    if (kind === "newick" && isRefused(store, entry)) return;
+    const paused = here ? state === "paused" || state === "saving" : entry.state === "paused";
     if (kind === "json") {
       saveFile(JSON.stringify(output), "application/json", downloadName(nameParts(address), "json", paused));
       return;
@@ -1349,8 +1350,9 @@ async function main() {
    * @param {Address} address
    */
   function layerOfKept(address) {
-    const output = /** @type {{elites: {newick: string|null}[]}|null|undefined} */ (store.get(address)?.session.output);
-    if (!output) return;
+    const entry = store.get(address);
+    const output = /** @type {{elites: {newick: string|null}[]}|null|undefined} */ (entry?.session.output);
+    if (!entry || !output || isRefused(store, entry)) return;
     readout.textContent = addLayer(`${addressLabel(address)} elites`, elitesNewick(output.elites));
     announce.urgent(readout.textContent);
   }
@@ -1936,7 +1938,8 @@ async function main() {
         const entry = store.get(before);
         if (entry) await showKept(entry);
       }
-      readout.textContent = `${text}: ${error instanceof Error ? error.message : String(error)}`;
+      readout.textContent = `${text}: ${error instanceof Error ? error.message : String(error)}` +
+        (left ? " The survey was saved and paused. Resume goes on with it." : "");
       announce.urgent(readout.textContent);
     };
     try {
@@ -2151,6 +2154,7 @@ async function main() {
     }
     kept = null;
     startOnKept(false);
+    void showMemory();
     return true;
   }
 
@@ -2261,9 +2265,11 @@ async function main() {
         const ofBudget = () => Math.max(1, Math.floor(runSettings.budget / task.per_checkpoint));
         progress.setAttribute("aria-valuemax", String(ofBudget()));
         if (!from && backend?.fit) {
-          fitShown = { fit: backend.fit, bytes: backend.deviceBytes(), grid: task.grid, cell: task.inputs.requested.cell };
+          fitShown = { fit: backend.fit, grid: task.grid, cell: task.inputs.requested.cell };
           diagnostics.setFit(fitShown.fit, fitShown.grid, fitShown.cell);
         }
+        // The backend now holds the device memory of this survey.
+        if (!from) void showMemory();
         diagnostics.setState("running");
         // The throughput counts the time between checkpoints while the run
         // goes on; a pause restarts the clock.

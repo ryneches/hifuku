@@ -71,6 +71,14 @@ export function stateLabel(e, baseDigest) {
 const baseDigest = (store, e) => store.builtFramework(e.address.dataset, e.address.metric)?.framework_digest;
 
 /**
+ * Whether the store refuses a survey at its own address: the base framework
+ * of its data set and metric is not the one that the survey was made on.
+ * @param {SurveyStore} store @param {SurveyEntry} e
+ * @returns {boolean}
+ */
+export const isRefused = (store, e) => stateLabel(e, baseDigest(store, e)) === "refused";
+
+/**
  * Whether the download of a survey holds the tree of one elite or more.
  * @param {SurveyEntry} e
  */
@@ -206,13 +214,18 @@ export class SurveySizes {
  * with the leg's state and result), and its size is counted again.  Sizes
  * come from sizes, which keeps them between views; with no sizes given,
  * every size is counted, and the function is pure.
+ *
+ * While busy is true, an action of the page is under way.  The rows then
+ * offer no go and no layer, because the page ignores a go and a layer
+ * would land on the chart that the page is leaving.
  * @param {SurveyStore} store
  * @param {Address|null} active
  * @param {LiveLeg|null} [live]
  * @param {SurveySizes} [sizes]
+ * @param {boolean} [busy]
  * @returns {{groups: {id: string, name: string, rows: SurveyRow[]}[], totalBytes: number}}
  */
-export function surveysView(store, active, live = null, sizes = new SurveySizes()) {
+export function surveysView(store, active, live = null, sizes = new SurveySizes(), busy = false) {
   const activeKey = active ? addressKey(active) : null;
   const activeEntry = active ? store.get(active) : undefined;
   const running = live && activeEntry?.state === "running" ? activeEntry : null;
@@ -232,10 +245,10 @@ export function surveysView(store, active, live = null, sizes = new SurveySizes(
         elites: e.session.traces.size,
         state,
         bytes: sizes.row(store, dataset, e, e === running),
-        canGo: !refused,
+        canGo: !refused && !busy,
         canDownload: Boolean(e.session.output),
         canTrees: trees,
-        canLayer: trees,
+        canLayer: trees && !busy,
         active: addressKey(e.address) === activeKey,
       };
     }),

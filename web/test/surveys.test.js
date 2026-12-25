@@ -124,6 +124,44 @@ test("a row's press goes to its address, and its buttons call the download and t
     ["download", paused.address, "newick"], ["layer", paused.address]]);
 });
 
+test("a button pressed after a second render acts on the row that the second render drew", async () => {
+  const { store, paused } = await twoDatasets();
+  /** @type {any[][]} */
+  const calls = [];
+  const tool = createSurveysTool({
+    onGo: (address) => calls.push(["go", address]),
+    onDownload: (address, kind) => calls.push(["download", address, kind]),
+    onLayer: (address) => calls.push(["layer", address]),
+  });
+  tool.render(surveysView(store, paused.address));
+  const json = /** @type {HTMLButtonElement} */ (tool.element.querySelector(".survey-row button:not(.survey-go)"));
+  // The row at the same address is replaced by a survey of another size.
+  const replaced = { ...paused, session: Object.assign(Object.create(Object.getPrototypeOf(paused.session)),
+    paused.session) };
+  store.put(replaced);
+  const view = surveysView(store, paused.address);
+  tool.render(view);
+  json.click();
+  expect(calls).toEqual([["download", replaced.address, "json"]]);
+  expect(tool.element.querySelector(".survey-row button:not(.survey-go)")).toBe(json);
+});
+
+test("while an action is under way, the rows offer no go and no layer", async () => {
+  const { store, paused } = await twoDatasets();
+  const idle = surveysView(store, paused.address).groups[0].rows[0];
+  expect(idle.canGo).toBe(true);
+  expect(idle.canLayer).toBe(true);
+  const busy = surveysView(store, paused.address, null, new SurveySizes(), true).groups[0].rows[0];
+  expect([busy.canGo, busy.canLayer, busy.canDownload, busy.canTrees]).toEqual([false, false, true, true]);
+  const tool = createSurveysTool({ onGo() {}, onDownload() {}, onLayer() {} });
+  tool.render(surveysView(store, paused.address, null, new SurveySizes(), true));
+  const row = /** @type {HTMLElement} */ (tool.element.querySelector(".survey-row"));
+  const [go, , , layer] = Array.from(row.querySelectorAll("button"));
+  expect([go.disabled, layer.disabled]).toEqual([true, true]);
+  tool.render(surveysView(store, paused.address));
+  expect([go.disabled, layer.disabled]).toEqual([false, false]);
+});
+
 test("a survey with no output offers no download, and a survey with no trees offers no layer", async () => {
   const { store, lost } = await twoDatasets();
   const running = entry(at("B", "quartet", "g2"), ["0,0"], { state: "running" });

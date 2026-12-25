@@ -214,6 +214,14 @@ try {
   const firstFrame = await vertexAt();
   console.log(`     frame: empty ${emptyFrame}, after the first checkpoints ${firstFrame}`);
   check(JSON.stringify(firstFrame) === JSON.stringify(emptyFrame), "the chart does not move when the first cells arrive");
+  // The device memory shows while the first leg runs, not only after it.
+  const deviceWhileRunning = await page.waitForFunction(() => {
+    const text = [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+      .find((dt) => dt.textContent === "Device (this survey)")?.nextElementSibling?.textContent ?? "";
+    return /^[0-9.]+ [KMG]?i?B$/.test(text) ? text : false;
+  }, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => "none");
+  console.log(`     device memory while the first leg runs: ${deviceWhileRunning}`);
+  check(deviceWhileRunning !== "none", "the device memory shows while the first leg runs");
   const bar = await page.locator(".hifuku-app [role=progressbar]").evaluate((p) =>
     [p.getAttribute("aria-label"), Number(p.getAttribute("aria-valuenow")), Number(p.getAttribute("aria-valuemax"))]);
   const live = await page.locator(".hifuku-app [aria-live=polite]").evaluate((r) => r.textContent ?? "");
