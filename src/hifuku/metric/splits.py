@@ -21,37 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.tree_io import HifukuTree, _collect_subtree_leaves
-
-# FNV-64 constants, for the root-dependent clade hash below.
-_FNV_OFFSET: int = 14695981039346656037
-_FNV_PRIME: int = 1099511628211
-_MASK64: int = 0xFFFFFFFFFFFFFFFF
-
-
-def _fnv64(leaf_indices: list[int]) -> int:
-    """FNV-1a 64-bit hash of a sequence of leaf indices."""
-    h = _FNV_OFFSET
-    for idx in leaf_indices:
-        h = ((h ^ idx) * _FNV_PRIME) & _MASK64
-    return h
-
-
-def clade_hash(tree: HifukuTree, v: int) -> int:
-    """64-bit FNV hash of the clade at node v (one side of the split).
-
-    Keyed by ``tree.global_leaf_indices`` so the same biological clade hashes the
-    same across genes.  Root-dependent, and over an ordered list of leaves rather
-    than combined one leaf at a time, so it names a clade rather than a split.
-    The metric uses ``HifukuTree.split_key`` instead.
-    """
-    g = tree._require_global_indices()
-    if v < tree.n_leaves:
-        return _fnv64([int(g[v])])
-    local_leaves = _collect_subtree_leaves(
-        v, tree.left_child, tree.right_child, tree.n_leaves)
-    global_leaves = sorted(int(g[l]) for l in local_leaves)
-    return _fnv64(global_leaves)
+from hifuku.tree_io import HifukuTree
 
 
 @dataclass

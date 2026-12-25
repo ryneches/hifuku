@@ -1,10 +1,7 @@
 """
-Tests for split_embedding: clade hash, SplitRef construction, and branch-score scalars.
+Tests for split_embedding: SplitRef construction and branch-score scalars.
 
 Invariants verified:
-  - clade_hash is unique per node for binary trees with distinct leaf sets
-  - clade_hash raises ValueError when global_leaf_indices is None
-  - clade_hash is invariant to DFS/Newick ordering when a shared TaxonTable is used
   - build_split_ref produces a sorted, collision-free table
   - init_ref_len_by_node + branch score = 0 when query and ref share
     topology/lengths, even when they come from different DFS orderings
@@ -16,20 +13,16 @@ Invariants verified:
     cv_from_scalars giving 0 when T == T_ref
   - After a simulated branch_slide: A, B match recomputed values
   - After a simulated branch_scale: A, B match recomputed values
-  - FNV-64 hash lookup (host _host_lookup) agrees with table contents
+  - the host split-key lookup (_host_lookup) agrees with table contents
 """
 import math
 
 import numpy as np
-import pytest
 
-from hifuku.tree_io import _parse_newick, read_tree
+from hifuku.tree_io import _collect_subtree_leaves, _parse_newick, read_tree
 from hifuku.taxa import TaxonTable
 from hifuku.metric.splits import (
     SplitRef,
-    _collect_subtree_leaves,
-    _fnv64,
-    clade_hash,
     build_split_ref,
     init_ref_len_by_node,
     _host_lookup,
@@ -79,28 +72,6 @@ class TestCollectSubtreeLeaves:
                 found = True
                 break
         assert found
-
-
-class TestCladeHash:
-    def test_leaf_hash_unique(self):
-        tree = _make_tree(NWK_4)
-        hashes = [clade_hash(tree, v) for v in range(tree.n_leaves)]
-        assert len(set(hashes)) == tree.n_leaves
-
-    def test_all_nodes_unique(self):
-        for nwk in [NWK_4, NWK_5, NWK_6]:
-            tree = _make_tree(nwk)
-            hashes = [clade_hash(tree, v) for v in range(tree.n_nodes - 1)]
-            assert len(set(hashes)) == tree.n_nodes - 1, (
-                f"hash collision in {nwk}"
-            )
-
-    def test_leaf_hash_consistent_with_fnv64(self):
-        # With a fresh TaxonTable, global_leaf_indices[v] == v (leaves registered
-        # in DFS order), so clade_hash(tree, v) == _fnv64([v]) still holds.
-        tree = _make_tree(NWK_4)
-        for v in range(tree.n_leaves):
-            assert clade_hash(tree, v) == _fnv64([v])
 
 
 class TestBuildSplitRef:
@@ -269,72 +240,6 @@ class TestCVScalars:
 
         assert abs(A_inc - A2) < 1e-10, f"A_inc={A_inc}, A2={A2}"
         assert abs(B_inc - B2) < 1e-10, f"B_inc={B_inc}, B2={B2}"
-
-
-# ---------------------------------------------------------------------------
-# Global leaf index invariants
-
-
-class TestCladeHashGlobalIndex:
-    def test_raises_without_global_leaf_indices(self):
-        """clade_hash requires global_leaf_indices; raw _parse_newick trees lack it."""
-        tree = _parse_newick(NWK_4)
-        assert tree.global_leaf_indices is None
-        with pytest.raises(ValueError, match="global_leaf_indices"):
-            clade_hash(tree, 0)
-
-    def test_leaf_hash_invariant_to_registration_order(self):
-        """
-        Leaf A registered in different positions in the same TaxonTable gets the
-        same global index, so its clade hash is identical across trees.
-        """
-        tt = TaxonTable()
-        # tree1: DFS order A, B, C  →  A is leaf 0 locally
-        tree1 = read_tree("((A:0.1,B:0.2):0.3,C:0.4)", tt, from_string=True)
-        # tree2: DFS order C, B, A  →  A is leaf 2 locally
-        tree2 = read_tree("(C:0.4,(B:0.2,A:0.1):0.3)", tt, from_string=True)
-
-        idx_A1 = list(tree1.names[: tree1.n_leaves]).index("A")
-        idx_A2 = list(tree2.names[: tree2.n_leaves]).index("A")
-        assert clade_hash(tree1, idx_A1) == clade_hash(tree2, idx_A2)
-
-    def test_internal_clade_hash_invariant_to_dfs_ordering(self):
-        """
-        An internal clade with leaf content {A, B} gets the same hash regardless
-        of whether (A,B) appears as the left or right subtree of the root.
-        """
-        tt = TaxonTable()
-        tree1 = read_tree("((A:0.1,B:0.2):0.3,(C:0.4,D:0.5):0.6)", tt, from_string=True)
-        tree2 = read_tree("((C:0.4,D:0.5):0.6,(A:0.1,B:0.2):0.3)", tt, from_string=True)
-
-        def _find_clade(tree, labels):
-            for v in range(tree.n_leaves, tree.n_nodes - 1):
-                leaves = _collect_subtree_leaves(
-                    v, tree.left_child, tree.right_child, tree.n_leaves
-                )
-                if {tree.names[l] for l in leaves} == labels:
-                    return v
-            return None
-
-        ab1 = _find_clade(tree1, {"A", "B"})
-        ab2 = _find_clade(tree2, {"A", "B"})
-        assert ab1 is not None and ab2 is not None
-        assert clade_hash(tree1, ab1) == clade_hash(tree2, ab2)
-
-    def test_distinct_clades_have_distinct_hashes_across_trees(self):
-        """Clades with different leaf content must not collide even across trees."""
-        tt = TaxonTable()
-        tree1 = read_tree("((A:0.1,B:0.2):0.3,(C:0.4,D:0.5):0.6)", tt, from_string=True)
-        tree2 = read_tree("((C:0.4,D:0.5):0.6,(A:0.1,B:0.2):0.3)", tt, from_string=True)
-
-        hashes = set()
-        for tree in (tree1, tree2):
-            for v in range(tree.n_nodes - 1):
-                hashes.add(clade_hash(tree, v))
-
-        # 4-leaf tree has 7 non-root nodes; both trees have the same clades,
-        # so the union should also have 7 distinct hashes.
-        assert len(hashes) == tree1.n_nodes - 1
 
 
 # ---------------------------------------------------------------------------
