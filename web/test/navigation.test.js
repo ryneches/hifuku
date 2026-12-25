@@ -55,7 +55,8 @@ async function until(check) {
  * makes, and fails for the quartet metric when failQuartet is true.  The
  * fake view records what it shows.  The other runners record the effects
  * that they get.  An open sends OPENED, or OPEN_FAILED when opens.fail is
- * true, or waits while opens.hold is true.  headerHere gives the header of
+ * true, or waits while opens.hold is true.  A chart waits while
+ * charting.hold is true.  headerHere gives the header of
  * this device, with another adapter when device.other is true.
  */
 function setup({ failQuartet = false } = {}) {
@@ -66,6 +67,9 @@ function setup({ failQuartet = false } = {}) {
   /** @type {Record<string, any[]>} */
   const ran = { open: [], run: [], askTree: [], leave: [], saveAndRelease: [] };
   const opens = { fail: false, hold: false };
+  /** While hold is true, each chart waits in held until the test gives it its framework. */
+  /** @type {{hold: boolean, held: ((framework: any) => void)[]}} */
+  const charting = { hold: false, held: [] };
   const device = { other: false };
   /** @type {{outcome: any, left: any}} */
   const legs = { outcome: null, left: null };
@@ -116,6 +120,7 @@ function setup({ failQuartet = false } = {}) {
     },
     withChart: (base) => {
       charts += 1;
+      if (charting.hold) return new Promise((resolve) => { charting.held.push(resolve); });
       return Promise.resolve(base);
     },
     defaults: async () => ({}),
@@ -162,8 +167,8 @@ function setup({ failQuartet = false } = {}) {
     page.dispatch({ type: "SELECT", address });
     await until(() => page.state.target === null);
   };
-  return { store, builds, counts: { get charts() { return charts; } }, ran, opens, device, legs, view, nav, page,
-    open, go };
+  return { store, builds, counts: { get charts() { return charts; } }, ran, opens, charting, device, legs, view, nav,
+    page, open, go };
 }
 
 /**
@@ -270,6 +275,29 @@ describe("the navigation runners", () => {
     expect(view.urgent).toBe(true);
   });
 
+  test("the readout of a failed go names the phase in which the page kept the survey left", async () => {
+    /** @type {[string, any, any, "paused"|"halted"|"other", string][]} */
+    const cases = [
+      ["finished", "halted", { header: HEADER }, "halted",
+        "The survey was saved and finished. Continue goes on with it."],
+      ["ended", "other", null, "other", "The survey was kept as ended. Restart begins it again."],
+    ];
+    for (const [phase, stopReason, saved, why, sentence] of cases) {
+      const { legs, view, nav, page, open } = setup({ failQuartet: true });
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      page.dispatch({ type: "PRIMARY" });
+      page.dispatch({ type: "SELECT", address: { ...A, metric: "quartet" } });
+      const result = { stopReason, elites: [], history: [[0], [10]], carry: saved ? {} : null };
+      legs.outcome = legs.left = { task: { task_digest: "t" }, result, saved };
+      page.dispatch({ type: "LEG_ENDED", leg: 1, carried: false, resumable: saved !== null, why });
+      page.dispatch({ type: "SAVED", leg: 1, saved: saved !== null });
+      await until(() => page.state.target === null && view.kept.length > 0);
+      expect(view.kept.map((k) => k.kind)).toEqual([phase]);
+      expect(view.said()).toBe(`The chart search failed: the quartet build failed ${sentence}`);
+    }
+  });
+
   test("a failed build from an address with no kept survey shows the chart of that address again", async () => {
     const { store, counts, view, nav, page, open } = setup({ failQuartet: true });
     await open(X);
@@ -285,6 +313,29 @@ describe("the navigation runners", () => {
     expect(view.kept).toEqual([]);
     expect(view.said()).toBe("The chart search failed: the quartet build failed");
     expect(view.urgent).toBe(true);
+  });
+
+  test("a selection made while the address shown before shows again waits until that show ends", async () => {
+    const { charting, view, nav, page, open } = setup({ failQuartet: true });
+    await open(X);
+    const A = /** @type {Address} */ (nav.shown);
+    const B = { ...A, gene: "g2" };
+    // The go fails, and the chart of the address shown before waits.
+    charting.hold = true;
+    page.dispatch({ type: "SELECT", address: { ...A, metric: "quartet" } });
+    await until(() => charting.held.length === 1);
+    expect(page.state.target).toBe(null);
+    // The selectors are on again, and the reader chooses another gene.
+    charting.hold = false;
+    page.dispatch({ type: "SELECT", address: B });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = { framework_digest: "the chart of the address shown before" };
+    charting.held[0](before);
+    await until(() => page.state.target === null && page.state.shown?.gene === "g2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(view.filled).toEqual(B);
+    expect(view.framework).not.toBe(before);
+    expect(nav.shown).toEqual(B);
   });
 
   test("a failed build from an address whose kept survey the address refuses shows the address with no survey",

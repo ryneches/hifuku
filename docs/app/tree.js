@@ -127,18 +127,21 @@ export function createTree(deps) {
    * Give a tree or its failure to the survey of its request.  The page draws
    * it while it shows that survey, and the store keeps it in the kept entry
    * of the request.  A tree that draws sends TREE with the leg of the
-   * request.
+   * request, also when the chart or the store throws.
    * @param {Asked} request @param {Int32Array} links @param {MstLine} shown
    * @param {boolean} tree  whether the worker found a tree
    */
   function settle(request, links, shown, tree) {
     const drawn = shows(request);
-    if (drawn) {
-      chart.set("links", links);
-      show(shown);
+    try {
+      if (drawn) {
+        chart.set("links", links);
+        show(shown);
+      }
+      keepIn(request, { links, mst: shown });
+    } finally {
+      if (drawn && tree) deps.page().dispatch({ type: "TREE", leg: request.leg });
     }
-    keepIn(request, { links, mst: shown });
-    if (drawn && tree) deps.page().dispatch({ type: "TREE", leg: request.leg });
   }
 
   /** @param {any} message */
@@ -300,7 +303,9 @@ export function createTree(deps) {
   const runners = {
     // Ask for the tree of the elites at their last places, for the leg of
     // the effect and the address shown.  A quartet survey asks only at a
-    // stop.
+    // stop.  The go to another address stops the quartet pair distances, so
+    // a quartet leg that ends while the page leaves its survey does not
+    // start them.  Its line reads stopped, and the kept entry gets that line.
     askTree: (effect) => {
       const state = deps.page().state;
       const framework = deps.framework();
@@ -310,7 +315,8 @@ export function createTree(deps) {
       /** @type {Asked} */
       const request = { leg: effect.leg, address: state.shown, iters, leftOut: 0 };
       if (framework.metric === "quartet") {
-        if (effect.at === "stop") void quartetTree(request, /** @type {any} */ (elites));
+        if (effect.at === "stop" && state.target !== null) show({ note: MST_STOPPED });
+        else if (effect.at === "stop") void quartetTree(request, /** @type {any} */ (elites));
         return;
       }
       send(request, { elites, w: framework.metric_w, vertices: chart.get("geometry").vertices });

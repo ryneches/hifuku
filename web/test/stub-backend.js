@@ -17,11 +17,13 @@ import { DeviceLost } from "../../docs/app/gpu/pairs.js";
  * The field of how for each step (open, reopen and save) tells what the
  * step does.  A held step waits in held until the test calls give or fail.
  * Each backend that opens goes in opened, and each backend that is
- * released goes in released.
+ * released goes in released.  When fault.release is true, a release
+ * throws after it writes the backend in released.
  */
 export function stubOpener() {
   /** @type {{open: StepMode, reopen: StepMode, save: StepMode}} */
   const how = { open: "resolve", reopen: "resolve", save: "resolve" };
+  const fault = { release: false };
   /** @type {any[]} */
   const opened = [];
   /** @type {any[]} */
@@ -45,12 +47,15 @@ export function stubOpener() {
     return Promise.resolve(value);
   };
   return {
-    how, opened, released, held,
+    how, fault, opened, released, held,
     /** @param {any} task @param {any} saved */
     async open(task, saved) {
       const b = growingBackend(task);
       b.saveState = () => settle("save", { header: {} });
-      b.release = () => { released.push(b); };
+      b.release = () => {
+        released.push(b);
+        if (fault.release) throw new Error("the release failed");
+      };
       await settle(saved === null ? "open" : "reopen", b);
       opened.push(b);
       return b;

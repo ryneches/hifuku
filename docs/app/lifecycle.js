@@ -32,6 +32,9 @@ import { controlsFor } from "./controls.js";
  * that the store keeps.  A new survey from the seed replaces an ended entry
  * with a new entry, as at an address with no survey.  A new survey from the
  * seed on a kept entry goes on in that entry when its backend opens.
+ * tree is asked after the page asks for a tree.  Then a request can be
+ * under way, but the tree region (tree.js) makes no request in some cases,
+ * for example when the survey has too few elites.
  * @typedef {{device: "ok"|"lost", data: "empty"|"building"|"held", shown: Address|null,
  *   target: Address|null, survey: SurveyPhase, leg: number, tree: "none"|"asked"|"drawn"|"stopped",
  *   stop: "paused"|"finished"|null, entry: "none"|"live"|"kept"|"ended"}} PageState

@@ -1,6 +1,6 @@
 // The leg runner (docs/app/runner.js), driven by the page statechart through
 // the dispatch of the page, with stub backends and no device.
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { runSurvey } from "../../docs/app/driver.js";
 import { createPage } from "../../docs/app/page.js";
 import { createRunner } from "../../docs/app/runner.js";
@@ -40,13 +40,14 @@ async function until(check) {
  * gives the view.  onCheckpoint runs at each checkpoint, with the page.
  * A run that carries a survey on fails when failCarry is true, and each
  * run fails while fail.run is true, which starts as failRun.  lost
- * resolves when the device is lost.
+ * resolves when the device is lost.  The view throws after it records a
+ * result whose kind is in throwOn.
  * With a store, the runners of goLive and keepFailed change its entries as
  * the page does, and each new entry has a framework of its own.
  * @param {{onCheckpoint?: (cp: any, page: Page) => void, failCarry?: boolean, failRun?: boolean,
- *   kept?: any, lost?: Promise<string>, store?: SurveyStore}} [options]
+ *   kept?: any, lost?: Promise<string>, store?: SurveyStore, throwOn?: string[]}} [options]
  */
-function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, lost, store } = {}) {
+function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, lost, store, throwOn = [] } = {}) {
   const opener = stubOpener();
   /** @type {any[]} */
   const events = [];
@@ -65,7 +66,10 @@ function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, 
       onCheckpoint?.(cp, page);
       return true;
     },
-    onResult: (result) => { results.push(result); },
+    onResult: (result) => {
+      results.push(result);
+      if (throwOn.includes(result.kind)) throw new Error(`the view failed on ${result.kind}`);
+    },
   });
   let made = 0;
   /** The runners of the store entries, as the page has them.  @type {Record<string, (effect: any) => void>} */
@@ -114,6 +118,8 @@ function showA(page, phase = "none") {
 const named = (events) => events.map((e) => `${e.type}:${e.leg}`);
 
 describe("the leg runner", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   test("a leg opens, runs to its pause and resumes, and each event carries its leg", async () => {
     let stopped = false;
     const { events, results, page } = setup({ onCheckpoint: (cp, page) => {
@@ -277,6 +283,70 @@ describe("the leg runner", () => {
     legs.resume();
     legs.leave();
     expect(page.state.survey).toBe("ended");
+  });
+
+  test("a view that throws on a result does not stop OPENED or LEG_ENDED", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { events, page } = setup({ throwOn: ["opened", "ended"] });
+    showA(page);
+    page.dispatch({ type: "PRIMARY" });
+    await until(() => page.state.survey === "finished");
+    const sent = named(events);
+    expect(sent[0]).toBe("OPENED:1");
+    expect(sent.at(-1)).toBe("LEG_ENDED:1");
+    expect(sent.filter((e) => e === "OPENED:1" || e === "LEG_ENDED:1")).toHaveLength(2);
+    // The page writes each error of a runner to the console.
+    expect(errors).toHaveBeenCalledTimes(2);
+  });
+
+  test("a view that throws on a failure does not stop OPEN_FAILED, LEG_FAILED or SAVE_FAILED", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const open = setup({ throwOn: ["failed"] });
+    open.opener.how.open = "reject";
+    showA(open.page);
+    open.page.dispatch({ type: "PRIMARY" });
+    await until(() => open.page.state.survey === "ended");
+    expect(open.events).toEqual([{ type: "OPEN_FAILED", leg: 1 }]);
+    const run = setup({ throwOn: ["failed"], failRun: true });
+    showA(run.page);
+    run.page.dispatch({ type: "PRIMARY" });
+    await until(() => run.page.state.survey === "ended");
+    expect(named(run.events)).toEqual(["OPENED:1", "LEG_FAILED:1"]);
+    const save = setup({ throwOn: ["failed"], onCheckpoint: (cp, page) => {
+      if (cp.index === 2) page.dispatch({ type: "SELECT", address: B });
+    } });
+    save.opener.how.save = "reject";
+    showA(save.page);
+    save.page.dispatch({ type: "PRIMARY" });
+    await until(() => save.page.state.survey === "ended");
+    expect(save.events.filter((e) => e.type === "SAVE_FAILED")).toEqual([{ type: "SAVE_FAILED", leg: 1 }]);
+    expect(save.events.at(-1)).toEqual({ type: "SAVE_FAILED", leg: 1 });
+  });
+
+  test("a backend release that throws does not stop SAVED or the next open", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const left = setup({ onCheckpoint: (cp, page) => {
+      if (cp.index === 2) page.dispatch({ type: "SELECT", address: B });
+    } });
+    left.opener.fault.release = true;
+    showA(left.page);
+    left.page.dispatch({ type: "PRIMARY" });
+    await until(() => left.page.state.survey === "keptPaused");
+    expect(left.events.at(-1)).toEqual({ type: "SAVED", leg: 1, saved: true });
+    expect(left.opener.released).toEqual(left.opener.opened);
+    // A Restart releases the paused leg, and the release throws.  The new
+    // leg opens all the same.
+    const restarted = setup({ onCheckpoint: (cp, page) => {
+      if (cp.index === 1) page.dispatch({ type: "PRIMARY" });
+    } });
+    showA(restarted.page);
+    restarted.page.dispatch({ type: "PRIMARY" });
+    await until(() => restarted.page.state.survey === "paused");
+    restarted.opener.fault.release = true;
+    restarted.page.dispatch({ type: "RESTART" });
+    await until(() => restarted.page.state.survey === "paused" && restarted.page.state.leg === 2);
+    expect(named(restarted.events)).toContain("OPENED:2");
+    expect(restarted.opener.released).toEqual([restarted.opener.opened[0]]);
   });
 
   test("a new survey on a leg that ended on the page is a new running entry while it opens", async () => {

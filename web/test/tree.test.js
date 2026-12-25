@@ -219,6 +219,70 @@ describe("the spanning-tree region", () => {
     expect(events).toEqual([{ type: "TREE", leg: 1 }]);
   });
 
+  test("a quartet leg that ends while the page leaves its survey starts no pair distances", () => {
+    const { tree, store, workers, lines, pairs, page } = setup({ metric: "quartet" });
+    page.state = { ...page.state, survey: "leaving", target: B };
+    const step = transition(page.state, { type: "LEG_ENDED", leg: 1, carried: false, resumable: false, why: "other" });
+    page.state = step.state;
+    for (const effect of step.effects) if (effect.kind === "askTree") tree.runners.askTree(effect, () => {});
+    expect(workers).toHaveLength(0);
+    expect(pairs.signal).toBeNull();
+    expect(lines.stop).toBeNull();
+    expect(lines.shown.at(-1)).toBe(MST_STOPPED);
+    // The keep of the save reads the line of the tree.
+    expect(tree.line).toEqual({ note: MST_STOPPED });
+    store.put(keptAt(A, 1, { state: "ended" }));
+    tree.runners.stopTree({ kind: "stopTree" }, () => {});
+    expect(store.get(A)?.view?.mst).toEqual({ factor: 1.5, elites: 2, iters: 10, leftOut: 0 });
+  });
+
+  test("a paused quartet survey left during its pair distances keeps the stopped line", async () => {
+    const { tree, store, workers, lines, pairs, page } = setup({ metric: "quartet" });
+    /** @param {import("../../docs/app/lifecycle.js").PageEvent} event */
+    const take = (event) => {
+      const step = transition(page.state, event);
+      page.state = step.state;
+      for (const effect of step.effects) {
+        if (effect.kind === "askTree") tree.runners.askTree(effect, () => {});
+        if (effect.kind === "stopTree") tree.runners.stopTree(effect, () => {});
+      }
+    };
+    page.state = { ...page.state, survey: "stopping" };
+    take({ type: "PAUSED", leg: 1 });
+    expect(page.state).toMatchObject({ survey: "paused", tree: "asked" });
+    workers[0].reply({ inputs: { elites: [{ key: "0,0" }, { key: "0,1" }, { key: "1,0" }], columns: { top: [] },
+      xy: new Float32Array(6), leftOut: 0 } });
+    await vi.waitFor(() => expect(pairs.signal).not.toBeNull());
+    // The reader leaves the paused survey during the pair distances.
+    take({ type: "SELECT", address: B });
+    expect(page.state).toMatchObject({ survey: "leaving", tree: "stopped" });
+    expect(pairs.signal?.aborted).toBe(true);
+    expect(tree.line).toEqual({ note: MST_STOPPED });
+    // The leg ends at its pause, and the save keeps the survey paused with
+    // the line of the tree that the view holds.
+    take({ type: "LEG_ENDED", leg: 1, carried: false, resumable: true, why: "paused" });
+    take({ type: "SAVED", leg: 1, saved: true });
+    expect(page.state).toMatchObject({ survey: "keptPaused", target: B });
+    const kept = keptAt(A, 1);
+    store.put({ ...kept, view: { ...(/** @type {NonNullable<SurveyEntry["view"]>} */ (kept.view)), mst: tree.line } });
+    // Pair distances that end after the stop ask the worker for no tree, and
+    // the kept line stays.
+    pairs.settle?.(new Float64Array(3));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(workers).toHaveLength(1);
+    expect(store.get(A)?.view?.mst).toEqual({ note: MST_STOPPED });
+    expect(lines.stop).toBeNull();
+  });
+
+  test("a tree that draws sends TREE also when the chart throws", () => {
+    const { tree, workers, events, model } = setup();
+    tree.runners.askTree({ kind: "askTree", leg: 1, at: "checkpoint" }, () => {});
+    Object.defineProperty(model, "links", { set: () => { throw new Error("the chart failed"); } });
+    expect(() => workers[0].reply({ id: 1, links: new Int32Array([0, 1, 1, 2]), extension: 1.25, elites: 3 }))
+      .toThrow("the chart failed");
+    expect(events).toEqual([{ type: "TREE", leg: 1 }]);
+  });
+
   test("stopTree stops the quartet pairs and the line reads stopped", async () => {
     const { tree, store, workers, lines, pairs, page } = setup({ metric: "quartet" });
     // The leg ended and cannot go on: the survey shows ended, and the store

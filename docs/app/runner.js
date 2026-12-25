@@ -71,12 +71,21 @@ function legEnded(leg, result) {
 }
 
 /**
+ * A promise that settles when the promise settles, and never rejects.  The
+ * runner of the effect that made the promise gives its error to the page.
+ * @param {Promise<void>|null} promise
+ */
+const settled = (promise) => promise?.then(() => {}, () => {});
+
+/**
  * Make the leg runner.  It holds the backend, the pause and the abort
  * control of the leg that runs, and the outcome of the last leg.  Each
- * open, leg and save ends in its result event, also when the device is
- * lost.  A release aborts the leg that runs, and the next open waits until
- * that leg has ended and its backend is released.  A backend that opens
- * for a leg that is no longer live is released at once, and the open
+ * open, leg and save ends in its result event one time, also when the
+ * device is lost, and also when the view or a release of a backend throws.
+ * The runner sends the event after the error, and then gives the error to
+ * the page.  A release aborts the leg that runs, and the next open waits
+ * until that leg has ended and its backend is released.  A backend that
+ * opens for a leg that is no longer live is released at once, and the open
  * sends OPEN_FAILED.
  * @param {RunnerDeps} deps
  */
@@ -87,7 +96,12 @@ export function createRunner(deps) {
   let pause = null;
   /** @type {AbortController|null} */
   let control = null;
-  /** The leg of the last open or run, until a release or a save.  @type {number|null} */
+  /**
+   * The leg of the last open or run, until a release or a save.  It is a
+   * copy of the live leg of the page state, which the runner reads with no
+   * dispatch.  It can lag the page state by one dispatch.
+   * @type {number|null}
+   */
   let live = null;
   /** The leg that runs on the driver, until it ends.  @type {Promise<void>|null} */
   let running = null;
@@ -138,37 +152,44 @@ export function createRunner(deps) {
     live = leg;
     outcome = null;
     left = null;
-    await releasing;
-    const kept = from === "saved" ? deps.kept() : null;
-    /** @type {Promise<Backend>|null} */
-    let opening = null;
-    /** @type {Backend} */
-    let b;
+    await settled(releasing);
+    /** @type {PageEvent} */
+    let event = { type: "OPEN_FAILED", leg };
     try {
-      if (from === "saved" && kept === null) throw new Error("the survey has no saved state to open");
-      opening = deps.open(await deps.task(from), kept ? kept.saved : null, leg);
-      b = await untilLost(opening);
-    } catch (error) {
-      // A backend that opens after the device is lost is not kept.
-      opening?.then((late) => late.release(), () => {});
-      if (live === leg && error instanceof SavedStateRefused) {
-        dispatch({ type: "OPEN_REFUSED", leg, reason: error.reason });
+      /** @type {Promise<Backend>|null} */
+      let opening = null;
+      /** @type {{result: SurveyResult, saved: SavedState}|null} */
+      let kept = null;
+      /** @type {Backend} */
+      let b;
+      try {
+        kept = from === "saved" ? deps.kept() : null;
+        if (from === "saved" && kept === null) throw new Error("the survey has no saved state to open");
+        opening = deps.open(await deps.task(from), kept ? kept.saved : null, leg);
+        b = await untilLost(opening);
+      } catch (error) {
+        // A backend that opens after the device is lost is not kept.
+        opening?.then((late) => late.release(), () => {});
+        if (live === leg && error instanceof SavedStateRefused) {
+          event = { type: "OPEN_REFUSED", leg, reason: error.reason };
+          return;
+        }
+        if (live === leg) deps.onResult({ kind: "failed", step: "open", from, error });
         return;
       }
-      if (live === leg) deps.onResult({ kind: "failed", step: "open", from, error });
-      dispatch({ type: "OPEN_FAILED", leg });
-      return;
+      if (live !== leg) {
+        b.release();
+        return;
+      }
+      backend = b;
+      // A reopened survey goes on from the result that the page kept.
+      if (kept) outcome = { task: b.task, result: kept.result };
+      // The backend is held, so the leg goes on also when the view throws.
+      event = { type: "OPENED", leg };
+      deps.onResult({ kind: "opened", from, backend: b });
+    } finally {
+      dispatch(event);
     }
-    if (live !== leg) {
-      b.release();
-      dispatch({ type: "OPEN_FAILED", leg });
-      return;
-    }
-    backend = b;
-    // A reopened survey goes on from the result that the page kept.
-    if (kept) outcome = { task: b.task, result: kept.result };
-    deps.onResult({ kind: "opened", from, backend: b });
-    dispatch({ type: "OPENED", leg });
   }
 
   /**
@@ -190,39 +211,55 @@ export function createRunner(deps) {
     control = thisControl;
     const isLive = () => live === leg;
     running = (async () => {
+      /** @type {PageEvent} */
+      let event = { type: "LEG_FAILED", leg };
       try {
-        if (!b) throw new Error("no backend holds the survey");
-        if (from === "carry" && carry === null) throw new Error("the survey has no state to go on from");
-        /** @type {LegView} */
-        const view = { leg, backend: b, live: isLive, leaving: () => thisPause.leaving };
-        const result = await deps.runSurvey(b, deps.framework(), {
-          signal: thisControl.signal, lost: deps.lost, pause: thisPause, settings: deps.settings, from: carry,
-          onCheckpoint: async (cp) => {
-            if (!isLive()) return;
-            if (await deps.onCheckpoint(cp, view) && isLive()) dispatch({ type: "CHECKPOINT", leg });
-          },
-          onPause: (r) => {
-            // A leave ends the leg with no pause.
-            if (!isLive() || thisPause.leaving) return;
-            outcome = { task: b.task, result: r };
-            deps.onResult({ kind: "paused", task: b.task, result: r });
-            dispatch({ type: "PAUSED", leg });
-          },
-        });
+        /** @type {SurveyResult} */
+        let result;
+        try {
+          if (!b) throw new Error("no backend holds the survey");
+          if (from === "carry" && carry === null) throw new Error("the survey has no state to go on from");
+          /** @type {LegView} */
+          const view = { leg, backend: b, live: isLive, leaving: () => thisPause.leaving };
+          result = await deps.runSurvey(b, deps.framework(), {
+            signal: thisControl.signal, lost: deps.lost, pause: thisPause, settings: deps.settings, from: carry,
+            onCheckpoint: async (cp) => {
+              if (!isLive()) return;
+              if (await deps.onCheckpoint(cp, view) && isLive()) dispatch({ type: "CHECKPOINT", leg });
+            },
+            onPause: (r) => {
+              // A leave ends the leg with no pause.
+              if (!isLive() || thisPause.leaving) return;
+              outcome = { task: b.task, result: r };
+              // An error of the view goes to the console, and the leg
+              // stays at its pause.
+              try {
+                deps.onResult({ kind: "paused", task: b.task, result: r });
+              } catch (error) {
+                console.error("The view could not show the pause:", error);
+              }
+              dispatch({ type: "PAUSED", leg });
+            },
+          });
+        } catch (error) {
+          if (isLive()) deps.onResult({ kind: "failed", step: "run", error });
+          return;
+        }
+        event = legEnded(leg, result);
         if (isLive()) {
           outcome = { task: b.task, result };
           // The save of a left survey that can go on gives its result.
           if (!(thisPause.leaving && resumable(result))) deps.onResult({ kind: "ended", task: b.task, result });
         }
-        dispatch(legEnded(leg, result));
-      } catch (error) {
-        if (isLive()) deps.onResult({ kind: "failed", step: "run", error });
-        dispatch({ type: "LEG_FAILED", leg });
       } finally {
-        // A leg that has ended takes no pause, resume or leave.
-        if (pause === thisPause) {
-          pause = null;
-          control = null;
+        try {
+          dispatch(event);
+        } finally {
+          // A leg that has ended takes no pause, resume or leave.
+          if (pause === thisPause) {
+            pause = null;
+            control = null;
+          }
         }
       }
     })();
@@ -236,28 +273,36 @@ export function createRunner(deps) {
    * @param {Extract<Effect, {kind: "saveAndRelease"}>} effect @param {Dispatch} dispatch
    */
   async function saveAndRelease({ leg }, dispatch) {
-    await running;
+    await settled(running);
     const b = backend;
     const got = outcome;
     backend = null;
     live = null;
-    /** @type {SavedState|null} */
-    let saved = null;
+    /** @type {PageEvent} */
+    let event = { type: "SAVE_FAILED", leg };
     try {
-      if (b && got && resumable(got.result)) saved = await untilLost(b.saveState());
-    } catch (error) {
-      deps.onResult({ kind: "failed", step: "save", error });
-      dispatch({ type: "SAVE_FAILED", leg });
-      return;
+      /** @type {SavedState|null} */
+      let saved = null;
+      try {
+        if (b && got && resumable(got.result)) saved = await untilLost(b.saveState());
+      } catch (error) {
+        deps.onResult({ kind: "failed", step: "save", error });
+        return;
+      }
+      if (got) outcome = left = { ...got, saved };
+      event = { type: "SAVED", leg, saved: saved !== null };
     } finally {
-      b?.release();
+      try {
+        b?.release();
+      } finally {
+        // The runner of the keep effect of SAVED reads the outcome during
+        // this dispatch.  The save runs after an await, so no other
+        // dispatch is under way, and the keep runs before the dispatch
+        // returns.
+        dispatch(event);
+        if (event.type === "SAVED" && outcome === left) outcome = null;
+      }
     }
-    if (got) outcome = left = { ...got, saved };
-    // The runner of the keep effect of SAVED reads the outcome during this
-    // dispatch.  The save runs after an await, so no other dispatch is under
-    // way, and the keep runs before the dispatch returns.
-    dispatch({ type: "SAVED", leg, saved: saved !== null });
-    if (outcome === left) outcome = null;
   }
 
   /**
@@ -277,9 +322,12 @@ export function createRunner(deps) {
     control = null;
     pause = null;
     releasing = (async () => {
-      await ending;
-      b?.release();
-      if (outcome === ended) outcome = null;
+      await settled(ending);
+      try {
+        b?.release();
+      } finally {
+        if (outcome === ended) outcome = null;
+      }
     })();
     return releasing;
   }

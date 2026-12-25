@@ -345,6 +345,18 @@ describe("the races of a leave", () => {
     expect(state.device).toBe("lost");
     expect(effects).toEqual([{ kind: "keepFailed", address: A, leg: LEG }, { kind: "show", address: B }]);
   });
+
+  test("a device lost during a leave keeps the survey ended and goes to the target", () => {
+    const { state, effects } = play(at("leaving"), [{ type: "DEVICE_LOST" }, END,
+      { type: "SAVED", leg: LEG, saved: false }]);
+    expect(state).toMatchObject({ device: "lost", survey: "ended", stop: null, entry: "kept", target: B });
+    expect(effects).toEqual([{ kind: "askTree", leg: LEG, at: "stop" }, { kind: "saveAndRelease", leg: LEG },
+      { kind: "keep", address: A, leg: LEG, phase: "ended" }, { kind: "stopTree" }, { kind: "show", address: B }]);
+    // The page shows the target, and Illuminate stays off.
+    const shown = transition(state, SHOWN_NONE).state;
+    expect(shown).toMatchObject({ shown: B, survey: "none", target: null });
+    expect(controlsOf(shown).primary.enabled).toBe(false);
+  });
 });
 
 describe("the ends of a leg", () => {

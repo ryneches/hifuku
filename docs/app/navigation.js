@@ -81,6 +81,22 @@ const SHOWN_PHASE = { paused: "keptPaused", finished: "keptFinished", readonly: 
 const messageOf = (error) => (error instanceof Error ? error.message : String(error));
 
 /**
+ * The phase in which the page keeps a survey that the reader left: ended
+ * with no saved state, else paused or finished by why it stopped.
+ * @param {Outcome} left
+ * @returns {"paused"|"finished"|"ended"}
+ */
+const leftKind = (left) => ((left.saved ?? null) === null ? "ended"
+  : left.result.stopReason === "paused" ? "paused" : "finished");
+
+/** The sentence of a failed go about the survey that the reader left, by the phase of its keep. */
+const KEPT_TEXT = {
+  paused: "The survey was saved and paused. Resume goes on with it.",
+  finished: "The survey was saved and finished. Continue goes on with it.",
+  ended: "The survey was kept as ended. Restart begins it again.",
+};
+
+/**
  * The kind of a kept survey: read-only when this device cannot restore it,
  * else paused or finished as it was kept, else ended.
  * @param {SurveyEntry} entry
@@ -101,6 +117,12 @@ function keptKind(entry) {
  */
 export function createNavigation(deps) {
   const { store, view } = deps;
+  // dataset, shown and built are copies of the address shown of the page
+  // state, with the data set and the base framework of that address.  The
+  // downloads, the Surveys tool and the selectors read them with no page
+  // state.  A go changes them before it sends SHOWN, so they can be ahead of
+  // the page state while the page goes to an address.  The controls are off
+  // then.
   /** The data set shown, or null. @type {Dataset|null} */
   let dataset = null;
   /** The address shown, or null. @type {Address|null} */
@@ -111,6 +133,13 @@ export function createNavigation(deps) {
   let built = null;
   /** The go to an address that is under way (goTo), or null. @type {Promise<void>|null} */
   let going = null;
+  /**
+   * The show of the address shown before after a failed go, or of a kept
+   * survey that the device refuses, until it ends, or null.  The page state
+   * takes a selection while it runs, and a go waits until it ends.
+   * @type {Promise<void>|null}
+   */
+  let restoring = null;
   /**
    * The readout of a go that failed, until the runner of the restore effect
    * writes it after it shows the address shown before.
@@ -131,6 +160,19 @@ export function createNavigation(deps) {
     } catch (error) {
       view.readout(`The page could not do that: ${messageOf(error)}`);
     }
+  }
+
+  /**
+   * Do a show that runs after the page state is free again, and keep it in
+   * restoring until it ends, so that a go does not draw before it ends.
+   * @param {() => Promise<void>} action
+   * @returns {Promise<void>}
+   */
+  function restore(action) {
+    const done = act(action);
+    restoring = done;
+    void done.then(() => { if (restoring === done) restoring = null; });
+    return done;
   }
 
   /**
@@ -203,6 +245,8 @@ export function createNavigation(deps) {
     const left = deps.legs.takeLeft();
     // The survey left is kept and its device memory is released.
     view.memory();
+    // A show of the address shown before that is under way ends first.
+    await restoring;
     const target = /** @type {Dataset} */ (store.dataset(address.dataset));
     const metric = address.metric;
     const build = async () => {
@@ -211,11 +255,12 @@ export function createNavigation(deps) {
       return deps.buildAside(target.files, await deps.defaults(), (text) => view.readout(text), metric);
     };
     /**
-     * The readout of a failure.
+     * The readout of a failure.  When the reader left a survey for this go,
+     * the readout also gives the phase in which the page kept the survey.
      * @param {string} text @param {unknown} error
      */
-    const failed = (text, error) => ({ text: `${text}: ${messageOf(error)}` +
-      (left ? " The survey was saved and paused. Resume goes on with it." : ""), urgent: true });
+    const failed = (text, error) => ({
+      text: `${text}: ${messageOf(error)}` + (left ? ` ${KEPT_TEXT[leftKind(left)]}` : ""), urgent: true });
     /** @type {any} */
     let base;
     try {
@@ -310,8 +355,7 @@ export function createNavigation(deps) {
     // A run left at a checkpoint ends with no pause, so its download is made here.
     if (output) view.keepOutput(left.task, left.result);
     const saved = left.saved ?? null;
-    /** @type {"paused"|"finished"|"ended"} */
-    const state = saved === null ? "ended" : left.result.stopReason === "paused" ? "paused" : "finished";
+    const state = leftKind(left);
     const s = view.survey();
     store.put({ address, frameworkDigest: s.framework.framework_digest, framework: s.framework, task: s.task,
       result: left.result, session: s.session, view: s.view, saved, state, readOnly: null,
@@ -388,7 +432,8 @@ export function createNavigation(deps) {
     // address shows its kept survey, as a go shows it.  An address with no
     // kept survey, or with a kept survey that the address refuses, shows
     // its chart with no survey.  Thus Illuminate starts on the framework of
-    // the address shown.
+    // the address shown.  A go that starts during this show waits until it
+    // ends.
     restore: (effect) => {
       const readout = failure;
       failure = null;
@@ -396,7 +441,7 @@ export function createNavigation(deps) {
       shown = effect.address;
       dataset = store.dataset(id) ?? dataset;
       built = store.builtFramework(id, metric) ?? built;
-      return act(async () => {
+      return restore(async () => {
         view.metric(metric);
         view.fillSelectors(built, effect.address);
         const entry = store.get(effect.address);
@@ -423,7 +468,8 @@ export function createNavigation(deps) {
         leg: effect.leg });
     },
     // The kept entry was made by an earlier leg, and keeps the id of that leg.
-    keepReadonly: (effect) => act(async () => {
+    // A go that starts during the show waits until it ends.
+    keepReadonly: (effect) => restore(async () => {
       const entry = store.get(effect.address);
       if (!entry) return;
       const readonly = { ...entry, state: /** @type {const} */ ("readonly"), readOnly: effect.reason };

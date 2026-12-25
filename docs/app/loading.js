@@ -3,7 +3,8 @@
 // chooses an example.  Alignments make the framework, or add genes to the
 // one loaded.  Newick files become layers of pins on the chart.  The intake
 // reads the files and sends the load to the page state (OPEN_DATA).  The
-// navigation (navigation.js) runs the load.
+// navigation (navigation.js) runs the load.  A drop of Newick files alone
+// does not change the survey, so the intake adds its layers at once.
 import { buildFramework, stemOf } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { elitesNewick } from "./format.js";
@@ -34,6 +35,12 @@ import { writeNewick } from "@hifuku/phylo/newick.js";
  *   framework(): any, gene: HTMLSelectElement, showMenu(show: boolean): void,
  *   store: import("./store.js").SurveyStore}} LoadingDeps
  */
+
+/**
+ * Whether a file holds Newick trees, from its first 4096 bytes.
+ * @param {NamedBytes} file
+ */
+const isNewick = (file) => looksLikeNewick(new TextDecoder().decode(file.bytes.subarray(0, 4096)));
 
 /** Why the page refuses a quartet chart search when it cannot start a worker. */
 const QUARTET_NEEDS_WORKER = "The quartet chart search needs a Web Worker, which this browser could not start.";
@@ -169,16 +176,19 @@ export function createLoading(deps) {
   });
 
   /**
-   * Read the files that a reader gave, and send them to the page as a load
-   * of data files.  A file that cannot be read gives the error in the
-   * readout.
+   * Read the files that a reader gave.  When the files are all Newick
+   * files, add their layers at once.  Layers do not change the survey, so
+   * the page takes them also while it is busy.  Send other files to the
+   * page as a load of data files.  A file that cannot be read gives the
+   * error in the readout.
    * @param {File[]} files
    */
   async function openFiles(files) {
     try {
       const read = await Promise.all(files.map(async (file) =>
         ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));
-      deps.page().dispatch({ type: "OPEN_DATA", files: read, key: null });
+      if (read.every(isNewick)) takeLayers(read);
+      else deps.page().dispatch({ type: "OPEN_DATA", files: read, key: null });
     } catch (error) {
       readout.textContent = `The page could not do that: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -252,15 +262,7 @@ export function createLoading(deps) {
    */
   async function takeFiles(files) {
     const notes = [];
-    /** @type {NamedBytes[]} */
-    const rest = [];
-    /** @type {{name: string, text: string}[]} */
-    const newicks = [];
-    for (const { name, bytes } of files) {
-      const text = new TextDecoder().decode(bytes.subarray(0, 4096));
-      if (looksLikeNewick(text)) newicks.push({ name, text: new TextDecoder().decode(bytes) });
-      else rest.push({ name, bytes });
-    }
+    const rest = files.filter((f) => !isNewick(f));
     if (rest.length) {
       const { alignments, skipped } = await alignmentFiles(rest);
       for (const s of skipped) notes.push(`${s.name} was not loaded, as ${s.reason}.`);
@@ -273,7 +275,16 @@ export function createLoading(deps) {
         notes.unshift(readout.textContent ?? "");
       }
     }
-    for (const { name, text } of newicks) notes.push(addLayer(name, text));
+    takeLayers(files, notes);
+  }
+
+  /**
+   * Add a layer for each Newick file of the files, and give the notes and
+   * the note of each layer in the readout.
+   * @param {NamedBytes[]} files @param {string[]} [notes]
+   */
+  function takeLayers(files, notes = []) {
+    for (const { name, bytes } of files.filter(isNewick)) notes.push(addLayer(name, new TextDecoder().decode(bytes)));
     readout.textContent = notes.join(" ");
     announce.urgent(readout.textContent);
   }
@@ -313,7 +324,7 @@ export function createLoading(deps) {
   }
 
   return {
-    takeFiles, addLayer, showLayers, pinName, pinEntry, layerOfKept,
+    takeFiles, openFiles, addLayer, showLayers, pinName, pinEntry, layerOfKept,
     /** The hidden file field, which the Open buttons open. */
     fileInput,
     /** What the chart area shows while no data is loaded. */

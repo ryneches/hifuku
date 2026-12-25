@@ -104,6 +104,10 @@ The page state has three regions:
   base framework of a data set and metric), or `held`.
 - **survey**: the phase of the survey at the address shown, with the
   spanning tree of its elites (`none`, `asked`, `drawn` or `stopped`).
+  `asked` means that a request for a tree can be under way: the tree
+  region makes no request when it has too few elites, on a quartet chart
+  at a checkpoint, and on a quartet chart while the page leaves the
+  survey.
   - `none`: the address has no survey. Illuminate starts one.
   - A live survey has a backend on the device: `opening`, `running`,
     `stopping` (a pause is asked for), `paused`, `finished` (at its halt or
@@ -120,7 +124,11 @@ that the page goes to, or null. The run state of the buttons
 paused survey both show Resume. While the survey opens or saves, or the
 data region builds, or the page goes to an address, the statechart does
 not take a press, a selection or a load of data. The readout then tells the
-reader what to do again, and when.
+reader what to do again, and when. While the leg of a left survey ends
+(`leaving`), the statechart takes a selection, and the last selection
+gives the address that the page goes to. The statechart takes the Stop of
+the spanning tree in each state. A drop of Newick files alone adds layers
+and does not go to the statechart, so the page takes it in each state.
 
 **The leg rule.** Each open of a backend, and each Continue, starts a new
 leg, with a new id. A Resume goes on in the same leg. Every

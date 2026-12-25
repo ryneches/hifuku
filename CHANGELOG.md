@@ -448,7 +448,9 @@ describe only what is current.
   or an example during this time gives a line in the readout, for example
   "The page is busy. Open the files again when the survey has opened."
   Before, the page did nothing and said nothing. A file drop during an
-  open from the seed left the survey before its first checkpoint.
+  open from the seed left the survey before its first checkpoint. A drop
+  of Newick files alone does not change the survey. The page adds their
+  layers at all times, as before.
 - In the browser application, a survey that cannot go on releases its
   device memory at once. This applies to a survey whose run fails, and to
   a survey whose run ends with no way to continue. The Surveys row shows
@@ -564,11 +566,16 @@ describe only what is current.
   unexpected error could leave the selectors and the downloads at the
   failed address. Illuminate could then start on the chart of the failed
   address. After a failed first load, the same files now open again.
+- In the browser application, the readout of a failed go tells how the
+  page kept the survey that the reader left: paused, finished or ended.
+  Before, the readout always said that the survey was saved and paused.
 - In the browser application, a spanning tree that the worker gives after
   the reader left the survey goes in the kept survey. A return then shows
   the tree of the last checkpoint, pause or end, not an earlier tree. When
   the reader leaves a quartet survey during its pair distances, the kept
-  line of the tree reads "stopped".
+  line of the tree reads "stopped". A quartet run that ends while the
+  reader leaves its survey does not start its pair distances, and its
+  kept line also reads "stopped".
 
 ## [0.30.0] - 2026-12-18
 
