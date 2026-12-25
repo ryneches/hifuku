@@ -19,6 +19,20 @@ export class Session {
     this.output = null;
   }
 
+  /**
+   * A copy of the session that shares no array or map with it, so that a
+   * run that goes on in the copy leaves this session as it was.
+   * @returns {Session}
+   */
+  copy() {
+    const c = new Session();
+    c.traces = new Map([...this.traces].map(([k, t]) => [k, { iters: [...t.iters], logl: [...t.logl] }]));
+    c.trees = new Map(this.trees);
+    c.history = new Map([...this.history].map(([k, h]) => [k, { iters: [...h.iters], newick: [...h.newick] }]));
+    c.output = this.output;
+    return c;
+  }
+
   /** Forget the run. */
   reset() {
     this.traces = new Map();

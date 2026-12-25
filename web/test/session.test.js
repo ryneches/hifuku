@@ -38,6 +38,23 @@ test("a session keeps the tree of each niche from each checkpoint where its elit
   expect(s.treeAt("0,0", 128)).toBeUndefined();
 });
 
+test("a copy of a session is equal to it, and a change to the copy does not reach the session", () => {
+  const s = new Session();
+  s.recordCheckpoint(64, new Map([["0,0", -10]]));
+  s.recordTrees(64, new Map([["0,0", "(a,b,c);"]]));
+  s.finish([{ i: 0, j: 0, newick: "(a,b,c);" }], { gene: "geneA" });
+  const c = s.copy();
+  expect(c).toEqual(s);
+  c.recordCheckpoint(128, new Map([["0,0", -9]]));
+  c.recordTrees(128, new Map([["0,0", "((a,b),c);"]]));
+  c.trees = new Map();
+  c.output = null;
+  expect(s.traceOf("0,0")).toEqual({ iters: [64], logl: [-10] });
+  expect(s.history.get("0,0")).toEqual({ iters: [64], newick: ["(a,b,c);"] });
+  expect(s.treeOf("0,0")).toBe("(a,b,c);");
+  expect(s.output).toEqual({ gene: "geneA" });
+});
+
 test("an elite without a tree, after a lost device, has no tree", () => {
   const s = new Session();
   s.finish([{ i: 1, j: 2, newick: null }], null);

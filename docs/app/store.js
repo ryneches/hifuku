@@ -10,11 +10,16 @@ import { stemOf } from "./build.js";
 /** @typedef {{name: string, bytes: Uint8Array}} NamedBytes */
 /** @typedef {{id: string, key: string, name: string, files: NamedBytes[]}} Dataset */
 /**
+ * The line of the minimum spanning tree in the diagnostics: its extension
+ * factor with the elites, the variations and the taxa left out, or a note.
+ * @typedef {{factor: number, elites: number, iters: number, leftOut: number}|{note: string}} MstLine
+ */
+/**
  * @typedef {{address: Address, frameworkDigest: string, framework: any, task: any|null,
  *   result: import("./driver.js").SurveyResult|null,
  *   session: import("./session.js").Session,
  *   view: {cells: Int32Array, values: Float32Array, places: Float32Array,
- *     lastPlaces: Map<string, number[]>}|null,
+ *     lastPlaces: Map<string, number[]>, links: Int32Array, mst: MstLine}|null,
  *   saved: import("./backend.js").SavedState|null,
  *   state: import("./controls.js").RunState, readOnly: string|null,
  *   runSettings: import("./driver.js").RunSettings, raise: number,

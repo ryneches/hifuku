@@ -19,7 +19,8 @@ import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
-import { addressKey, datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
+import { datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
+import { checkpointsOf, METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
 /** @typedef {import("./store.js").Address} Address */
 /** @typedef {import("./store.js").Metric} Metric */
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
@@ -37,8 +38,6 @@ const EXAMPLES = {
 };
 /** The name of the reader's alignments until their first chart search counts their genes and taxa. */
 const READER_NAME = "Your alignments";
-/** Each metric as the readout names it. @type {Record<Metric, string>} */
-const METRIC_PHRASES = { branch_score: "the branch score", quartet: "the quartet metric" };
 /** Why the page refuses a quartet chart search when it cannot start a worker. */
 const QUARTET_NEEDS_WORKER = "The quartet chart search needs a Web Worker, which this browser could not start.";
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
@@ -907,7 +906,8 @@ async function main() {
 
   /**
    * Open alignment files as a data set: an example's, named by its key, or
-   * the reader's (null).  When the store holds the data set already, the
+   * the reader's (null).  The data set shown, opened again, does not
+   * change.  When the store holds another data set already, the
    * page goes to it with no chart search, under the selected metric if its
    * charts are built and else under a metric whose charts are.  Otherwise
    * the data set goes in the store, and the page goes to it under the
@@ -919,6 +919,11 @@ async function main() {
     const id = await datasetId(files);
     const metric = /** @type {Metric} */ (metricSelect.value);
     const held = store.dataset(id);
+    // The data set shown, opened again, stays as it is, and a run goes on.
+    if (held && id === dataset?.id) {
+      readout.textContent = `${held.name}: the page holds these alignments already, and they are open.`;
+      return;
+    }
     const builtFor = /** @type {Metric[]} */ (Object.keys(METRIC_LABELS)).filter((m) => store.hasFramework(id, m));
     if (held && builtFor.length) {
       const last = lastShown.get(id);
@@ -972,7 +977,8 @@ async function main() {
       worker.onerror = (event) => {
         event.preventDefault();
         worker.terminate();
-        console.warn("The framework build's worker failed; building on the page's thread:", event.message);
+        console.warn(metric === "quartet" ? "The framework build's worker failed; the quartet chart search needs it:"
+          : "The framework build's worker failed; building on the page's thread:", event.message);
         here().then(resolve, reject);
       };
       worker.postMessage({ files, defaults, metric });
@@ -1024,26 +1030,6 @@ async function main() {
     if (!dataset) return null;
     return { dataset: dataset.id, metric: /** @type {Metric} */ (metricSelect.value), gene: gene.value,
              chart: chartSelect.value === MORE_CHARTS ? shown?.chart ?? "" : chartSelect.value };
-  }
-  /**
-   * An address made whole on the base framework of its data set and
-   * metric.  A gene that the framework cannot use gives the first gene that
-   * it can, and no gene gives the first gene of the framework's first chart.
-   * A chart that is not among the gene's charts, or no chart, gives the
-   * gene's recommended chart.  replaced is the gene that was not usable, or
-   * null.
-   * @param {Address} address @param {any} base
-   * @returns {{address: Address, replaced: string|null}}
-   */
-  function wholeAddress(address, base) {
-    /** @type {string[]} */
-    const usable = base.pool.labels;
-    const usableGene = usable.includes(address.gene);
-    const g = usableGene ? address.gene : address.gene === "" ? base.chart.genes[0] ?? usable[0] : usable[0];
-    const choices = chartChoices(base, g);
-    const chart = choices.some((c) => c.anchors.join("+") === address.chart) ? address.chart
-      : choices[0].anchors.join("+");
-    return { address: { ...address, gene: g, chart }, replaced: usableGene || address.gene === "" ? null : address.gene };
   }
 
   /** @type {any} */
@@ -1195,6 +1181,10 @@ async function main() {
    * @type {{result: import("./driver.js").SurveyResult, saved: import("./backend.js").SavedState}|null}
    */
   let kept = null;
+  /** The entry of the store whose survey shows, until a leg starts on it or another survey shows. @type {import("./store.js").SurveyEntry|null} */
+  let shownEntry = null;
+  /** The line of the minimum spanning tree in the diagnostics, as the chart view keeps it. @type {import("./store.js").MstLine} */
+  let mstShown = { note: "none" };
   /**
    * The walker fit of the survey shown, as diagnostics.setFit takes it, or null.
    * @type {{fit: any, bytes: number, grid: {n_side: number}, cell: number}|null}
@@ -1265,6 +1255,26 @@ async function main() {
   /** The place (l1, l2) of each filled niche's elite at the last checkpoint. @type {Map<string, number[]>} */
   let lastPlaces = new Map();
 
+  /**
+   * Show the extension factor of the minimum spanning tree in the
+   * diagnostics, and keep the line for the chart view (viewNow).
+   * @param {number} factor @param {number} elites @param {number} iters @param {number} [leftOut]
+   */
+  function setMst(factor, elites, iters, leftOut = 0) {
+    mstShown = { factor, elites, iters, leftOut };
+    diagnostics.setMst(factor, elites, iters, leftOut);
+  }
+
+  /**
+   * Show a note in place of the extension factor, and keep the line for the
+   * chart view (viewNow).
+   * @param {string} note
+   */
+  function setMstNote(note) {
+    mstShown = { note };
+    diagnostics.setMstNote(note);
+  }
+
   /** @param {any} request */
   function postMst(request) {
     if (mstBusy) {
@@ -1288,10 +1298,10 @@ async function main() {
         if (error) {
           console.warn(`minimum spanning tree: ${error}`);
           chartModel.set("links", new Int32Array(0));
-          diagnostics.setMstNote(`none: ${error}`);
+          setMstNote(`none: ${error}`);
         } else {
           chartModel.set("links", links);
-          diagnostics.setMst(extension, elites, asked.iters, asked.leftOut);
+          setMst(extension, elites, asked.iters, asked.leftOut);
           console.log(`minimum spanning tree: ${elites} elites at ${asked.iters} variations, extension ${extension}`);
         }
       }
@@ -1307,7 +1317,7 @@ async function main() {
       mstWorker = null;
       worker.terminate();
       chartModel.set("links", new Int32Array(0));
-      diagnostics.setMstNote(`none: the worker of the minimum spanning tree failed (${event.message})`);
+      setMstNote(`none: the worker of the minimum spanning tree failed (${event.message})`);
     };
     return worker;
   }
@@ -1350,18 +1360,18 @@ async function main() {
     diagnostics.offerMstStop(stopPairs);
     try {
       const placement = /** @type {import("./inputs.js").GenePlacement} */ (placementOfGene(framework, gene.value));
-      diagnostics.setMstNote(`reading the quartet columns of ${elites.length.toLocaleString("en-US")} elites`);
+      setMstNote(`reading the quartet columns of ${elites.length.toLocaleString("en-US")} elites`);
       const read = performance.now();
       const inputs = await columnsAside({ elites, quartet: framework.quartet,
         globalIndex: prepareFramework(framework).globalIndex, vertices: placement.vertices }, control.signal);
       if (asked !== generation || control.signal.aborted) return;
       const n = inputs.elites.length;
-      diagnostics.setMstNote(pairProgressText(0, (n * (n - 1)) / 2));
+      setMstNote(pairProgressText(0, (n * (n - 1)) / 2));
       const started = performance.now();
       console.log(`quartet columns: ${n} elites in ${((started - read) / 1000).toFixed(2)} s`);
       const d2 = await pairSquaredDistances(opened.device, /** @type {Kernels} */ (kernels), inputs.columns,
         framework.quartet, { signal: control.signal, progress: (done, total) => {
-          if (asked === generation && !control.signal.aborted) diagnostics.setMstNote(pairProgressText(done, total));
+          if (asked === generation && !control.signal.aborted) setMstNote(pairProgressText(done, total));
         } });
       // A stop that comes after the last submit leaves a full result, which
       // is no longer the result of the elites shown.
@@ -1378,7 +1388,7 @@ async function main() {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`minimum spanning tree: ${message}`);
       chartModel.set("links", new Int32Array(0));
-      diagnostics.setMstNote(`none: ${message}`);
+      setMstNote(`none: ${message}`);
       if (error instanceof DeviceLost) {
         readout.textContent = `${message}. The survey is kept, and Download JSON saves it. ` +
           "Reload the page to start again.";
@@ -1431,7 +1441,7 @@ async function main() {
     pairsControl.abort();
     pairsControl = null;
     diagnostics.offerMstStop(null);
-    diagnostics.setMstNote(MST_STOPPED);
+    setMstNote(MST_STOPPED);
   }
 
   /**
@@ -1444,7 +1454,7 @@ async function main() {
     if (framework?.metric !== "quartet") return;
     treeEpoch += 1;
     chartModel.set("links", new Int32Array(0));
-    diagnostics.setMstNote(MST_NEXT_PAUSE);
+    setMstNote(MST_NEXT_PAUSE);
   }
 
   /** Forget the tree of the last run. */
@@ -1452,7 +1462,7 @@ async function main() {
     stopPairs();
     lastPlaces = new Map();
     chartModel.set("links", new Int32Array(0));
-    diagnostics.setMst(NaN, 0, 0);
+    setMst(NaN, 0, 0);
   }
   /** @type {import("./controls.js").RunState} */
   let state = "ready";
@@ -1552,7 +1562,9 @@ async function main() {
    */
   function keep(task, result) {
     keepOutput(task, result);
-    showOutput(result);
+    showTraces(result.elites);
+    // The elites as the run left them, at the places of the last checkpoint.
+    requestMst(result.history.at(-1)?.[0] ?? 0, (key) => session.trees.get(key));
   }
 
   /**
@@ -1568,18 +1580,14 @@ async function main() {
   }
 
   /**
-   * Show the traces of the session and the trees of a survey's elites, and
-   * ask for the minimum spanning tree of the elites.
-   * @param {import("./driver.js").SurveyResult} result
+   * Show the traces of the session and the trees of a survey's elites.
+   * @param {import("./driver.js").SurveyResult["elites"]} elites
    */
-  function showOutput(result) {
+  function showTraces(elites) {
     traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
-    treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
+    treeModel.set("trees", Object.fromEntries(elites.filter((e) => e.newick).map((e) =>
       [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption("Latest", e.logl) }])));
-    // The elites as the run left them, at the places of the last checkpoint.
-    const iters = result.history.at(-1)?.[0] ?? 0;
-    requestMst(iters, (key) => session.trees.get(key));
   }
 
   /**
@@ -1627,6 +1635,7 @@ async function main() {
     session = new Session();
     exportedTask = null;
     kept = null;
+    shownEntry = null;
     fitShown = null;
     diagnostics.clearFit();
     clearSelection();
@@ -1740,7 +1749,14 @@ async function main() {
   async function goTo(address) {
     const before = shown;
     const left = await leaveRun();
-    if (left && before) keepLeft(before, left);
+    if (left && before) {
+      keepLeft(before, left);
+    } else if (before && store.get(before)?.state === "running") {
+      // A leg that started on a kept survey failed: the survey is kept as
+      // it failed, with its chart and traces and no trees or download.
+      const live = /** @type {import("./store.js").SurveyEntry} */ (store.get(before));
+      store.put({ ...live, session, view: viewNow(), result: null, saved: null, state: "ended" });
+    }
     move("select");
     const target = /** @type {import("./store.js").Dataset} */ (store.dataset(address.dataset));
     const metric = address.metric;
@@ -1755,20 +1771,31 @@ async function main() {
     let whole;
     /** @type {Awaited<ReturnType<SurveyStore["visit"]>>} */
     let visited;
-    try {
-      base = await store.frameworkOf(target.id, metric, build);
-      whole = wholeAddress(address, base);
-      visited = await store.visit(whole.address, { build, chart: withChart });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+    /**
+     * Show the address shown before again, and give a failure in the readout.
+     * @param {string} text @param {unknown} error
+     */
+    const stay = async (text, error) => {
       metricSelect.value = before?.metric ?? metricSelect.value;
       if (before) {
         fillSelectors(built, before);
         const entry = store.get(before);
         if (entry) await showKept(entry);
       }
-      readout.textContent = `The chart search failed: ${message}`;
+      readout.textContent = `${text}: ${error instanceof Error ? error.message : String(error)}`;
       announce.urgent(readout.textContent);
+    };
+    try {
+      base = await store.frameworkOf(target.id, metric, build);
+    } catch (error) {
+      await stay("The chart search failed", error);
+      return;
+    }
+    try {
+      whole = wholeAddress(address, base);
+      visited = await store.visit(whole.address, { build, chart: withChart });
+    } catch (error) {
+      await stay("The page could not show that chart", error);
       return;
     }
     const fresh = before?.dataset !== target.id || before?.metric !== metric;
@@ -1787,7 +1814,7 @@ async function main() {
       await showKept(visited.entry);
     } else {
       await showFramework(visited.framework);
-      readout.textContent = fresh ? openedText(target, base, shown) : `${addressLabel(shown)}: no survey yet. ` +
+      readout.textContent = fresh ? openedText(target.name, base, shown) : `${addressLabel(shown)}: no survey yet. ` +
         "Illuminate starts one.";
     }
     if (whole.replaced !== null) {
@@ -1803,23 +1830,13 @@ async function main() {
   const addressLabel = (a) => `${METRIC_LABELS[a.metric]} · ${a.gene} · ${a.chart}`;
 
   /**
-   * The readout when a data set or a metric opens: the charts that the
-   * chart selection chose, the chart shown, the files that could not be
-   * used, and the warnings of a quartet build.
-   * @param {import("./store.js").Dataset} d @param {any} base @param {Address} a
+   * The chart view now: the filled cells, their values and places, the
+   * places of the last checkpoint, and the minimum spanning tree drawn with
+   * its line in the diagnostics.
+   * @returns {NonNullable<import("./store.js").SurveyEntry["view"]>}
    */
-  function openedText(d, base, a) {
-    const n = base.charts.length;
-    const failed = base.pool.failed.length;
-    const first = chartChoices(base, a.gene)[0];
-    const recommended = first?.recommended && first.anchors.join("+") === a.chart;
-    return `${d.name}: chart selection chose ${n === 1 ? "1 chart" : `${n} charts`} with ${METRIC_PHRASES[a.metric]}. ` +
-      `This is ${a.chart}, ${recommended ? "recommended " : ""}for ${a.gene}.` +
-      (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "") +
-      // The warnings of a quartet build: a gene that needs more quartets
-      // than the cap on its chart.
-      (base.pool.warnings ?? []).map((/** @type {string} */ w) => ` Warning: ${w}.`).join("");
-  }
+  const viewNow = () => ({ cells: chartModel.get("cells"), values: chartModel.get("values"),
+    places: chartModel.get("places"), lastPlaces, links: chartModel.get("links"), mst: mstShown });
 
   /**
    * Keep a survey that the reader left at the address where it was made:
@@ -1836,37 +1853,43 @@ async function main() {
     /** @type {"paused"|"finished"|"ended"} */
     const state = left.saved === null ? "ended" : left.result.stopReason === "paused" ? "paused" : "finished";
     store.put({ address, frameworkDigest: framework.framework_digest, framework, task: exportedTask,
-      result: left.result, session,
-      view: { cells: chartModel.get("cells"), values: chartModel.get("values"), places: chartModel.get("places"),
-              lastPlaces },
+      result: left.result, session, view: viewNow(),
       saved: left.saved, state, readOnly: null, runSettings: { ...runSettings }, raise, seedUsed, fit: fitShown });
   }
 
   /**
-   * The checkpoint at which a survey stopped, and the checkpoints of its
-   * budget in the run settings.
-   * @param {import("./driver.js").SurveyResult} result
+   * Start a leg on the kept survey shown (Resume, Continue or Restart).
+   * The survey shown goes on in a copy of the kept session, or in the new
+   * session of a Restart, so that the store's session is never changed in
+   * place.  The entry in the store is then live: running, with no saved
+   * state, and, for a Restart, with no result.  A leg that is left is kept
+   * in its place (keepLeft); a leg that fails is kept ended (goTo).
+   * @param {boolean} restart
    */
-  function checkpointsOf(result) {
-    const index = result.history.length - 1;
-    const iters = result.history.at(-1)?.[0] ?? 0;
-    const per = index > 0 && iters > 0 ? iters / index : runSettings.budget;
-    return { index, of: Math.max(1, Math.floor(runSettings.budget / per)) };
+  function startOnKept(restart) {
+    const entry = shownEntry;
+    shownEntry = null;
+    if (!entry) return;
+    if (!restart) session = session.copy();
+    store.put({ ...entry, session, saved: null, state: "running", ...(restart ? { result: null, view: null } : {}) });
   }
 
   /**
    * Show a kept survey as it was left: its framework, its session, its
-   * chart view, its traces, the trees of its elites and its walker fit, in
-   * its kept state.  Its device state stays on the host until Resume or
-   * Continue.
+   * chart view with its minimum spanning tree, its traces, the trees of its
+   * elites and its walker fit, in its kept state.  The return computes
+   * nothing again: its device state stays on the host until Resume or
+   * Continue, and its tree is the one kept.  A survey whose leg failed has
+   * no result, and shows its chart and traces only.
    * @param {import("./store.js").SurveyEntry} entry
    */
   async function showKept(entry) {
     await showFramework(entry.framework);
-    const result = /** @type {import("./driver.js").SurveyResult} */ (entry.result);
+    const result = entry.result;
+    shownEntry = entry;
     session = entry.session;
     exportedTask = entry.task;
-    kept = entry.saved ? { result, saved: entry.saved } : null;
+    kept = entry.saved && result ? { result, saved: entry.saved } : null;
     fitShown = entry.fit;
     Object.assign(runSettings, entry.runSettings);
     raise = entry.raise;
@@ -1875,23 +1898,36 @@ async function main() {
       chartModel.set("places", entry.view.places);
       chartModel.set("cells", entry.view.cells);
       chartModel.set("values", entry.view.values);
+      chartModel.set("links", entry.view.links);
       lastPlaces = entry.view.lastPlaces;
+      const mst = entry.view.mst;
+      if ("note" in mst) setMstNote(mst.note);
+      else setMst(mst.factor, mst.elites, mst.iters, mst.leftOut);
     }
     if (fitShown) diagnostics.setFit(fitShown.fit, fitShown.bytes, fitShown.grid, fitShown.cell);
-    const { index, of } = checkpointsOf(result);
+    /** @type {"paused"|"finished"|"ended"} */
+    const kind = entry.state === "paused" || entry.state === "finished" ? entry.state : "ended";
+    state = openKept(state, kind);
+    lastResult = kind === "finished" ? result : null;
+    showTraces(result?.elites ?? []);
+    if (!result) {
+      apply();
+      diagnostics.setState("failed");
+      readout.textContent = "This survey failed and cannot go on. Its chart and traces show as it last ran. " +
+        "Restart begins it again.";
+      return;
+    }
+    const { index, of } = checkpointsOf(result, runSettings.budget);
     bar.style.width = `${Math.min(100, (100 * index) / of)}%`;
     progress.setAttribute("aria-valuemax", String(of));
     progress.setAttribute("aria-valuenow", String(index));
-    state = openKept(state, /** @type {"paused"|"finished"|"ended"} */ (entry.state));
-    lastResult = entry.state === "finished" ? result : null;
     apply();
-    showOutput(result);
     const elites = `${result.elites.length} elites`;
-    if (entry.state === "paused") {
+    if (kind === "paused") {
       diagnostics.setState("paused");
       readout.textContent = `Paused at checkpoint ${index} of ${of}, ${elites}. Resume goes on with the survey, ` +
         "with the budget and tau of the run settings; Restart begins it again.";
-    } else if (entry.state === "finished") {
+    } else if (kind === "finished") {
       diagnostics.setState(result.stopReason === "halted" ? "the halt rule stopped the survey" : "budget used");
       readout.textContent = `${result.stopReason === "halted" ? "The halt rule stopped the survey"
         : "The survey used its whole budget"} at checkpoint ${index}, ${elites}. Continue runs it on.`;
@@ -1904,7 +1940,9 @@ async function main() {
 
   /**
    * Open the kept survey shown on the device again, with its saved device
-   * state, so that Resume or Continue carries it on.
+   * state, so that Resume or Continue carries it on.  The leg then starts
+   * on the kept survey (startOnKept).  A reopen that fails leaves the kept
+   * survey as it was.
    */
   async function reopenKept() {
     const { saved } = /** @type {NonNullable<typeof kept>} */ (kept);
@@ -1913,6 +1951,7 @@ async function main() {
     backend = await Backend.reopen(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework,
       exportedTask, saved, { adapterInfo: opened.adapterInfo, storage: settings.storage });
     kept = null;
+    startOnKept(false);
   }
 
   /**
@@ -1932,8 +1971,12 @@ async function main() {
    * @param {"primary"|"restart"} event
    */
   async function start(event) {
+    const onKept = shownEntry;
     await discard();
     selectGene();
+    // A new run at the address of a kept survey replaces it.
+    shownEntry = onKept;
+    startOnKept(true);
     move(event);
     lastResult = null;
     await launch(null);
@@ -1977,6 +2020,7 @@ async function main() {
           if (asked !== generation) return;
           exportedTask = exported;
           diagnostics.clearFit();
+          mstShown = { note: "none" };
           diagnostics.setState("opening the survey");
           readout.textContent = "Opening the survey...";
           backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework,

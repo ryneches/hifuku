@@ -132,7 +132,8 @@
 /* With no data: no Gene or Chart, no menu, and in the chart area the caption
    and the two ways in.  The Metric shows, as the next data set opens under
    it. */
-.hifuku-app.empty .pickers > :not(.metric-picker), .hifuku-app.empty .picker, .hifuku-app.empty .more,
+.hifuku-app.empty .pickers > :not(.metric-picker) { display: none; }
+.hifuku-app.empty .picker, .hifuku-app.empty .more,
 .hifuku-app.empty .view-switch, .hifuku-app.empty .gene-pin, .hifuku-app.empty .canvas .chart { visibility: hidden; }
 .hifuku-app .empty-state { display: none; }
 .hifuku-app.empty .empty-state { display: grid; position: absolute; inset: 0; z-index: 3; place-content: center;
@@ -408,6 +409,10 @@
   z-index: 5; padding: 0.7rem; background: var(--md-default-bg-color); border-radius: 0.3rem;
   box-shadow: var(--md-shadow-z2); }
 .hifuku-app[data-compact="true"].picking .pickers label { display: grid; gap: 0.2rem; }
+/* With no data the picker button names nothing, so the Metric shows in the
+   row in its place. */
+.hifuku-app.empty[data-compact="true"] .picker { display: none; }
+.hifuku-app.empty[data-compact="true"] .pickers { display: flex; flex: 1 1 auto; }
 .hifuku-app[data-compact="true"] .controls .actions { margin-left: auto; flex: none; gap: 0.2rem; }
 .hifuku-app[data-compact="true"] .controls .md-button { padding: 0.3em 0.9em; font-size: 0.75rem; }
 .hifuku-app[data-compact="true"] .actions > .md-button:not(.md-button--primary) { display: none; }

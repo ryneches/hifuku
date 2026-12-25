@@ -674,8 +674,9 @@ try {
   const app = phone.locator(".hifuku-app");
   const sheetHeight = () => app.evaluate((a) => /** @type {HTMLElement} */ (a).dataset.sheet);
   const phoneFits = await phone.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
-  check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest",
-    "on a phone the application fits the screen, with the sheet at rest");
+  check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest"
+    && await phone.locator(METRIC).isVisible() && await phone.locator(METRIC).isEnabled(),
+    "on a phone the application fits the screen, with the sheet at rest and the Metric to choose before data is loaded");
   await openExample(phone, "synthetic_2d");
   // The gene and the chart are behind one picker.
   await phone.locator(".hifuku-app .picker").tap();
@@ -908,13 +909,22 @@ try {
   await openExample(page, "ncldv_markers");
   await page.selectOption(METRIC, "quartet");
   await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
+  // The chart that Python chose first, in the quartet framework that the
+  // export writes from the same alignments, for its first gene.
+  const exportedChart = JSON.parse(await readFile(join(site, "app/data/examples/ncldv_markers_quartet/framework.json"),
+    "utf8")).chart;
+  if (await page.locator(GENE).inputValue() !== exportedChart.genes[0]) {
+    await page.selectOption(GENE, exportedChart.genes[0]);
+    await page.waitForFunction((g) => document.querySelector(".hifuku-app .picker-label")?.textContent?.includes(` · ${g} · `),
+      exportedChart.genes[0], { timeout: 60000 });
+  }
   const quartetShown = await page.evaluate(() => {
     const [, genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
     return { genes: genes.options.length, charts: Array.from(charts.options, (o) => o.textContent) };
   });
   console.log(`     quartet charts: ${quartetShown.genes} genes, ${quartetShown.charts.length} charts, first ${quartetShown.charts[0]}`);
-  check(quartetShown.genes === 10 && quartetShown.charts.length >= 1 && /\(recommended\)$/.test(quartetShown.charts[0] ?? ""),
-  "the NCLDV example under the quartet metric has its genes and the gene's recommended chart first");
+  check(quartetShown.genes === 10 && quartetShown.charts[0] === `${exportedChart.label} (recommended)`,
+  "the NCLDV example under the quartet metric has its genes, and first the chart that Python chose for the gene");
   await primary.click();
   await reached(2);
   await primary.click();
@@ -964,6 +974,35 @@ try {
     && Number.isNaN(quartetPlaced[2]) && /2 trees, of which 1 has no place.*lacks/.test(quartetReadout),
   "a dropped Newick file gets places on the quartet chart, and a tree that lacks placement taxa has none, with why");
 
+  // A return to the paused quartet survey shows its kept minimum spanning
+  // tree, and does not find the pair distances again.
+  const linksNow = async () => page.evaluate(async () => {
+    const m = await import("./widgets/simplex/simplex.js");
+    return m.viewOf(document.querySelector(".hifuku-app canvas.simplex")).links.length / 4;
+  });
+  /** The text of the tree's line in the diagnostics. */
+  const mstLine = () => page.evaluate(() => [...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === "MST extension")?.nextElementSibling?.firstElementChild?.textContent ?? "");
+  const quartetGene = await page.locator(GENE).inputValue();
+  const pairLines = quartetLogs.filter((l) => l.startsWith("quartet pair distances:")).length;
+  const keptMst = await mstLine();
+  const awayGene = (await page.locator(GENE).locator("option:not([disabled])").evaluateAll(
+    (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value))).find((g) => g !== quartetGene);
+  await page.selectOption(GENE, /** @type {string} */ (awayGene));
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 120000 });
+  await page.selectOption(GENE, quartetGene);
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  await page.waitForTimeout(1500);
+  const returnedLinks = await linksNow();
+  const returnedMst = await mstLine();
+  console.log(`     quartet return: ${returnedLinks} links, MST ${returnedMst}`);
+  check(quartetLogs.filter((l) => l.startsWith("quartet pair distances:")).length === pairLines
+    && returnedLinks === quartetLinks && returnedMst === keptMst,
+  "a return to the paused quartet survey shows its kept minimum spanning tree, with no new pair distances");
+
   // Resume clears the tree of the pause.  At the next pause, the Stop of the
   // tree's line stops the fill, and the survey stays paused.
   /** The text of the tree's line, and whether its Stop shows. */
@@ -973,7 +1012,12 @@ try {
     const stop = /** @type {HTMLButtonElement|null|undefined} */ (dd?.querySelector("button"));
     return { text: dd?.firstElementChild?.textContent ?? "", stop: Boolean(stop && !stop.hidden) };
   });
+  // The survey was kept at the return above, so Resume opens its backend
+  // from the saved state before the run goes on.
   await primary.click();
+  await page.waitForFunction(() => /next pause/.test([...document.querySelectorAll(".hifuku-app .diagnostics dt")]
+    .find((dt) => dt.textContent === "MST extension")?.nextElementSibling?.firstElementChild?.textContent ?? ""),
+  null, { timeout: 120000 }).catch(() => {});
   const quartetResumed = await mstState();
   const resumedLinks = await page.evaluate(async () => {
     const m = await import("./widgets/simplex/simplex.js");
