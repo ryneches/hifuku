@@ -32,6 +32,14 @@ def _caterpillar_newick(n_leaves):
     return s + ";"
 
 
+def _masked_split_lengths(tree, shared):
+    """The masked split sweep of ``tree`` on ``shared``, as a key-to-length map."""
+    from hifuku.metric.branch_score import _masked_split_arrays
+
+    keys, lengths = _masked_split_arrays(tree, shared)
+    return dict(zip(keys.tolist(), lengths.tolist()))
+
+
 def _tree(newick):
     tt = TaxonTable()
     t = read_tree(newick, tt, from_string=True)
@@ -249,8 +257,6 @@ class TestReadingAPairWithoutBuildingTheSubtree:
     @pytest.mark.parametrize("n_leaves,overlap",
                              [(60, 40), (200, 150), (500, 400)])
     def test_it_matches_the_restricted_tree(self, n_leaves, overlap):
-        from hifuku.metric.branch_score import _masked_split_lengths
-
         a, b = self._pair(n_leaves, overlap, seed=n_leaves)
         shared = set(a.leaf_labels) & set(b.leaf_labels)
         swept = _masked_split_lengths(a, shared)
@@ -261,8 +267,6 @@ class TestReadingAPairWithoutBuildingTheSubtree:
 
     def test_it_finds_exactly_the_same_splits(self):
         """The keys are equal outright; only the lengths carry round-off."""
-        from hifuku.metric.branch_score import _masked_split_lengths
-
         a, b = self._pair(400, 300, seed=41)
         shared = set(a.leaf_labels) & set(b.leaf_labels)
         swept = _masked_split_lengths(a, shared)
@@ -271,8 +275,6 @@ class TestReadingAPairWithoutBuildingTheSubtree:
 
     def test_the_lengths_that_differ_differ_by_a_bit_or_two(self):
         """A merged chain is summed in a different order, and nothing else is."""
-        from hifuku.metric.branch_score import _masked_split_lengths
-
         a, b = self._pair(400, 300, seed=41)
         shared = set(a.leaf_labels) & set(b.leaf_labels)
         swept = _masked_split_lengths(a, shared)
@@ -282,8 +284,6 @@ class TestReadingAPairWithoutBuildingTheSubtree:
         assert worst < self.REL_TOL
 
     def test_a_tree_sharing_everything_is_unchanged(self):
-        from hifuku.metric.branch_score import _masked_split_lengths
-
         a, _b = self._pair(120, 90, seed=43)
         everything = set(a.leaf_labels)
         assert _masked_split_lengths(a, everything) == a.split_lengths()

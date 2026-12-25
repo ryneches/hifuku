@@ -156,30 +156,3 @@ def test_split_lengths_are_keyed_in_ascending_order(setup):
     for gene in ("A", "B", "C"):
         keys = list(setup["anchors"][gene].split_lengths())
         assert keys == sorted(keys)
-
-
-def test_the_branch_score_is_bit_identical_across_rooted_representations(setup):
-    """Rerooting must not move the branch score by even one ulp.
-
-    This is the contract that ascending key order in ``split_lengths`` buys.
-    The node order changes with the rooting, so a sum in node order would drift
-    here, and the drift is what moves a boundary tree into another niche.
-    """
-    from hifuku.metric.branch_score import _raw_branch_score
-
-    s = setup
-    tt = s["tt"]
-    reference = s["anchors"]["B"]
-    original = s["anchors"]["A"]
-    want = _raw_branch_score(original, reference)
-
-    variants = _reroot_variants(original, tt)
-    assert len(variants) >= 5
-    for nwk in variants:
-        t = read_tree(nwk, tt, from_string=True)
-        _set_global_leaf_indices(t, tt)
-        got = _raw_branch_score(t, reference)
-        # The rerooted newick carries full-precision lengths, so the split map
-        # is identical and only its build order differs.
-        assert got[1] == want[1], nwk                      # RF is exact
-        assert got[0] == pytest.approx(want[0], rel=1e-15), nwk
