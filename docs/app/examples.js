@@ -30,11 +30,33 @@ export function exampleList(manifest) {
     .map((key) => ({ key, name: manifest.examples[key].name }));
 }
 
+/** The schema of the manifest that this page reads. */
+export const MANIFEST_SCHEMA = 1;
+
+/**
+ * The manifest, when its schema is the one this page reads and each example
+ * has a name and a list of files.  Otherwise an error.
+ * @param {any} value
+ * @returns {Manifest}
+ */
+function checkedManifest(value) {
+  if (value?.schema !== MANIFEST_SCHEMA) {
+    throw new Error(`the manifest of the examples has schema ${value?.schema}, and this page reads schema ` +
+      `${MANIFEST_SCHEMA}`);
+  }
+  const examples = value.examples;
+  const valid = examples !== null && typeof examples === "object" && Object.values(examples).every((e) =>
+    typeof e?.name === "string" && Array.isArray(e.files) && e.files.every((/** @type {unknown} */ f) => typeof f === "string"));
+  if (!valid) throw new Error("the manifest of the examples does not give a name and a list of files for each example");
+  return value;
+}
+
 /**
  * Make the reader of the examples.  read gives the bytes of a path in the
  * folder of the examples, and rejects when it cannot.  The reader reads
- * the manifest one time.  After a failed read of the manifest, the next
- * call reads it again.
+ * the manifest one time, and refuses a manifest that checkedManifest
+ * refuses.  After a failed read of the manifest, the next call reads it
+ * again.
  * @param {(path: string) => Promise<Uint8Array>} read
  */
 export function createExampleReader(read) {
@@ -43,7 +65,7 @@ export function createExampleReader(read) {
   /** The manifest. @returns {Promise<Manifest>} */
   const index = () => {
     if (manifest === null) {
-      const reading = read("index.json").then((bytes) => JSON.parse(new TextDecoder().decode(bytes)));
+      const reading = read("index.json").then((bytes) => checkedManifest(JSON.parse(new TextDecoder().decode(bytes))));
       reading.catch(() => { if (manifest === reading) manifest = null; });
       manifest = reading;
     }

@@ -6,6 +6,7 @@
 // navigation (navigation.js) runs the load.  A drop of Newick files alone
 // does not change the survey, so the intake adds its layers at once.
 import { buildFramework, stemOf } from "./build.js";
+import { NoUsableChartError } from "./charts.js";
 import { alignmentFiles } from "./files.js";
 import { elitesNewick } from "./format.js";
 import { placementOfGene, prepareFramework } from "./inputs.js";
@@ -24,13 +25,11 @@ import { writeNewick } from "@hifuku/phylo/newick.js";
  * and loads data files.  readout and announce tell the reader the result.
  * chart is the model of the chart widget, which shows the layers.
  * framework gives the framework shown.  gene is the Gene list.  showMenu
- * shows or hides the page's menu.  store holds the kept surveys.  examples
- * holds the key and the name of each example, in the order of the lists
- * (examples.js, exampleList).
- * @typedef {{root: HTMLElement, examples: {key: string, name: string}[],
+ * shows or hides the page's menu.  store holds the kept surveys.
+ * @typedef {{root: HTMLElement,
  *   page(): {dispatch(event: import("./lifecycle.js").PageEvent): void},
  *   nav(): {readonly dataset: import("./store.js").Dataset|null,
- *     loadFiles(files: NamedBytes[], key: string|null): Promise<void>},
+ *     loadFiles(files: NamedBytes[], key: string|null, name?: string): Promise<void>},
  *   readout: HTMLElement, announce: {urgent(text: string): void},
  *   chart: {get(name: string): any, set(name: string, value: any): void, on(name: string, listener: () => void): void},
  *   framework(): any, gene: HTMLSelectElement, showMenu(show: boolean): void,
@@ -65,7 +64,9 @@ function el(tag, attrs = {}, children = []) {
  * and the charts are made.  Where a worker cannot start or its script
  * cannot load, a branch-score framework is built on this thread, and a
  * quartet framework is refused, as its chart search would stop the page
- * for many seconds.
+ * for many seconds.  When no triple makes a usable chart, the build
+ * rejects with a NoUsableChartError (charts.js), in the worker and on this
+ * thread.
  * @param {NamedBytes[]} files @param {any} defaults
  * @param {(text: string) => void} progress
  * @param {Metric} metric
@@ -88,7 +89,7 @@ export function buildAside(files, defaults, progress, metric) {
         return;
       }
       worker.terminate();
-      if (data.error !== undefined) reject(new Error(data.error));
+      if (data.error !== undefined) reject(data.noChart ? new NoUsableChartError(data.error) : new Error(data.error));
       else resolve(data.framework);
     };
     // The worker's script did not load or run: build here instead, or
@@ -115,28 +116,47 @@ export function createLoading(deps) {
   // Alignments come from files the reader opens or drops, or from an example.
   const fileInput = /** @type {HTMLInputElement} */ (el("input", { type: "file", multiple: "", hidden: "",
     accept: ".fasta,.fas,.fa,.faa,.fna,.ffn,.aln,.afa,.zip,.tar,.gz,.tgz,.txt" }));
-  /** A button for each example, in a list. @param {string} cls */
-  const exampleButtons = (cls) => deps.examples.map(({ key, name }) =>
-    /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem", class: cls, "data-example": key },
-      [name])));
   // Not md-button--primary, which marks the page's one primary button.
   const emptyOpen = el("button", { type: "button", class: "md-button empty-open" },
     ["Open alignments…"]);
-  const emptyExamplesList = el("div", { class: "empty-examples", role: "menu", id: "hifuku-empty-examples" },
-    exampleButtons("empty-example"));
+  const emptyExamplesList = el("div", { class: "empty-examples", role: "menu", id: "hifuku-empty-examples" });
   const emptyExamples = el("button", { type: "button", class: "md-button", "aria-haspopup": "menu",
     "aria-expanded": "false", "aria-controls": "hifuku-empty-examples" }, ["Examples ▾"]);
+  // The Examples button shows when the page has the examples (setExamples).
+  const emptyMenu = el("div", { class: "empty-menu", hidden: "" }, [emptyExamples, emptyExamplesList]);
   /** What the chart area shows while no data is loaded. */
   const emptyState = el("div", { class: "empty-state" }, [
     el("p", { class: "empty-caption" }, ["Drop FASTA alignments, or a ZIP or TAR archive of them, anywhere on the page"]),
-    // With no examples, as when the page cannot read their manifest, the
-    // Examples button does not show.
-    el("div", { class: "empty-actions" }, [emptyOpen, el("div", { class: "empty-menu",
-      ...(deps.examples.length ? {} : { hidden: "" }) }, [emptyExamples, emptyExamplesList])]),
+    el("div", { class: "empty-actions" }, [emptyOpen, emptyMenu]),
   ]);
   // In every layout, once data is loaded: open other alignments, or an example.
   const menuOpen = el("button", { type: "button", role: "menuitem", class: "menu-data" }, ["Open alignments…"]);
-  const menuExamples = exampleButtons("menu-data");
+  /**
+   * A button for each example, which loads it.  The page gets the files of
+   * an example when the load runs.
+   * @param {{key: string, name: string}[]} examples @param {string} cls
+   */
+  const exampleButtons = (examples, cls) => examples.map(({ key, name }) => {
+    const button = el("button", { type: "button", role: "menuitem", class: cls, "data-example": key }, [name]);
+    button.addEventListener("click", () => {
+      deps.showMenu(false);
+      showEmptyExamples(false);
+      deps.page().dispatch({ type: "OPEN_DATA", files: [], key });
+    });
+    return button;
+  });
+  /**
+   * Show a button for each example: in the empty state's list, and in the
+   * menu after Open alignments.  With no examples, the Examples button does
+   * not show.
+   * @param {{key: string, name: string}[]} examples
+   */
+  const setExamples = (examples) => {
+    emptyExamplesList.replaceChildren(...exampleButtons(examples, "empty-example"));
+    for (const old of Array.from(menuOpen.parentElement?.querySelectorAll("[data-example]") ?? [])) old.remove();
+    menuOpen.after(...exampleButtons(examples, "menu-data"));
+    emptyMenu.hidden = examples.length === 0;
+  };
   /** Show or hide the empty state's list of examples. @param {boolean} show */
   const showEmptyExamples = (show) => {
     emptyState.classList.toggle("listing", show);
@@ -145,14 +165,6 @@ export function createLoading(deps) {
   emptyExamples.addEventListener("click", (e) => { e.stopPropagation(); showEmptyExamples(!emptyState.classList.contains("listing")); });
   document.addEventListener("click", () => showEmptyExamples(false));
   for (const open of [emptyOpen, menuOpen]) open.addEventListener("click", () => { deps.showMenu(false); fileInput.click(); });
-  // The page fetches the files of an example when the load runs.
-  for (const button of [...Array.from(emptyExamplesList.querySelectorAll("button")), ...menuExamples]) {
-    button.addEventListener("click", () => {
-      deps.showMenu(false);
-      showEmptyExamples(false);
-      deps.page().dispatch({ type: "OPEN_DATA", files: [], key: /** @type {string} */ (button.getAttribute("data-example")) });
-    });
-  }
 
   // Files dropped anywhere on the application, or opened with the button:
   // alignments make the framework, or add genes to the one loaded; Newick
@@ -258,24 +270,28 @@ export function createLoading(deps) {
   };
 
   /**
-   * Take the files a reader gave.  Alignments, in the files and in any
-   * archive among them, make a data set with the genes already loaded, a
-   * file of a gene's name taking the place of the old one.  The data set
-   * that was shown stays in the store.
+   * Take the files a reader gave, or the files of an example.  Alignments,
+   * in the files and in any archive among them, make a data set with the
+   * genes already loaded, a file of a gene's name taking the place of the
+   * old one.  The data set that was shown stays in the store.  The files of
+   * an example go through the same steps, with one difference: they make a
+   * data set alone.
    * @param {NamedBytes[]} files
+   * @param {{key: string, name: string}|null} [example]  the key and the name of an example
    */
-  async function takeFiles(files) {
+  async function takeFiles(files, example = null) {
     const notes = [];
     const rest = files.filter((f) => !isNewick(f));
     if (rest.length) {
       const { alignments, skipped } = await alignmentFiles(rest);
       for (const s of skipped) notes.push(`${s.name} was not loaded, as ${s.reason}.`);
       if (alignments.length) {
-        // The genes loaded, then the new files, each gene once.
         const nav = deps.nav();
-        const byLabel = new Map((nav.dataset?.files ?? []).map((f) => [stemOf(f.name), f]));
+        // The genes loaded, then the new files, each gene once.  An example
+        // is a whole data set, so its files do not join the genes loaded.
+        const byLabel = new Map((example ? [] : nav.dataset?.files ?? []).map((f) => [stemOf(f.name), f]));
         for (const f of alignments) byLabel.set(stemOf(f.name), f);
-        await nav.loadFiles([...byLabel.values()], null);
+        await nav.loadFiles([...byLabel.values()], example?.key ?? null, example?.name);
         notes.unshift(readout.textContent ?? "");
       }
     }
@@ -328,12 +344,15 @@ export function createLoading(deps) {
   }
 
   return {
-    takeFiles, openFiles, addLayer, showLayers, pinName, pinEntry, layerOfKept,
+    takeFiles, openFiles, addLayer, showLayers, pinName, pinEntry, layerOfKept, setExamples,
     /** The hidden file field, which the Open buttons open. */
     fileInput,
     /** What the chart area shows while no data is loaded. */
     emptyState,
-    /** The menu's items that open data: Open alignments, and each example. */
-    menuItems: [menuOpen, ...menuExamples],
+    /**
+     * The menu's items that open data: Open alignments.  setExamples puts
+     * the examples after it, when the menu holds it.
+     */
+    menuItems: [menuOpen],
   };
 }

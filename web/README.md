@@ -130,6 +130,15 @@ gives the address that the page goes to. The statechart takes the Stop of
 the spanning tree in each state. A drop of Newick files alone adds layers
 and does not go to the statechart, so the page takes it in each state.
 
+**The branch-score fallback.** A build that fails sends `BUILD_FAILED`.
+Its field `noChart` is true when no triple makes a usable chart. The build
+worker posts this flag, and `buildAside` gives a `NoUsableChartError`
+(charts.js). When the quartet chart search has no usable chart for a data
+set that the page does not show, the statechart goes to that data set
+under the branch score. The readout then tells the reader why. On the
+data set shown, the page shows the address shown again, and the readout
+says that the page stays on the branch score.
+
 **The leg rule.** Each open of a backend, and each Continue, starts a new
 leg, with a new id. A Resume goes on in the same leg. Every
 event of a leg carries its id. The statechart drops an event whose id is

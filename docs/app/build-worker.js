@@ -3,7 +3,8 @@
 // joining and chart selection run.  The page posts the alignment files,
 // defaults.json and the tree metric ("branch_score" when it posts none);
 // the worker posts each progress line, then the framework or the reason it
-// could not be built.
+// could not be built.  With the reason, noChart tells whether no triple made
+// a usable chart (NoUsableChartError).
 //
 // No browser is known to apply a page's import map inside a worker, and
 // build.js imports the packages by name (@hifuku/exact, @hifuku/phylo).
@@ -11,6 +12,7 @@
 // module it imports into one file, docs/app/bundles/build-worker.js, which
 // the page starts.
 import { buildFramework } from "./build.js";
+import { NoUsableChartError } from "./charts.js";
 
 /** The worker's global scope, which posts to the page. @type {any} */
 const scope = globalThis;
@@ -23,6 +25,7 @@ scope.onmessage = async (/** @type {MessageEvent} */ event) => {
     });
     scope.postMessage({ framework });
   } catch (error) {
-    scope.postMessage({ error: error instanceof Error ? error.message : String(error) });
+    scope.postMessage({ error: error instanceof Error ? error.message : String(error),
+                        noChart: error instanceof NoUsableChartError });
   }
 };

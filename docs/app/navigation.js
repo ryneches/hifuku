@@ -7,7 +7,7 @@
 // the view draws, and the leg runner (runner.js) holds the backend.
 import { restoreRefusal } from "./backend.js";
 import { METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
-import { isNoUsableChart } from "./charts.js";
+import { NoUsableChartError } from "./charts.js";
 import { attachRefusal, datasetId, liveEntry, METRIC_LABELS } from "./store.js";
 import { addressLabel } from "./surveys.js";
 
@@ -56,15 +56,17 @@ import { addressLabel } from "./surveys.js";
  * What the navigation uses.  buildAside builds the base framework of data
  * files for a metric.  withChart makes the chart framework of a base and its
  * anchors.  defaults gives defaults.json.  example gives the name and the
- * files of an example by its key (examples.js).  takeFiles takes the data files of a reader,
- * and calls loadFiles for their alignments.  legs gives the outcome of the
+ * files of an example by its key (examples.js).  takeFiles takes the data
+ * files of a reader, or of an example with its key and name, and calls
+ * loadFiles for their alignments.  legs gives the outcome of the
  * last leg and of the last save (runner.js).  page gives the page state and
  * its dispatch.  headerHere gives the header of a saved state that this
  * device makes for a kept survey.
  * @typedef {{store: import("./store.js").SurveyStore,
  *   buildAside(files: NamedBytes[], defaults: any, progress: (text: string) => void, metric: Metric): Promise<any>,
  *   withChart(base: any, anchors: string[]): Promise<any>, defaults(): Promise<any>,
- *   example(key: string): Promise<import("./examples.js").Example>, takeFiles(files: NamedBytes[]): Promise<void>,
+ *   example(key: string): Promise<import("./examples.js").Example>,
+ *   takeFiles(files: NamedBytes[], example?: {key: string, name: string}|null): Promise<void>,
  *   legs: {readonly outcome: Outcome|null, takeLeft(): Outcome|null},
  *   page(): {readonly state: PageState, dispatch(event: PageEvent): void},
  *   headerHere(entry: SurveyEntry, saved: import("./backend.js").SavedState):
@@ -278,17 +280,22 @@ export function createNavigation(deps) {
     /**
      * The readout of a failure.  When the reader left a survey for this go,
      * the readout also gives the phase in which the page kept the survey.
-     * @param {string} text @param {unknown} error
+     * stay is a sentence that follows the error.
+     * @param {string} text @param {unknown} error @param {string} [stay]
      */
-    const failed = (text, error) => ({
-      text: `${text}: ${messageOf(error)}` + (left ? ` ${KEPT_TEXT[leftKind(left)]}` : ""), urgent: true });
+    const failed = (text, error, stay = "") => ({
+      text: `${text}: ${messageOf(error)}${stay}` + (left ? ` ${KEPT_TEXT[leftKind(left)]}` : ""), urgent: true });
     /** @type {any} */
     let base;
     try {
       base = await store.frameworkOf(target.id, metric, build);
     } catch (error) {
-      const readout = failed("The chart search failed", error);
-      return isNoUsableChart(error) ? { ...readout, noChart: messageOf(error) } : readout;
+      if (!(error instanceof NoUsableChartError)) return failed("The chart search failed", error);
+      // On the data set shown, the page shows the address shown again.  On
+      // another data set, the page state goes to the branch score in place
+      // of the address, and that go writes the readout.
+      const stay = before?.dataset === target.id ? `. The page stays on ${METRIC_PHRASES[before.metric]}.` : "";
+      return { ...failed("The chart search failed", error, stay), noChart: error.message };
     }
     // The page state takes BUILT only while it builds the data of the address.
     page.dispatch({ type: "BUILT", address });
@@ -425,9 +432,10 @@ export function createNavigation(deps) {
   }
 
   /**
-   * Load an example: its files, with their names in the manifest, opened as
-   * the files of a reader are (loadFiles).  When the page cannot get the
-   * files, the readout says so, and the load ends with no data set.
+   * Load an example: its files, with their names in the manifest, go
+   * through the intake of a reader's files (takeFiles), as one data set.
+   * When the page cannot get the files, the readout says so, and the load
+   * ends with no data set.
    * @param {string} key
    */
   async function loadExample(key) {
@@ -440,7 +448,7 @@ export function createNavigation(deps) {
       view.readout(`The page could not open the example: ${messageOf(error)}`, true);
       return;
     }
-    await loadFiles(example.files, key, example.name);
+    await deps.takeFiles(example.files, { key, name: example.name });
   }
 
   /**

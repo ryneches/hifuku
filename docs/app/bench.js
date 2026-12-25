@@ -64,7 +64,8 @@ async function appSurvey(device, arithmetic, bench, repeats, say) {
   };
   // The page builds the framework from the files of the example, as the
   // app does, under the branch score.
-  const files = (await createExampleReader(fetchReader(data("examples/"))).example(example)).files;
+  const files = await createExampleReader(fetchReader(data("examples/"))).example(example).then((e) => e.files,
+    (error) => { throw new Error(`examples/${example}: ${error instanceof Error ? error.message : String(error)}`); });
   const defaults = await fetched("defaults.json", loadFramework);
   say("Survey: building the framework");
   const framework = await buildFramework(files, defaults, { metric: "branch_score" });

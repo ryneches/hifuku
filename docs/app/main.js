@@ -64,8 +64,9 @@ async function main() {
   const root = /** @type {HTMLElement} */ (document.getElementById("app"));
   const status = el("p", { class: "status" }, ["Looking for a WebGPU device..."]);
   root.append(status);
-  // The reader of the examples reads their manifest one time, while the
-  // device opens.  Without the manifest the page shows no examples.
+  // The reader of the examples reads their manifest one time.  The read
+  // starts while the device opens, and the page does not wait for it.
+  // Without the manifest the page shows no examples.
   const examples = createExampleReader(fetchReader(data("examples/")));
   const exampleItems = examples.manifest().then(exampleList, (error) => {
     console.warn("The page shows no examples, as it could not read their manifest:", error);
@@ -168,9 +169,8 @@ async function main() {
   const commands = createCommands({ page: () => page, nav: () => nav, store, shown: () => view, progress,
     run: runPanel, showSurveys: () => showSurveys() });
   // The file intake, and the layers of trees that files add (loading.js).
-  const loading = createLoading({ root, examples: await exampleItems, page: () => page, nav: () => nav, readout,
-    announce, chart: chartModel, framework: () => view.framework, gene: commands.gene,
-    showMenu: (show) => layout.showMenu(show), store });
+  const loading = createLoading({ root, page: () => page, nav: () => nav, readout, announce, chart: chartModel,
+    framework: () => view.framework, gene: commands.gene, showMenu: (show) => layout.showMenu(show), store });
   const settingsBox = el("div", { class: "settings" });
   // The Surveys tool lists the surveys that the store keeps (surveys.js).
   // A press on a row goes to its survey, as the selectors do.
@@ -205,6 +205,9 @@ async function main() {
     runToggle: runPanel.toggle, runPanel: runPanel.element, restart: commands.restart, save: commands.save,
     downloads: commands.downloads, progress, readout, status, spoken, genePin, chartBox,
     canvas: [loading.emptyState, loading.fileInput], menuData: loading.menuItems, traceBox, help: dialogs.help });
+  // The example buttons show when the manifest arrives, in the menu that
+  // the layout made.
+  void exampleItems.then(loading.setExamples);
 
   await mount(simplex, chartBox, chartModel);
   layout.fitChart();
@@ -296,7 +299,7 @@ async function main() {
   const nav = createNavigation({
     store, buildAside, withChart, defaults: defaultsFile,
     example: examples.example,
-    takeFiles: (files) => loading.takeFiles(files), legs, page: () => page, headerHere,
+    takeFiles: (files, example) => loading.takeFiles(files, example), legs, page: () => page, headerHere,
     view: {
       fillSelectors: commands.fillSelectors, showFramework: view.showFramework, showKept: view.showKept,
       readout: (text, urgent = false) => {

@@ -18,7 +18,9 @@
 //
 // It needs Playwright's Chromium (npx playwright install chromium) and a GPU
 // that Chromium's WebGPU can reach.  Add --software to allow a software
-// adapter.
+// adapter.  It also reads the quartet framework of the NCLDV example from
+// web/fixtures/frameworks/, which the export writes and the site does not
+// hold.  Thus run the export (make export) before it.  make smoke does this.
 
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -35,6 +37,8 @@ const software = process.argv.includes("--software");
 const METRIC = ".hifuku-app select >> nth=0";
 const GENE = ".hifuku-app select >> nth=1";
 const CHART = ".hifuku-app select >> nth=2";
+/** The least time between two progress messages of the page's announcer (announce.js, gapMs). */
+const ANNOUNCE_GAP_MS = 10000;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json",
                 ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 
@@ -174,6 +178,9 @@ try {
   // The surveys below are on the branch score.
   await page.selectOption(METRIC, "branch_score");
   await openExample(page, "synthetic_2d");
+  // The intake announces the readout of the example at once, as for a drop,
+  // and the announcer then holds progress back for its interval.
+  const exampleAnnounced = Date.now();
   await page.selectOption(GENE, "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
 
@@ -212,6 +219,9 @@ try {
   const traceHeight = () => page.locator(".hifuku-app .tool-trace").evaluate((c) => c.getBoundingClientRect().height);
   const emptyFrame = await vertexAt();
   const emptyTrace = await traceHeight();
+  // The first checkpoint is announced only after the announcer's interval
+  // since the announcement of the example.
+  await page.waitForTimeout(Math.max(0, exampleAnnounced + ANNOUNCE_GAP_MS - Date.now()));
   await primary.click();
   await reached(1);
   const firstFrame = await vertexAt();
