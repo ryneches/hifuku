@@ -15,6 +15,8 @@ import { stemOf } from "./build.js";
  * @typedef {{factor: number, elites: number, iters: number, leftOut: number}|{note: string}} MstLine
  */
 /**
+ * A survey that the store keeps at its address.  leg is the id of the leg
+ * of the page state (lifecycle.js) that made the entry.
  * @typedef {{address: Address, frameworkDigest: string, framework: any, task: any|null,
  *   result: import("./driver.js").SurveyResult|null,
  *   session: import("./session.js").Session,
@@ -23,22 +25,22 @@ import { stemOf } from "./build.js";
  *   saved: import("./backend.js").SavedState|null,
  *   state: import("./controls.js").RunState, readOnly: string|null,
  *   runSettings: import("./driver.js").RunSettings, raise: number,
- *   seedUsed: number|null, fit: any}} SurveyEntry
+ *   seedUsed: number|null, fit: any, leg: number}} SurveyEntry
  */
 
 /**
  * The entry of a new survey when it starts at an address: running, with the
  * framework shown and the page's session, which the run then fills.  It has
  * no task, result, view, saved state, seed or walker fit yet.  It holds a
- * copy of the run settings.
+ * copy of the run settings, and the id of the leg that starts it.
  * @param {{address: Address, framework: any, session: import("./session.js").Session,
- *   runSettings: import("./driver.js").RunSettings, raise: number}} start
+ *   runSettings: import("./driver.js").RunSettings, raise: number, leg: number}} start
  * @returns {SurveyEntry}
  */
-export function newSurveyEntry({ address, framework, session, runSettings, raise }) {
+export function newSurveyEntry({ address, framework, session, runSettings, raise, leg }) {
   return { address, frameworkDigest: framework.framework_digest, framework, task: null, result: null, session,
     view: null, saved: null, state: "running", readOnly: null, runSettings: { ...runSettings }, raise,
-    seedUsed: null, fit: null };
+    seedUsed: null, fit: null, leg };
 }
 
 /**
@@ -49,14 +51,15 @@ export function newSurveyEntry({ address, framework, session, runSettings, raise
  * keeps them.  The entry is then running, with no saved state, and it is
  * not read-only.  When onKept is false, or the store holds no entry at the
  * address, the entry of a new survey (newSurveyEntry) is the live entry.
- * @param {{onKept: boolean, restart: boolean}} effect
+ * The live entry has the leg of the effect.
+ * @param {{onKept: boolean, restart: boolean, leg: number}} effect
  * @param {SurveyEntry|undefined} kept  the entry at the address
- * @param {Parameters<typeof newSurveyEntry>[0]} start  the start of a new survey
+ * @param {Omit<Parameters<typeof newSurveyEntry>[0], "leg">} start  the start of a new survey
  * @returns {SurveyEntry}
  */
 export function liveEntry(effect, kept, start) {
-  if (!effect.onKept || !kept) return newSurveyEntry(start);
-  return { ...kept, session: start.session, saved: null, state: "running", readOnly: null,
+  if (!effect.onKept || !kept) return newSurveyEntry({ ...start, leg: effect.leg });
+  return { ...kept, session: start.session, saved: null, state: "running", readOnly: null, leg: effect.leg,
     ...(effect.restart ? { result: null, view: null } : {}) };
 }
 

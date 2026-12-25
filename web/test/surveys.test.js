@@ -31,7 +31,7 @@ function entry(address, filled, extra = {}) {
   return {
     address, frameworkDigest: "chart", framework: { framework_digest: "chart", base, extra: "abc" }, task: null,
     result: null, session, view: null, saved: null, state: "paused", readOnly: null,
-    runSettings: { budget: 1, tau: 0, halt: false }, raise: 0, seedUsed: null, fit: null, ...extra,
+    runSettings: { budget: 1, tau: 0, halt: false }, raise: 0, seedUsed: null, fit: null, leg: 1, ...extra,
   };
 }
 

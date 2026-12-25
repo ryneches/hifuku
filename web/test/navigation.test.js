@@ -1,0 +1,341 @@
+// The navigation runners of the application page (docs/app/navigation.js),
+// driven by the page statechart through the dispatch of the page, with a real
+// survey store, a stub chart search, a fake view and no device.
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createNavigation } from "../../docs/app/navigation.js";
+import { createPage } from "../../docs/app/page.js";
+import { Session } from "../../docs/app/session.js";
+import { SurveyStore } from "../../docs/app/store.js";
+
+/** @typedef {import("../../docs/app/store.js").Address} Address */
+/** @typedef {import("../../docs/app/store.js").SurveyEntry} SurveyEntry */
+/** @typedef {import("../../docs/app/lifecycle.js").PageEvent} PageEvent */
+
+const U = new TextEncoder();
+/** @param {string} name @param {string} text */
+const file = (name, text) => ({ name, bytes: U.encode(text) });
+/** The files of two data sets. */
+const X = [file("g1.fasta", ">a\nAC\n"), file("g2.fasta", ">a\nGT\n")];
+const Y = [file("g1.fasta", ">a\nAA\n"), file("g2.fasta", ">a\nTT\n")];
+
+/** The one chart of the stub base frameworks. */
+const CHART = { index: 0, anchors: ["a", "b", "c"], label: "a+b+c", genes: ["g1", "g2"] };
+/**
+ * A base framework with the fields that the navigation reads, and one chart
+ * that both genes can use.
+ * @param {string} digest @param {string} metric
+ */
+const baseOf = (digest, metric) => ({
+  framework_digest: digest, metric, constants: { b_frac_threshold: 0, anchor_q_min: 0 }, chart: CHART,
+  charts: [CHART],
+  pool: { labels: ["g1", "g2"], taxa: ["a", "b", "c", "d"], failed: [], warnings: [], chosen: [CHART],
+    table: { genes: ["g1", "g2"], labels: ["a", "b", "c"], triples: [[0, 1, 2]], fit: [[0], [0]], Q: [1],
+      B: [[1, 1, 1], [1, 1, 1], [1, 1, 1]], floor: null } },
+});
+
+/** The header of a saved state, as this device makes it. */
+const HEADER = { format: "f", version: 1, adapter: "gpu", arithmetic: "a", walkers: 4, capacity: 8,
+  taskDigest: "t", frameworkDigest: "x" };
+
+/**
+ * Wait until a check holds, one task at a time.
+ * @param {() => boolean} check
+ */
+async function until(check) {
+  for (let k = 0; k < 2000; k++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error("the check did not hold in time");
+}
+
+/**
+ * A page whose navigation effects go to the navigation runners, with a real
+ * store.  The stub chart search counts its builds and the charts that it
+ * makes, and fails for the quartet metric when failQuartet is true.  The
+ * fake view records what it shows.  The other runners record the effects
+ * that they get.  An open sends OPENED, or OPEN_FAILED when opens.fail is
+ * true, or waits while opens.hold is true.  headerHere gives the header of
+ * this device, with another adapter when device.other is true.
+ */
+function setup({ failQuartet = false } = {}) {
+  const store = new SurveyStore();
+  /** @type {string[]} */
+  const builds = [];
+  let charts = 0;
+  /** @type {Record<string, any[]>} */
+  const ran = { open: [], run: [], askTree: [], leave: [], saveAndRelease: [] };
+  const opens = { fail: false, hold: false };
+  const device = { other: false };
+  /** @type {{outcome: any, left: any}} */
+  const legs = { outcome: null, left: null };
+  const view = {
+    /** @type {string[]} */
+    readouts: [],
+    /** @type {{entry: SurveyEntry, kind: string}[]} */
+    kept: [],
+    /** @type {any} */
+    framework: null,
+    /** @type {import("../../docs/app/store.js").Metric} */
+    selected: "branch_score",
+    /** @type {Address|null} */
+    filled: null,
+    /** @param {any} _base @param {Address} address */
+    fillSelectors(_base, address) { view.filled = address; },
+    /** @param {any} framework */
+    async showFramework(framework) { view.framework = framework; },
+    /** @param {SurveyEntry} entry @param {string} kind */
+    async showKept(entry, kind) {
+      view.framework = entry.framework;
+      view.kept.push({ entry, kind });
+      view.readout(`kept ${kind}`);
+    },
+    /** @param {string} text */
+    readout(text) { view.readouts.push(text); },
+    said: () => view.readouts.at(-1) ?? "",
+    /** @param {import("../../docs/app/store.js").Metric} [value] */
+    metric(value) {
+      if (value) view.selected = value;
+      return view.selected;
+    },
+    memory() {}, opened() {}, keepOutput() {}, freshSurvey() {}, copySession() {}, stopPairs() {},
+    survey: () => ({ framework: view.framework, task: null, session: new Session(), view: null,
+      runSettings: { budget: 1, tau: 0.5, halt: false }, raise: 1, seedUsed: null, fit: null }),
+  };
+  const nav = createNavigation({
+    store,
+    buildAside: (files, _defaults, _progress, metric) => {
+      builds.push(metric);
+      if (failQuartet && metric === "quartet") return Promise.reject(new Error("the quartet build failed"));
+      return Promise.resolve(baseOf(`base-${files[0].bytes.join("")}-${metric}`, metric));
+    },
+    withChart: (base) => {
+      charts += 1;
+      return Promise.resolve(base);
+    },
+    defaults: async () => ({}),
+    example: async () => { throw new Error("no examples here"); },
+    takeFiles: (files) => nav.loadFiles(files, null),
+    legs: {
+      get outcome() { return legs.outcome; },
+      takeLeft() {
+        const left = legs.left;
+        legs.left = null;
+        return left;
+      },
+    },
+    page: () => page,
+    headerHere: () => (device.other ? { ...HEADER, adapter: "another gpu" } : HEADER),
+    view,
+  });
+  /** @param {string} kind */
+  const record = (kind) => (/** @type {any} */ effect) => { ran[kind].push(effect); };
+  const page = createPage({
+    ...nav.runners,
+    open: (effect, dispatch) => {
+      ran.open.push(effect);
+      if (opens.hold) return;
+      dispatch(opens.fail ? { type: "OPEN_FAILED", leg: effect.leg } : { type: "OPENED", leg: effect.leg });
+    },
+    run: record("run"), askTree: record("askTree"), leave: record("leave"),
+    saveAndRelease: record("saveAndRelease"),
+    askPause: () => {}, resume: () => {}, release: () => {}, stopTree: () => {}, notice: () => {},
+  }, (state) => nav.drawn(state));
+  /**
+   * Open data files, and wait until the page has gone to their data set.
+   * @param {{name: string, bytes: Uint8Array}[]} files
+   */
+  const open = async (files) => {
+    page.dispatch({ type: "OPEN_DATA", files, key: null });
+    await until(() => page.state.data !== "building" && page.state.target === null);
+  };
+  /**
+   * Go to an address, and wait until the go has ended.
+   * @param {Address} address
+   */
+  const go = async (address) => {
+    page.dispatch({ type: "SELECT", address });
+    await until(() => page.state.target === null);
+  };
+  return { store, builds, counts: { get charts() { return charts; } }, ran, opens, device, legs, view, nav, page,
+    open, go };
+}
+
+/**
+ * A kept survey at an address, paused with a saved state.
+ * @param {Address} address @param {any} framework @param {Partial<SurveyEntry>} [extra]
+ * @returns {SurveyEntry}
+ */
+const keptAt = (address, framework, extra = {}) => ({
+  address, frameworkDigest: framework.framework_digest, framework, task: { task_digest: "t" },
+  result: /** @type {any} */ ({ stopReason: "paused", elites: [], history: [[0], [10]], carry: {} }),
+  session: new Session(), view: null, saved: /** @type {any} */ ({ header: HEADER }), state: "paused",
+  readOnly: null, runSettings: { budget: 10, tau: 0.5, halt: false }, raise: 1, seedUsed: 7, fit: null, leg: 1,
+  ...extra,
+});
+
+describe("the navigation runners", () => {
+  // The chart search writes a line to the console for each build.
+  beforeEach(() => { vi.spyOn(console, "log").mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  test("a return to a kept survey builds nothing, opens nothing and asks for no tree", async () => {
+    const { store, builds, counts, ran, view, nav, page, open, go } = setup();
+    await open(X);
+    const A = /** @type {Address} */ (nav.shown);
+    const B = { ...A, gene: "g2" };
+    const base = store.builtFramework(A.dataset, A.metric);
+    const entry = keptAt(B, base);
+    store.put(entry);
+    const before = { builds: builds.length, charts: counts.charts };
+    await go(B);
+    expect(page.state).toMatchObject({ shown: B, survey: "keptPaused", entry: "kept", data: "held" });
+    expect(builds.length).toBe(before.builds);
+    expect(counts.charts).toBe(before.charts);
+    expect(ran.open).toEqual([]);
+    expect(ran.askTree).toEqual([]);
+    expect(view.kept).toEqual([{ entry, kind: "paused" }]);
+    expect(store.get(B)).toBe(entry);
+  });
+
+  test("a kept survey whose base digest differs shows the address as new, with the refusal in the readout",
+    async () => {
+      const { store, counts, view, nav, page, open, go } = setup();
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      const B = { ...A, gene: "g2" };
+      const base = store.builtFramework(A.dataset, A.metric);
+      const entry = keptAt(B, { framework_digest: "another base" });
+      store.put(entry);
+      const charts = counts.charts;
+      await go(B);
+      expect(page.state).toMatchObject({ shown: B, survey: "none", entry: "none" });
+      expect(view.kept).toEqual([]);
+      // The address shows on a chart that is made again.
+      expect(counts.charts).toBe(charts + 1);
+      expect(view.framework).toBe(base);
+      expect(view.said()).toBe(`This survey was made on the base framework digest another base, and this address `
+        + `has the base framework digest ${base.framework_digest}. The page shows this address with no survey. `
+        + "Illuminate starts one.");
+      expect(store.get(B)).toBe(entry);
+    });
+
+  test("a kept survey whose saved state this device refuses opens read-only and the store keeps the reason",
+    async () => {
+      const { store, device, view, nav, page, open, go } = setup();
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      const B = { ...A, gene: "g2" };
+      store.put(keptAt(B, store.builtFramework(A.dataset, A.metric)));
+      device.other = true;
+      await go(B);
+      const reason = /** @type {SurveyEntry} */ (store.get(B)).readOnly;
+      expect(reason).toMatch(/^This survey was saved on another GPU \(gpu\)\. This page runs on another gpu\./);
+      expect(store.get(B)).toMatchObject({ state: "readonly", leg: 1 });
+      expect(page.state).toMatchObject({ shown: B, survey: "readonly", entry: "kept" });
+      expect(view.kept.map((k) => k.kind)).toEqual(["readonly"]);
+      expect(view.kept[0].entry.readOnly).toBe(reason);
+    });
+
+  test("a failed build restores the address shown before, with its kept survey, and says the run was saved and "
+    + "paused", async () => {
+    const { store, builds, legs, view, nav, page, open } = setup({ failQuartet: true });
+    await open(X);
+    const A = /** @type {Address} */ (nav.shown);
+    page.dispatch({ type: "PRIMARY" });
+    expect(page.state).toMatchObject({ survey: "running", leg: 1 });
+    expect(store.get(A)).toMatchObject({ state: "running", leg: 1 });
+    // A selection of the quartet metric leaves the survey.  It ends at its
+    // pause, and the page saves it.
+    page.dispatch({ type: "SELECT", address: { ...A, metric: "quartet" } });
+    expect(page.state.survey).toBe("leaving");
+    const result = { stopReason: "paused", elites: [], history: [[0], [10]], carry: {} };
+    legs.outcome = legs.left = { task: { task_digest: "t" }, result, saved: { header: HEADER } };
+    page.dispatch({ type: "LEG_ENDED", leg: 1, carried: false, resumable: true, why: "paused" });
+    page.dispatch({ type: "SAVED", leg: 1, saved: true });
+    await until(() => page.state.target === null && view.kept.length > 0);
+    expect(builds).toEqual(["branch_score", "quartet"]);
+    expect(page.state).toMatchObject({ shown: A, survey: "keptPaused", entry: "kept", data: "held" });
+    expect(store.get(A)).toMatchObject({ state: "paused", result, leg: 1 });
+    expect(view.kept.map((k) => [k.entry.address, k.kind])).toEqual([[A, "paused"]]);
+    expect(view.selected).toBe("branch_score");
+    expect(view.filled).toEqual(A);
+    expect(view.said()).toBe("The chart search failed: the quartet build failed The survey was saved and paused. "
+      + "Resume goes on with it.");
+  });
+
+  test("a Restart of a survey saved by a leave whose go failed keeps the saved entry until the new leg opens",
+    async () => {
+      const { store, legs, opens, view, nav, page, open } = setup({ failQuartet: true });
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      page.dispatch({ type: "PRIMARY" });
+      page.dispatch({ type: "SELECT", address: { ...A, metric: "quartet" } });
+      const result = { stopReason: "paused", elites: [], history: [[0], [10]], carry: {} };
+      legs.outcome = legs.left = { task: { task_digest: "t" }, result, saved: { header: HEADER } };
+      page.dispatch({ type: "LEG_ENDED", leg: 1, carried: false, resumable: true, why: "paused" });
+      page.dispatch({ type: "SAVED", leg: 1, saved: true });
+      await until(() => page.state.target === null && view.kept.length > 0);
+      const saved = store.get(A);
+      // While the new leg opens, the store keeps the saved survey.
+      opens.hold = true;
+      page.dispatch({ type: "RESTART" });
+      expect(page.state).toMatchObject({ survey: "opening", leg: 2 });
+      expect(store.get(A)).toBe(saved);
+      // An open that fails leaves the saved survey in the store.
+      page.dispatch({ type: "OPEN_FAILED", leg: 2 });
+      expect(page.state.survey).toBe("ended");
+      expect(store.get(A)).toBe(saved);
+      // An open that succeeds makes it the live entry of the new leg.
+      opens.hold = false;
+      page.dispatch({ type: "PRIMARY" });
+      expect(page.state).toMatchObject({ survey: "running", leg: 3 });
+      expect(store.get(A)).toMatchObject({ state: "running", result: null, saved: null, leg: 3 });
+    });
+
+  test("a go that fails with an error of the view shows the address shown before again, with its kept survey",
+    async () => {
+      const { store, view, nav, page, open } = setup();
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      const B = { ...A, gene: "g2" };
+      const entry = keptAt(A, store.builtFramework(A.dataset, A.metric));
+      store.put(entry);
+      const fill = view.fillSelectors;
+      view.fillSelectors = (base, address) => {
+        if (address.gene === "g2") throw new Error("the Gene list failed");
+        fill(base, address);
+      };
+      page.dispatch({ type: "SELECT", address: B });
+      await until(() => page.state.target === null && view.kept.length > 0);
+      expect(page.state).toMatchObject({ shown: A, target: null, data: "held" });
+      expect(nav.shown).toBe(A);
+      expect(view.filled).toEqual(A);
+      expect(view.kept).toEqual([{ entry, kind: "paused" }]);
+      expect(view.said()).toBe("The page could not do that: the Gene list failed");
+    });
+
+  test("the same files opened again go to the kept data set with no build", async () => {
+    const { builds, view, nav, page, open } = setup();
+    await open(X);
+    const first = /** @type {Address} */ (nav.shown);
+    await open(Y);
+    expect(nav.shown?.dataset).not.toBe(first.dataset);
+    expect(builds).toEqual(["branch_score", "branch_score"]);
+    await open(X);
+    expect(builds).toEqual(["branch_score", "branch_score"]);
+    expect(nav.shown).toEqual(first);
+    expect(page.state).toMatchObject({ shown: first, survey: "none", data: "held" });
+    expect(view.said()).toMatch(/^Your alignments \(2 genes, 4 taxa\): the page holds these alignments already, and shows them with no new chart search\. /);
+  });
+
+  test("a load of data files that fails ends the load, and the readout gives the error", async () => {
+    const { builds, view, page } = setup();
+    page.dispatch({ type: "OPEN_DATA", files: [], key: null });
+    expect(page.state.data).toBe("building");
+    await until(() => page.state.data !== "building");
+    expect(page.state).toMatchObject({ data: "empty", shown: null, target: null });
+    expect(builds).toEqual([]);
+    expect(view.said()).toBe("The page could not do that: a data set needs at least one alignment file");
+  });
+});

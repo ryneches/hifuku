@@ -63,7 +63,7 @@ test("attachRefusal names a different metric, data set or base framework digest,
     address: { dataset: "set-a", metric: "branch_score", gene: "g", chart: "p+q+r" },
     frameworkDigest: "chart-a", framework, task: null, result: null,
     session: new Session(), view: null, saved: null, state: "paused", readOnly: null,
-    runSettings: { budget: 1, tau: 0, halt: false }, raise: 0, seedUsed: null, fit: null,
+    runSettings: { budget: 1, tau: 0, halt: false }, raise: 0, seedUsed: null, fit: null, leg: 1,
   };
   /** @type {{dataset: string, metric: import("../../docs/app/store.js").Metric, baseDigest: string}} */
   const here = { dataset: "set-a", metric: "branch_score", baseDigest: "base-a" };
