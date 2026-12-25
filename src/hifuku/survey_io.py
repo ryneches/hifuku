@@ -2172,17 +2172,6 @@ def _index_array(frame: pl.DataFrame) -> np.ndarray:
     return out
 
 
-def _index_frame(array: np.ndarray) -> pl.DataFrame:
-    """One stored index table as a dataframe, the inverse of :func:`_index_array`."""
-    columns = {}
-    for name, kind in _INDEX_SCHEMA.items():
-        values = array[name]
-        if kind == pl.Utf8:
-            values = [_s(v) for v in values]
-        columns[name] = pl.Series(name, values, dtype=kind)
-    return pl.DataFrame(columns)
-
-
 def _write_index(f, runs, framework) -> None:
     """Write ``/index``, one row per survey across every run."""
     f.create_dataset("index", data=_index_array(_index_of(runs, framework)),
