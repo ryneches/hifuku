@@ -1,6 +1,7 @@
 // The states of a run on the application page, and the controls of each.
-// The page draws its buttons from controlsFor and moves between states with
-// nextState, so the rules are in one place and can be tested alone.
+// The page draws its buttons from controlsFor.  The page statechart
+// (lifecycle.js) gives the run state, and its tests compare its moves with
+// the table of legal moves here (RUN_MOVES).
 
 /**
  * finished: the run stopped at its halt or its budget, and Continue carries
@@ -10,7 +11,9 @@
  * survey, at the next checkpoint of a run that goes on.  readonly: a kept
  * survey whose saved state this device cannot continue bit for bit.  The
  * reader can view it, download it and start it again, but not resume it.
- * @typedef {"ready"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"|"readonly"} RunState
+ * opening: the page opens a backend for a leg, from the seed or from a
+ * saved state.
+ * @typedef {"ready"|"opening"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"|"readonly"} RunState
  */
 /** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"|"leave"} RunEvent */
 /**
@@ -22,6 +25,9 @@
 const CONTROLS = {
   ready: { primary: { label: "Illuminate", enabled: true, animated: false },
     restart: false, download: false, selectors: true },
+  // No control works until the backend opens.
+  opening: { primary: { label: "Opening...", enabled: false, animated: true },
+    restart: false, download: false, selectors: false },
   // A new selection during a run saves the survey at the next checkpoint.
   running: { primary: { label: "Stop", enabled: true, animated: true },
     restart: false, download: false, selectors: true },
@@ -46,6 +52,8 @@ const CONTROLS = {
 /** @type {Record<RunState, Partial<Record<RunEvent, RunState>>>} */
 const NEXT = {
   ready: { primary: "running", select: "ready" },
+  // The page statechart (lifecycle.js) holds the moves out of opening.
+  opening: {},
   running: { primary: "stopping", leave: "saving", finished: "finished", ended: "ended" },
   stopping: { paused: "paused", leave: "saving", finished: "finished", ended: "ended" },
   // The survey is saved and the new selection is shown; a survey that
@@ -60,6 +68,9 @@ const NEXT = {
   readonly: { restart: "running", select: "ready" },
 };
 
+/** The legal moves of each run state, for the tests of the page statechart. */
+export { NEXT as RUN_MOVES };
+
 /**
  * The controls of a state: the primary button's label, whether it is
  * enabled and animated, and which other controls are shown or enabled.
@@ -68,31 +79,6 @@ const NEXT = {
  */
 export function controlsFor(state) {
   return structuredClone(CONTROLS[state]);
-}
-
-/**
- * The state after an event.  An event that the state does not take throws.
- * @param {RunState} state
- * @param {RunEvent} event
- * @returns {RunState}
- */
-export function nextState(state, event) {
-  const next = NEXT[state][event];
-  if (next === undefined) throw new Error(`a run that is ${state} does not take the event ${event}`);
-  return next;
-}
-
-/**
- * The state in which a kept survey opens when the reader goes to its
- * address: the state in which the survey was kept.  The page goes to an
- * address from "ready" only, so any other state throws.
- * @param {RunState} state
- * @param {"paused"|"finished"|"ended"|"readonly"} kept
- * @returns {RunState}
- */
-export function openKept(state, kept) {
-  if (state !== "ready") throw new Error(`a kept survey opens only from ready, and this run is ${state}`);
-  return kept;
 }
 
 /**

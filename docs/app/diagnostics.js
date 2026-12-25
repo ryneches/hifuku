@@ -298,3 +298,46 @@ export function createDiagnostics() {
     },
   };
 }
+
+/**
+ * Fill the memory section of the Diagnostics tool.  The returned function
+ * fills it with the page's files, the input and the output of the store
+ * (from the sizes kept for the Surveys tool), the device memory of the
+ * survey that has a backend, and the browser's own figure.  The page calls
+ * it when a data set loads, at each change of address, when a survey opens
+ * on the device, and at a pause and at the end of a run.  It also runs when
+ * the tool opens.  It does not run at a checkpoint.
+ *
+ * The browser's figure can take seconds.  The other figures are read after
+ * it, and only the latest call writes, so an earlier call never overwrites
+ * the figures of a later one.
+ *
+ * diagnostics is the Diagnostics tool, and panel its panel.  store holds the
+ * kept surveys, and sizes keeps their sizes.  nav gives the address shown.
+ * legs gives the backend of the live survey (runner.js).
+ * @param {{diagnostics: ReturnType<typeof createDiagnostics>, panel: HTMLElement,
+ *   store: import("./store.js").SurveyStore, sizes: import("./surveys.js").SurveySizes,
+ *   nav(): {readonly shown: import("./store.js").Address|null},
+ *   legs(): {readonly backend: {deviceBytes(): any}|null}}} parts
+ * @returns {() => Promise<void>}
+ */
+export function createMemoryView({ diagnostics, panel, store, sizes, nav, legs }) {
+  /** The count of calls, so that only the latest writes. */
+  let calls = 0;
+  const show = async () => {
+    calls += 1;
+    const call = calls;
+    const heap = await browserHeap();
+    if (call !== calls) return;
+    const shown = nav().shown;
+    const entry = shown ? store.get(shown) : null;
+    const { input, output } = sizes.split(store, entry?.state === "running" ? entry : null);
+    diagnostics.setMemory({
+      page: pageBytes(/** @type {PerformanceResourceTiming[]} */ (performance.getEntriesByType("resource"))),
+      input, output, device: legs().backend?.deviceBytes() ?? null, heap });
+  };
+  new ResizeObserver(() => {
+    if (panel.getClientRects().length > 0) void show();
+  }).observe(panel);
+  return show;
+}

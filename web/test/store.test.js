@@ -1,6 +1,6 @@
 // The data set identity and the survey store (docs/app/store.js).
 import { expect, test } from "vitest";
-import { SurveyStore, addressKey, datasetId, datasetBytes, entryBytes, newSurveyEntry, sizeOf, storeBytes }
+import { SurveyStore, addressKey, datasetId, datasetBytes, entryBytes, liveEntry, newSurveyEntry, sizeOf, storeBytes }
   from "../../docs/app/store.js";
 import { Session } from "../../docs/app/session.js";
 
@@ -40,6 +40,7 @@ function entry(addr, extra = {}) {
     raise: 0,
     seedUsed: null,
     fit: null,
+    leg: 1,
     ...extra,
   };
 }
@@ -209,11 +210,12 @@ test("datasetBytes counts the built frameworks, and the chart count leaves out t
   expect(sb.output).toBe(entryBytes(e).total - db.frameworks);
 });
 
-test("a new survey's entry is running, holds the page's session and a copy of the run settings", () => {
+test("a new survey's entry is running, holds the page's session, a copy of the run settings and its leg", () => {
   const session = new Session();
   const runSettings = { budget: 40, tau: 0.5, halt: true };
   const framework = { framework_digest: "f" };
-  const e = newSurveyEntry({ address: address("A"), framework, session, runSettings, raise: 40 });
+  const e = newSurveyEntry({ address: address("A"), framework, session, runSettings, raise: 40, leg: 3 });
+  expect(e.leg).toBe(3);
   expect(e.state).toBe("running");
   expect(e.session).toBe(session);
   expect(e.framework).toBe(framework);
@@ -223,6 +225,27 @@ test("a new survey's entry is running, holds the page's session and a copy of th
   expect(e.runSettings).toEqual(runSettings);
   expect(e.runSettings).not.toBe(runSettings);
   expect(e.raise).toBe(40);
+});
+
+test("the live entry of a leg goes on in the kept entry or is a new entry, with the leg", () => {
+  const session = new Session();
+  const start = { address: address("A"), framework: { framework_digest: "new" }, session,
+    runSettings: { budget: 40, tau: 0.5, halt: true }, raise: 40 };
+  const kept = entry(address("A"), { framework: { framework_digest: "old" }, frameworkDigest: "old",
+    task: { task_digest: "t" }, result: { elites: [] }, view: {}, saved: { header: {} }, state: "readonly",
+    readOnly: "another walker count", fit: { m: 1 } });
+  // A reopen keeps the result and the view of the kept entry.
+  const reopened = liveEntry({ onKept: true, restart: false, leg: 2 }, kept, start);
+  expect(reopened).toMatchObject({ frameworkDigest: "old", task: kept.task, result: kept.result, view: kept.view,
+    saved: null, state: "running", readOnly: null, fit: kept.fit, leg: 2 });
+  expect(reopened.session).toBe(session);
+  // A Restart of the kept entry clears its result and its view.
+  expect(liveEntry({ onKept: true, restart: true, leg: 2 }, kept, start)).toMatchObject({ frameworkDigest: "old",
+    result: null, view: null, state: "running", leg: 2 });
+  // A new entry has nothing of the entry at the address.
+  expect(liveEntry({ onKept: false, restart: true, leg: 2 }, kept, start)).toEqual(newSurveyEntry({ ...start, leg: 2 }));
+  expect(liveEntry({ onKept: true, restart: true, leg: 2 }, undefined, start))
+    .toEqual(newSurveyEntry({ ...start, leg: 2 }));
 });
 
 test("a data set of no files has no id", async () => {

@@ -431,6 +431,31 @@ describe only what is current.
   are checked against. The Python quick start uses `CudaBackend`. The
   quick starts give a GPU timing: about 4 s on an NVIDIA GB10 with the
   CUDA engine.
+- The code of the browser application has a new structure. A statechart
+  (`docs/app/lifecycle.js`) holds each state of a survey on the page and
+  each move between states. The other parts of the page are in separate
+  modules, and `docs/app/main.js` only connects them. `web/README.md`
+  describes the modules. The results of a survey do not change. The
+  changes that a reader can see are in the lines below.
+- In the browser application, while a survey opens on the device, the
+  primary button shows "Opening...", disabled. The selectors, the
+  downloads and the buttons of the Surveys rows are disabled until the
+  survey opens. Before, an open from the seed showed an enabled "Stop". A
+  Resume or a Continue showed its own label, disabled.
+- When the browser application is busy, it tells the reader that it did
+  not take an action. The page is busy while a survey opens or saves,
+  while it reads data files, and while it goes to an address. A file drop
+  or an example during this time gives a line in the readout, for example
+  "The page is busy. Open the files again when the survey has opened."
+  Before, the page did nothing and said nothing. A file drop during an
+  open from the seed left the survey before its first checkpoint. A drop
+  of Newick files alone does not change the survey. The page adds their
+  layers at all times, as before.
+- In the browser application, a survey that cannot go on releases its
+  device memory at once. This applies to a survey whose run fails, and to
+  a survey whose run ends with no way to continue. The Surveys row shows
+  that the survey ended, at once. Before, the survey held its backend, and
+  the row showed "running", until the reader went to another address.
 
 ### Removed
 - `hifuku.metric.clade_hash`. It hashed the clade below a node. The metric
@@ -529,6 +554,28 @@ describe only what is current.
   where the table alone took 11.05 s on one 20-core Cortex-X925. The
   misfits that are read are the same, and `chart_table` takes
   `measure_fit=True` for a caller that wants the whole array.
+- In the browser application, a Restart or an Illuminate that fails to
+  open no longer deletes the kept survey that it was to replace. The kept
+  survey stays in the store until the new run opens on the device. A
+  return to its address shows it again, paused, finished or ended.
+- In the browser application, a backend that opens after the reader left
+  its survey is released at once. Before, the page kept it and its device
+  memory until the next release.
+- In the browser application, a go to an address that fails shows the
+  address before it again, with its own survey and chart. Before, an
+  unexpected error could leave the selectors and the downloads at the
+  failed address. Illuminate could then start on the chart of the failed
+  address. After a failed first load, the same files now open again.
+- In the browser application, the readout of a failed go tells how the
+  page kept the survey that the reader left: paused, finished or ended.
+  Before, the readout always said that the survey was saved and paused.
+- In the browser application, a spanning tree that the worker gives after
+  the reader left the survey goes in the kept survey. A return then shows
+  the tree of the last checkpoint, pause or end, not an earlier tree. When
+  the reader leaves a quartet survey during its pair distances, the kept
+  line of the tree reads "stopped". A quartet run that ends while the
+  reader leaves its survey does not start its pair distances, and its
+  kept line also reads "stopped".
 
 ## [0.30.0] - 2026-12-18
 
