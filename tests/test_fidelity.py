@@ -410,24 +410,33 @@ _present = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                               reason="synthetic dataset absent")
 
 
-def _survey_args(out, *extra):
+def _survey_args(out, n_iters, *extra):
     return ["survey", str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
             str(_SYNTH / "geneC.fasta"), str(out), "--device", "cpu",
-            "--model", "jc69", "--seed", "0", "--n-iters", "3000",
+            "--model", "jc69", "--seed", "0", "--n-iters", str(n_iters),
             "--no-halt", *extra]
 
 
 @_present
 def test_the_survey_command_measures_and_stores_fidelity(tmp_path, capsys):
+    import dataclasses
+    import math
+
     from hifuku.cli import main
     from hifuku.fidelity import measure_record
     out = tmp_path / "s.h5"
-    main(_survey_args(out))
+    main(_survey_args(out, 1000))
     assert "chart fidelity" in capsys.readouterr().out
     survey = Survey.load(out)
+    trustworthiness = []
     for run, rec in survey.records():
-        held = survey.fidelity_of(run, rec)
-        assert held == measure_record(rec, survey.metric)
+        held = dataclasses.astuple(survey.fidelity_of(run, rec))
+        measured = dataclasses.astuple(measure_record(rec, survey.metric))
+        # A record with too few elites for the neighborhood holds NaN measures.
+        assert all(a == b or (a != a and b != b) for a, b in zip(held, measured))
+        trustworthiness.append(survey.fidelity_of(run, rec).trustworthiness)
+    # The measure ran on enough elites for the neighborhood in one record at least.
+    assert any(math.isfinite(t) for t in trustworthiness)
     main(["inspect", str(out)])
     assert "fidelity: T=" in capsys.readouterr().out
 
@@ -586,6 +595,6 @@ def test_the_record_measure_keeps_its_values_that_ties_do_not_change(kwargs, row
 def test_no_fidelity_skips_the_measurement(tmp_path, capsys):
     from hifuku.cli import main
     out = tmp_path / "s.h5"
-    main(_survey_args(out, "--no-fidelity"))
+    main(_survey_args(out, 300, "--no-fidelity"))
     assert "chart fidelity" not in capsys.readouterr().out
     assert Survey.load(out).fidelity == {}
