@@ -4,7 +4,8 @@
 // are the address of a survey on the data set shown: a survey that the
 // reader leaves is kept, and shows again at its address.
 
-import { Backend } from "./backend.js";
+import { adapterIdentity, Backend, restoreRefusal, SAVED_STATE_FORMAT, SAVED_STATE_VERSION,
+  SavedStateRefused } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { continueSettings, controlsFor, nextState, openKept } from "./controls.js";
 import { createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pairProgressText, probeMessage } from "./diagnostics.js";
@@ -19,7 +20,7 @@ import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
-import { datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
+import { attachRefusal, datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
 import { checkpointsOf, METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
 /** @typedef {import("./store.js").Address} Address */
 /** @typedef {import("./store.js").Metric} Metric */
@@ -1810,8 +1811,15 @@ async function main() {
     }
     root.classList.remove("empty");
     fillSelectors(base, shown);
-    if (visited.entry) {
+    // A kept survey shows only under its own data set, metric and framework
+    // digest.  In its place the address shows as new, on a chart made again.
+    const refused = visited.entry ? attachRefusal(visited.entry, { dataset: target.id, metric,
+      frameworkDigest: visited.framework.framework_digest }) : null;
+    if (visited.entry && refused === null) {
       await showKept(visited.entry);
+    } else if (refused !== null) {
+      await showFramework(await withChart(base, shown.chart.split("+")));
+      readout.textContent = `${refused} The page shows this address with no survey. Illuminate starts one.`;
     } else {
       await showFramework(visited.framework);
       readout.textContent = fresh ? openedText(target.name, base, shown) : `${addressLabel(shown)}: no survey yet. ` +
@@ -1862,7 +1870,9 @@ async function main() {
    * The survey shown goes on in a copy of the kept session, or in the new
    * session of a Restart, so that the store's session is never changed in
    * place.  The entry in the store is then live: running, with no saved
-   * state, and, for a Restart, with no result.  A leg that is left is kept
+   * state, and, for a Restart, with no result.  A Restart of a read-only
+   * survey makes a new survey on this device, so the entry is no longer
+   * read-only.  A leg that is left is kept
    * in its place (keepLeft); a leg that fails is kept ended (goTo).
    * @param {boolean} restart
    */
@@ -1871,7 +1881,8 @@ async function main() {
     shownEntry = null;
     if (!entry) return;
     if (!restart) session = session.copy();
-    store.put({ ...entry, session, saved: null, state: "running", ...(restart ? { result: null, view: null } : {}) });
+    store.put({ ...entry, session, saved: null, state: "running", readOnly: null,
+      ...(restart ? { result: null, view: null } : {}) });
   }
 
   /**
@@ -1880,16 +1891,25 @@ async function main() {
    * elites and its walker fit, in its kept state.  The return computes
    * nothing again: its device state stays on the host until Resume or
    * Continue, and its tree is the one kept.  A survey whose leg failed has
-   * no result, and shows its chart and traces only.
+   * no result, and shows its chart and traces only.  A survey whose saved
+   * state this device cannot restore (restoreRefusal) opens read-only, and
+   * the store keeps it read-only with the reason.
    * @param {import("./store.js").SurveyEntry} entry
    */
   async function showKept(entry) {
     await showFramework(entry.framework);
+    if (entry.saved && entry.readOnly === null) {
+      const reason = restoreRefusal(entry.saved.header, headerHere(entry, entry.saved));
+      if (reason !== null) {
+        entry = { ...entry, state: "readonly", readOnly: reason };
+        store.put(entry);
+      }
+    }
     const result = entry.result;
     shownEntry = entry;
     session = entry.session;
     exportedTask = entry.task;
-    kept = entry.saved && result ? { result, saved: entry.saved } : null;
+    kept = entry.saved && result && entry.readOnly === null ? { result, saved: entry.saved } : null;
     fitShown = entry.fit;
     Object.assign(runSettings, entry.runSettings);
     raise = entry.raise;
@@ -1905,8 +1925,9 @@ async function main() {
       else setMst(mst.factor, mst.elites, mst.iters, mst.leftOut);
     }
     if (fitShown) diagnostics.setFit(fitShown.fit, fitShown.bytes, fitShown.grid, fitShown.cell);
-    /** @type {"paused"|"finished"|"ended"} */
-    const kind = entry.state === "paused" || entry.state === "finished" ? entry.state : "ended";
+    /** @type {"paused"|"finished"|"ended"|"readonly"} */
+    const kind = entry.readOnly !== null ? "readonly"
+      : entry.state === "paused" || entry.state === "finished" ? entry.state : "ended";
     state = openKept(state, kind);
     lastResult = kind === "finished" ? result : null;
     showTraces(result?.elites ?? []);
@@ -1923,7 +1944,12 @@ async function main() {
     progress.setAttribute("aria-valuenow", String(index));
     apply();
     const elites = `${result.elites.length} elites`;
-    if (kind === "paused") {
+    if (kind === "readonly") {
+      diagnostics.setState("read-only");
+      readout.textContent = `Read-only at checkpoint ${index} of ${of}, ${elites}. ${entry.readOnly} ` +
+        "Restart begins it again on this device.";
+      announce.urgent(readout.textContent);
+    } else if (kind === "paused") {
       diagnostics.setState("paused");
       readout.textContent = `Paused at checkpoint ${index} of ${of}, ${elites}. Resume goes on with the survey, ` +
         "with the budget and tau of the run settings; Restart begins it again.";
@@ -1941,17 +1967,46 @@ async function main() {
   /**
    * Open the kept survey shown on the device again, with its saved device
    * state, so that Resume or Continue carries it on.  The leg then starts
-   * on the kept survey (startOnKept).  A reopen that fails leaves the kept
-   * survey as it was.
+   * on the kept survey (startOnKept), and it gives true.  A backend that
+   * opens with another walker count or pool capacity, as when the pool is
+   * halved for lack of memory, refuses the saved state (SavedStateRefused).
+   * The survey then shows read-only with the reason, and it gives false.
+   * Another failure leaves the kept survey as it was.
+   * @returns {Promise<boolean>}
    */
   async function reopenKept() {
     const { saved } = /** @type {NonNullable<typeof kept>} */ (kept);
     diagnostics.setState("opening the survey");
     readout.textContent = "Opening the survey...";
-    backend = await Backend.reopen(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework,
-      exportedTask, saved, { adapterInfo: opened.adapterInfo, storage: settings.storage });
+    try {
+      backend = await Backend.reopen(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework,
+        exportedTask, saved, { adapterInfo: opened.adapterInfo, storage: settings.storage });
+    } catch (error) {
+      if (!(error instanceof SavedStateRefused) || !shownEntry) throw error;
+      const entry = { ...shownEntry, state: /** @type {const} */ ("readonly"), readOnly: error.reason };
+      store.put(entry);
+      move("select");
+      await showKept(entry);
+      return false;
+    }
     kept = null;
     startOnKept(false);
+    return true;
+  }
+
+  /**
+   * The header of a saved state that this device makes for a kept survey.
+   * The walker count and the pool's capacity are those of the saved state:
+   * they are known only when a backend opens, and reopen compares them then.
+   * @param {import("./store.js").SurveyEntry} entry
+   * @param {import("./backend.js").SavedState} saved
+   * @returns {import("./backend.js").SavedStateHeader}
+   */
+  function headerHere(entry, saved) {
+    return { format: SAVED_STATE_FORMAT, version: SAVED_STATE_VERSION,
+      adapter: adapterIdentity(opened.device, opened.adapterInfo), arithmetic: arithmetic.name,
+      walkers: saved.header.walkers, capacity: saved.header.capacity,
+      taskDigest: entry.task?.task_digest, frameworkDigest: entry.framework.framework_digest };
   }
 
   /**
@@ -2229,8 +2284,9 @@ async function main() {
       if (state === "ready" || state === "ended") {
         await start("primary");
       } else if (state === "finished") {
-        // A kept survey whose backend is released opens again first.
-        if (kept) await reopenKept();
+        // A kept survey whose backend is released opens again first.  A
+        // saved state that the new backend refuses leaves it read-only.
+        if (kept && !(await reopenKept())) return;
         await carryOn();
       } else if (state === "running") {
         pause.request();
@@ -2239,7 +2295,7 @@ async function main() {
         // A kept survey whose backend is released opens again, and its run
         // goes on from the checkpoint at which it was saved.
         const from = kept.result.carry;
-        await reopenKept();
+        if (!(await reopenKept())) return;
         session.trees = new Map();
         session.output = null;
         goOnWithTree();

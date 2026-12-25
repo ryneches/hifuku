@@ -16,6 +16,14 @@ test("each state has its primary label and its enabled controls", () => {
     restart: true, download: true, selectors: true });
   expect(controlsFor("ended")).toEqual({ primary: { label: "Restart", enabled: true, animated: false },
     restart: false, download: true, selectors: true });
+  expect(controlsFor("readonly")).toEqual({ primary: { label: "Resume", enabled: false, animated: false },
+    restart: true, download: true, selectors: true });
+});
+
+test("a read-only survey is restarted or left, and never resumed", () => {
+  expect(nextState("readonly", "restart")).toBe("running");
+  expect(nextState("readonly", "select")).toBe("ready");
+  expect(() => nextState("readonly", "primary")).toThrow(/readonly/);
 });
 
 test("a finished run is continued or restarted; an ended run only restarted", () => {
@@ -61,7 +69,7 @@ test("a new selection during a run saves the survey at the next checkpoint, and 
 });
 
 test("a kept survey opens in its kept state, and only from ready", () => {
-  for (const kept of /** @type {const} */ (["paused", "finished", "ended"])) {
+  for (const kept of /** @type {const} */ (["paused", "finished", "ended", "readonly"])) {
     expect(openKept("ready", kept)).toBe(kept);
   }
   expect(() => openKept("running", "paused")).toThrow(/running/);

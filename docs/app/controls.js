@@ -7,8 +7,10 @@
  * it on.  ended: the run cannot be carried on (it failed, or the device was
  * lost), and only a new run can follow.  saving: the reader chose another
  * gene or chart during the run or its pause, and the page saves the
- * survey, at the next checkpoint of a run that goes on.
- * @typedef {"ready"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"} RunState
+ * survey, at the next checkpoint of a run that goes on.  readonly: a kept
+ * survey whose saved state this device cannot continue bit for bit.  The
+ * reader can view it, download it and start it again, but not resume it.
+ * @typedef {"ready"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"|"readonly"} RunState
  */
 /** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"|"leave"} RunEvent */
 /**
@@ -36,6 +38,9 @@ const CONTROLS = {
     restart: true, download: true, selectors: true },
   ended: { primary: { label: "Restart", enabled: true, animated: false },
     restart: false, download: true, selectors: true },
+  // Resume shows, disabled, so that the reader sees that the survey stops here.
+  readonly: { primary: { label: "Resume", enabled: false, animated: false },
+    restart: true, download: true, selectors: true },
 };
 
 /** @type {Record<RunState, Partial<Record<RunEvent, RunState>>>} */
@@ -52,6 +57,7 @@ const NEXT = {
   // Continue carries the run on; Restart begins it again.
   finished: { primary: "running", restart: "running", select: "ready" },
   ended: { primary: "running", select: "ready" },
+  readonly: { restart: "running", select: "ready" },
 };
 
 /**
@@ -81,7 +87,7 @@ export function nextState(state, event) {
  * address: the state in which the survey was kept.  The page goes to an
  * address from "ready" only, so any other state throws.
  * @param {RunState} state
- * @param {"paused"|"finished"|"ended"} kept
+ * @param {"paused"|"finished"|"ended"|"readonly"} kept
  * @returns {RunState}
  */
 export function openKept(state, kept) {

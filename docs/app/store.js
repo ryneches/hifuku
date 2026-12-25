@@ -37,6 +37,31 @@ export function addressKey(a) {
   return JSON.stringify([a.dataset, a.metric, a.gene, a.chart]);
 }
 
+/**
+ * Why a kept survey cannot show at an address here, or null when it can.
+ * A survey shows only under its own data set, metric and framework digest.
+ * The reason names the first of these that differs, in that order, and its
+ * two values.
+ * @param {SurveyEntry} entry
+ * @param {{dataset: string, metric: Metric, frameworkDigest: string}} here
+ * @returns {string|null}
+ */
+export function attachRefusal(entry, here) {
+  const { dataset, metric } = entry.address;
+  if (dataset !== here.dataset) {
+    return `This survey was made on the data set ${dataset}, and this address is on the data set ${here.dataset}.`;
+  }
+  if (metric !== here.metric) {
+    return `This survey was made with the metric ${METRIC_LABELS[metric]}, and this address uses the metric `
+      + `${METRIC_LABELS[here.metric]}.`;
+  }
+  if (entry.frameworkDigest !== here.frameworkDigest) {
+    return `This survey was made on the framework digest ${entry.frameworkDigest}, and this chart has the `
+      + `framework digest ${here.frameworkDigest}.`;
+  }
+  return null;
+}
+
 const UTF8 = new TextEncoder();
 
 /**

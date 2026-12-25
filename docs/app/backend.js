@@ -91,6 +91,74 @@ const PERSISTENT_BUFFERS = ["pool", "pool_state", "slot_map", "stats", "walk_rng
  *   capacity: number, taskDigest: string, frameworkDigest: string}} SavedStateHeader
  */
 
+/** The sentence that follows each reason why a saved state cannot be restored here. */
+export const READ_ONLY_NOTE = "A survey goes on bit for bit only on the device that saved it, so here it can be "
+  + "viewed, downloaded and shown as a layer, but not continued.";
+
+/**
+ * The name of an adapter for a reader, from its identity (adapterIdentity):
+ * its names, or its limits when the browser names none.
+ * @param {string} identity
+ */
+function adapterName(identity) {
+  try {
+    const parts = JSON.parse(identity);
+    if (parts[0] === "limits") return `an unnamed GPU with the limits ${parts.slice(1).join(", ")}`;
+    return parts.filter(Boolean).join(" ") || identity;
+  } catch {
+    return identity;
+  }
+}
+
+/**
+ * Why a saved state cannot be restored in a backend with the header here, or
+ * null when the headers are equal.  The fields are compared in this order:
+ * the format and its version, the adapter, the arithmetic, the walker count,
+ * the pool's capacity, the task digest and the framework digest.  The reason
+ * names the first field that differs and its two values, and READ_ONLY_NOTE
+ * follows it.
+ * @param {SavedStateHeader} saved
+ * @param {SavedStateHeader} here
+ * @returns {string|null}
+ */
+export function restoreRefusal(saved, here) {
+  /** @type {string|null} */
+  let reason = null;
+  if (saved.format !== here.format) {
+    reason = `This saved state has the format ${saved.format}; this page reads the format ${here.format}.`;
+  } else if (saved.version !== here.version) {
+    reason = `This saved state has version ${saved.version} of its format; this page reads version ${here.version}.`;
+  } else if (saved.adapter !== here.adapter) {
+    let [a, b] = [adapterName(saved.adapter), adapterName(here.adapter)];
+    if (a === b) [a, b] = [saved.adapter, here.adapter];
+    reason = `This survey was saved on another GPU (${a}); this page runs on ${b}.`;
+  } else if (saved.arithmetic !== here.arithmetic) {
+    reason = `This survey was saved with the arithmetic ${saved.arithmetic}; this page uses ${here.arithmetic}.`;
+  } else if (saved.walkers !== here.walkers) {
+    reason = `This survey was saved with ${saved.walkers} walkers; this device opens it with ${here.walkers}.`;
+  } else if (saved.capacity !== here.capacity) {
+    reason = `This survey was saved with a pool capacity of ${saved.capacity} slots; this device opens a pool `
+      + `of ${here.capacity} slots.`;
+  } else if (saved.taskDigest !== here.taskDigest) {
+    reason = `This saved state has the task digest ${saved.taskDigest}; this survey has ${here.taskDigest}.`;
+  } else if (saved.frameworkDigest !== here.frameworkDigest) {
+    reason = `This saved state has the framework digest ${saved.frameworkDigest}; this chart has `
+      + `${here.frameworkDigest}.`;
+  }
+  return reason === null ? null : `${reason} ${READ_ONLY_NOTE}`;
+}
+
+/** A saved state that a backend cannot restore.  Its reason is from restoreRefusal. */
+export class SavedStateRefused extends Error {
+  /** @param {string} reason */
+  constructor(reason) {
+    super(reason);
+    this.name = "SavedStateRefused";
+    /** Why the saved state cannot be restored, for the reader. */
+    this.reason = reason;
+  }
+}
+
 /**
  * The device state of a survey and the host fields that a resumed run
  * reads.  Each buffer has a list of ranges.  A range holds the words that
@@ -625,7 +693,8 @@ export class Backend {
   /**
    * Write a saved state into this backend's buffers and host fields.  The
    * saved state must have the header of this backend.  If a field of the
-   * header differs, restore throws an error that names the first such field.
+   * header differs, restore throws a SavedStateRefused whose reason names
+   * the first such field (restoreRefusal).
    * The saved state holds only the claimed slots of the pool.  The other
    * slots must hold what the setup wrote, so restore throws on a backend
    * that has run a pass.  Use reopen to continue a saved survey.  restore
@@ -642,12 +711,8 @@ export class Backend {
         throw new Error(`the saved state holds the buffer ${name}, which a saved state does not hold`);
       }
     }
-    const here = this.stateHeader();
-    for (const field of /** @type {(keyof SavedStateHeader)[]} */ (Object.keys(here))) {
-      if (saved.header[field] !== here[field]) {
-        throw new Error(`the saved state has ${field} ${saved.header[field]}, and this survey has ${here[field]}`);
-      }
-    }
+    const reason = restoreRefusal(saved.header, this.stateHeader());
+    if (reason !== null) throw new SavedStateRefused(reason);
     for (const [name, ranges] of Object.entries(saved.buffers)) {
       for (const { offset, words } of ranges) {
         this.resident.write(name, offset, /** @type {Uint32Array<ArrayBuffer>} */ (words));

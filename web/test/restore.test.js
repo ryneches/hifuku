@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
-import { Backend, probeKey } from "../../docs/app/backend.js";
+import { Backend, probeKey, SavedStateRefused } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
 import { makeTask } from "../../docs/app/inputs.js";
 
@@ -85,7 +85,9 @@ test("restore refuses a saved state whose header differs, and names the field", 
   const b = await Backend.open(s.device, s.kernels, s.arithmetic, s.fw, s.task, { M });
   const saved = await b.saveState();
   saved.header.walkers += 1;
-  await expect(b.restore(saved)).rejects.toThrow(/walkers/);
+  const refused = await b.restore(saved).catch((/** @type {unknown} */ e) => e);
+  expect(refused).toBeInstanceOf(SavedStateRefused);
+  expect(/** @type {SavedStateRefused} */ (refused).reason).toMatch(/walkers/);
   b.release();
   s.device.destroy();
 });
