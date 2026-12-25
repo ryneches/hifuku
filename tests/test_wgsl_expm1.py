@@ -52,10 +52,14 @@ def _check(arithmetic, values):
     return worst
 
 
+@pytest.mark.parametrize("points", [
+    # The cost is the host mpmath reference.  Points at the reduction
+    # boundaries and below 2^-30 have their own tests.
+    2500, pytest.param(10000, marks=pytest.mark.wgsl_full)])
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
-def test_expm1_on_a_grid(arithmetic):
+def test_expm1_on_a_grid(arithmetic, points):
     skip_unsupported(arithmetic)
-    magnitudes = np.logspace(-30 * math.log10(2), math.log10(70), 10000)
+    magnitudes = np.logspace(-30 * math.log10(2), math.log10(70), points)
     values = np.concatenate([-magnitudes, magnitudes[magnitudes <= 0.5]])
     _check(arithmetic, values)
 

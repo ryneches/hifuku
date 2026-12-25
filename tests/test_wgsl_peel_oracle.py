@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from tests.test_wgsl_pmat import ALL_MODELS
-from tests.test_wgsl_walker_likelihood import _case, _walkers
+from tests.test_wgsl_walker_likelihood import _case, _walkers, model_size_walkers
 from tests.wgsl_support import needs_device
 
 pytestmark = [needs_device, pytest.mark.usefixtures("each_arithmetic")]
@@ -110,14 +110,15 @@ def _assert_same(got, want):
     assert np.array_equal(got.exponent, want.exponent)
 
 
-@pytest.mark.parametrize("n_taxa", [4, 32, 128])
-@pytest.mark.parametrize("name", list(ALL_MODELS))
-def test_the_peel_equals_the_oracle_bit_for_bit(tmp_path, name, n_taxa):
+@pytest.mark.parametrize(("name", "n_taxa", "n_walkers"),
+                         model_size_walkers([4, 32, 128], walkers=12, deep_walkers=4))
+def test_the_peel_equals_the_oracle_bit_for_bit(tmp_path, name, n_taxa, n_walkers):
     from hifuku.wgsl.walker import walker_fitness
-    trees, aln, model, table = _case(tmp_path, name, n_taxa, 300, 12, seed=n_taxa + 1)
+    trees, aln, model, table = _case(tmp_path, name, n_taxa, 300, n_walkers, seed=n_taxa + 1)
     _ctrees, states, rows = _walkers(trees, aln, model, table)
-    _assert_same(walker_fitness(states, rows, aln, model),
-                 reference_result(states, rows, aln, model))
+    got = walker_fitness(states, rows, aln, model)
+    assert len(got.fitness) == n_walkers
+    _assert_same(got, reference_result(states, rows, aln, model))
 
 
 @pytest.mark.parametrize("n_patterns", [1, 63, 64, 65, 300])
@@ -141,7 +142,10 @@ def test_the_peel_equals_the_oracle_at_the_edges_of_its_blocks(tmp_path, n_patte
                       peel_partials(states, rows, aln, model, oracle=True))
 
 
-@pytest.mark.parametrize("name", ["jc69", "lg"])
+@pytest.mark.parametrize("name", [
+    # test_the_peel_equals_the_oracle_at_the_edges_of_its_blocks compares the
+    # jc69 partials at five pattern counts.
+    pytest.param("jc69", marks=pytest.mark.wgsl_full), "lg"])
 def test_the_stored_partials_equal_the_oracle_bit_for_bit(tmp_path, name):
     trees, aln, model, table = _case(tmp_path, name, 32, 200, 6, seed=7)
     _ctrees, states, rows = _walkers(trees, aln, model, table)

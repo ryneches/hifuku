@@ -160,7 +160,11 @@ def test_the_incremental_pass_equals_the_full_pass(three_gene_anchors, monkeypat
                       _pass(s, trees, 8, mix, True, monkeypatch))
 
 
+@pytest.mark.wgsl_full
 def test_a_protein_pass_equals_the_full_pass(tmp_path):
+    # test_wgsl_walk.py::test_a_protein_walk_has_the_fitness_of_its_trees
+    # checks an incremental LG walk against a full peel of each tree; the
+    # state count changes only the peel and the matrices.
     _assert_same_pass(_protein_pass(tmp_path, False), _protein_pass(tmp_path, True))
 
 

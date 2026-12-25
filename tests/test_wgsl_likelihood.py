@@ -10,7 +10,7 @@ from hifuku.pruning import pattern_log_likelihoods as cpu_patterns
 from hifuku.substitution import jc69, lg
 from hifuku.wgsl.arithmetic import ARITHMETICS
 from tests.likelihood_cases import MODELS, random_case
-from tests.wgsl_support import needs_device, skip_unsupported
+from tests.wgsl_support import model_params, needs_device, skip_unsupported
 
 pytestmark = needs_device
 
@@ -32,7 +32,7 @@ def _assert_patterns_agree(tree, aln, model):
         assert abs(a - b) <= bound, (p, a, b, bound)
 
 
-@pytest.mark.parametrize("name", MODELS)
+@pytest.mark.parametrize("name", model_params(MODELS))
 @pytest.mark.parametrize("n_taxa", [4, 32, 96])
 def test_patterns_agree_with_the_cpu_engine(tmp_path, name, n_taxa):
     make, seq_type = MODELS[name]
@@ -219,7 +219,7 @@ def test_a_tree_whose_exponent_could_lose_precision_is_refused(tmp_path, monkeyp
         likelihood.site_values(tree, aln, jc69())
 
 
-@pytest.mark.parametrize("name", MODELS)
+@pytest.mark.parametrize("name", model_params(MODELS))
 def test_the_total_agrees_with_the_cpu_engine(tmp_path, name):
     from hifuku.pruning import log_likelihood as cpu_total
     from hifuku.wgsl.likelihood import log_likelihood

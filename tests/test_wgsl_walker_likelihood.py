@@ -13,7 +13,7 @@ from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 from tests.likelihood_cases import AA_SYMBOLS, DNA_SYMBOLS
 from tests.test_wgsl_pmat import ALL_MODELS, SEQ_TYPES, _relative_bound
-from tests.wgsl_support import needs_device
+from tests.wgsl_support import ONE_MODEL_PER_STATE_COUNT, model_params, needs_device
 
 pytestmark = [needs_device, pytest.mark.usefixtures("each_arithmetic")]
 
@@ -85,6 +85,28 @@ def _cpu_total(tree, alignment, model):
     return float(np.dot(alignment.weights, pattern_log_likelihoods(tree, alignment, model)))
 
 
+def model_size_walkers(sizes, walkers, deep_walkers):
+    """Test parameters (model, taxa, walkers): each model at each taxon count.
+
+    The 128-taxon LG case runs ``deep_walkers`` walkers.  The walkers are
+    independent, so fewer of them reach the same deep protein peel; the
+    same case with ``walkers`` walkers is in the group wgsl_full.  So are
+    the models that are not in ONE_MODEL_PER_STATE_COUNT.
+    """
+    params = []
+    for name in ALL_MODELS:
+        marks = () if name in ONE_MODEL_PER_STATE_COUNT else pytest.mark.wgsl_full
+        for n_taxa in sizes:
+            if (name, n_taxa) == ("lg", 128):
+                params.append(pytest.param(name, n_taxa, deep_walkers, id=f"{name}-{n_taxa}"))
+                params.append(pytest.param(name, n_taxa, walkers, id=f"{name}-{n_taxa}-full",
+                                           marks=pytest.mark.wgsl_full))
+            else:
+                params.append(pytest.param(name, n_taxa, walkers, id=f"{name}-{n_taxa}",
+                                           marks=marks))
+    return params
+
+
 @pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
 @pytest.mark.parametrize("n_taxa", [8, 32, 128])
 @pytest.mark.parametrize("name", list(ALL_MODELS))
@@ -104,13 +126,14 @@ def test_fitness_agrees_with_cuda(tmp_path, name, n_taxa):
         assert abs(float(a) - float(b)) <= bound, (float(a), float(b), bound)
 
 
-@pytest.mark.parametrize("n_taxa", [4, 32, 128])
-@pytest.mark.parametrize("name", list(ALL_MODELS))
-def test_log_likelihood_agrees_with_the_cpu_engine(tmp_path, name, n_taxa):
+@pytest.mark.parametrize(("name", "n_taxa", "n_walkers"),
+                         model_size_walkers([4, 32, 128], walkers=8, deep_walkers=2))
+def test_log_likelihood_agrees_with_the_cpu_engine(tmp_path, name, n_taxa, n_walkers):
     from hifuku.wgsl.walker import walker_fitness
-    trees, aln, model, table = _case(tmp_path, name, n_taxa, 400, 8, seed=n_taxa + 1)
+    trees, aln, model, table = _case(tmp_path, name, n_taxa, 400, n_walkers, seed=n_taxa + 1)
     ctrees, states, rows = _walkers(trees, aln, model, table)
     result = walker_fitness(states, rows, aln, model)
+    assert len(result.fitness) == len(ctrees) == n_walkers
     for k, tree in enumerate(ctrees):
         want = _cpu_total(tree, aln, model)
         bound = _bound(tree, aln, model)
@@ -180,7 +203,7 @@ def _same_matrices(tree, model):
     return P
 
 
-@pytest.mark.parametrize("name", list(ALL_MODELS))
+@pytest.mark.parametrize("name", model_params(ALL_MODELS))
 def test_the_product_agrees_with_an_exact_product_of_the_same_sites(tmp_path, name):
     # The per-pattern kernel gives the same site values for the same matrices,
     # so the device product differs from their exact weighted product only by

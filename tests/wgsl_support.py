@@ -63,6 +63,22 @@ def skip_unsupported(arithmetic):
         pytest.skip(f"this device does not support {arithmetic}: {reason}")
 
 
+#: The substitution models that the default suite runs through the WGSL
+#: kernels: one for each state count.  The other models run the same kernel
+#: source with other matrix entries, and test_wgsl_pmat.py checks the entries
+#: of every model.  Both have unequal frequencies, so a misread frequency or
+#: transposed frequency ratio shows; in jc69 both are uniform.
+ONE_MODEL_PER_STATE_COUNT = ("gtr", "lg")
+
+
+def model_params(names):
+    """``names`` as test parameters.  A model that is not in
+    ONE_MODEL_PER_STATE_COUNT is in the group wgsl_full."""
+    return [pytest.param(name, id=name) if name in ONE_MODEL_PER_STATE_COUNT
+            else pytest.param(name, id=name, marks=pytest.mark.wgsl_full)
+            for name in names]
+
+
 def device_report():
     """Lines for the pytest header: the device, and what WGSL leaves to it.
 
