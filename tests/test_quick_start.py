@@ -88,8 +88,14 @@ def test_the_quick_start_commands_run(budget, tmp_path, monkeypatch, capsys):
 def test_the_python_quick_start_of_the_docs_runs(budget, monkeypatch):
     import functools
 
+    import hifuku.gpu_backend
     import hifuku.params
+    from hifuku.cpu_backend import CpuBackend
     monkeypatch.chdir(ROOT)
+    # The block runs the CUDA engine.  It runs here on the CPU engine, as the
+    # commands above run with --device cpu, so that a machine without CUDA can
+    # run it.  The block imports CudaBackend when it runs, so it gets this one.
+    monkeypatch.setattr(hifuku.gpu_backend, "CudaBackend", CpuBackend)
     if budget == "short":
         # The block imports ArchiveParams from hifuku.params when it runs, so
         # it gets this one, which sets the survey length.

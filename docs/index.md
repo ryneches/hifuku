@@ -86,7 +86,8 @@ coordinates for joint analysis.
 ## Quick start
 
 The command line surveys a set of genes in one step. Run this in the
-`hifuku` folder that you cloned; the survey takes a few seconds. The genes
+`hifuku` folder that you cloned. On a GPU the survey takes a few seconds:
+about 4 s, start to finish, with the CUDA engine on an NVIDIA GB10. The genes
 are a run of the study [`synthetic-2d`](studies/synthetic-2d/README.md).
 
 ```
@@ -96,15 +97,14 @@ hifuku inspect survey.h5
 ```
 
 The Python API runs a survey and exposes the intermediate objects. This
-example surveys gene A on the chart of the three genes, with the CPU engine,
-which runs on every machine:
+example surveys gene A on the chart of the three genes, with the CUDA engine:
 
 ```python
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.backend import RunContext
-from hifuku.cpu_backend import CpuBackend
 from hifuku.driver import run_survey
+from hifuku.gpu_backend import CudaBackend
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
 from hifuku.substitution import jc69
@@ -121,12 +121,13 @@ context = RunContext(
     start_trees=[anchors[0]], triangle=AnchorTriangle.from_anchors(*anchors),
     taxon_table=taxa,
 )
-result = run_survey(CpuBackend(), context, ArchiveParams(seed=0))
+result = run_survey(CudaBackend(), context, ArchiveParams(seed=0))
 archive = result.archive                              # EliteArchive
 ```
 
-To run on a GPU, give `run_survey` a `CudaBackend` (from `hifuku.gpu_backend`)
-or a `WgslBackend` (from `hifuku.wgsl.backend`) in place of `CpuBackend`.
+On a GPU without CUDA, give `run_survey` a `WgslBackend` (from
+`hifuku.wgsl.backend`) in place of `CudaBackend`. A `CpuBackend` (from
+`hifuku.cpu_backend`) runs the same survey without a GPU.
 
 `archive` is an `EliteArchive`. Read its elites, coordinates, and surface with
 the accessors in the [Elite Archive (CPU)](api/archive.md) reference. The
@@ -136,9 +137,10 @@ archives land in one common frame.
 ## Requirements
 
 - Python 3.11 or later, on Linux or macOS
-- A GPU is optional. The CUDA engine needs an NVIDIA GPU. The WGSL engine
-  runs on a GPU through Metal, Vulkan or Direct3D 12. The CPU engine needs no
-  GPU.
+- A GPU. Hifuku is intended to run on a GPU. The CUDA engine needs an NVIDIA
+  GPU. The WGSL engine runs on other GPUs through Metal, Vulkan or Direct3D 12.
+  The CPU engine runs without a GPU. It is the reference that the GPU engines
+  are checked against, not the expected way to run a survey.
 - Install: `pip install -e .`, or `conda env create -f environment.yml`. The
   README gives the steps for each platform, including the HDF5 library on
   macOS.

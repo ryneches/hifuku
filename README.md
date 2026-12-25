@@ -100,7 +100,7 @@ runs from branch length only (0) to topology only (1).
    triple of anchor trees and keeps a small set of well-shaped charts that
    cover every gene.
 2. **Survey.** `hifuku survey` fills the archive of each gene on its chart, on
-   the GPU or on the CPU.
+   the GPU.
 3. **Store.** A survey file holds the elites, the charts, the alignments and the
    run parameters. Each record carries a seal, and `hifuku verify` checks them.
 4. **Compare genes.** Genes on different charts are compared by ordination of
@@ -110,6 +110,9 @@ runs from branch length only (0) to topology only (1).
 `hifuku run` does steps 1 and 2 in one command.
 
 ## Installation
+
+You need a GPU: an NVIDIA GPU for the CUDA engine, or another GPU that WebGPU
+reaches through Metal, Vulkan or Direct3D 12, for the WGSL engine.
 
 Hifuku is not on PyPI yet. Install it from source:
 
@@ -203,28 +206,32 @@ Engines:
 hifuku run and hifuku survey use the wgsl engine (--device auto).
 ```
 
-An engine that is not available is normal: a Mac has no CUDA, and a machine
-without a GPU uses the CPU engine. If a GPU engine that you expect is not
-available, the line for that engine says why.
+One engine that is not available is normal: a Mac has no CUDA. If a GPU
+engine that you expect is not available, the line for that engine says why.
+If neither GPU engine is available, hifuku uses the CPU engine.
 
 Installation is complete. Go on to the [Quick start](#quick-start).
 
 <details>
 <summary>About the engines</summary>
 
-Hifuku has three engines. The CUDA engine runs on an NVIDIA GPU. The WGSL
-engine runs on any GPU that WebGPU reaches, through Metal, Vulkan or Direct3D
-12. The CPU engine runs anywhere, more slowly. `--device auto`, the default,
-uses CUDA when it is there, then a GPU through WebGPU, then the CPU. To choose
-one engine, give `--device cuda`, `--device wgsl` or `--device cpu`.
+Hifuku is intended to run on a GPU, and it has two GPU engines. The CUDA
+engine runs on an NVIDIA GPU. The WGSL engine runs on any GPU that WebGPU
+reaches, through Metal, Vulkan or Direct3D 12. The third engine runs on the
+CPU. It is the reference that the GPU engines are checked against, and it
+is slower. It is not the expected way to run a survey. `--device auto`, the
+default, uses CUDA when it is there, then a GPU through WebGPU, then the CPU.
+To choose one engine, give `--device cuda`, `--device wgsl` or
+`--device cpu`.
 
 </details>
 
 ## Quick start
 
 In the `hifuku` folder that you cloned, survey three small simulated genes,
-then read the result. The survey takes a few seconds. The genes are a run of
-the study `studies/synthetic-2d/`.
+then read the result. On a GPU the survey takes a few seconds: about 4 s,
+start to finish, with the CUDA engine on an NVIDIA GB10. The genes are a run
+of the study `studies/synthetic-2d/`.
 
 ```
 GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
