@@ -138,13 +138,23 @@ export function createNavigation(deps) {
    * Tell the page state that a go failed in its build or in its show.  The
    * runner of the restore effect writes the readout of the failure after it
    * shows the address shown before.  With no address shown before, the
-   * readout of the failure is written here.
-   * @param {{text: string, urgent: boolean}} readout
+   * readout of the failure is written here, and the navigation holds no
+   * data set and no address again.
+   * @param {{text: string, urgent: boolean}|null} readout
    */
   function goFailed(readout) {
+    // The handoff of the readout to the restore runner works because the
+    // dispatch runs that runner before it returns.  goFailed always runs
+    // after an await of a go, thus never inside another dispatch, where the
+    // runner would wait in the queue.
     failure = readout;
     const page = deps.page();
     page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED" } : { type: "SHOW_FAILED" });
+    if (page.state.shown === null) {
+      shown = null;
+      dataset = null;
+      built = null;
+    }
     if (failure !== null) view.readout(failure.text, failure.urgent);
     failure = null;
   }
@@ -158,11 +168,11 @@ export function createNavigation(deps) {
    */
   function goVia(address) {
     if (going !== null) return;
-    /** @type {{text: string, urgent: boolean}} */
-    let readout = { text: "", urgent: false };
+    /** The readout of the failure of the go, or null.  @type {{text: string, urgent: boolean}|null} */
+    let readout = null;
     going = (async () => {
       try {
-        readout = await goTo(address) ?? readout;
+        readout = await goTo(address) ?? null;
       } catch (error) {
         readout = { text: `The page could not do that: ${messageOf(error)}`, urgent: false };
       } finally {
@@ -374,10 +384,13 @@ export function createNavigation(deps) {
   const runners = {
     build: (effect) => goVia(effect.address),
     show: (effect) => goVia(effect.address),
-    // The address shown before shows again, with its kept survey, and then
-    // the readout of the failure of the go.  A go that failed after it
-    // changed the address shown gets the address and the data set of the
-    // page state back.
+    // The address shown before shows again, and then the readout of the
+    // failure of the go.  A go that failed after it changed the address
+    // shown gets the address and the data set of the page state back.  The
+    // address shows its kept survey, as a go shows it.  An address with no
+    // kept survey, or with a kept survey that the address refuses, shows
+    // its chart with no survey.  Thus Illuminate starts on the framework of
+    // the address shown.
     restore: (effect) => {
       const readout = failure;
       failure = null;
@@ -389,7 +402,10 @@ export function createNavigation(deps) {
         view.metric(metric);
         view.fillSelectors(built, effect.address);
         const entry = store.get(effect.address);
-        if (entry) await showKept(entry);
+        const refused = entry ? attachRefusal(entry, { dataset: id, metric, baseDigest: built.framework_digest })
+          : null;
+        if (entry && refused === null) await showKept(entry);
+        else await view.showFramework(await deps.withChart(built, effect.address.chart.split("+")));
         if (readout !== null) view.readout(readout.text, readout.urgent);
       });
     },

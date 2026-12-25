@@ -90,8 +90,13 @@ function setup({ failQuartet = false } = {}) {
       view.kept.push({ entry, kind });
       view.readout(`kept ${kind}`);
     },
-    /** @param {string} text */
-    readout(text) { view.readouts.push(text); },
+    /** Whether a screen reader heard the last readout at once. */
+    urgent: false,
+    /** @param {string} text @param {boolean} [urgent] */
+    readout(text, urgent = false) {
+      view.readouts.push(text);
+      view.urgent = urgent;
+    },
     said: () => view.readouts.at(-1) ?? "",
     /** @param {import("../../docs/app/store.js").Metric} [value] */
     metric(value) {
@@ -262,7 +267,43 @@ describe("the navigation runners", () => {
     expect(view.filled).toEqual(A);
     expect(view.said()).toBe("The chart search failed: the quartet build failed The survey was saved and paused. "
       + "Resume goes on with it.");
+    expect(view.urgent).toBe(true);
   });
+
+  test("a failed build from an address with no kept survey shows the chart of that address again", async () => {
+    const { store, counts, view, nav, page, open } = setup({ failQuartet: true });
+    await open(X);
+    const A = /** @type {Address} */ (nav.shown);
+    const base = store.builtFramework(A.dataset, A.metric);
+    // The view shows another framework, as after a show that failed late.
+    view.framework = { framework_digest: "another chart" };
+    const charts = counts.charts;
+    page.dispatch({ type: "SELECT", address: { ...A, metric: "quartet" } });
+    await until(() => page.state.target === null && view.framework === base);
+    expect(page.state).toMatchObject({ shown: A, survey: "none", entry: "none", data: "held" });
+    expect(counts.charts).toBe(charts + 1);
+    expect(view.kept).toEqual([]);
+    expect(view.said()).toBe("The chart search failed: the quartet build failed");
+    expect(view.urgent).toBe(true);
+  });
+
+  test("a failed build from an address whose kept survey the address refuses shows the address with no survey",
+    async () => {
+      const { store, view, nav, page, open, go } = setup({ failQuartet: true });
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      const B = { ...A, gene: "g2" };
+      const base = store.builtFramework(A.dataset, A.metric);
+      store.put(keptAt(B, { framework_digest: "another base" }));
+      await go(B);
+      expect(page.state).toMatchObject({ shown: B, survey: "none" });
+      view.framework = null;
+      page.dispatch({ type: "SELECT", address: { ...B, metric: "quartet" } });
+      await until(() => page.state.target === null && view.framework !== null);
+      expect(page.state).toMatchObject({ shown: B, survey: "none", entry: "none" });
+      expect(view.kept).toEqual([]);
+      expect(view.framework).toBe(base);
+    });
 
   test("a Restart of a survey saved by a leave whose go failed keeps the saved entry until the new leg opens",
     async () => {
@@ -292,6 +333,46 @@ describe("the navigation runners", () => {
       expect(page.state).toMatchObject({ survey: "running", leg: 3 });
       expect(store.get(A)).toMatchObject({ state: "running", result: null, saved: null, leg: 3 });
     });
+
+  test("Illuminate on an ended survey that shows again after a failed go keeps the ended entry until the new leg "
+    + "opens", async () => {
+    const { store, legs, opens, view, nav, page, open } = setup({ failQuartet: true });
+    await open(X);
+    const A = /** @type {Address} */ (nav.shown);
+    page.dispatch({ type: "PRIMARY" });
+    page.dispatch({ type: "SELECT", address: { ...A, metric: "quartet" } });
+    // The leg ends with no state to go on from, so the page keeps it ended.
+    const result = { stopReason: "other", elites: [], history: [[0], [10]], carry: null };
+    legs.outcome = legs.left = { task: { task_digest: "t" }, result, saved: null };
+    page.dispatch({ type: "LEG_ENDED", leg: 1, carried: false, resumable: false, why: "other" });
+    page.dispatch({ type: "SAVED", leg: 1, saved: false });
+    await until(() => page.state.target === null && view.kept.length > 0);
+    expect(page.state).toMatchObject({ shown: A, survey: "ended", entry: "kept" });
+    const ended = store.get(A);
+    expect(ended).toMatchObject({ state: "ended", result, leg: 1 });
+    opens.hold = true;
+    page.dispatch({ type: "PRIMARY" });
+    expect(page.state).toMatchObject({ survey: "opening", leg: 2 });
+    expect(store.get(A)).toBe(ended);
+    page.dispatch({ type: "OPENED", leg: 2 });
+    expect(store.get(A)).toMatchObject({ state: "running", result: null, leg: 2 });
+  });
+
+  test("a go on the first load that fails after it changed the address holds no address, and the same files "
+    + "open again", async () => {
+    const { view, nav, page, open } = setup();
+    const fill = view.fillSelectors;
+    view.fillSelectors = () => { throw new Error("the Gene list failed"); };
+    await open(X);
+    expect(page.state).toMatchObject({ shown: null, target: null, data: "empty" });
+    expect([nav.shown, nav.dataset, nav.built]).toEqual([null, null, null]);
+    expect(view.said()).toBe("The page could not do that: the Gene list failed");
+    view.fillSelectors = fill;
+    await open(X);
+    expect(page.state.shown).not.toBe(null);
+    expect(nav.shown).toEqual(page.state.shown);
+    expect(view.filled).toEqual(page.state.shown);
+  });
 
   test("a go that fails with an error of the view shows the address shown before again, with its kept survey",
     async () => {
