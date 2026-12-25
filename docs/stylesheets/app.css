@@ -129,9 +129,10 @@
 .hifuku-app .menu button[disabled] { color: var(--hf-muted); opacity: 0.6; cursor: default; }
 .hifuku-app .menu button:hover:not([disabled]) { background: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent); }
 .hifuku-app:not([data-compact="true"]) .menu .menu-run { display: none; }
-/* With no data: no pickers, no menu, and in the chart area the caption and
-   the two ways in. */
-.hifuku-app.empty .pickers, .hifuku-app.empty .picker, .hifuku-app.empty .more,
+/* With no data: no Gene or Chart, no menu, and in the chart area the caption
+   and the two ways in.  The Metric shows, as the next data set opens under
+   it. */
+.hifuku-app.empty .pickers > :not(.metric-picker), .hifuku-app.empty .picker, .hifuku-app.empty .more,
 .hifuku-app.empty .view-switch, .hifuku-app.empty .gene-pin, .hifuku-app.empty .canvas .chart { visibility: hidden; }
 .hifuku-app .empty-state { display: none; }
 .hifuku-app.empty .empty-state { display: grid; position: absolute; inset: 0; z-index: 3; place-content: center;
@@ -391,7 +392,7 @@
 .hifuku-app[data-layout="sheet"] .statusbar .status { display: none; }
 
 /* ---- A compact window, in either layout ---- */
-/* One row of commands: a picker button for the example and the gene, the
+/* One row of commands: a picker button for the metric, the gene and the chart, the
    primary button, and a menu for Restart and Download. */
 .hifuku-app[data-compact="true"] .controls { flex-wrap: nowrap; gap: 0.5rem; padding: 0.4rem 0.6rem; }
 .hifuku-app[data-compact="true"] .picker { display: flex; align-items: center; gap: 0.3rem; min-width: 0;

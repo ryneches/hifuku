@@ -77,6 +77,19 @@ export function nextState(state, event) {
 }
 
 /**
+ * The state in which a kept survey opens when the reader goes to its
+ * address: the state in which the survey was kept.  The page goes to an
+ * address from "ready" only, so any other state throws.
+ * @param {RunState} state
+ * @param {"paused"|"finished"|"ended"} kept
+ * @returns {RunState}
+ */
+export function openKept(state, kept) {
+  if (state !== "ready") throw new Error(`a kept survey opens only from ready, and this run is ${state}`);
+  return kept;
+}
+
+/**
  * The settings of the leg that Continue starts, by why the run stopped, so
  * that one press carries the run on.  A run that halted goes on with the
  * halt off: the survey has met the halt rule, and would meet it again at

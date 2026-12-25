@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { continueSettings, controlsFor, nextState } from "../../docs/app/controls.js";
+import { continueSettings, controlsFor, nextState, openKept } from "../../docs/app/controls.js";
 
 test("each state has its primary label and its enabled controls", () => {
   expect(controlsFor("ready")).toEqual({ primary: { label: "Illuminate", enabled: true, animated: false },
@@ -58,6 +58,13 @@ test("a new selection during a run saves the survey at the next checkpoint, and 
   expect(nextState("saving", "select")).toBe("ready");
   expect(nextState("saving", "ended")).toBe("ended");
   expect(() => nextState("saving", "leave")).toThrow(/saving/);
+});
+
+test("a kept survey opens in its kept state, and only from ready", () => {
+  for (const kept of /** @type {const} */ (["paused", "finished", "ended"])) {
+    expect(openKept("ready", kept)).toBe(kept);
+  }
+  expect(() => openKept("running", "paused")).toThrow(/running/);
 });
 
 test("Continue after a halt runs on to the budget, with the halt off", () => {
