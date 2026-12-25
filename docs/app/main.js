@@ -1652,10 +1652,9 @@ async function main() {
     lastResult = null;
     if (!current) return null;
     if (state === "running" || state === "stopping" || state === "paused") {
+      // A leave during a pause ends the wait at once, and the save follows.
       pause.leave();
-      // A paused run has no checkpoint to wait for: the leave ends the pause
-      // at once.
-      if (state !== "paused") move("leave");
+      move("leave");
       readout.textContent = "Saving the survey at the next checkpoint...";
     }
     const outcome = await current.catch(() => undefined);

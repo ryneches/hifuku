@@ -6,8 +6,8 @@
  * finished: the run stopped at its halt or its budget, and Continue carries
  * it on.  ended: the run cannot be carried on (it failed, or the device was
  * lost), and only a new run can follow.  saving: the reader chose another
- * gene or chart during the run, and the page waits for the next checkpoint
- * to save the survey.
+ * gene or chart during the run or its pause, and the page saves the
+ * survey, at the next checkpoint of a run that goes on.
  * @typedef {"ready"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"} RunState
  */
 /** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"|"leave"} RunEvent */
@@ -47,7 +47,8 @@ const NEXT = {
   // fails before the save ends.
   saving: { select: "ready", ended: "ended" },
   // A run can end during a pause, when the device is lost.
-  paused: { primary: "running", restart: "running", select: "ready", finished: "finished", ended: "ended" },
+  paused: { primary: "running", restart: "running", select: "ready", leave: "saving", finished: "finished",
+    ended: "ended" },
   // Continue carries the run on; Restart begins it again.
   finished: { primary: "running", restart: "running", select: "ready" },
   ended: { primary: "running", select: "ready" },

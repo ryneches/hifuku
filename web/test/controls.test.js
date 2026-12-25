@@ -54,6 +54,7 @@ test("restart and a new selection discard a paused or finished run", () => {
 test("a new selection during a run saves the survey at the next checkpoint, and then shows the selection", () => {
   expect(nextState("running", "leave")).toBe("saving");
   expect(nextState("stopping", "leave")).toBe("saving");
+  expect(nextState("paused", "leave")).toBe("saving");
   expect(nextState("saving", "select")).toBe("ready");
   expect(nextState("saving", "ended")).toBe("ended");
   expect(() => nextState("saving", "leave")).toThrow(/saving/);
