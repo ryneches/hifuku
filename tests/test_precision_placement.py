@@ -68,7 +68,9 @@ def test_the_newton_step_count_meets_its_condition():
     # chosen count brings it below.  A device whose inverseSqrt is more accurate
     # cannot show this, so the count is checked here.
     from hifuku.constants import FF_RSQRT_NEWTON_STEPS
-    e = (1 + 2 * 2.0 ** -23 * math.sqrt(2)) * (1 + 2.0 ** -24 * (1 + 2.0 ** -22)) - 1
+    from hifuku.precision import FLOAT32_UNIT_ROUNDOFF as u
+    # 2 ULP of a result near 1 is 4u, and the start lies within 2 ULP.
+    e = (1 + 4 * u * math.sqrt(2)) * (1 + u * (1 + 4 * u)) - 1
     errors = [e]
     for _ in range(FF_RSQRT_NEWTON_STEPS):
         e = 1.5 * e * e + 0.5 * e ** 3

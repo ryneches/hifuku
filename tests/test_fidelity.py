@@ -658,12 +658,13 @@ def test_the_record_measure_keeps_its_values_that_ties_do_not_change(
     from fractions import Fraction
 
     from hifuku.constants import FIDELITY_EXACT_MAX, FIDELITY_SAMPLE
-    from hifuku.fidelity import _rows, measure_record
+    from hifuku.fidelity import measure_record, sampled_rows
     from hifuku.ordination import split_coordinates
     from hifuku.precision import (coordinate_distance_error, gram_squared_distance_error,
                                   neighborhood_measure_error, order_statistic_error,
                                   ratio_error, root_error, split_coordinate_error,
                                   spread_error)
+    from tests.tolerances import two_readings
 
     survey = Survey.load(_PINNED_SURVEY, verify=False)
     records = [rec for _run, rec in survey.records()]
@@ -689,21 +690,21 @@ def test_the_record_measure_keeps_its_values_that_ties_do_not_change(
         spread_x, spread_v = _spread_of(X), _spread_of(V)
         bound = ratio_error(spread_x, spread_error(X, spread_x),
                             spread_v, spread_error(V, spread_v, eps))
-        assert abs(m.squared_distance_kept - kept) <= 2 * bound
+        assert abs(m.squared_distance_kept - kept) <= two_readings(bound)
         bound = order_statistic_error(0.0, float(np.abs(z).max()))
-        assert abs(m.z_median - z_median) <= 2 * bound
-        assert abs(m.z_p90 - z_p90) <= 2 * bound
+        assert abs(m.z_median - z_median) <= two_readings(bound)
+        assert abs(m.z_p90 - z_p90) <= two_readings(bound)
         bound = order_statistic_error(tree_error, largest)
-        assert abs(m.cell_median - cell_median) <= 2 * bound
-        assert abs(m.cell_p90 - cell_p90) <= 2 * bound
+        assert abs(m.cell_median - cell_median) <= two_readings(bound)
+        assert abs(m.cell_p90 - cell_p90) <= two_readings(bound)
         # The pairs of distance_median, and the lower of its order statistics.
-        sampled = _rows(n, kwargs.get("exact_max", FIDELITY_EXACT_MAX),
-                        kwargs.get("sample", FIDELITY_SAMPLE), int(rec.seed))
+        sampled = sampled_rows(n, kwargs.get("exact_max", FIDELITY_EXACT_MAX),
+                               kwargs.get("sample", FIDELITY_SAMPLE), int(rec.seed))
         pairs = (tree[np.triu_indices(n, 1)] if sampled.size == n
                  else tree[sampled][np.arange(n)[None, :] != sampled[:, None]])
         middle = np.sort(pairs)[(pairs.size - 1) // 2] - tree_error
         bound = order_statistic_error(root_error(tree_sq_error, middle, largest), largest)
-        assert abs(m.distance_median - median) <= 2 * bound
+        assert abs(m.distance_median - median) <= two_readings(bound)
 
         c = Fraction(2, n * k * (2 * n - 3 * k - 1)) * n / m.rows
         allowances = _tie_allowances(tree, tree_error, tree_sq_error,

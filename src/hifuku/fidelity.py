@@ -78,7 +78,7 @@ from hifuku.constants import (
 __all__ = ["ChartFidelity", "chart_fidelity", "distance_fidelity", "distance_pairs",
            "measure_record",
            "minimum_spanning_tree", "minimum_spanning_tree_of_distances",
-           "mst_extension"]
+           "mst_extension", "sampled_rows"]
 
 
 @dataclass(frozen=True)
@@ -314,7 +314,7 @@ def chart_fidelity(V, X, z, *, places=None, cell=None,
     n = V.shape[0]
     X, z, places = _checked(n, "coordinate rows", X, z, places)
     tree_spread = _spread(V)
-    rows = _rows(n, exact_max, sample, seed)
+    rows = sampled_rows(n, exact_max, sample, seed)
     return _fidelity(_coordinate_rows(V), _coordinate_pairs(V), tree_spread,
                      X, z, places, cell, k, rows, result_digest)
 
@@ -398,7 +398,7 @@ def distance_fidelity(pair_distances, X, z, *, places=None, cell=None,
     X = np.asarray(X, dtype=np.float64)
     n = X.shape[0]
     X, z, places = _checked(n, "chart positions", X, z, places)
-    rows = _rows(n, exact_max, sample, seed)
+    rows = sampled_rows(n, exact_max, sample, seed)
     if rows.size == n:
         i, j = np.triu_indices(n, 1)
         d = np.asarray(pair_distances(np.column_stack([i, j])), dtype=np.float64)
@@ -475,9 +475,28 @@ def distance_pairs(n: int, exact_max: int = QUARTET_FIDELITY_EXACT_MAX,
     return sample * n
 
 
-def _rows(n, exact_max, sample, seed):
-    """Every elite up to ``exact_max`` elites; above it, a simple random
-    sample of ``sample`` elites, sorted, from ``seed``."""
+def sampled_rows(n: int, exact_max: int, sample: int, seed: int) -> np.ndarray:
+    """Return the elites whose distances to every elite a fidelity measure reads.
+
+    Up to ``exact_max`` elites this is every elite.  Above it, it is a simple
+    random sample of ``sample`` elites, sorted, from the generator ``seed``.
+    :func:`chart_fidelity` and :func:`distance_fidelity` take their rows from
+    this function.
+
+    Parameters
+    ----------
+    n : int
+        The number of elites.
+    exact_max, sample : int
+        As for :func:`distance_fidelity`.
+    seed : int
+        The seed of the sample.
+
+    Returns
+    -------
+    numpy.ndarray
+        int64, the sorted indices of the rows.
+    """
     if n <= exact_max or sample >= n:
         return np.arange(n)
     rng = np.random.default_rng(seed)

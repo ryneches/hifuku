@@ -328,6 +328,8 @@ The `walker_moves` workload of `scripts/bench.py` times the moves.
 
 ::: hifuku.precision.weighted_product_log_error
 
+::: hifuku.precision.engine_total_difference_error
+
 ## Resident buffers
 
 A survey keeps its walkers, its elite pool and its counters on the device for

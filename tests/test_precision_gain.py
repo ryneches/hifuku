@@ -7,7 +7,7 @@ from fractions import Fraction
 import numpy as np
 
 from hifuku.constants import GAIN_FIXED_BITS
-from hifuku.precision import gain_error, gain_is_exact
+from hifuku.precision import UNIT_ROUNDOFF, gain_error, gain_is_exact, gamma_bound
 
 SCALE = 2.0 ** GAIN_FIXED_BITS
 
@@ -79,7 +79,7 @@ def test_the_range_needs_both_magnitudes_and_a_small_difference():
 
 
 def test_the_bound_is_one_unit_per_improvement_plus_the_float64_sum():
-    u = 2.0 ** -53
+    u = UNIT_ROUNDOFF["float64"]
     assert gain_error(1, 0.0) == 2.0 ** -GAIN_FIXED_BITS
     n, s = 1000, 1.0e5
-    assert gain_error(n, s) == n * 2.0 ** -GAIN_FIXED_BITS + n * u / (1 - n * u) * s
+    assert gain_error(n, s) == n * 2.0 ** -GAIN_FIXED_BITS + gamma_bound(n, u) * s

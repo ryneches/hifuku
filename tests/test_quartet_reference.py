@@ -30,20 +30,20 @@ import pytest
 
 from hifuku.constants import QUARTET_RHO, QUARTET_SALT, QUARTET_X_STAR
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (ARITHMETIC_ERROR, quartet_distance_error,
-                              quartet_squared_distance_error)
+from hifuku.precision import (ARITHMETIC_ERROR, FLOAT64_UNIT_ROUNDOFF, gamma_bound,
+                              quartet_distance_error, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import leaf_value, read_tree
 from hifuku.wgsl.xoroshiro import _splitmix64
 from tests.quartet_oracle import QuartetOracle, oracle_column
 
-U64 = 2.0 ** -53            # unit roundoff of float64
+U64 = FLOAT64_UNIT_ROUNDOFF
 KAPPA = 0.5 * math.log2(3.0) - 1.0 / 3.0   # JSD of resolved against unresolved
 
 
 def gamma(k: int) -> float:
-    """``gamma_k = k u / (1 - k u)`` in float64.  Ref: higham2002accuracy."""
-    return k * U64 / (1.0 - k * U64)
+    """``gamma_k`` in float64 (:func:`hifuku.precision.gamma_bound`)."""
+    return gamma_bound(k, U64)
 
 
 # -- rounding bounds ---------------------------------------------------------

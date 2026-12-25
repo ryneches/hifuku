@@ -143,6 +143,7 @@ def _agree_treespace(committed, current, where):
     from hifuku.precision import (HOST_TRIG_ERROR, UNIT_ROUNDOFF, addition_error,
                                   coordinate_distance_error, ratio_error,
                                   split_coordinate_error, tree_length_error)
+    from tests.tolerances import two_readings
     u = UNIT_ROUNDOFF["float64"]
     _same_apart_from(committed, current, ("cases",), where)
     assert len(committed["cases"]) == len(current["cases"]), where
@@ -153,13 +154,14 @@ def _agree_treespace(committed, current, where):
         V = np.array(a["coords"]).reshape(n, width)
         eps = split_coordinate_error(max(width // 2, 1))
         assert np.all(np.abs(np.array(b["coords"]) - np.array(a["coords"]))
-                      <= 2 * eps / (1 - eps) * np.abs(np.array(a["coords"]))), f"{case}['coords']"
+                      <= two_readings(eps / (1 - eps) * np.abs(np.array(a["coords"])))), \
+            f"{case}['coords']"
 
         xy = np.array(a["xy"]).reshape(n, 2)
         offset_error = (HOST_TRIG_ERROR + u + HOST_TRIG_ERROR * u) * 0.01 * (1 + u)
         element = np.array([[addition_error(eps * abs(v) / (1 - eps), offset_error, t)
                              for v, t in zip(rv, rt)] for rv, rt in zip(V[:, :2], xy)])
-        assert np.all(np.abs(np.array(b["xy"]).reshape(n, 2) - xy) <= 2 * element), \
+        assert np.all(np.abs(np.array(b["xy"]).reshape(n, 2) - xy) <= two_readings(element)), \
             f"{case}['xy']"
 
         tree_error = coordinate_distance_error(V, eps)
@@ -179,7 +181,7 @@ def _agree_treespace(committed, current, where):
         own = _tree_length(xy, minimum_spanning_tree(xy))
         bound = ratio_error(on_map, tree_length_error(n - 1, chart_error, on_map),
                             own, tree_length_error(n - 1, chart_error, own))
-        assert abs(b["extension"] - expected) <= 2 * bound, f"{case}['extension']"
+        assert abs(b["extension"] - expected) <= two_readings(bound), f"{case}['extension']"
 
 
 @pytest.mark.parametrize("name", sorted(_WRITER.FIXTURES))

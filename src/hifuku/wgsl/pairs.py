@@ -126,15 +126,14 @@ def pair_squared_bounds(metric, trees, squared) -> np.ndarray:
     np.ndarray
         float64, the same shape as ``squared``.
     """
-    from hifuku.precision import UNIT_ROUNDOFF, quartet_squared_distance_error
-    from hifuku.precision.bounds import _gamma
+    from hifuku.precision import UNIT_ROUNDOFF, gamma_bound, quartet_squared_distance_error
     trees = list(trees)
     squared = np.asarray(squared, dtype=np.float64)
     n = len(metric.sample)
     i, j = np.triu_indices(len(trees), 1)
     nodes = np.array([t.n_nodes for t in trees], dtype=np.int64)
     edges = np.maximum(nodes[i], nodes[j]) - 1
-    gamma = _gamma(3, UNIT_ROUNDOFF["float64"])
+    gamma = gamma_bound(3, UNIT_ROUNDOFF["float64"])
     bound = np.empty(len(squared), dtype=np.float64)
     for p, (d2, e) in enumerate(zip(squared, edges)):
         host = quartet_squared_distance_error(n, "float64", d2, int(e), metric.rho)

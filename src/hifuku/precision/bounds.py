@@ -116,7 +116,7 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     for anchor in anchors:
         _set_global_leaf_indices(anchor, taxon_table)
     w = float(triangle.tree_metric.w)
-    readings = [_anchor_reading(tree, anchor, w) for anchor in anchors]
+    readings = [anchor_reading(tree, anchor, w) for anchor in anchors]
 
     errors = {kind: [_squared_distance_error(r, kind) for r in readings]
               for kind in FLOAT_TYPES}
@@ -128,14 +128,67 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     return z * z, bound
 
 
-def _gamma(k, unit):
-    """``gamma_k = k u / (1 - k u)``.  Ref: higham2002accuracy (Lemma 3.1)."""
+def gamma_bound(k: int, unit: float) -> float:
+    """Return ``gamma_k = k u / (1 - k u)``, the relative bound of k roundings.
+
+    A product of k factors ``(1 + delta_i)^(+-1)`` with each
+    ``|delta_i| <= u`` is ``1 + theta`` with ``|theta| <= gamma_k``.  A
+    recursive sum of k + 1 terms therefore errs by at most ``gamma_k`` times
+    the sum of their absolute values.  A count below zero counts as zero.
+
+    Parameters
+    ----------
+    k : int
+        The number of roundings.
+    unit : float
+        The unit roundoff u.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If ``k u`` reaches 1, where the bound does not hold.
+
+    Ref: higham2002accuracy (Lemma 3.1).
+    """
     k = max(k, 0)
     if k * unit >= 1.0:
         raise ValueError(
             f"a sum of {k} terms at unit roundoff {unit} has no rounding "
             f"bound of this form, because k u reaches 1.")
     return k * unit / (1.0 - k * unit)
+
+
+def sum_difference_error(terms: int, first: str = "float32",
+                         second: str = "float64") -> float:
+    """Return the relative bound on the difference of one recursive sum of
+    nonnegative terms at two precisions.
+
+    Each sum is within ``gamma_(terms)`` of the exact sum at its own unit
+    roundoff, relative to the exact sum.  The two sums therefore differ by at
+    most ``gamma_(terms)(u_first) + gamma_(terms)(u_second)`` times the exact
+    sum.  A quartet column, which is a sum of the edge lengths of a path,
+    differs between a device and the host by at most this bound.
+
+    Parameters
+    ----------
+    terms : int
+        The number of roundings of each sum, one fewer than the number of
+        terms.
+    first, second : str
+        The two precisions, keys of ``UNIT_ROUNDOFF``.
+
+    Returns
+    -------
+    float
+
+    Ref: higham2002accuracy (Lemma 3.1).
+    """
+    return (gamma_bound(terms, UNIT_ROUNDOFF[first])
+            + gamma_bound(terms, UNIT_ROUNDOFF[second]))
 
 
 def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float) -> float:
@@ -168,7 +221,7 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
     """
     internal = n_leaves - 1
     count = internal * (2 * n_states + 3) + n_states + 1
-    g = _gamma(count, UNIT_ROUNDOFF[kind])
+    g = gamma_bound(count, UNIT_ROUNDOFF[kind])
     if g >= 1.0:
         raise ValueError(
             f"a pruning of {n_leaves} taxa and {n_states} states has no rounding "
@@ -176,7 +229,7 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
     # The float64 terms of an engine have absolute values that sum to at most
     # 3 |l| + 2 N log 2 + 1: the WGSL exponent term can be positive.
     spread = 3.0 * magnitude + 2.0 * internal * math.log(2.0) + 1.0
-    return -math.log1p(-g) + _gamma(internal + 2, UNIT_ROUNDOFF["float64"]) * spread
+    return -math.log1p(-g) + gamma_bound(internal + 2, UNIT_ROUNDOFF["float64"]) * spread
 
 
 def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
@@ -211,9 +264,54 @@ def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
     # reference terms, and the group logs with the exponent term.
     v = UNIT_ROUNDOFF["float64"]
     weighted = float(np.dot(weights, magnitudes))
-    host = (_gamma(len(weights) + 3, v) * (weighted + 2.0 * math.log(2.0) * weights.sum())
-            + _gamma(groups + 3, v) * (weighted + 2.0 * groups))
+    host = (gamma_bound(len(weights) + 3, v) * (weighted + 2.0 * math.log(2.0) * weights.sum())
+            + gamma_bound(groups + 3, v) * (weighted + 2.0 * groups))
     return device + host
+
+
+def engine_total_difference_error(n_leaves: int, n_states: int, kind: str, weights,
+                                  pattern_logs, workgroup: int) -> float:
+    """Return a bound on the difference of the WGSL total log-likelihood and the
+    total of the CPU or CUDA engine, for the same tree, model and alignment.
+
+    The bound is the sum of three parts:
+
+    1. Each engine's site log-likelihood ``l_p`` is within
+       :func:`pruning_log_error` of the exact value at precision ``kind``.  The
+       two engines therefore differ by twice that bound at each pattern, and
+       the totals by the weighted sum of these differences.
+    2. The WGSL engine forms its total as a weighted product, within
+       :func:`weighted_product_log_error` of the float64 sum of ``w_p l_p``.
+    3. The other engine forms the float64 sum of ``w_p l_p`` recursively,
+       within ``gamma_(P+1)(u64) sum w_p |l_p|`` for P patterns.
+
+    Parameters
+    ----------
+    n_leaves, n_states : int
+        The taxa of the tree and the states of the model.
+    kind : str
+        The coarser precision of the partial likelihoods of the two engines.
+    weights : array_like
+        The pattern weights ``w_p``, nonnegative integers.
+    pattern_logs : array_like
+        The site log-likelihoods ``l_p`` of one engine.
+    workgroup : int
+        The workgroup size of the WGSL product kernel.
+
+    Returns
+    -------
+    float
+
+    Ref: higham2002accuracy (Lemma 3.1).
+    """
+    weights = np.asarray(weights)
+    magnitudes = np.abs(np.asarray(pattern_logs, dtype=np.float64))
+    per = [2 * pruning_log_error(n_leaves, n_states, kind, abs(x)) for x in pattern_logs]
+    real = weights.astype(np.float64)
+    return (float(np.dot(real, per))
+            + weighted_product_log_error(weights.astype(np.uint32), magnitudes, workgroup)
+            + gamma_bound(len(magnitudes) + 1, UNIT_ROUNDOFF["float64"])
+            * float(np.dot(real, magnitudes)))
 
 
 def ff_expm1_error() -> tuple:
@@ -233,7 +331,7 @@ def ff_expm1_error() -> tuple:
     ln2 = math.log(2.0)
     k_max = math.floor(abs(FF_EXPM1_FLOOR) / ln2 + 0.5)
     # k is rounded from a float32 product, so |r| can pass ln 2 / 2 a little.
-    r_max = ln2 / 2.0 + abs(FF_EXPM1_FLOOR) * _gamma(3, UNIT_ROUNDOFF["float32"])
+    r_max = ln2 / 2.0 + abs(FF_EXPM1_FLOOR) * gamma_bound(3, UNIT_ROUNDOFF["float32"])
 
     def delta_r(k):
         return abs(k) * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * r_max
@@ -434,7 +532,7 @@ def gain_error(n_improvements: int, magnitude: float) -> float:
     Ref: higham2002accuracy (Lemma 3.1, section 4.2).
     """
     return (n_improvements * 2.0 ** -GAIN_FIXED_BITS
-            + _gamma(n_improvements, UNIT_ROUNDOFF["float64"]) * magnitude)
+            + gamma_bound(n_improvements, UNIT_ROUNDOFF["float64"]) * magnitude)
 
 
 def transition_matrix_error(terms: float, kind: str, n_states: int,
@@ -460,7 +558,7 @@ def transition_matrix_error(terms: float, kind: str, n_states: int,
     """
     if kind == "float64":
         v = UNIT_ROUNDOFF["float64"]
-        g = _gamma(n_states + 5, v)
+        g = gamma_bound(n_states + 5, v)
         # The rounding of lambda t, at most |x| e^x v <= v / e for each term.
         return g * terms + coefficients * v * (1.0 + 2.0 * v) * (1.0 + g) / math.e
     if kind != "float-float":
@@ -562,9 +660,9 @@ def model_transition_error(model, t: float, form: str = "exp") -> np.ndarray:
         raise ValueError(f"the eigenvectors depart from orthogonality by {tau}, and "
                          f"the bound needs less than 1")
     u = UNIT_ROUNDOFF["float64"]
-    g = _gamma(6 * n + 4, u)
+    g = gamma_bound(6 * n + 4, u)
     sigma = g / (1.0 - g) * s
-    rho = _gamma(6, u)
+    rho = gamma_bound(6, u)
     eta = phi + sigma + tau * (s + l)
     B = tau * (1.0 + math.sqrt(1.0 + tau)) * math.exp(lam_plus * t) + t * eta * math.exp(eta * t)
     R = np.outer(model.inv_sqrt_pi, model.sqrt_pi) / (1.0 - rho)
@@ -592,7 +690,7 @@ def form_difference(model) -> np.ndarray:
     eye = np.eye(model.n_states)
     omega = R * (model.U @ model.U.T) - eye
     C = R * (np.abs(model.U) @ np.abs(model.U).T)
-    return np.abs(omega) + _gamma(model.n_states + 3, UNIT_ROUNDOFF["float64"]) * (C + eye)
+    return np.abs(omega) + gamma_bound(model.n_states + 3, UNIT_ROUNDOFF["float64"]) * (C + eye)
 
 
 def walker_product_log_error(weights, workgroup: int) -> float:
@@ -660,16 +758,76 @@ def walker_fitness_error(n_leaves: int, n_states: int, kind: str, weights, magni
     pruning = 2.0 * sum(w * pruning_log_error(n_leaves, n_states, kind, m)
                         for w, m in zip(weights, magnitudes))
     count = 1 + math.ceil(len(weights) / cuda_threads) + math.ceil(math.log2(cuda_threads))
-    cuda_sum = _gamma(count, UNIT_ROUNDOFF["float64"]) * total
+    cuda_sum = gamma_bound(count, UNIT_ROUNDOFF["float64"]) * total
     bound = (pruning + matrix_shift + walker_product_log_error(weights, workgroup)
              + fitness_log_error(total) + cuda_sum)
     # Half a float32 unit of each fitness.
     return bound + float(np.spacing(np.float32(total + bound)))
 
 
-def _anchor_reading(tree, anchor, w):
-    """The host's float64 reading of ``tree`` against one anchor, with the counts
-    the rounding bound needs."""
+def barycentric_arithmetic_error(squared, triangle,
+                                 kinds: tuple = ("float-float", "float64")) -> tuple:
+    """Return ``(lambda, z_squared)`` bounds on the difference of two
+    computations of the barycentric placement from the same squared distances.
+
+    The two computations take the same three squared distances, with no input
+    error, and run the closed form of the placement at the two precisions of
+    ``kinds``.  Each one rounds only in its own arithmetic, within the running
+    error bounds of items 6 to 8 of the derivation at zero input error.  The
+    two bounds of each output add.
+
+    Parameters
+    ----------
+    squared : sequence of float
+        The squared distances to the three anchors.
+    triangle : AnchorTriangle
+        The anchors.
+    kinds : tuple of str
+        The two precisions of the computations.
+
+    Returns
+    -------
+    tuple of float
+        The bound on each barycentric coordinate, and the bound on ``z^2``.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
+    Ref: higham2002accuracy (Lemma 3.1).
+    """
+    readings = [{"s2": float(x)} for x in squared]
+    zero = [0.0, 0.0, 0.0]
+    lam = sum(_lambda_error(readings, triangle, zero, zero, kind) for kind in kinds)
+    z_squared = sum(_residual_squared_error(readings, triangle, zero, zero, kind)
+                    for kind in kinds)
+    return lam, z_squared
+
+
+def anchor_reading(tree, anchor, w):
+    """Return the host's float64 reading of ``tree`` against one anchor, with
+    the counts that the rounding bound needs.
+
+    Parameters
+    ----------
+    tree, anchor : HifukuTree
+        The tree and the anchor, with global leaf indices set.
+    w : float
+        The weight of the topology term of the branch-score distance.
+
+    Returns
+    -------
+    dict
+        ``cosine`` and ``clamped``, the cosine of the shared lengths before and
+        after the snap; ``topology``, the normalized Robinson-Foulds term;
+        ``s2``, the squared distance; ``w``; ``run``, the longest run of
+        shared leaves, which sets the float32 sums on a device; and ``terms``,
+        the node count of the two trees.
+
+    Raises
+    ------
+    ValueError
+        If the tree and the anchor share too few taxa, or no branch length on
+        the shared taxa, for the distance to be defined.
+    """
     from hifuku.metric.branch_score import _shared_parts
     from hifuku.split_core import longest_masked_run
 
@@ -713,8 +871,8 @@ def _cosine_factor(kind, run, terms):
         # Float32 runs, float-float sums of A and B, the host's C split, and
         # cos = B rsqrt(A) rsqrt(C).  Section 3 of the derivation.
         uf, rho, ds = UNIT_ROUNDOFF["float-float"], ff_rsqrt_error(), FF_SPLIT_ERROR
-        g = _gamma(run - 1, u32)
-        ga, gb, gc = _gamma(terms, uf), _gamma(terms, uf), _gamma(terms - 1, v)
+        g = gamma_bound(run - 1, u32)
+        ga, gb, gc = gamma_bound(terms, uf), gamma_bound(terms, uf), gamma_bound(terms - 1, v)
         a = ((1 - g) ** 2 * (1 - ga), (1 + g) ** 2 * (1 + ga))
         b = ((1 - g) * (1 - u32) * (1 - gb), (1 + g) * (1 + u32) * (1 + gb))
         c = ((1 - u32) ** 2 * (1 - gc) * (1 - ds), (1 + u32) ** 2 * (1 + gc) * (1 + ds))
@@ -722,9 +880,9 @@ def _cosine_factor(kind, run, terms):
         f_lo = b[0] * (1 - rho) ** 2 * (1 - uf) ** 2 / math.sqrt(a[1] * c[1])
         return max(f_hi - 1.0, 1.0 - f_lo), f_lo
     if kind == "float32":
-        g = _gamma(run - 1, u32)
-        ga, gb, gc = (_gamma(terms + 2, v), _gamma(terms + 1, v),
-                      _gamma(terms - 1, v))
+        g = gamma_bound(run - 1, u32)
+        ga, gb, gc = (gamma_bound(terms + 2, v), gamma_bound(terms + 1, v),
+                      gamma_bound(terms - 1, v))
         a = ((1 - g) ** 2 * (1 - ga), (1 + g) ** 2 * (1 + ga))
         b = ((1 - g) * (1 - u32) * (1 - gb), (1 + g) * (1 + u32) * (1 + gb))
         c = ((1 - u32) ** 2 * (1 - gc), (1 + u32) ** 2 * (1 + gc))
@@ -733,7 +891,7 @@ def _cosine_factor(kind, run, terms):
             raise ValueError(
                 f"a compensated sum of {terms} terms is past the length at "
                 f"which its rounding bound holds")
-        g = _gamma(run, v)
+        g = gamma_bound(run, v)
         comp = COMPENSATED_SUM_TERM * v
         a = ((1 - g) ** 2 * (1 - v) * (1 - comp),
              (1 + g) ** 2 * (1 + v) * (1 + comp))
@@ -754,7 +912,7 @@ def _squared_distance_error(reading, kind):
     distance in float-float.
     """
     v = UNIT_ROUNDOFF["float64"]
-    g3 = _gamma(3, v)
+    g3 = gamma_bound(3, v)
     rho, _f_lo = _cosine_factor(kind, reading["run"], reading["terms"])
     rho_ref, f_lo_ref = _cosine_factor("float64", reading["run"],
                                        reading["terms"])
@@ -880,7 +1038,7 @@ def lambda_tolerance(tree, triangle, taxon_table, first: str,
     for anchor in anchors:
         _set_global_leaf_indices(anchor, taxon_table)
     w = float(triangle.tree_metric.w)
-    readings = [_anchor_reading(tree, anchor, w) for anchor in anchors]
+    readings = [anchor_reading(tree, anchor, w) for anchor in anchors]
     errors = {kind: [_squared_distance_error(r, kind) for r in readings]
               for kind in FLOAT_TYPES}
     lambdas, _z = barycentric_from_squared(*(r["s2"] for r in readings), triangle)
@@ -921,8 +1079,8 @@ def _quartet_arithmetic(kind):
 def _scale_errors(unit, division, path_edges, depth):
     """``(delta, sigma)``: the relative errors of the scaled lengths and of the
     mean total length.  Section 1 of the derivation."""
-    total = _gamma(path_edges + 1 + depth, unit)
-    delta = ((1.0 + _gamma(path_edges, unit)) * (1.0 + division) * (1.0 + unit) ** 2
+    total = gamma_bound(path_edges + 1 + depth, unit)
+    delta = ((1.0 + gamma_bound(path_edges, unit)) * (1.0 + division) * (1.0 + unit) ** 2
              / ((1.0 - total) * (1.0 - division)) - 1.0)
     sigma = (1.0 + total) * (1.0 + division) - 1.0
     return delta, sigma
@@ -1117,7 +1275,7 @@ def quartet_squared_distance_error(n_quartets: int, kind: str, squared_distance:
     # Section 7: the rate term.
     rate = (-math.log1p(-sigma_1) - math.log1p(-sigma_2)) / 4.0 + 2.0 * root
     # Sections 8 and 9: the reductions, the mixture and the solved form.
-    alpha = _gamma(depth, unit) + 2.0 * division + c_norm + 7.0 * unit
+    alpha = gamma_bound(depth, unit) + 2.0 * division + c_norm + 7.0 * unit
     beta = (1.0 - rho) * shape + rho * (rate + unit)
     if alpha >= 1.0:
         raise ValueError(
@@ -1241,7 +1399,7 @@ def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
     reading's inputs can lie from them.
     """
     v = UNIT_ROUNDOFF["float64"]
-    g3 = _gamma(3, v)
+    g3 = gamma_bound(3, v)
     p = _position_error(readings, triangle, errors, reference_errors, kind)
     unit, split, rounded = p["unit"], p["split"], p["rounded"]
     x_mag, x_err, s, spread, D = p["x_mag"], p["x_err"], p["s"], p["spread"], p["D"]
@@ -1295,8 +1453,8 @@ def _mean_length_errors(n_quartets, path_edges, kind):
     if n < 1 or edges < 1:
         raise ValueError(f"a mean length needs at least one quartet and one edge, "
                          f"not {n} quartets and {edges} edges.")
-    total = (1.0 + _gamma(edges + n, unit)) * (1.0 + division) - 1.0
-    central = (1.0 + _gamma(edges + n - 1, unit)) * (1.0 + division) - 1.0
+    total = (1.0 + gamma_bound(edges + n, unit)) * (1.0 + division) - 1.0
+    central = (1.0 + gamma_bound(edges + n - 1, unit)) * (1.0 + division) - 1.0
     return total, central
 
 
@@ -1427,7 +1585,7 @@ def quartet_scale_constant_error(anchor_sizes: list[tuple[int, int]], kind: str,
         lambdas.append(-math.log1p(-total) - math.log1p(-division) - math.log1p(-central))
     n = len(sizes)
     lambda_mean = math.fsum(lambdas) / n
-    g = _gamma(n - 1, unit)
+    g = gamma_bound(n - 1, unit)
     eps_slope = (1.0 + division) * (r_log + g * (1.0 + r_log)) + division
 
     def bound_at(m):
@@ -1475,8 +1633,8 @@ def _shape_and_baseline_terms(n_quartets, kind, path_edges, k_error):
     delta_2 = (1.0 + delta) * (1.0 + kappa) - 1.0
     a_1, c_norm = _divergence_error(kind, delta, delta)
     a_2, _c = _divergence_error(kind, delta_2, delta_2)
-    alpha_s = _gamma(n - 1, unit) + division + c_norm
-    alpha_e = c_norm + 2.0 * unit + 2.0 * division + _gamma(2 * n, unit)
+    alpha_s = gamma_bound(n - 1, unit) + division + c_norm
+    alpha_e = c_norm + 2.0 * unit + 2.0 * division + gamma_bound(2 * n, unit)
     if max(alpha_s, alpha_e) >= 1.0:
         raise ValueError(f"a sample of {n} quartets has no rounding bound at "
                          f"{kind}, because alpha reaches 1.")
@@ -1580,12 +1738,12 @@ def _pair_variance_errors(kind, deltas, contrast, v_pair, gram_1, gram_2, n_pair
     count = int(max(gram_1.counts.max(), gram_2.counts.max()))
     terms = max(gram_1.terms, gram_2.terms)
     # Section 5c: H and M.
-    eta_h = (1.0 + _gamma(terms + 2, unit)) * (1.0 + division) - 1.0
-    eta_m = (1.0 + eta_h) ** 2 * (1.0 + _gamma(n_pairs, unit)) - 1.0
+    eta_h = (1.0 + gamma_bound(terms + 2, unit)) * (1.0 + division) - 1.0
+    eta_m = (1.0 + eta_h) ** 2 * (1.0 + gamma_bound(n_pairs, unit)) - 1.0
     # Sections 5a and 5b: the group lengths and Delta.
     offsets = []
     for delta in deltas:
-        delta_g = (1.0 + delta) * (1.0 + _gamma(count - 1, unit)) * (1.0 + division) - 1.0
+        delta_g = (1.0 + delta) * (1.0 + gamma_bound(count - 1, unit)) * (1.0 + division) - 1.0
         a_g, c_norm = _divergence_error(kind, delta_g, delta_g)
         offsets.append(2.0 * (a_g + c_norm))
     # Section 5d: the magnitudes that cover the inputs of both readings.
@@ -1596,7 +1754,7 @@ def _pair_variance_errors(kind, deltas, contrast, v_pair, gram_1, gram_2, n_pair
     left = c_b.T @ m1_b
     y_b = left @ c_b
     y_bm = float(np.sum(y_b * m2_b))
-    evaluation = _gamma(2 * groups_1 + groups_2 * groups_2, unit)
+    evaluation = gamma_bound(2 * groups_1 + groups_2 * groups_2, unit)
     scale = 9.0 / 8.0 / (m * (m - 3))
     out = []
     for offset in offsets:
@@ -1624,13 +1782,13 @@ def _quartet_variance_error(kind, delta, w_rows, d_rows, w_cols, d_cols, n):
     e_s = 2.0 * e_j + e_j * e_j + 3.0 * unit + division
     first, second = _row_moments_kernel(d_rows[0], d_rows[1], d_cols[0], d_cols[1],
                                         w_cols.astype(np.float64))
-    mean = _gamma(w_cols.shape[0], unit) + division
+    mean = gamma_bound(w_cols.shape[0], unit) + division
     e_f = e_b + mean * first
     e_v = (e_s + mean * second) + (2.0 * first + e_f) * e_f + unit * (first * first + second)
     v = np.maximum(second - first * first, 0.0)
     value = float(np.sum(w_rows * v)) / (n * n)
     return (float(np.sum(w_rows * e_v)) / (n * n)
-            + (_gamma(w_rows.shape[0], unit) + division) * value)
+            + (gamma_bound(w_rows.shape[0], unit) + division) * value)
 
 
 def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: float,
@@ -2158,7 +2316,7 @@ def split_coordinate_error(n_lengths: int) -> float:
         raise ValueError(f"a compensated sum of {n} terms is past the length at "
                          f"which its rounding bound holds")
     u = _U64
-    sigma = max(_gamma(n - 1, u), COMPENSATED_SUM_TERM * u)
+    sigma = max(gamma_bound(n - 1, u), COMPENSATED_SUM_TERM * u)
     high = (1 + u) ** 2 / ((1 - u) * math.sqrt((1 - u) * (1 - sigma))) - 1
     low = 1 - (1 - u) ** 2 / ((1 + u) * math.sqrt((1 + u) * (1 + sigma)))
     return max(high, low)
@@ -2168,7 +2326,7 @@ def _largest_row_norm(P) -> float:
     """An upper bound on the exact norm of the largest row of the readings
     ``P``, from their computed norms.  Section 3 of the derivation."""
     norms = np.sqrt(np.einsum("ij,ij->i", P, P))
-    return float(norms.max()) / (1.0 - _gamma(P.shape[1] + 1, _U64))
+    return float(norms.max()) / (1.0 - gamma_bound(P.shape[1] + 1, _U64))
 
 
 def coordinate_distance_error(P, coordinate_error: float = 0.0,
@@ -2202,7 +2360,7 @@ def coordinate_distance_error(P, coordinate_error: float = 0.0,
     reading = _largest_row_norm(P)
     radius = (reading + row_error) / (1.0 - coordinate_error)
     perturbation = 2.0 * (coordinate_error * radius + row_error)
-    return perturbation + _gamma(P.shape[1] + 3, _U64) * 2.0 * reading
+    return perturbation + gamma_bound(P.shape[1] + 3, _U64) * 2.0 * reading
 
 
 def gram_squared_distance_error(P, coordinate_error: float = 0.0) -> float:
@@ -2233,8 +2391,8 @@ def gram_squared_distance_error(P, coordinate_error: float = 0.0) -> float:
     n, width = P.shape
     reading = _largest_row_norm(P)
     radius = reading / (1.0 - coordinate_error)
-    centered = reading * (2.0 + _gamma(n, u) * math.sqrt(n))
-    g = _gamma(width + 2, u) + u + (1.0 + u) * _gamma(width, u)
+    centered = reading * (2.0 + gamma_bound(n, u) * math.sqrt(n))
+    g = gamma_bound(width + 2, u) + u + (1.0 + u) * gamma_bound(width, u)
     delta = 2.0 * coordinate_error * radius + 2.0 * u * centered
     return delta * (4.0 * radius + delta) + 2.0 * g * (centered * (1.0 + u)) ** 2
 
@@ -2266,10 +2424,10 @@ def spread_error(P, spread: float, coordinate_error: float = 0.0) -> float:
     P = np.asarray(P, dtype=np.float64)
     u = _U64
     n, width = P.shape
-    g = _gamma(n * width + 2, u)
-    mean_term = n * width * (_gamma(n, u) * float(np.abs(P).max())) ** 2
+    g = gamma_bound(n * width + 2, u)
+    mean_term = n * width * (gamma_bound(n, u) * float(np.abs(P).max())) ** 2
     upper = float(spread) / (1.0 - g)
-    frobenius = float(np.linalg.norm(P)) / (1.0 - _gamma(n * width + 1, u))
+    frobenius = float(np.linalg.norm(P)) / (1.0 - gamma_bound(n * width + 1, u))
     e_f = coordinate_error * frobenius / (1.0 - coordinate_error)
     return g * upper + mean_term * (1.0 + g) + e_f * (2.0 * math.sqrt(upper) + e_f)
 
@@ -2310,7 +2468,7 @@ def order_statistic_error(element_error: float, scale: float) -> float:
     Derived in section 7 of the derivation.
     Ref: higham2002accuracy (model (2.4); Lemma 3.1).
     """
-    return element_error + 3.0 * _gamma(3, _U64) * (scale + element_error)
+    return element_error + 3.0 * gamma_bound(3, _U64) * (scale + element_error)
 
 
 def ratio_error(a: float, a_error: float, b: float, b_error: float) -> float:
@@ -2359,7 +2517,7 @@ def tree_length_error(n_edges: int, distance_error: float, length: float) -> flo
     -------
     float
     """
-    g = _gamma(max(int(n_edges) - 1, 0), _U64)
+    g = gamma_bound(max(int(n_edges) - 1, 0), _U64)
     return n_edges * distance_error + g * float(length) / (1.0 - g)
 
 
@@ -2415,4 +2573,4 @@ def neighborhood_measure_error(measure: float) -> float:
     """
     u = _U64
     t = float(measure)
-    return (_gamma(4, u) * (1.0 + u) * abs(1.0 - t) + u * abs(t)) / (1.0 - _gamma(5, u))
+    return (gamma_bound(4, u) * (1.0 + u) * abs(1.0 - t) + u * abs(t)) / (1.0 - gamma_bound(5, u))

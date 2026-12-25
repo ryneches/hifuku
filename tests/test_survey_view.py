@@ -12,6 +12,7 @@ from hifuku.digest import AB_INITIO  # noqa: E402
 from hifuku.widgets import SurveyView  # noqa: E402
 
 from tests.fixture_inputs import STORED_BRANCH_SCORE_SURVEY  # noqa: E402
+from tests.tolerances import two_readings  # noqa: E402
 
 
 def _framework():
@@ -382,7 +383,7 @@ def test_the_branch_score_extension_factor_of_a_stored_survey_is_the_pinned_valu
     n_edges = len(edges)
     bound = ratio_error(on_chart, tree_length_error(n_edges, chart_error, on_chart),
                         own, tree_length_error(n_edges, chart_error, own))
-    assert abs(view.show_mst() - STORED_BRANCH_SCORE_EXTENSION) <= 2 * bound
+    assert abs(view.show_mst() - STORED_BRANCH_SCORE_EXTENSION) <= two_readings(bound)
 
 
 def test_without_the_extra_the_import_names_it(monkeypatch):

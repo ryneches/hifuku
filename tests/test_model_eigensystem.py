@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from hifuku import substitution
-from hifuku.precision import model_transition_error
+from hifuku.precision import UNIT_ROUNDOFF, gamma_bound, model_transition_error
 
 TIMES = (0.0, 1e-3, 0.1, 1.0, 10.0)
 
@@ -142,8 +142,8 @@ def _exact_inverse(a, b, c, d):
 
 def _inverse_error(kappa: float) -> float:
     """e_inv of docs/theory/algebra/higham2002accuracy-two-by-two-inverse.py."""
-    u = 2.0 ** -53
-    g4 = 4 * u / (1 - 4 * u)
+    u = UNIT_ROUNDOFF["float64"]
+    g4 = gamma_bound(4, u)
     return ((1 + u) ** 2 - 1 + g4 * kappa) / (1 - g4 * kappa)
 
 

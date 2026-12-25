@@ -41,10 +41,8 @@ from hifuku.metric.quartet_device import (quartet_column_device,
                                           quartet_column_pass_device)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (UNIT_ROUNDOFF, quartet_distance_error,
-                              quartet_lambda_error,
-                              quartet_squared_distance_error)
-from hifuku.precision.bounds import _gamma
+from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
+                              quartet_squared_distance_error, sum_difference_error)
 from hifuku.substitution import jc69, lg
 from hifuku.taxa import TaxonTable
 
@@ -248,7 +246,7 @@ def assert_columns_match(tree, quartets, top, cen, pen):
     want_top, want_c, want_p = quartet_columns(tree, quartets)
     assert np.array_equal(top, want_top)
     k = path_edges(tree)
-    rel = _gamma(k, UNIT_ROUNDOFF["float32"]) + _gamma(k, UNIT_ROUNDOFF["float64"])
+    rel = sum_difference_error(k)
     assert np.all(np.abs(cen - want_c) <= rel * want_c)
     assert np.all(np.abs(pen - want_p) <= rel * want_p)
 

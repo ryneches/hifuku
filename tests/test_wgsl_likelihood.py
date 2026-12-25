@@ -5,9 +5,8 @@ import numpy as np
 import pytest
 
 from hifuku.constants import WGSL_WORKGROUP_SIZE
-from hifuku.precision import (UNIT_ROUNDOFF, coarser, pruning_log_error,
-                              weighted_product_log_error)
-from hifuku.precision.bounds import _gamma
+from hifuku.precision import (FLOAT32_UNIT_ROUNDOFF, coarser, engine_total_difference_error,
+                              pruning_log_error, weighted_product_log_error)
 from hifuku.pruning import pattern_log_likelihoods as cpu_patterns
 from hifuku.substitution import jc69, lg
 from hifuku.wgsl.arithmetic import ARITHMETICS
@@ -197,7 +196,7 @@ def test_the_bound_is_far_below_float32_rounding():
     # bound must lie far below that, and the whole bound, host part included,
     # below it by a wide margin, or the self-test could not tell them apart.
     weights = np.full(1000, 1000, dtype=np.uint32)
-    broken = 2.0 ** -24 * float(weights.sum())
+    broken = FLOAT32_UNIT_ROUNDOFF * float(weights.sum())
     assert weighted_product_log_error(weights, np.zeros(1000), 64) < 1e-4 * broken
     assert weighted_product_log_error(weights, np.full(1000, 30.0), 64) < 1e-3 * broken
 
@@ -231,14 +230,8 @@ def test_the_total_agrees_with_the_cpu_engine(tmp_path, name):
     got = log_likelihood(tree, aln, model, arithmetic=ARITHMETICS[-1])
     want = cpu_total(tree, aln, model)
     patterns = cpu_patterns(tree, aln, model)
-    kind = _kind()
-    per = [2 * pruning_log_error(tree.n_leaves, model.n_states, kind, abs(x)) for x in patterns]
-    weights = aln.weights.astype(np.float64)
-    bound = (float(np.dot(weights, per))
-             + weighted_product_log_error(aln.weights.astype(np.uint32), np.abs(patterns),
-                                          WGSL_WORKGROUP_SIZE)
-             + _gamma(len(patterns) + 1, UNIT_ROUNDOFF["float64"])
-             * float(np.dot(weights, np.abs(patterns))))
+    bound = engine_total_difference_error(tree.n_leaves, model.n_states, _kind(), aln.weights,
+                                          patterns, WGSL_WORKGROUP_SIZE)
     assert abs(got - want) <= bound, (got, want, bound)
 
 
@@ -249,12 +242,8 @@ def test_the_total_keeps_site_likelihoods_below_the_floor(tmp_path):
     got = log_likelihood(tree, aln, lg(), arithmetic=ARITHMETICS[-1])
     want = cpu_total(tree, aln, lg())
     patterns = cpu_patterns(tree, aln, lg())
-    per = [2 * pruning_log_error(tree.n_leaves, 20, _kind(), abs(x)) for x in patterns]
-    bound = (float(np.dot(aln.weights, per))
-             + weighted_product_log_error(aln.weights.astype(np.uint32), np.abs(patterns),
+    bound = engine_total_difference_error(tree.n_leaves, 20, _kind(), aln.weights, patterns,
                                           WGSL_WORKGROUP_SIZE)
-             + _gamma(len(patterns) + 1, UNIT_ROUNDOFF["float64"])
-             * float(np.dot(aln.weights, np.abs(patterns))))
     assert abs(got - want) <= bound, (got, want, bound)
 
 

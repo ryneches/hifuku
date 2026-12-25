@@ -3,9 +3,8 @@ import numpy as np
 import pytest
 
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.precision import UNIT_ROUNDOFF
+from hifuku.precision import COMPENSATED_SUM_TERM, UNIT_ROUNDOFF, gamma_bound
 from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
-from hifuku.precision.bounds import _gamma
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -127,7 +126,7 @@ def test_parts_agree_with_the_cuda_engine(subset):
         assert np.array_equal(got.n_split[:, k], counts[:, 1])
         for m in range(len(states)):
             n = int(counts[m, 1])
-            tolerance = _gamma(n + 2, v) + _gamma(n, uf)
+            tolerance = gamma_bound(n + 2, v) + gamma_bound(n, uf)
             for got_pair, want in ((got.A[m, k], ab[m, 0]), (got.B[m, k], ab[m, 1])):
                 assert abs(_ff(got_pair) - want) <= tolerance * want + 1e-300, (m, k)
 
@@ -137,7 +136,7 @@ def test_parts_agree_with_the_host(subset):
     # The host adds the runs in float64; a float32 run of r lengths is within
     # gamma_(r-1)(u), which enters A twice and B once.
     from hifuku.metric.branch_score import _shared_parts
-    from hifuku.precision.bounds import _anchor_reading
+    from hifuku.precision import anchor_reading
     from hifuku.wgsl.placement import anchor_parts, chart_data
     states, ctrees, anchors, table = _case(160, 6, subset, seed=5)
     got = anchor_parts(states, chart_data(ctrees[0], anchors))
@@ -147,12 +146,13 @@ def test_parts_agree_with_the_host(subset):
         for k, anchor in enumerate(anchors):
             A, B, _C, rf, n_shared = _shared_parts(tree, anchor)
             assert int(got.shared[m, k]) == (2 * (2 * n_shared - 3) - rf) // 2
-            reading = _anchor_reading(tree, anchor, 0.5)
-            g = _gamma(reading["run"] - 1, u)
+            reading = anchor_reading(tree, anchor, 0.5)
+            g = gamma_bound(reading["run"] - 1, u)
             n = reading["terms"]
-            host = _gamma(reading["run"], v) * 2 + 2.1 * v
-            assert abs(_ff(got.A[m, k]) - A) <= ((1 + g) ** 2 * (1 + _gamma(n, uf)) - 1 + 2 * host) * A
-            assert abs(_ff(got.B[m, k]) - B) <= (((1 + g) * (1 + u) * (1 + _gamma(n, uf)) - 1)
+            host = gamma_bound(reading["run"], v) * 2 + COMPENSATED_SUM_TERM * v
+            assert abs(_ff(got.A[m, k]) - A) <= ((1 + g) ** 2 * (1 + gamma_bound(n, uf)) - 1
+                                                 + 2 * host) * A
+            assert abs(_ff(got.B[m, k]) - B) <= (((1 + g) * (1 + u) * (1 + gamma_bound(n, uf)) - 1)
                                                  + 2 * host) * B + 1e-300
 
 
@@ -170,7 +170,7 @@ def test_a_shared_split_of_zero_reference_length_counts(tmp_path):
         # The zero-length split adds nothing to B; the rest agrees within the
         # float32 lengths of the anchor and the float-float sum.
         n = int(got.n_split[m, 0])
-        assert abs(_ff(got.B[m, 0]) - B) <= ((1 + u) * (1 + _gamma(n, uf)) - 1) * B + 1e-300
+        assert abs(_ff(got.B[m, 0]) - B) <= ((1 + u) * (1 + gamma_bound(n, uf)) - 1) * B + 1e-300
 
 
 def _chart_walkers(three_gene_anchors, n_random=8, seed=11):
@@ -276,8 +276,7 @@ def test_the_float_float_arithmetic_adds_only_its_own_rounding(three_gene_anchor
     # inputs, which sets the bounds against the exact values, cancels here.
     import math
     from hifuku.anchor_triangle import barycentric_from_squared
-    from hifuku.precision import FF_SPLIT_ERROR, ff_rsqrt_error
-    from hifuku.precision.bounds import _lambda_error, _residual_squared_error
+    from hifuku.precision import FF_SPLIT_ERROR, barycentric_arithmetic_error, ff_rsqrt_error
     from hifuku.wgsl.placement import anchor_parts, chart_data, walker_placement
     s = three_gene_anchors
     states, ctrees = _chart_walkers(s, n_random=16)
@@ -290,7 +289,6 @@ def test_the_float_float_arithmetic_adds_only_its_own_rounding(three_gene_anchor
     # rsqrt(A), rsqrt(C) with C split, and two products: the cosine's factor.
     rho_cos = (1 + rho) ** 2 * (1 + uf) ** 2 * (1 + ds) - 1
     theta = (1 + v) * (1 + ds) * (1 + uf) ** 2 - 1
-    zero = [0.0, 0.0, 0.0]
     for k in range(len(states)):
         for j, anchor in enumerate(chart.anchors):
             A, B = _ff(parts.A[k, j]), _ff(parts.B[k, j])
@@ -303,14 +301,10 @@ def test_the_float_float_arithmetic_adds_only_its_own_rounding(three_gene_anchor
             bound = ((1 - w) * d_length + theta * ((1 - w) * (1 - cosine + d_length) + w * t)
                      + 4 * v * (host + 1))
             assert abs(got.s2[k, j] - host) <= bound, (k, j, got.s2[k, j], host, bound)
-        readings = [{"s2": float(x)} for x in got.s2[k]]
         lam, z = barycentric_from_squared(*got.s2[k], s["triangle"])
-        lam_bound = sum(_lambda_error(readings, s["triangle"], zero, zero, kind)
-                        for kind in ("float-float", "float64"))
+        lam_bound, z_bound = barycentric_arithmetic_error(got.s2[k], s["triangle"])
         assert abs(got.lambda1[k] - lam[0]) <= lam_bound
         assert abs(got.lambda2[k] - lam[1]) <= lam_bound
-        z_bound = sum(_residual_squared_error(readings, s["triangle"], zero, zero, kind)
-                      for kind in ("float-float", "float64"))
         assert abs(got.z[k] ** 2 - z * z) <= z_bound
 
 

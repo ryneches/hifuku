@@ -34,12 +34,12 @@ from hifuku.constants import QUARTET_N, QUARTET_QUALITY_DELTA, QUARTET_RHO, QUAR
 from hifuku.metric import QuartetMetric, QuartetSample, TreeMetric
 from hifuku.metric import quartet as qm
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (ARITHMETIC_ERROR, quartet_distance_error,
-                              quartet_squared_distance_error)
+from hifuku.precision import (ARITHMETIC_ERROR, FLOAT64_UNIT_ROUNDOFF, gamma_bound,
+                              quartet_distance_error, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-U64 = 2.0 ** -53
+U64 = FLOAT64_UNIT_ROUNDOFF
 #: The relative error of exp, log and log1p in float64 (an assumption from
 #: the maximum known errors of the GNU C Library; see ARITHMETIC_ERROR).
 U_F = ARITHMETIC_ERROR["float64"]["log"][1]
@@ -49,8 +49,8 @@ K = 10.0
 
 
 def gamma(k: int) -> float:
-    """``gamma_k = k u / (1 - k u)`` in float64.  Ref: higham2002accuracy."""
-    return k * U64 / (1.0 - k * U64)
+    """``gamma_k`` in float64 (:func:`hifuku.precision.gamma_bound`)."""
+    return gamma_bound(k, U64)
 
 
 # -- trees ------------------------------------------------------------------

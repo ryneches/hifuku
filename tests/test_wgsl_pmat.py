@@ -4,7 +4,8 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.precision import form_difference, pruning_log_error, transition_matrix_error
+from hifuku.precision import (FLOAT32_MIN_NORMAL, form_difference, pruning_log_error,
+                              transition_matrix_error)
 from hifuku.substitution import wag
 from hifuku.wgsl.arithmetic import ARITHMETICS
 from tests.likelihood_cases import MODELS, random_case
@@ -25,7 +26,7 @@ ALL_MODELS = {name: make for name, (make, _) in MODELS.items()} | {"wag": wag}
 LENGTHS = np.concatenate([[0.0], np.logspace(-6, math.log10(50), 61)]).astype(np.float32)
 
 #: A float32 value a device flushes to zero is below this.
-_FLUSH = 2.0 ** -126
+_FLUSH = FLOAT32_MIN_NORMAL
 
 
 def _terms(model, t):
