@@ -10,6 +10,27 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- A limit on the CPU threads of one hifuku process, for the BLAS library
+  of NumPy and SciPy and for the Numba thread pool. Use it when many
+  processes share the CPUs, for example jobs on one cluster node.
+  - `hifuku.set_threads(n)` sets the limit, and `hifuku.get_threads()`
+    gives the count in force. The BLAS limit applies to the process. The
+    Numba limit applies to the calling thread. hifuku runs its Numba work
+    on the main thread.
+  - The environment variable `HIFUKU_THREADS` sets the limit when hifuku
+    is imported. The option `--threads N` of each `hifuku` command sets it
+    for that command, and overrides `HIFUKU_THREADS`.
+  - The default is all available threads. Without a limit, hifuku does not
+    change the thread counts of the libraries, and each library uses all
+    the CPUs in the CPU affinity of the process. `set_threads(None)` sets
+    this count, at most `numba.config.NUMBA_NUM_THREADS`.
+  - A count less than 1 gives a `ValueError`. A count larger than the
+    Numba thread pool gives a `UserWarning`, and hifuku uses the size of
+    the pool.
+  - New core dependency: `threadpoolctl>=3`.
+  - In one measurement, four copies of a short quartet survey ran together
+    on the same 4 CPUs. Each copy took more than 5 minutes without a limit,
+    and 19.5 s with `HIFUKU_THREADS=1`.
 - `hifuku.precision` is a package with five submodules: `formats` (the
   facts of the float32 and float64 formats, from `numpy.finfo`), `model`
   (the error rates of hifuku's arithmetic as closed forms, and the WGSL
