@@ -38,14 +38,13 @@ import { addressLabel } from "./surveys.js";
  * and gives the metric selected.  memory draws the memory figures.  opened
  * tells that the page holds a data set.  keepOutput makes the download of a
  * survey in its session.  survey gives the survey shown.  freshSurvey makes
- * the view of a new survey for a leg.  copySession puts a copy of the
- * session shown in its place.  stopPairs stops the quartet pair distances
- * of the spanning tree.
+ * the view of a new survey.  copySession puts a copy of the session shown in
+ * its place.
  * @typedef {{fillSelectors(base: any, address: Address): void, showFramework(framework: any): Promise<void>,
  *   showKept(entry: SurveyEntry, kind: KeptKind): Promise<void>, readout(text: string, urgent?: boolean): void,
  *   said(): string, metric(value?: Metric): Metric, memory(): void, opened(): void,
  *   keepOutput(task: any, result: import("./driver.js").SurveyResult): void, survey(): ShownSurvey,
- *   freshSurvey(leg: number): void, copySession(): void, stopPairs(): void}} NavigationView
+ *   freshSurvey(): void, copySession(): void}} NavigationView
  */
 /**
  * What the navigation uses.  buildAside builds the base framework of data
@@ -200,7 +199,6 @@ export function createNavigation(deps) {
   async function goTo(address) {
     const before = shown;
     const page = deps.page();
-    view.stopPairs();
     // A survey that the reader left was saved for this go.
     const left = deps.legs.takeLeft();
     // The survey left is kept and its device memory is released.
@@ -433,12 +431,13 @@ export function createNavigation(deps) {
       await showKept(readonly);
     }),
     // The page state tells whether the leg goes on in the kept entry at the
-    // address or in a new entry (liveEntry).  A leg on a kept entry goes on
-    // in a copy of the kept session, or in the new session of a Restart, so
-    // that the store's session is never changed in place.
+    // address or in a new entry (liveEntry).  A new entry gets the view of a
+    // new survey here.  A leg on a kept entry goes on in a copy of the kept
+    // session, or in the new session of a Restart, which the open of the leg
+    // made, so that the store's session is never changed in place.
     goLive: (effect) => {
-      if (effect.restart) view.freshSurvey(effect.leg);
-      else view.copySession();
+      if (!effect.onKept) view.freshSurvey();
+      else if (!effect.restart) view.copySession();
       const s = view.survey();
       store.put(liveEntry(effect, store.get(effect.address),
         { address: effect.address, framework: s.framework, session: s.session, runSettings: s.runSettings,

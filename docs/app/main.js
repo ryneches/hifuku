@@ -11,13 +11,13 @@ import { controlsOf, runState } from "./lifecycle.js";
 import { createPage } from "./page.js";
 import { createNavigation, EXAMPLES } from "./navigation.js";
 import { createRunner } from "./runner.js";
-import { browserHeap, createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pageBytes, pairProgressText, probeMessage }
-  from "./diagnostics.js";
+import { createTree } from "./tree.js";
+import { browserHeap, createDiagnostics, pageBytes, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { runSurvey } from "./driver.js";
 import { downloadName, downloadStem, elitesNewick, loadFramework, surveyJson } from "./format.js";
 import { makeTask, parseTask, placementOfGene, prepareFramework } from "./inputs.js";
-import { DeviceLost, pairSquaredDistances } from "./gpu/pairs.js";
+import { pairSquaredDistances } from "./gpu/pairs.js";
 import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
@@ -1208,8 +1208,6 @@ async function main() {
   let exportedTask = null;
   /** The run parameters of the last open from the seed, whose seed the survey uses once it opens. @type {any} */
   let askedTask = null;
-  /** The line of the minimum spanning tree in the diagnostics, as the chart view keeps it. @type {import("./store.js").MstLine} */
-  let mstShown = { note: "none" };
   /**
    * The walker fit of the survey shown, as diagnostics.setFit takes it, or null.
    * @type {{fit: any, grid: {n_side: number}, cell: number}|null}
@@ -1358,12 +1356,12 @@ async function main() {
   }
 
   /**
-   * The survey shown, as the leg of its last start from the seed
-   * (freshSurvey) and its address.  A read or a tree that ends after either
-   * changed is not of the survey shown.  A Resume or a Continue does not
-   * change it.
+   * The survey that the view shows, as the leg of the page state and the
+   * address that the navigation shows.  A read of a tree that ends after
+   * either changed is not of the survey that the view shows.  A selection
+   * changes the address before the view draws the new address.
    */
-  const shownSurvey = () => `${freshFor} ${nav.shown ? addressKey(nav.shown) : ""}`;
+  const surveyKey = () => `${page.state.leg} ${nav.shown ? addressKey(nav.shown) : ""}`;
   /**
    * The throughput clock of the leg that runs: the time of the last
    * checkpoint or resume, the variations at the last checkpoint, and the
@@ -1371,253 +1369,31 @@ async function main() {
    */
   const throughput = { clock: 0, lastIters: 0, runSeconds: 0 };
 
-  // The minimum spanning tree of the elites by their tree distances, found
-  // in a worker (mst-worker.js) at each checkpoint and at a pause or the end,
-  // and drawn on the chart as its links.  A request made while the worker is
-  // busy waits, and a newer one replaces it, so the tree shown is at most
-  // one request behind the run.
-  //
-  // On a quartet chart, the tree is of the elites' quartet distances on the
-  // cloud sample.  A second worker reads the elites' quartet columns (mst.js,
-  // quartetTreeInputs), the GPU finds the distance of every pair from them
-  // (gpu/pairs.js), and the first worker finds the tree.  The GPU runs the
-  // survey, so the page finds this tree at a pause and at the end of a run,
-  // not at each checkpoint.  The diagnostics show the pairs done, with a
-  // Stop button that leaves the survey paused.  The Stop, or a control that
-  // goes on with the run or begins another (Resume, Continue, Restart, a new
-  // gene, chart or data), stops the columns at once and the pair distances
-  // at their next submit, and no tree is drawn from them.  Resume and
-  // Continue also clear the tree of the pause, and a tree of those elites
-  // that the worker gives later does not draw (treeEpoch).
-  /** @type {Worker|null} */
-  let mstWorker = null;
-  let mstBusy = false;
-  /** The request that waits for the worker. @type {any} */
-  let mstWaiting = null;
-  /** The survey shown (shownSurvey), the leg id and the variation count of each request, by its id. */
-  const mstAsked = new Map();
-  let mstId = 0;
-  /** Stops the quartet pair distances that the GPU finds, if any. @type {AbortController|null} */
-  let pairsControl = null;
   /**
-   * Advanced when a quartet survey goes on (Resume, Continue), so that a
-   * tree of the elites before it does not draw.
+   * The spanning-tree region (tree.js): the minimum spanning tree of the
+   * elites, which the page statechart asks for and stops.
    */
-  let treeEpoch = 0;
-  /** The place (l1, l2) of each filled niche's elite at the last checkpoint. @type {Map<string, number[]>} */
-  let lastPlaces = new Map();
+  const spanning = createTree({
+    worker: () => /** @type {any} */ (new Worker(new URL("./bundles/mst-worker.js", import.meta.url),
+      { type: "module" })),
+    pairSquaredDistances: (columns, quartet, options) =>
+      pairSquaredDistances(opened.device, /** @type {Kernels} */ (kernels), columns, quartet, options),
+    chart: chartModel, diagnostics, store, page: () => page, framework: () => framework,
+    quartet: () => ({ quartet: framework.quartet, globalIndex: prepareFramework(framework).globalIndex,
+      vertices: /** @type {import("./inputs.js").GenePlacement} */ (placementOfGene(framework, gene.value)).vertices }),
+    // At a checkpoint, the trees of the niches as the run read them.  At a
+    // pause or the end of a leg, the trees of the elites that the page keeps
+    // (keep), at the variations of the leg's last checkpoint.
+    elites: (at) => (at === "checkpoint"
+      ? { iters: throughput.lastIters, treeOf: (key) => session.history.get(key)?.newick.at(-1) }
+      : { iters: legs.outcome?.result.history.at(-1)?.[0] ?? 0, treeOf: (key) => session.trees.get(key) }),
+    lost: (message) => {
+      readout.textContent = `${message}. The survey is kept, and Download JSON saves it. ` +
+        "Reload the page to start again.";
+      announce.urgent(readout.textContent);
+    },
+  });
 
-  /**
-   * Show the extension factor of the minimum spanning tree in the
-   * diagnostics, and keep the line for the chart view (viewNow).
-   * @param {number} factor @param {number} elites @param {number} iters @param {number} [leftOut]
-   */
-  function setMst(factor, elites, iters, leftOut = 0) {
-    mstShown = { factor, elites, iters, leftOut };
-    diagnostics.setMst(factor, elites, iters, leftOut);
-  }
-
-  /**
-   * Show a note in place of the extension factor, and keep the line for the
-   * chart view (viewNow).
-   * @param {string} note
-   */
-  function setMstNote(note) {
-    mstShown = { note };
-    diagnostics.setMstNote(note);
-  }
-
-  /** @param {any} request */
-  function postMst(request) {
-    if (mstBusy) {
-      if (mstWaiting) mstAsked.delete(mstWaiting.id);
-      mstWaiting = request;
-      return;
-    }
-    mstBusy = true;
-    mstWorker ??= startMstWorker();
-    mstWorker.postMessage(request, request.d2 ? [request.d2.buffer, request.xy.buffer] : []);
-  }
-
-  function startMstWorker() {
-    const worker = new Worker(new URL("./bundles/mst-worker.js", import.meta.url), { type: "module" });
-    worker.onmessage = (event) => {
-      mstBusy = false;
-      const { id, links, extension, elites, error } = event.data;
-      const asked = mstAsked.get(id);
-      mstAsked.delete(id);
-      if (asked && asked.shown === shownSurvey() && asked.epoch === treeEpoch) {
-        if (error) {
-          console.warn(`minimum spanning tree: ${error}`);
-          chartModel.set("links", new Int32Array(0));
-          setMstNote(`none: ${error}`);
-        } else {
-          chartModel.set("links", links);
-          setMst(extension, elites, asked.iters, asked.leftOut);
-          console.log(`minimum spanning tree: ${elites} elites at ${asked.iters} variations, extension ${extension}`);
-        }
-        page.dispatch({ type: "TREE", leg: asked.leg });
-      }
-      if (mstWaiting) {
-        const next = mstWaiting;
-        mstWaiting = null;
-        postMst(next);
-      }
-    };
-    worker.onerror = (event) => {
-      console.warn(`minimum spanning tree worker: ${event.message}`);
-      mstBusy = false;
-      mstWorker = null;
-      worker.terminate();
-      chartModel.set("links", new Int32Array(0));
-      setMstNote(`none: the worker of the minimum spanning tree failed (${event.message})`);
-    };
-    return worker;
-  }
-
-  /**
-   * Ask for the minimum spanning tree of the elites at their last places.
-   * @param {number} iters  the variation count of the elites
-   * @param {(key: string) => string|undefined} treeOf  the tree of a niche's elite
-   * @param {boolean} [running]  whether the run goes on (a checkpoint)
-   */
-  function requestMst(iters, treeOf, running = false) {
-    const elites = [...lastPlaces].map(([key, place]) => ({ key, place, newick: treeOf(key) }))
-      .filter((e) => e.newick);
-    if (elites.length < 2 || !framework) return;
-    if (framework.metric === "quartet") {
-      if (!running) requestQuartetMst(iters, /** @type {any} */ (elites));
-      return;
-    }
-    const id = ++mstId;
-    mstAsked.set(id, { shown: shownSurvey(), leg: page.state.leg, iters, epoch: treeEpoch });
-    postMst({ id, elites, w: framework.metric_w, vertices: chartModel.get("geometry").vertices });
-  }
-
-  /**
-   * Find the quartet distances of the elites' pairs on the GPU, then ask the
-   * worker for their minimum spanning tree.  The elites are placed on the
-   * plane of the anchor distances on the gene's placement taxa.  Elites that
-   * share too few taxa for the quartet distance get the reason in place of
-   * the tree.
-   * @param {number} iters
-   * @param {import("./mst.js").Elite[]} elites
-   */
-  async function requestQuartetMst(iters, elites) {
-    stopPairs();
-    const asked = shownSurvey();
-    const leg = page.state.leg;
-    const control = new AbortController();
-    pairsControl = control;
-    // While the columns and the pair distances run, the tree's line offers
-    // a Stop, which leaves the survey paused.
-    diagnostics.offerMstStop(stopPairs);
-    try {
-      const placement = /** @type {import("./inputs.js").GenePlacement} */ (placementOfGene(framework, gene.value));
-      setMstNote(`reading the quartet columns of ${elites.length.toLocaleString("en-US")} elites`);
-      const read = performance.now();
-      const inputs = await columnsAside({ elites, quartet: framework.quartet,
-        globalIndex: prepareFramework(framework).globalIndex, vertices: placement.vertices }, control.signal);
-      if (asked !== shownSurvey() || control.signal.aborted) return;
-      const n = inputs.elites.length;
-      setMstNote(pairProgressText(0, (n * (n - 1)) / 2));
-      const started = performance.now();
-      console.log(`quartet columns: ${n} elites in ${((started - read) / 1000).toFixed(2)} s`);
-      const d2 = await pairSquaredDistances(opened.device, /** @type {Kernels} */ (kernels), inputs.columns,
-        framework.quartet, { signal: control.signal, progress: (done, total) => {
-          if (asked === shownSurvey() && !control.signal.aborted) setMstNote(pairProgressText(done, total));
-        } });
-      // A stop that comes after the last submit leaves a full result, which
-      // is no longer the result of the elites shown.
-      if (asked !== shownSurvey() || control.signal.aborted) return;
-      console.log(`quartet pair distances: ${d2.length} pairs of ${n} elites on ` +
-                  `${inputs.columns.top.length / Math.max(n, 1)} quartets in ` +
-                  `${((performance.now() - started) / 1000).toFixed(2)} s`);
-      const id = ++mstId;
-      mstAsked.set(id, { shown: asked, leg, iters, epoch: treeEpoch, leftOut: inputs.leftOut });
-      postMst({ id, elites: inputs.elites.map((e) => ({ key: e.key })), d2, xy: inputs.xy });
-    } catch (error) {
-      // A stop has said so (stopPairs), and a new gene or run has cleared the tree.
-      if (asked !== shownSurvey() || control.signal.aborted) return;
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`minimum spanning tree: ${message}`);
-      chartModel.set("links", new Int32Array(0));
-      setMstNote(`none: ${message}`);
-      if (error instanceof DeviceLost) {
-        readout.textContent = `${message}. The survey is kept, and Download JSON saves it. ` +
-          "Reload the page to start again.";
-        announce.urgent(readout.textContent);
-      }
-    } finally {
-      // A newer request offers its own Stop.
-      if (pairsControl === control || pairsControl === null) diagnostics.offerMstStop(null);
-      if (pairsControl === control) pairsControl = null;
-    }
-  }
-
-  /**
-   * The inputs of the quartet pair distances (mst.js, quartetTreeInputs),
-   * read in a worker of their own (mst-worker.js).  A stop ends the worker,
-   * and the call rejects with an AbortError.
-   * @param {any} request  the elites, the quartet fields, the global index and the vertices
-   * @param {AbortSignal} signal
-   * @returns {Promise<ReturnType<typeof import("./mst.js").quartetTreeInputs>>}
-   */
-  function columnsAside(request, signal) {
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL("./bundles/mst-worker.js", import.meta.url), { type: "module" });
-      const stop = () => {
-        worker.terminate();
-        reject(new DOMException("the quartet columns of the elites stopped", "AbortError"));
-      };
-      signal.addEventListener("abort", stop, { once: true });
-      worker.onmessage = ({ data }) => {
-        signal.removeEventListener("abort", stop);
-        worker.terminate();
-        if (data.error !== undefined) reject(new Error(data.error));
-        else resolve(data.inputs);
-      };
-      worker.onerror = (event) => {
-        signal.removeEventListener("abort", stop);
-        worker.terminate();
-        reject(new Error(`the worker of the quartet columns failed: ${event.message}`));
-      };
-      worker.postMessage({ id: 0, ...request });
-    });
-  }
-
-  /**
-   * Stop the quartet columns at once and the pair distances that the GPU
-   * finds at their next submit.
-   */
-  function stopPairs() {
-    if (!pairsControl) return;
-    pairsControl.abort();
-    pairsControl = null;
-    diagnostics.offerMstStop(null);
-    setMstNote(MST_STOPPED);
-  }
-
-  /**
-   * A quartet survey goes on (Resume, Continue): stop the tree of its last
-   * pause, clear it, and keep a tree of those elites from drawing later.
-   * The next pause finds the tree again.
-   */
-  function goOnWithTree() {
-    stopPairs();
-    if (framework?.metric !== "quartet") return;
-    treeEpoch += 1;
-    chartModel.set("links", new Int32Array(0));
-    setMstNote(MST_NEXT_PAUSE);
-  }
-
-  /** Forget the tree of the last run. */
-  function clearMst() {
-    stopPairs();
-    lastPlaces = new Map();
-    chartModel.set("links", new Int32Array(0));
-    setMst(NaN, 0, 0);
-  }
   /** When the primary button was last pressed, so that a double click is one press. */
   let pressedAt = -Infinity;
   /** A press of the primary button this soon after the last one is ignored. */
@@ -1662,21 +1438,6 @@ async function main() {
     showRunSettings();
   }
 
-  /** The leg for which the page last made the view of a new survey (freshSurvey). @type {number|null} */
-  let freshFor = null;
-  /**
-   * Make the view of a new survey from the seed, one time for each leg.  A
-   * new survey, or a Restart of a live survey, goes live in the store before
-   * its backend opens, and a Restart of a kept survey goes live after it
-   * opens.  The view is new before either.
-   * @param {number} leg
-   */
-  function freshSurvey(leg) {
-    if (freshFor === leg) return;
-    freshFor = leg;
-    selectGene();
-  }
-
   /**
    * The navigation: it goes to an address, shows the survey kept there,
    * keeps a survey in the store and loads data files (navigation.js).
@@ -1701,9 +1462,8 @@ async function main() {
       keepOutput,
       survey: () => ({ framework, task: exportedTask, session, view: viewNow(), runSettings, raise, seedUsed,
         fit: fitShown }),
-      freshSurvey,
+      freshSurvey: selectGene,
       copySession: () => { session = session.copy(); },
-      stopPairs,
     },
   });
 
@@ -1711,15 +1471,20 @@ async function main() {
    * The runners of the effects of the page state.  The leg runner (legs)
    * runs the effects of a leg, after the page draws the start of each.  The
    * navigation runs the effects that move the page between addresses and
-   * keep surveys in the store.  The other runners do their work with the
-   * functions of this page.  A runner of an effect that a function does as
-   * part of a larger action does nothing.
+   * keep surveys in the store.  The spanning-tree region asks for the tree
+   * of the elites and stops it.  The other runners do their work with the
+   * functions of this page.
    * @type {import("./page.js").Runners}
    */
   const runners = {
     ...nav.runners,
+    ...spanning.runners,
+    // A new survey from the seed gets a new view one time.  The goLive
+    // runner of the press makes it when the survey goes in the store at
+    // once.  A Restart of a kept survey goes in the store when its backend
+    // opens, so the open makes the view.
     open: (effect, dispatch) => {
-      if (effect.from === "seed") freshSurvey(effect.leg);
+      if (effect.from === "seed" && page.state.entry === "kept") selectGene();
       return legs.open(effect, dispatch);
     },
     run: (effect, dispatch) => {
@@ -1738,14 +1503,10 @@ async function main() {
     },
     saveAndRelease: legs.saveAndRelease,
     release: legs.release,
-    // stopPairs is also part of each action that stops the tree.
-    stopTree: () => stopPairs(),
     notice: (effect) => {
       readout.textContent = `The page is busy. ${BUSY_ACTIONS[effect.event]} ${BUSY_REASONS[effect.why]}.`;
       announce.urgent(readout.textContent);
     },
-    // The spanning tree does this.
-    askTree: () => {},
   };
   const page = createPage(runners, (state) => {
     apply();
@@ -1765,15 +1526,14 @@ async function main() {
 
   /**
    * Keep a survey (at a pause or at the end): its download, the traces with
-   * titles, and the elites' trees.
+   * titles, and the elites' trees.  The page statechart then asks for the
+   * spanning tree of these elites (askTree).
    * @param {any} task
    * @param {import("./driver.js").SurveyResult} result
    */
   function keep(task, result) {
     keepOutput(task, result);
     showTraces(result.elites);
-    // The elites as the run left them, at the places of the last checkpoint.
-    requestMst(result.history.at(-1)?.[0] ?? 0, (key) => session.trees.get(key));
   }
 
   /**
@@ -1848,7 +1608,7 @@ async function main() {
     chartModel.set("places", new Float32Array(0));
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
-    clearMst();
+    spanning.clear();
     playKey = null;
     traceModel.set("playhead", null);
     traceModel.set("series", {});
@@ -1864,7 +1624,8 @@ async function main() {
    * @returns {NonNullable<import("./store.js").SurveyEntry["view"]>}
    */
   const viewNow = () => ({ cells: chartModel.get("cells"), values: chartModel.get("values"),
-    places: chartModel.get("places"), lastPlaces, links: chartModel.get("links"), mst: mstShown });
+    places: chartModel.get("places"), lastPlaces: spanning.places, links: chartModel.get("links"),
+    mst: spanning.line });
 
   /**
    * Draw a kept survey of a kind as it was left: its framework, its
@@ -1889,10 +1650,8 @@ async function main() {
       chartModel.set("cells", entry.view.cells);
       chartModel.set("values", entry.view.values);
       chartModel.set("links", entry.view.links);
-      lastPlaces = entry.view.lastPlaces;
-      const mst = entry.view.mst;
-      if ("note" in mst) setMstNote(mst.note);
-      else setMst(mst.factor, mst.elites, mst.iters, mst.leftOut);
+      spanning.place(entry.view.lastPlaces);
+      spanning.show(entry.view.mst);
     }
     if (fitShown) diagnostics.setFit(fitShown.fit, fitShown.grid, fitShown.cell);
     showTraces(result?.elites ?? []);
@@ -1942,7 +1701,7 @@ async function main() {
     exportedTask = exported;
     askedTask = asked;
     diagnostics.clearFit();
-    mstShown = { note: "none" };
+    spanning.show({ note: "none" });
     return exported;
   }
 
@@ -2024,7 +1783,7 @@ async function main() {
     }
     session.trees = new Map();
     session.output = null;
-    goOnWithTree();
+    spanning.goOn();
     if (result?.stopReason === "paused") readout.textContent = "Resuming...";
   }
 
@@ -2047,7 +1806,7 @@ async function main() {
   function resumeView() {
     session.trees = new Map();
     session.output = null;
-    goOnWithTree();
+    spanning.goOn();
     readout.textContent = "Resuming...";
     throughput.clock = performance.now();
     diagnostics.setState("running");
@@ -2146,20 +1905,23 @@ async function main() {
       const { cells, values, byKey } = mapped;
       // The place of each cell's elite, in the order of the cells.
       const placed = new Float32Array(cells.length).fill(NaN);
-      lastPlaces = new Map();
+      /** The place of each filled niche's elite, for the spanning tree.  @type {Map<string, number[]>} */
+      const elitePlaces = new Map();
       for (let k = 0; k < cells.length / 2; k++) {
         const key = `${cells[2 * k]},${cells[2 * k + 1]}`;
         const lam = places?.get(key);
         if (lam) {
           placed[2 * k] = lam[0]; placed[2 * k + 1] = lam[1];
-          lastPlaces.set(key, [lam[0], lam[1]]);
+          elitePlaces.set(key, [lam[0], lam[1]]);
         }
       }
+      spanning.place(elitePlaces);
       chartModel.set("places", placed);
       chartModel.set("cells", cells);
       chartModel.set("values", values);
+      // The page statechart asks for the spanning tree of these elites at
+      // CHECKPOINT (askTree).
       session.recordRead(cp.iters, mapped);
-      requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1), true);
       traceModel.receive({ kind: "extend",
         points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
       // The survey's row gives its elite count at this checkpoint.
@@ -2223,10 +1985,10 @@ async function main() {
   treeModel.on("change:requested", async () => {
     const key = treeModel.get("requested");
     if (key === null) return;
-    const asked = shownSurvey();
+    const asked = surveyKey();
     const entry = await entryFor(key);
     // A read that ends after the survey shown changed is the last survey's.
-    if (asked !== shownSurvey()) return;
+    if (asked !== surveyKey()) return;
     treeModel.set("trees", { ...treeModel.get("trees"), [key]: entry });
     // A cleared request lets the widget ask for the same key again.
     treeModel.set("requested", null);
@@ -2244,9 +2006,9 @@ async function main() {
     const at = head && trace ? trace.iters.indexOf(head.x) : -1;
     chartModel.set("mark", head && trace && at >= 0 ? { key: head.key, value: trace.logl[at] } : null);
     if (key === null || key === undefined) return;
-    const asked = shownSurvey();
+    const asked = surveyKey();
     const entry = await entryFor(key);
-    if (asked !== shownSurvey()) return;
+    if (asked !== surveyKey()) return;
     treeModel.receive({ kind: "tree", key, entry });
   });
 

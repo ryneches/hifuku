@@ -69,7 +69,9 @@ import { controlsFor } from "./controls.js";
  * address before an effect runs.  notice tells the reader that the page
  * did not take an action of the reader, because the page is busy.  why is
  * the reason: a survey opens, a survey saves, a chart search or a go to an
- * address is under way, or the page reads data files.
+ * address is under way, or the page reads data files.  askTree asks for the
+ * spanning tree of the elites of the leg: at a checkpoint, or at a stop (a
+ * pause or the end of the leg).
  * @typedef {{kind: "open", leg: number, from: "seed"|"saved"} | {kind: "run", leg: number, from: "seed"|"carry"}
  *   | {kind: "askPause"} | {kind: "resume"} | {kind: "leave"} | {kind: "saveAndRelease", leg: number}
  *   | {kind: "release"} | {kind: "keep", address: Address, leg: number, phase: "keptPaused"|"keptFinished"|"ended"}
@@ -77,7 +79,8 @@ import { controlsFor } from "./controls.js";
  *   | {kind: "keepReadonly", address: Address, leg: number, reason: string}
  *   | {kind: "goLive", address: Address, leg: number, restart: boolean, onKept: boolean}
  *   | {kind: "build", address: Address} | {kind: "show", address: Address} | {kind: "restore", address: Address}
- *   | {kind: "askTree", leg: number} | {kind: "stopTree"} | {kind: "loadData", files: DataFiles, key: string|null}
+ *   | {kind: "askTree", leg: number, at: "checkpoint"|"stop"} | {kind: "stopTree"}
+ *   | {kind: "loadData", files: DataFiles, key: string|null}
  *   | {kind: "notice", event: "PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA", why: BusyReason}
  * } Effect
  */
@@ -115,6 +118,14 @@ const RUN_STATE = { none: "ready", opening: "opening", running: "running", stopp
 export function initialState() {
   return { device: "ok", data: "empty", shown: null, target: null, survey: "none", leg: 0, tree: "none", stop: null,
     entry: "none" };
+}
+
+/**
+ * Whether the survey shown has a backend, or opens one.
+ * @param {PageState} state
+ */
+export function isLive(state) {
+  return LIVE.has(state.survey);
 }
 
 /**
@@ -282,7 +293,8 @@ const reopen = (state) => {
 };
 
 /** @type {Move<"CHECKPOINT">} */
-const checkpoint = (state, event) => to(state, { tree: "asked" }, [{ kind: "askTree", leg: event.leg }]);
+const checkpoint = (state, event) => to(state, { tree: "asked" },
+  [{ kind: "askTree", leg: event.leg, at: "checkpoint" }]);
 
 /**
  * The end of a leg that is not left.  A leg that can be carried on is
@@ -292,7 +304,7 @@ const checkpoint = (state, event) => to(state, { tree: "asked" }, [{ kind: "askT
  */
 const legEnded = (state, event) => {
   /** @type {Effect[]} */
-  const ask = [{ kind: "askTree", leg: event.leg }];
+  const ask = [{ kind: "askTree", leg: event.leg, at: "stop" }];
   if (event.carried) return to(state, { survey: "finished", stop: "finished", tree: "asked" }, ask);
   return to(state, { survey: "ended", stop: null, tree: "asked", entry: "ended" },
     [...ask, { kind: "release" }, { kind: "keep", address: shownOf(state), leg: event.leg, phase: "ended" }]);
@@ -342,7 +354,7 @@ const PHASES = {
   },
   stopping: {
     PAUSED: (state, event) => to(state, { survey: "paused", stop: "paused", tree: "asked" },
-      [{ kind: "askTree", leg: event.leg }]),
+      [{ kind: "askTree", leg: event.leg, at: "stop" }]),
     SELECT: leave, CHECKPOINT: checkpoint, LEG_ENDED: legEnded, LEG_FAILED: legFailed,
   },
   paused: {

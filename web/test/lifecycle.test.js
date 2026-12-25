@@ -438,7 +438,7 @@ describe("the ends of a leg", () => {
   test("a leg that ends and cannot go on releases its backend and is kept ended at once", () => {
     const { state, effects } = play(at("running"), [END]);
     expect(state.survey).toBe("ended");
-    expect(effects).toEqual([{ kind: "askTree", leg: LEG }, { kind: "release" },
+    expect(effects).toEqual([{ kind: "askTree", leg: LEG, at: "stop" }, { kind: "release" },
       { kind: "keep", address: A, leg: LEG, phase: "ended" }]);
   });
 });

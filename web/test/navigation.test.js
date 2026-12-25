@@ -103,7 +103,7 @@ function setup({ failQuartet = false } = {}) {
       if (value) view.selected = value;
       return view.selected;
     },
-    memory() {}, opened() {}, keepOutput() {}, freshSurvey() {}, copySession() {}, stopPairs() {},
+    memory() {}, opened() {}, keepOutput() {}, freshSurvey() {}, copySession() {},
     survey: () => ({ framework: view.framework, task: null, session: new Session(), view: null,
       runSettings: { budget: 1, tau: 0.5, halt: false }, raise: 1, seedUsed: null, fit: null }),
   };
