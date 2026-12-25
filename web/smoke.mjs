@@ -242,7 +242,7 @@ try {
   null, { timeout: 10000 }).catch(() => {});
   const [memoryOutput, memoryDevice] = [await memoryRow("Survey output"), await memoryRow("Device (this survey)")];
   console.log(`     memory: survey output ${memoryOutput}, device ${memoryDevice}`);
-  check(memoryOutput !== "none" && memoryDevice !== "none",
+  check(memoryOutput !== "none" && /^[0-9.]+ [KMG]?i?B$/.test(memoryDevice),
     "after the first survey the memory section gives the survey output and the device memory");
 
   // The minimum spanning tree of the elites: found during the run and at its

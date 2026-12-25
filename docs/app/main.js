@@ -1278,12 +1278,21 @@ async function main() {
    * it does not run at a checkpoint.
    */
   async function showMemory() {
+    memoryCalls += 1;
+    const call = memoryCalls;
+    // The browser's figure can take seconds.  The other figures are read
+    // after it, and only the latest call writes, so an earlier call never
+    // overwrites the figures of a later one.
+    const heap = await browserHeap();
+    if (call !== memoryCalls) return;
     const entry = shown ? store.get(shown) : null;
     const { input, output } = surveySizes.split(store, entry?.state === "running" ? entry : null);
     diagnostics.setMemory({
       page: pageBytes(/** @type {PerformanceResourceTiming[]} */ (performance.getEntriesByType("resource"))),
-      input, output, device: backend?.deviceBytes() ?? null, heap: await browserHeap() });
+      input, output, device: backend?.deviceBytes() ?? null, heap });
   }
+  /** The count of calls of showMemory, so that only the latest writes. */
+  let memoryCalls = 0;
   new ResizeObserver(() => {
     if (diagnosticsPanel.getClientRects().length > 0) void showMemory();
   }).observe(diagnosticsPanel);

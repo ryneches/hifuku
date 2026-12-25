@@ -137,7 +137,11 @@ export function pageBytes(entries) {
  */
 export async function browserHeap(perf = performance, isolated = globalThis.crossOriginIsolated) {
   if (isolated && typeof perf.measureUserAgentSpecificMemory === "function") {
-    return { bytes: (await perf.measureUserAgentSpecificMemory()).bytes, source: "measureUserAgentSpecificMemory" };
+    try {
+      return { bytes: (await perf.measureUserAgentSpecificMemory()).bytes, source: "measureUserAgentSpecificMemory" };
+    } catch {
+      // The browser refuses or fails the measurement; the heap figure is next.
+    }
   }
   if (perf.memory) return { bytes: perf.memory.usedJSHeapSize, source: "performance.memory" };
   return null;
@@ -273,7 +277,7 @@ export function createDiagnostics() {
       set("input", bytesOrNone(input));
       set("output", bytesOrNone(output));
       set("memoryTotal", bytesOrNone(input + output));
-      set("memory", bytesOrNone(device));
+      set("memory", device === null ? "not open on the device" : bytesOrNone(device));
       set("heap", heap ? `${formatBytes(heap.bytes)} (${heap.source})` : "not reported by this browser");
     },
     /** Forget the last survey's fit. */

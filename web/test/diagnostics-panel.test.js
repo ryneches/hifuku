@@ -51,9 +51,14 @@ it("the Memory section shows each figure, the files that did not report, and a h
   expect(rowText(d.element, "Browser heap")).toBe("7.00 MiB (performance.memory)");
   d.setMemory({ page: { ...page, unreported: 3 }, input: 0, output: 0, device: null, heap: null });
   expect(rowText(d.element, "Page and code")).toBe("1.00 KiB, 3 files did not report their size");
+  expect(rowText(d.element, "Input data")).toBe("none");
   expect(rowText(d.element, "Survey output")).toBe("none");
-  expect(rowText(d.element, "Device (this survey)")).toBe("none");
+  expect(rowText(d.element, "Total")).toBe("none");
+  // No backend is open for a null figure; an open backend with 0 bytes reads none.
+  expect(rowText(d.element, "Device (this survey)")).toBe("not open on the device");
   expect(rowText(d.element, "Browser heap")).toBe("not reported by this browser");
+  d.setMemory({ page, input: 0, output: 0, device: 0, heap: null });
+  expect(rowText(d.element, "Device (this survey)")).toBe("none");
   d.setMemory({ page: { ...page, unreported: 1 }, input: 1, output: 1, device: 0, heap: null });
   expect(rowText(d.element, "Page and code")).toBe("1.00 KiB, 1 file did not report its size");
 });

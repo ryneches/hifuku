@@ -100,5 +100,16 @@ describe("the memory accounting", () => {
     expect(await browserHeap(both, true)).toEqual({ bytes: 123, source: "measureUserAgentSpecificMemory" });
     expect(await browserHeap(both, false)).toEqual({ bytes: 45, source: "performance.memory" });
     expect(await browserHeap({}, true)).toBeNull();
+    expect(await browserHeap({ memory: { usedJSHeapSize: 9 } }, true)).toEqual({ bytes: 9, source: "performance.memory" });
+  });
+
+  it("browserHeap falls back to performance.memory, else null, when the measurement rejects or throws", async () => {
+    const memory = { usedJSHeapSize: 45 };
+    const rejects = { measureUserAgentSpecificMemory: () => Promise.reject(new Error("SecurityError")), memory };
+    const throws = { measureUserAgentSpecificMemory: () => { throw new Error("not allowed"); }, memory };
+    expect(await browserHeap(rejects, true)).toEqual({ bytes: 45, source: "performance.memory" });
+    expect(await browserHeap(throws, true)).toEqual({ bytes: 45, source: "performance.memory" });
+    expect(await browserHeap({ measureUserAgentSpecificMemory: rejects.measureUserAgentSpecificMemory }, true))
+      .toBeNull();
   });
 });

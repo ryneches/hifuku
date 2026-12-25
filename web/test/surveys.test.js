@@ -219,6 +219,14 @@ test("the cached input and output equal storeBytes, with a leg that runs and aft
   joined.session.output = halted.session.output;
   store.put(joined);
   expect(sizes.split(store, live)).toEqual(storeBytes(store));
+  // A data set and its framework that join after the first count are input.
+  const before = sizes.split(store, live);
+  store.addDataset(dataset("C", "Gamma"));
+  await store.frameworkOf("C", "branch_score", async () => ({ framework_digest: "base-Cb", n: new Float64Array(5) }));
+  const grown = sizes.split(store, live);
+  expect(grown).toEqual(storeBytes(store));
+  expect(grown.input).toBeGreaterThan(before.input);
+  expect(grown.output).toBe(before.output);
 });
 
 test("the row of a leg that runs gives the page's state, and a failed leg reads as a kept one does", async () => {
