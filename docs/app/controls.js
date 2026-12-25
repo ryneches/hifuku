@@ -1,6 +1,7 @@
 // The states of a run on the application page, and the controls of each.
-// The page draws its buttons from controlsFor and moves between states with
-// nextState, so the rules are in one place and can be tested alone.
+// The page draws its buttons from controlsFor.  The page statechart
+// (lifecycle.js) gives the run state, and its tests compare its moves with
+// the table of legal moves here (RUN_MOVES).
 
 /**
  * finished: the run stopped at its halt or its budget, and Continue carries
@@ -78,31 +79,6 @@ export { NEXT as RUN_MOVES };
  */
 export function controlsFor(state) {
   return structuredClone(CONTROLS[state]);
-}
-
-/**
- * The state after an event.  An event that the state does not take throws.
- * @param {RunState} state
- * @param {RunEvent} event
- * @returns {RunState}
- */
-export function nextState(state, event) {
-  const next = NEXT[state][event];
-  if (next === undefined) throw new Error(`a run that is ${state} does not take the event ${event}`);
-  return next;
-}
-
-/**
- * The state in which a kept survey opens when the reader goes to its
- * address: the state in which the survey was kept.  The page goes to an
- * address from "ready" only, so any other state throws.
- * @param {RunState} state
- * @param {"paused"|"finished"|"ended"|"readonly"} kept
- * @returns {RunState}
- */
-export function openKept(state, kept) {
-  if (state !== "ready") throw new Error(`a kept survey opens only from ready, and this run is ${state}`);
-  return kept;
 }
 
 /**

@@ -81,6 +81,92 @@ the names that the import maps of `docs/app.md` and
 `test/boundaries.test.js` fails when a package imports the application, the
 widgets, Node or a package that it does not declare.
 
+## The page lifecycle
+
+One statechart, `docs/app/lifecycle.js`, holds every state of the page and
+every move between states. It has no DOM and no GPU code. Its function
+`transition(state, event)` gives the next state and a list of effects. An
+effect is a plain object, for example `{kind: "open", leg, from: "seed"}`.
+The statechart does no work itself, so its tests need no device and no
+asynchronous code.
+
+`docs/app/page.js` holds the page state and `dispatch(event)`. The dispatch
+runs `transition`, stores the new state, and gives each effect to its
+runner. A runner does the asynchronous work and sends its result back as an
+event, also when the work fails. An event that comes during a dispatch
+waits in a queue. After the queue is empty, the page draws one time.
+
+The page state has three regions:
+
+- **device**: `ok`, or `lost`. After a device loss, Illuminate, Resume,
+  Continue and Restart are off, and kept surveys still show.
+- **data**: `empty`, `building` (the page reads data files or makes the
+  base framework of a data set and metric), or `held`.
+- **survey**: the phase of the survey at the address shown, with the
+  spanning tree of its elites (`none`, `asked`, `drawn` or `stopped`).
+  - `none`: the address has no survey. Illuminate starts one.
+  - A live survey has a backend on the device: `opening`, `running`,
+    `stopping` (a pause is asked for), `paused`, `finished` (at its halt or
+    its budget), `leaving` (the leg ends at its next checkpoint) and
+    `saving` (the page saves the device state and releases the backend).
+  - A kept survey has no backend, and the store (`store.js`) holds it:
+    `keptPaused` and `keptFinished` have a saved state that Resume or
+    Continue opens again, `readonly` has a saved state that this device
+    cannot restore, and `ended` has no saved state.
+
+The state also holds `shown`, the address shown, and `target`, the address
+that the page goes to, or null. The run state of the buttons
+(`controls.js`) is a function of the state: for example, a live and a kept
+paused survey both show Resume. While the survey opens or saves, or the
+data region builds, or the page goes to an address, the statechart does
+not take a press, a selection or a load of data. The readout then tells the
+reader what to do again, and when.
+
+**The leg rule.** Each open of a backend, and each Continue, starts a new
+leg, with a new id. A Resume goes on in the same leg. Every
+event of a leg carries its id. The statechart drops an event whose id is
+not the id of the live leg. The runners compare the same id before they
+draw a result, so a stale result changes neither the state nor the view.
+A late spanning tree is the one result that has a use
+after its leg: `tree.js` puts it in the kept entry when the entry has the
+leg of the request.
+
+**The humble views.** A view draws from the page state and sends the
+reader's actions as events. It decides no move of the lifecycle. A view
+may hold its own small state, for example the open tool or the chart's
+view, but no state of the survey.
+
+Each effect runs in one module:
+
+| Effects | Runner |
+|---|---|
+| `open`, `run`, `askPause`, `resume`, `leave`, `saveAndRelease`, `release` | `runner.js` |
+| `build`, `show`, `restore`, `keep`, `keepFailed`, `keepReadonly`, `goLive`, `loadData` | `navigation.js` |
+| `askTree`, `stopTree` | `tree.js` |
+| `notice` | `surveyview.js` |
+
+The modules of the page lifecycle, and the one task of each:
+
+| Module | Task |
+|---|---|
+| `lifecycle.js` | The statechart: the page state, the events, the effects and `transition` |
+| `page.js` | The page state and the dispatch, which runs each effect through its runner |
+| `runner.js` | The legs of a survey: open a backend, run the checkpoint loop (`driver.js`), pause, resume, leave, save and release |
+| `navigation.js` | The moves between addresses and data sets: build a base framework, go to an address, show a kept survey, keep a survey in the store and load data files |
+| `tree.js` | The minimum spanning tree of the elites, in a worker, and the quartet pair distances on the GPU |
+| `layout.js` | The wide and the sheet layouts, the menus, the dialogs and the chart's view |
+| `runpanel.js` | The run settings behind the ▾ of the split button |
+| `loading.js` | The intake of files and examples, and the layers that Newick files add |
+| `commands.js` | The Metric, Gene and Chart selectors, the primary button, Restart and the downloads |
+| `surveyview.js` | The view of the survey shown: its chart, session, progress and readout |
+| `selection.js` | The selection of a niche or a pin, and the trees that the tree widget asks for |
+| `main.js` | Opens the device, makes the parts of the page and connects them |
+
+`lifecycle.test.js` checks the moves of the statechart, and `page.test.js`
+checks the dispatch. `runner.test.js`, `navigation.test.js` and
+`tree.test.js` check the runners with the stub backend
+(`test/stub-backend.js`) and fake views.
+
 ## Checks
 
 `make test-web` runs these in `web/`:

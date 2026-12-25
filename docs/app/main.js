@@ -10,7 +10,8 @@
 // navigation.js (the addresses and the store) and tree.js (the spanning
 // tree).  The views are layout.js, commands.js, runpanel.js, loading.js,
 // surveyview.js, selection.js, the settings tool (settings.js), surveys.js
-// and diagnostics.js.
+// and diagnostics.js.  web/README.md describes the regions of the page
+// state, the leg rule and the runner of each effect.
 
 import { adapterIdentity, Backend, SAVED_STATE_FORMAT, SAVED_STATE_VERSION } from "./backend.js";
 import { createAnnouncer } from "./announce.js";

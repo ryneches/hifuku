@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { continueSettings, controlsFor, nextState, openKept } from "../../docs/app/controls.js";
+import { continueSettings, controlsFor } from "../../docs/app/controls.js";
 
 test("each state has its primary label and its enabled controls", () => {
   expect(controlsFor("ready")).toEqual({ primary: { label: "Illuminate", enabled: true, animated: false },
@@ -20,61 +20,6 @@ test("each state has its primary label and its enabled controls", () => {
     restart: false, download: true, selectors: true });
   expect(controlsFor("readonly")).toEqual({ primary: { label: "Resume", enabled: false, animated: false },
     restart: true, download: true, selectors: true });
-});
-
-test("a read-only survey is restarted or left, and never resumed", () => {
-  expect(nextState("readonly", "restart")).toBe("running");
-  expect(nextState("readonly", "select")).toBe("ready");
-  expect(() => nextState("readonly", "primary")).toThrow(/readonly/);
-});
-
-test("a finished run is continued or restarted; an ended run only restarted", () => {
-  expect(nextState("finished", "primary")).toBe("running");
-  expect(nextState("finished", "restart")).toBe("running");
-  expect(nextState("running", "ended")).toBe("ended");
-  expect(nextState("paused", "ended")).toBe("ended");
-  expect(nextState("ended", "primary")).toBe("running");
-  expect(() => nextState("ended", "restart")).toThrow(/ended/);
-});
-
-test("the primary button runs, asks for a pause, resumes and restarts", () => {
-  expect(nextState("ready", "primary")).toBe("running");
-  expect(nextState("running", "primary")).toBe("stopping");
-  expect(nextState("stopping", "paused")).toBe("paused");
-  expect(nextState("paused", "primary")).toBe("running");
-  expect(nextState("finished", "primary")).toBe("running");
-});
-
-test("a run that ends while a pause is asked for is finished, not stopping", () => {
-  expect(nextState("stopping", "finished")).toBe("finished");
-  expect(nextState("running", "finished")).toBe("finished");
-});
-
-test("a run that ends during a pause, as when the device is lost, is finished", () => {
-  expect(nextState("paused", "finished")).toBe("finished");
-});
-
-test("restart and a new selection discard a paused or finished run", () => {
-  expect(nextState("paused", "restart")).toBe("running");
-  expect(nextState("paused", "select")).toBe("ready");
-  expect(nextState("finished", "select")).toBe("ready");
-  expect(nextState("ready", "select")).toBe("ready");
-});
-
-test("a new selection during a run saves the survey at the next checkpoint, and then shows the selection", () => {
-  expect(nextState("running", "leave")).toBe("saving");
-  expect(nextState("stopping", "leave")).toBe("saving");
-  expect(nextState("paused", "leave")).toBe("saving");
-  expect(nextState("saving", "select")).toBe("ready");
-  expect(nextState("saving", "ended")).toBe("ended");
-  expect(() => nextState("saving", "leave")).toThrow(/saving/);
-});
-
-test("a kept survey opens in its kept state, and only from ready", () => {
-  for (const kept of /** @type {const} */ (["paused", "finished", "ended", "readonly"])) {
-    expect(openKept("ready", kept)).toBe(kept);
-  }
-  expect(() => openKept("running", "paused")).toThrow(/running/);
 });
 
 test("Continue after a halt runs on to the budget, with the halt off", () => {
@@ -110,12 +55,6 @@ test("a run that halted at its budget is raised, and a budget the reader raised 
     .toEqual({ budget: 6500, tau: 0.25, halt: false });
   expect(continueSettings("budget", 6400, { budget: 9000, tau: 0.25, halt: true }, 640, 100))
     .toEqual({ settings: { budget: 9000, tau: 0.25, halt: true }, raise: 100 });
-});
-
-test("an event that the state does not allow is refused", () => {
-  expect(() => nextState("running", "select")).toThrow(/running/);
-  expect(() => nextState("ready", "paused")).toThrow(/ready/);
-  expect(() => nextState("stopping", "primary")).toThrow(/stopping/);
 });
 
 test("the controls of a state are a copy, so a change to them does not reach the next call", () => {
