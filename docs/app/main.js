@@ -7,7 +7,9 @@
 import { adapterIdentity, Backend, restoreRefusal, SAVED_STATE_FORMAT, SAVED_STATE_VERSION,
   SavedStateRefused } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
-import { continueSettings, controlsFor, nextState, openKept } from "./controls.js";
+import { continueSettings, nextState, openKept } from "./controls.js";
+import { controlsOf } from "./lifecycle.js";
+import { createPage } from "./page.js";
 import { browserHeap, createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pageBytes, pairProgressText, probeMessage }
   from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
@@ -413,9 +415,9 @@ async function main() {
   // The Surveys tool lists the surveys that the store keeps (surveys.js).
   // A press on a row goes to its survey, as the selectors do.
   const surveysTool = createSurveysTool({
-    onGo: (address) => act(async () => {
-      if (!shown || addressKey(address) !== addressKey(shown)) await goTo(address);
-    }),
+    onGo: (address) => {
+      if (!shown || addressKey(address) !== addressKey(shown)) page.dispatch({ type: "SELECT", address });
+    },
     onDownload: (address, kind) => downloadKept(address, kind),
     onLayer: (address) => layerOfKept(address),
   });
@@ -886,20 +888,36 @@ async function main() {
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (!files.length) return;
     e.preventDefault();
-    act(() => takeFiles(files));
+    void openFiles(files);
   });
   fileInput.addEventListener("change", () => {
     const files = Array.from(fileInput.files ?? []);
     fileInput.value = "";
-    if (files.length) act(() => takeFiles(files));
+    if (files.length) void openFiles(files);
   });
+
+  /**
+   * Read the files that a reader gave, and send them to the page as a load
+   * of data files.  A file that cannot be read gives the error in the
+   * readout.
+   * @param {File[]} files
+   */
+  async function openFiles(files) {
+    try {
+      const read = await Promise.all(files.map(async (file) =>
+        ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));
+      page.dispatch({ type: "OPEN_DATA", files: read, key: null });
+    } catch (error) {
+      readout.textContent = `The page could not do that: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
 
   /**
    * Take the files a reader gave.  Alignments, in the files and in any
    * archive among them, make a data set with the genes already loaded, a
    * file of a gene's name taking the place of the old one.  The data set
    * that was shown stays in the store.
-   * @param {File[]} files
+   * @param {{name: string, bytes: Uint8Array}[]} files
    */
   async function takeFiles(files) {
     const notes = [];
@@ -907,11 +925,10 @@ async function main() {
     const rest = [];
     /** @type {{name: string, text: string}[]} */
     const newicks = [];
-    for (const file of files) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
+    for (const { name, bytes } of files) {
       const text = new TextDecoder().decode(bytes.subarray(0, 4096));
-      if (looksLikeNewick(text)) newicks.push({ name: file.name, text: await file.text() });
-      else rest.push({ name: file.name, bytes });
+      if (looksLikeNewick(text)) newicks.push({ name, text: new TextDecoder().decode(bytes) });
+      else rest.push({ name, bytes });
     }
     if (rest.length) {
       const { alignments, skipped } = await alignmentFiles(rest);
@@ -972,8 +989,8 @@ async function main() {
     const builtFor = /** @type {Metric[]} */ (Object.keys(METRIC_LABELS)).filter((m) => store.hasFramework(id, m));
     if (held && builtFor.length) {
       const last = lastShown.get(id);
-      await goTo({ dataset: id, metric: builtFor.includes(metric) ? metric : builtFor[0],
-                   gene: last?.gene ?? "", chart: last?.chart ?? "" });
+      await openedAt({ dataset: id, metric: builtFor.includes(metric) ? metric : builtFor[0],
+                       gene: last?.gene ?? "", chart: last?.chart ?? "" });
       if (shown?.dataset === id) {
         readout.textContent = `${held.name}: the page holds these alignments already, and shows them with no ` +
           `new chart search. ${readout.textContent}`;
@@ -983,7 +1000,17 @@ async function main() {
     store.addDataset({ id, key: key ?? "",
                        name: key ? EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)] : READER_NAME, files });
     void showMemory();
-    await goTo({ dataset: id, metric, gene: "", chart: "" });
+    await openedAt({ dataset: id, metric, gene: "", chart: "" });
+  }
+
+  /**
+   * Tell the page that the load of data files goes to an address, and wait
+   * until the go that the page starts for it ends.
+   * @param {Address} address
+   */
+  async function openedAt(address) {
+    page.dispatch({ type: "DATA_OPENED", address });
+    await going;
   }
 
   /**
@@ -1263,7 +1290,10 @@ async function main() {
       return;
     }
     surveysStale = false;
-    surveysTool.render(surveysView(store, shown, { state, result: legResult }, surveySizes, busy));
+    // A row cannot go to its survey while the page state takes no
+    // selection.
+    surveysTool.render(surveysView(store, shown, { state, result: legResult }, surveySizes,
+      busy || !controlsOf(page.state).selectors));
   }
   // A panel that shows changes size from none, in any layout, so the tool
   // is drawn when it opens.
@@ -1471,6 +1501,7 @@ async function main() {
           setMst(extension, elites, asked.iters, asked.leftOut);
           console.log(`minimum spanning tree: ${elites} elites at ${asked.iters} variations, extension ${extension}`);
         }
+        page.dispatch({ type: "TREE", leg: page.state.leg });
       }
       if (mstWaiting) {
         const next = mstWaiting;
@@ -1641,18 +1672,18 @@ async function main() {
   const SETTLE_MS = 500;
 
   /**
-   * Draw the controls of the state, and the Surveys tool.  While an action
-   * is under way, no control is enabled.
+   * Draw the controls of the page state, and the Surveys tool.  While an
+   * action is under way, no control is enabled.
    */
   function apply() {
     showSurveys();
-    const c = controlsFor(state);
+    const c = controlsOf(page.state);
     go.textContent = c.primary.label;
-    go.disabled = !c.primary.enabled || deviceLost || busy;
+    go.disabled = !c.primary.enabled || busy;
     go.classList.toggle("running", c.primary.animated);
     progress.classList.toggle("running", c.primary.animated);
-    restart.hidden = !c.restart || deviceLost;
-    restart.disabled = busy;
+    restart.hidden = !c.restart;
+    restart.disabled = !c.restartEnabled || busy;
     save.disabled = !c.download || !session.output || busy;
     // The downloads menu opens while a survey in the store has a download.
     downloads.toggle.disabled = busy || !store.entries().some((e) => e.session.output);
@@ -1676,8 +1707,9 @@ async function main() {
 
   /**
    * Do one action of the user, with every control disabled until it ends.
-   * A click that comes while an action is under way is ignored, and an error
-   * goes to the readout.
+   * An action that comes while an action is under way is ignored, and an
+   * error goes to the readout.  The action ends after each action that
+   * started in it (perform).
    * @param {() => Promise<void>|void} action
    */
   async function act(action) {
@@ -1686,14 +1718,122 @@ async function main() {
     apply();
     try {
       await action();
+      // The actions that the action started through the page end in it.
+      while (within.length > 0) await within.shift();
     } catch (error) {
       readout.textContent = `The page could not do that: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
+      within.length = 0;
       busy = false;
       apply();
     }
   }
-  opened.lost.then(() => { deviceLost = true; apply(); });
+  /** The actions that started while another action was under way, which that action waits for. @type {Promise<void>[]} */
+  const within = [];
+  /**
+   * Do the action of an effect.  While another action is under way, the
+   * action runs in it, and that action waits until it ends.  Otherwise it
+   * is a new action (act).
+   * @param {() => Promise<void>|void} action
+   * @returns {Promise<void>}
+   */
+  function perform(action) {
+    if (!busy) return act(action);
+    const done = (async () => action())();
+    // act gives the error in the readout.
+    done.catch(() => {});
+    within.push(done);
+    return done;
+  }
+
+  /** The go to an address that is under way (goTo), or null. @type {Promise<void>|null} */
+  let going = null;
+  /**
+   * Start a go to an address for an effect of the page.  The go that is
+   * under way does each step of a go, so another effect of the same go
+   * starts nothing.  When the go ends and the page state still goes to an
+   * address, the page state gets the failure of the go.
+   * @param {Address} address
+   */
+  function goVia(address) {
+    if (going !== null) return;
+    going = perform(async () => {
+      try {
+        await goTo(address);
+      } finally {
+        going = null;
+        const { target, survey } = page.state;
+        if (target !== null && survey !== "leaving" && survey !== "saving") goFailed();
+      }
+    });
+    going.catch(() => {});
+  }
+  /** Tell the page state that a go failed in its build or in its show. */
+  const goFailed = () => page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED" }
+    : { type: "SHOW_FAILED" });
+
+  /** The carry of the kept paused survey that opens again, from which its run goes on. @type {any} */
+  let keptCarry = null;
+
+  /**
+   * The runners of the effects of the page state.  Each runner does its
+   * work with the functions of this page.  The functions send the result
+   * events.  A runner of an effect that a function does as part of a
+   * larger action does nothing.
+   * @type {import("./page.js").Runners}
+   */
+  const runners = {
+    // launch and reopenKept send OPENED, and the run of the leg follows from
+    // it.  An open that throws before it sends a result fails.
+    open: (effect) => void perform(async () => {
+      try {
+        if (effect.from === "seed") {
+          await start(state === "ready" || state === "ended" ? "primary" : "restart");
+        } else {
+          keptCarry = kept?.result.carry ?? null;
+          await reopenKept();
+        }
+      } catch (error) {
+        if (page.state.survey === "opening" && page.state.leg === effect.leg) {
+          page.dispatch({ type: "OPEN_FAILED", leg: effect.leg });
+        }
+        throw error;
+      }
+    }),
+    // launch runs the first leg from the seed when the backend opens.
+    run: (effect) => {
+      if (effect.from === "carry") void perform(state === "paused" ? resumeKept : carryOn);
+    },
+    askPause: () => void perform(() => {
+      pause.request();
+      move("primary");
+    }),
+    resume: () => void perform(resumeLive),
+    leave: () => goVia(/** @type {Address} */ (page.state.target)),
+    saveAndRelease: () => goVia(/** @type {Address} */ (page.state.target)),
+    build: (effect) => goVia(effect.address),
+    show: (effect) => goVia(effect.address),
+    loadData: (effect) => void perform(async () => {
+      try {
+        if (effect.key !== null) await loadExample(effect.key);
+        else await takeFiles(effect.files);
+      } finally {
+        // A load that goes to no address ends here.
+        page.dispatch({ type: "DATA_OPENED", address: null });
+      }
+    }),
+    // stopPairs is also part of each action that stops the tree.
+    stopTree: () => stopPairs(),
+    // goTo, leaveRun, settle, start, reopenKept and the spanning tree do
+    // these.
+    release: () => {}, keep: () => {}, keepFailed: () => {}, keepReadonly: () => {}, goLive: () => {},
+    restore: () => {}, askTree: () => {},
+  };
+  const page = createPage(runners, () => apply());
+  opened.lost.then(() => {
+    deviceLost = true;
+    page.dispatch({ type: "DEVICE_LOST" });
+  });
 
   /**
    * The tree's caption: when the tree is from, and its log-likelihood.  The
@@ -1840,7 +1980,8 @@ async function main() {
 
   /**
    * Save the device state of a survey that can go on, and release its
-   * backend.  The saved state is null when the survey cannot go on.
+   * backend.  The saved state is null when the survey cannot go on.  The
+   * page state gets SAVED, or SAVE_FAILED when the save fails.
    * @param {any} task
    * @param {import("./driver.js").SurveyResult} result
    * @returns {Promise<LeftSurvey>}
@@ -1848,11 +1989,18 @@ async function main() {
   async function settle(task, result) {
     const b = backend;
     backend = null;
+    /** @type {LeftSurvey} */
+    let left;
     try {
-      return { task, result, saved: b && resumable(result) ? await b.saveState() : null };
+      left = { task, result, saved: b && resumable(result) ? await b.saveState() : null };
+    } catch (error) {
+      page.dispatch({ type: "SAVE_FAILED", leg: page.state.leg });
+      throw error;
     } finally {
       b?.release();
     }
+    page.dispatch({ type: "SAVED", leg: page.state.leg, saved: left.saved !== null });
+    return left;
   }
 
   /**
@@ -1897,6 +2045,8 @@ async function main() {
    * address shows an empty chart and Illuminate.  When the chart search
    * fails, the address shown before stays shown, the readout gives the
    * failure, and the Metric selector returns to that address's metric.
+   * The page state gets BUILT and SHOWN, or the failure of the build or
+   * of the show.
    * @param {Address} address
    * @returns {Promise<void>}
    */
@@ -1946,13 +2096,17 @@ async function main() {
       base = await store.frameworkOf(target.id, metric, build);
     } catch (error) {
       await stay("The chart search failed", error);
+      goFailed();
       return;
     }
+    // The page state takes BUILT only while it builds the data of the address.
+    page.dispatch({ type: "BUILT", address });
     try {
       whole = wholeAddress(address, base);
       visited = await store.visit(whole.address, { build, chart: withChart });
     } catch (error) {
       await stay("The page could not show that chart", error);
+      page.dispatch({ type: "SHOW_FAILED" });
       return;
     }
     const fresh = before?.dataset !== target.id || before?.metric !== metric;
@@ -1987,7 +2141,16 @@ async function main() {
         `shows ${shown.gene}.`;
     }
     void showMemory();
+    page.dispatch({ type: "SHOWN", address: shown, phase: SHOWN_PHASE[state] ?? "none" });
   }
+
+  /**
+   * The phase of the page state for the run state of the survey that a go
+   * shows: none for a new address, else the phase of the kept survey.
+   * @type {Partial<Record<import("./controls.js").RunState, import("./lifecycle.js").ShownPhase>>}
+   */
+  const SHOWN_PHASE = { ready: "none", paused: "keptPaused", finished: "keptFinished", readonly: "readonly",
+    ended: "ended" };
 
   /**
    * The chart view now: the filled cells, their values and places, the
@@ -2134,7 +2297,8 @@ async function main() {
    * opens with another walker count or pool capacity, as when the pool is
    * halved for lack of memory, refuses the saved state (SavedStateRefused).
    * The survey then shows read-only with the reason, and it gives false.
-   * Another failure leaves the kept survey as it was.
+   * Another failure leaves the kept survey as it was.  The page state gets
+   * OPENED or OPEN_REFUSED.  The runner of the open sends OPEN_FAILED.
    * @returns {Promise<boolean>}
    */
   async function reopenKept() {
@@ -2150,11 +2314,13 @@ async function main() {
       store.put(entry);
       move("select");
       await showKept(entry);
+      page.dispatch({ type: "OPEN_REFUSED", leg: page.state.leg, reason: error.reason });
       return false;
     }
     kept = null;
     startOnKept(false);
     void showMemory();
+    page.dispatch({ type: "OPENED", leg: page.state.leg });
     return true;
   }
 
@@ -2225,7 +2391,9 @@ async function main() {
   /**
    * Run a leg: a new survey from its seed (from null), or the finished one
    * carried on.  It returns when the leg has started; current holds it until
-   * it ends.
+   * it ends.  The page state gets the events of the leg: OPENED or
+   * OPEN_FAILED for a leg from the seed, then CHECKPOINT, PAUSED, LEG_ENDED
+   * or LEG_FAILED.
    * @param {any} from  the carry of the finished survey, or null
    */
   async function launch(from) {
@@ -2236,6 +2404,8 @@ async function main() {
     const signal = control.signal;
     const thisPause = pause;
     current = (async () => {
+      /** The step of the leg that a failure ends, for the event that the page state gets. */
+      let step = /** @type {"open"|"run"|"save"} */ (from ? "run" : "open");
       try {
         if (!from) {
           const asked0 = requestedNow();
@@ -2258,6 +2428,8 @@ async function main() {
           raise = t.params.n_iters;
           seedUsed = asked0.seed;
           showRunSettings();
+          step = "run";
+          page.dispatch({ type: "OPENED", leg: page.state.leg });
         }
         // The task sized to the walker count this device holds.
         const task = /** @type {Backend} */ (backend).task;
@@ -2335,6 +2507,7 @@ async function main() {
             }
             announce.progress(`Checkpoint ${cp.index} of ${of}, ${cp.nFilled} niches, ` +
               `best log-likelihood ${loglText(cp.best)}.`);
+            if (mapped) page.dispatch({ type: "CHECKPOINT", leg: page.state.leg });
           },
           onPause: (r) => {
             // A leave ends the run with no pause; the state is "saving".
@@ -2350,12 +2523,17 @@ async function main() {
             // The run has paused, so the next press is a new one, however
             // soon it comes: it resumes the run.
             pressedAt = -Infinity;
+            page.dispatch({ type: "PAUSED", leg: page.state.leg });
           },
         });
         if (asked !== generation) return;
         // A left survey that can go on is saved, and the selection that
-        // left it is shown next.
-        if (thisPause.leaving && resumable(result)) return await settle(task, result);
+        // left it is shown next.  settle sends the result of the save.
+        if (thisPause.leaving && resumable(result)) {
+          page.dispatch(legEnd(result));
+          step = "save";
+          return await settle(task, result);
+        }
         const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
           stopped: "Stopped.", paused: "Paused.",
           "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
@@ -2372,13 +2550,29 @@ async function main() {
         void showMemory();
         lastResult = carried ? result : null;
         move(carried ? "finished" : "ended");
+        page.dispatch(legEnd(result));
         return { task, result };
       } catch (error) {
         if (asked !== generation) return;
         showFailure(error);
         move("ended");
+        // A failed save has sent SAVE_FAILED (settle).
+        if (step === "open") page.dispatch({ type: "OPEN_FAILED", leg: page.state.leg });
+        else if (step === "run") page.dispatch({ type: "LEG_FAILED", leg: page.state.leg });
       }
     })();
+  }
+
+  /**
+   * The event of the end of the live leg, from its result.
+   * @param {import("./driver.js").SurveyResult} result
+   * @returns {import("./lifecycle.js").PageEvent}
+   */
+  function legEnd(result) {
+    const why = result.stopReason;
+    return { type: "LEG_ENDED", leg: page.state.leg,
+      carried: result.carry !== null && (why === "halted" || why === "budget"), resumable: resumable(result),
+      why: why === "paused" || why === "halted" || why === "budget" ? why : "other" };
   }
 
   // The tree widget asks for a tree that it does not have.  A finished or
@@ -2452,47 +2646,43 @@ async function main() {
     const now = performance.now();
     if (now - pressedAt < SETTLE_MS) return;
     pressedAt = now;
-    act(async () => {
-      if (state === "ready" || state === "ended") {
-        await start("primary");
-      } else if (state === "finished") {
-        // A kept survey whose backend is released opens again first.  A
-        // saved state that the new backend refuses leaves it read-only.
-        if (kept && !(await reopenKept())) return;
-        await carryOn();
-      } else if (state === "running") {
-        pause.request();
-        move("primary");
-      } else if (state === "paused" && kept) {
-        // A kept survey whose backend is released opens again, and its run
-        // goes on from the checkpoint at which it was saved.
-        const from = kept.result.carry;
-        if (!(await reopenKept())) return;
-        session.trees = new Map();
-        session.output = null;
-        goOnWithTree();
-        move("primary");
-        readout.textContent = "Resuming...";
-        await launch(from);
-      } else if (state === "paused") {
-        // The trees and the survey kept at the pause are not those of the
-        // run that goes on.
-        session.trees = new Map();
-        session.output = null;
-        goOnWithTree();
-        move("primary");
-        readout.textContent = "Resuming...";
-        restartClock();
-        pause.resume();
-      }
-    });
+    page.dispatch({ type: "PRIMARY" });
   });
-  restart.addEventListener("click", () => act(() => start("restart")));
+
+  /**
+   * Resume the paused survey whose backend the page holds.  The trees and
+   * the survey kept at the pause are not those of the run that goes on.
+   */
+  function resumeLive() {
+    session.trees = new Map();
+    session.output = null;
+    goOnWithTree();
+    move("primary");
+    readout.textContent = "Resuming...";
+    restartClock();
+    pause.resume();
+  }
+
+  /**
+   * Resume the kept paused survey that opened again (reopenKept): its run
+   * goes on from the checkpoint at which the page saved it.
+   */
+  async function resumeKept() {
+    session.trees = new Map();
+    session.output = null;
+    goOnWithTree();
+    move("primary");
+    readout.textContent = "Resuming...";
+    await launch(keptCarry);
+  }
+
+  restart.addEventListener("click", () => page.dispatch({ type: "RESTART" }));
+  // The page fetches the files of an example when the load runs.
   for (const button of [...Array.from(emptyExamplesList.querySelectorAll("button")), ...menuExamples]) {
     button.addEventListener("click", () => {
       showMenu(false);
       showEmptyExamples(false);
-      act(() => loadExample(/** @type {string} */ (button.getAttribute("data-example"))));
+      page.dispatch({ type: "OPEN_DATA", files: [], key: /** @type {string} */ (button.getAttribute("data-example")) });
     });
   }
   // The selectors are the address of a survey (goTo).  A new metric keeps
@@ -2500,22 +2690,22 @@ async function main() {
   // chart; a new chart keeps the gene.  A run that goes on is saved at its
   // next checkpoint before the change.  With no data, a new metric is the
   // one that the next data set opens under.
-  metricSelect.addEventListener("change", () => act(async () => {
+  metricSelect.addEventListener("change", () => {
     const address = currentAddress();
-    if (address) await goTo(address);
-  }));
-  gene.addEventListener("change", () => act(async () => {
+    if (address) page.dispatch({ type: "SELECT", address });
+  });
+  gene.addEventListener("change", () => {
     const address = currentAddress();
-    if (address) await goTo({ ...address, chart: "" });
-  }));
-  chartSelect.addEventListener("change", () => act(async () => {
+    if (address) page.dispatch({ type: "SELECT", address: { ...address, chart: "" } });
+  });
+  chartSelect.addEventListener("change", () => {
     if (chartSelect.value === MORE_CHARTS) {
       fillCharts(built, true, shown?.chart ?? null);
       return;
     }
     const address = currentAddress();
-    if (address) await goTo(address);
-  }));
+    if (address) page.dispatch({ type: "SELECT", address });
+  });
   save.addEventListener("click", () => {
     if (session.output && shown) {
       saveFile(JSON.stringify(session.output), "application/json",

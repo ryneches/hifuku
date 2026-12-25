@@ -307,6 +307,12 @@ describe("the races of a leave", () => {
       reason: "another pool capacity" }]);
   });
 
+  test("a refused open leaves a kept entry at the address shown", () => {
+    const refused = transition(at("opening", { stop: "paused" }),
+      { type: "OPEN_REFUSED", leg: LEG, reason: "another walker count" });
+    expect(refused.state.entry).toBe("kept");
+  });
+
   test("a failed build during a go shows the old address again", () => {
     const building = play(at("saving", { target: C }), [SAVED]).state;
     const failed = transition(building, { type: "BUILD_FAILED" });

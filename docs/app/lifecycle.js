@@ -299,7 +299,7 @@ const PHASES = {
       ? to(state, { survey: state.stop === "paused" ? "keptPaused" : "keptFinished" })
       : to(state, { survey: "ended", entry: "kept" },
         state.entry === "live" ? [{ kind: "keepFailed", address: shownOf(state), leg: event.leg }] : [])),
-    OPEN_REFUSED: (state, event) => to(state, { survey: "readonly", stop: null },
+    OPEN_REFUSED: (state, event) => to(state, { survey: "readonly", stop: null, entry: "kept" },
       [{ kind: "keepReadonly", address: shownOf(state), leg: event.leg, reason: event.reason }]),
   },
   running: {
