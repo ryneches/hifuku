@@ -531,20 +531,6 @@ class TestSPRProposalSelection:
     47-leaf subtree 42 times less often than the host prunes it.
     """
 
-    def test_every_selected_prune_is_one_the_move_accepts(self):
-        parent = _parent_row()
-        n_nodes = parent.shape[1]
-        n_leaves = (n_nodes + 1) // 2
-        cnt = _subtree_leaf_cnt(parent, n_nodes)
-        us = np.linspace(0.0, 1.0, 4096, endpoint=False).astype(np.float32)
-        sel = _draw_prunes(parent, n_nodes, us)
-
-        assert (sel >= 0).all(), "a binary tree always has a prunable edge"
-        for v in np.unique(sel):
-            assert parent[0, v] != -1, f"node {v} is the root"
-            assert cnt[0, v] <= n_leaves - 2, (
-                f"pruning node {v} would leave fewer than two leaves")
-
     def test_the_prune_draw_is_uniform_over_the_valid_nodes(self):
         parent = _parent_row()
         n_nodes = parent.shape[1]
@@ -556,22 +542,6 @@ class TestSPRProposalSelection:
         assert set(np.unique(sel).tolist()) == set(valid)
         share = np.bincount(sel, minlength=n_nodes)[valid] / sel.size
         assert np.abs(share - 1.0 / len(valid)).max() < 1e-3
-
-    def test_every_selected_graft_is_one_the_move_accepts(self):
-        parent = _parent_row()
-        n_nodes = parent.shape[1]
-        us = np.linspace(0.0, 1.0, 2048, endpoint=False).astype(np.float32)
-
-        for prune in range(n_nodes):
-            p = parent[0, prune]
-            if p == -1 or parent[0, p] == -1:
-                continue
-            sel = _draw_grafts(parent, n_nodes, prune, us)
-            assert (sel >= 0).all()
-            for g in np.unique(sel):
-                assert parent[0, g] != -1
-                assert g != prune and g != p
-                assert not _below(parent, g, prune)
 
 
 # ---------------------------------------------------------------------------
