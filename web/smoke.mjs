@@ -615,6 +615,28 @@ try {
   check(JSON.stringify(await filledKeys()) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2
     && await pausedRow.locator("button.survey-go[aria-current=true]").count() === 1,
     "a press on the paused survey's row shows that survey, with no chart search");
+  // A press on a row of another data set shows that data set and its survey,
+  // with no chart search, and keeps the survey that was left.
+  const otherGroup = page.locator(".hifuku-app .tool-surveys .surveys-group")
+    .filter({ hasNot: page.locator("h3", { hasText: EXAMPLE_NAMES.ncldv_markers }) })
+    .filter({ has: page.locator("button.survey-go:not([disabled])") }).first();
+  const otherName = (await otherGroup.locator("h3").textContent()) ?? "";
+  const otherRow = otherGroup.locator(".survey-row").filter({ has: page.locator("button.survey-go:not([disabled])") }).first();
+  const rowGene = ((await otherRow.locator(".survey-label").textContent()) ?? "").split(" · ")[1];
+  const searchesAtRow = chartSearches.length;
+  await otherRow.locator("button.survey-go").click();
+  await otherRow.locator("button.survey-go[aria-current=true]").waitFor({ timeout: 120000 });
+  const otherGenes = await page.locator(GENE).evaluate((s) =>
+    Array.from(/** @type {HTMLSelectElement} */ (s).options, (o) => o.value));
+  console.log(`     other data set: ${otherName}, gene ${rowGene}; ${await otherRow.locator(".survey-meta").textContent()}`);
+  check(otherName !== "" && await page.locator(GENE).inputValue() === rowGene && !otherGenes.includes(pausedLabel.split(" · ")[1])
+    && chartSearches.length === searchesAtRow && /paused/.test((await pausedRow.textContent()) ?? "")
+    && await pausedRow.locator("button.survey-go[aria-current=true]").count() === 0,
+    "a press on a row of another data set shows that data set's survey with no chart search, and keeps the survey left");
+  await pausedRow.locator("button.survey-go").click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(JSON.stringify(await filledKeys()) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2,
+    "a press on the paused survey's row from the other data set shows it again as it was left");
   await surveysButton.click();
 
   // A new gene during a run saves the survey at the next checkpoint, and the
