@@ -5,8 +5,10 @@ test("each state has its primary label and its enabled controls", () => {
   expect(controlsFor("ready")).toEqual({ primary: { label: "Illuminate", enabled: true, animated: false },
     restart: false, download: false, selectors: true });
   expect(controlsFor("running")).toEqual({ primary: { label: "Stop", enabled: true, animated: true },
-    restart: false, download: false, selectors: false });
+    restart: false, download: false, selectors: true });
   expect(controlsFor("stopping")).toEqual({ primary: { label: "Stopping...", enabled: false, animated: true },
+    restart: false, download: false, selectors: true });
+  expect(controlsFor("saving")).toEqual({ primary: { label: "Saving...", enabled: false, animated: true },
     restart: false, download: false, selectors: false });
   expect(controlsFor("paused")).toEqual({ primary: { label: "Resume", enabled: true, animated: false },
     restart: true, download: true, selectors: true });
@@ -47,6 +49,14 @@ test("restart and a new selection discard a paused or finished run", () => {
   expect(nextState("paused", "select")).toBe("ready");
   expect(nextState("finished", "select")).toBe("ready");
   expect(nextState("ready", "select")).toBe("ready");
+});
+
+test("a new selection during a run saves the survey at the next checkpoint, and then shows the selection", () => {
+  expect(nextState("running", "leave")).toBe("saving");
+  expect(nextState("stopping", "leave")).toBe("saving");
+  expect(nextState("saving", "select")).toBe("ready");
+  expect(nextState("saving", "ended")).toBe("ended");
+  expect(() => nextState("saving", "leave")).toThrow(/saving/);
 });
 
 test("Continue after a halt runs on to the budget, with the halt off", () => {

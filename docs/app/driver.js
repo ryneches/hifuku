@@ -72,23 +72,32 @@ function windowedRates(cpNew, cpGain, eliteRange, window, nFilled) {
 
 /**
  * A pause that the page controls.  request asks the driver to pause before
- * its next submission; resume lets it go on.
- * @returns {{requested: boolean, request(): void, resume(): void, waitForResume(): Promise<void>}}
+ * its next submission; resume lets it go on.  leave asks the driver to end
+ * the run at its next checkpoint boundary, with the survey kept so that it
+ * can go on later; a leave during a pause ends the wait at once.
+ * @returns {{requested: boolean, leaving: boolean, request(): void, resume(): void, leave(): void,
+ *   waitForResume(): Promise<void>}}
  */
 export function createPause() {
   /** @type {(() => void)|null} */
   let release = null;
   return {
     requested: false,
+    leaving: false,
     request() { this.requested = true; },
     resume() {
       this.requested = false;
       release?.();
       release = null;
     },
-    /** Wait for the resume; a resume that came first ends the wait at once. */
+    leave() {
+      this.leaving = true;
+      release?.();
+      release = null;
+    },
+    /** Wait for the resume; a resume or a leave that came first ends the wait at once. */
     waitForResume() {
-      if (!this.requested) return Promise.resolve();
+      if (!this.requested || this.leaving) return Promise.resolve();
       return new Promise((resolve) => { release = () => resolve(undefined); });
     },
   };
@@ -98,8 +107,11 @@ export function createPause() {
  * Run a survey from its seed until the halt rule stops it, the budget ends,
  * the signal aborts it, or the device is lost.  When pause asks for it, the
  * run pauses before its next submission, gives onPause the survey so far,
- * and goes on at the resume.  The task is the backend's, sized to its
- * walker count.
+ * and goes on at the resume.  When pause asks for a leave, the run ends at
+ * its next checkpoint boundary, before a pause or after the wait for the
+ * resume, with the stop reason "paused": it does not call onPause, its
+ * last leg stays open, and its carry goes on from that boundary.  The task
+ * is the backend's, sized to its walker count.
  * @param {import("./backend.js").Backend} b
  * @param {any} framework
  * clock gives the time in milliseconds (now) and a promise that resolves
@@ -107,7 +119,9 @@ export function createPause() {
  * what the run records of time does not depend on the machine.
  * settings are the run's settings, read at each checkpoint; by default the
  * task's: its budget, its tau, and its halt.  from is the carry of
- * a finished survey of the same backend, which this run carries on.
+ * a finished or left survey of the same backend, which this run carries
+ * on.  A run whose from has an open last leg goes on in that leg, unless
+ * the settings changed, which end it and start a new one.
  * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>,
  *   onPause?: (result: SurveyResult) => void|Promise<void>,
  *   pause?: ReturnType<typeof createPause>, signal?: AbortSignal, lost?: Promise<string>,
@@ -224,7 +238,11 @@ export async function runSurvey(b, framework,
                prevKeys: stats.nKeys, prevGain: stats.gain, prevMoves: stats.moves, stats };
     }
     const s = loop;
-    startLeg(s.total);
+    // A left survey goes on in its open leg when the settings are the same.
+    if (legs.at(-1)?.ended !== null || changed()) {
+      endLeg(s.total, "changed");
+      startLeg(s.total);
+    }
 
     const submit = async (/** @type {number} */ floor) => {
       const begun = clock.now();
@@ -290,6 +308,10 @@ export async function runSurvey(b, framework,
           break;
         }
         if (!more) break;
+        if (pause?.leaving) {
+          stopReason = "paused";
+          break;
+        }
         if (pause?.requested) {
           // The device is idle here: the next batch is not yet submitted.  A
           // pause reads and draws nothing that the run uses, so the run that
@@ -310,6 +332,12 @@ export async function runSurvey(b, framework,
           if (lostMessage !== null) throw new Error(lostMessage);
           if (signal?.aborted) {
             stopReason = "stopped";
+            break;
+          }
+          // A left run keeps its leg open, so the run that carries it on
+          // compares the settings with the leg's.
+          if (pause.leaving) {
+            stopReason = "paused";
             break;
           }
           // Settings changed during the pause start a new leg; a budget the
@@ -350,7 +378,8 @@ export async function runSurvey(b, framework,
     dropped = done.dropped;
     capacity = done.capacity;
   }
-  endLeg(loop?.total ?? 0, stopReason);
+  // A left run keeps its leg open: the run that carries it on goes on in it.
+  if (stopReason !== "paused") endLeg(loop?.total ?? 0, stopReason);
   // A survey whose device is lost cannot be carried on.
   if (stopReason === "device-lost") loop = null;
   return resultOf(stopReason, { elites, dropped, capacity });

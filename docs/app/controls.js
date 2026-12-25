@@ -5,10 +5,12 @@
 /**
  * finished: the run stopped at its halt or its budget, and Continue carries
  * it on.  ended: the run cannot be carried on (it failed, or the device was
- * lost), and only a new run can follow.
- * @typedef {"ready"|"running"|"stopping"|"paused"|"finished"|"ended"} RunState
+ * lost), and only a new run can follow.  saving: the reader chose another
+ * gene or chart during the run, and the page waits for the next checkpoint
+ * to save the survey.
+ * @typedef {"ready"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"} RunState
  */
-/** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"} RunEvent */
+/** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"|"leave"} RunEvent */
 /**
  * @typedef {{primary: {label: string, enabled: boolean, animated: boolean},
  *   restart: boolean, download: boolean, selectors: boolean}} Controls
@@ -18,10 +20,15 @@
 const CONTROLS = {
   ready: { primary: { label: "Illuminate", enabled: true, animated: false },
     restart: false, download: false, selectors: true },
+  // A new selection during a run saves the survey at the next checkpoint.
   running: { primary: { label: "Stop", enabled: true, animated: true },
-    restart: false, download: false, selectors: false },
+    restart: false, download: false, selectors: true },
   // A press of Stop asks for a pause, which comes at the next checkpoint.
   stopping: { primary: { label: "Stopping...", enabled: false, animated: true },
+    restart: false, download: false, selectors: true },
+  // The selectors are disabled until the save, so a second selection
+  // cannot come before it.
+  saving: { primary: { label: "Saving...", enabled: false, animated: true },
     restart: false, download: false, selectors: false },
   paused: { primary: { label: "Resume", enabled: true, animated: false },
     restart: true, download: true, selectors: true },
@@ -34,8 +41,11 @@ const CONTROLS = {
 /** @type {Record<RunState, Partial<Record<RunEvent, RunState>>>} */
 const NEXT = {
   ready: { primary: "running", select: "ready" },
-  running: { primary: "stopping", finished: "finished", ended: "ended" },
-  stopping: { paused: "paused", finished: "finished", ended: "ended" },
+  running: { primary: "stopping", leave: "saving", finished: "finished", ended: "ended" },
+  stopping: { paused: "paused", leave: "saving", finished: "finished", ended: "ended" },
+  // The survey is saved and the new selection is shown; a survey that
+  // fails before the save ends.
+  saving: { select: "ready", ended: "ended" },
   // A run can end during a pause, when the device is lost.
   paused: { primary: "running", restart: "running", select: "ready", finished: "finished", ended: "ended" },
   // Continue carries the run on; Restart begins it again.

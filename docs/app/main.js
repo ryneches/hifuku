@@ -1093,7 +1093,8 @@ async function main() {
   /** Show the run settings: those of the run, or else the framework's. */
   function showRunSettings() {
     const r = framework?.requested;
-    const running = lastResult !== null || state === "paused" || state === "running" || state === "stopping";
+    const running = lastResult !== null || state === "paused" || state === "running" || state === "stopping" ||
+      state === "saving";
     // A run shows its own settings; with none, the reader's entries, or
     // else the framework's.
     budgetSize.quick.textContent = framework ? ` ${Number(budgetOf("quick")).toLocaleString("en-US")}` : "";
@@ -1168,7 +1169,25 @@ async function main() {
   /** @type {AbortController|null} */
   let control = null;
   let pause = createPause();
-  /** The run that is going or paused, until it ends. @type {Promise<void>|null} */
+  /**
+   * A survey as its run left it: its task and its result, and, when the run
+   * was left at a checkpoint boundary, its saved device state (null when the
+   * survey cannot go on).
+   * @typedef {{task: any, result: import("./driver.js").SurveyResult,
+   *   saved?: import("./backend.js").SavedState|null}} RunOutcome
+   */
+  /**
+   * A survey that the reader left for another gene or chart, with its saved
+   * device state (null when the survey cannot go on).
+   * @typedef {{task: any, result: import("./driver.js").SurveyResult,
+   *   saved: import("./backend.js").SavedState|null}} LeftSurvey
+   */
+  /**
+   * The run that is going or paused, until it is discarded or left.  It
+   * gives the outcome of the run, or nothing when the run failed or was
+   * discarded.
+   * @type {Promise<RunOutcome|undefined>|null}
+   */
   let current = null;
   let deviceLost = false;
   /** Advanced by each new gene or run, so a late result can tell it is stale. */
@@ -1425,7 +1444,7 @@ async function main() {
     if (!framework) go.disabled = true;
     // The run settings show at any time, and change while no run is going.
     runToggle.disabled = !framework;
-    const live = state === "running" || state === "stopping" || busy;
+    const live = state === "running" || state === "stopping" || state === "saving" || busy;
     for (const f of Array.from(runPanel.querySelectorAll("input"))) f.disabled = live;
     showRunSettings();
   }
@@ -1596,6 +1615,58 @@ async function main() {
   }
 
   /**
+   * Whether a survey can go on from its result: it has a carry, and it
+   * stopped at a checkpoint boundary, at its halt or at its budget.
+   * @param {import("./driver.js").SurveyResult} result
+   */
+  const resumable = (result) => result.carry !== null &&
+    (result.stopReason === "paused" || result.stopReason === "halted" || result.stopReason === "budget");
+
+  /**
+   * Save the device state of a survey that can go on, and release its
+   * backend.  The saved state is null when the survey cannot go on.
+   * @param {any} task
+   * @param {import("./driver.js").SurveyResult} result
+   * @returns {Promise<LeftSurvey>}
+   */
+  async function settle(task, result) {
+    const b = backend;
+    backend = null;
+    try {
+      return { task, result, saved: b && resumable(result) ? await b.saveState() : null };
+    } finally {
+      b?.release();
+    }
+  }
+
+  /**
+   * Leave the survey for another gene or chart.  A run that is going or
+   * paused ends at its next checkpoint boundary, and the page then saves
+   * its device state.  A finished survey is saved at once.  An ended
+   * survey has no saved state.  It gives null when there is no survey, or
+   * when its run failed.
+   * @returns {Promise<LeftSurvey|null>}
+   */
+  async function leaveRun() {
+    stopPairs();
+    lastResult = null;
+    if (!current) return null;
+    if (state === "running" || state === "stopping" || state === "paused") {
+      pause.leave();
+      // A paused run has no checkpoint to wait for: the leave ends the pause
+      // at once.
+      if (state !== "paused") move("leave");
+      readout.textContent = "Saving the survey at the next checkpoint...";
+    }
+    const outcome = await current.catch(() => undefined);
+    current = null;
+    if (!outcome) return null;
+    // A run left at a boundary was saved when it ended (launch).
+    if (outcome.saved !== undefined) return { ...outcome, saved: outcome.saved };
+    return settle(outcome.task, outcome.result);
+  }
+
+  /**
    * Start a new run of the selected gene from its seed.  It returns when the
    * run has started; current holds the run until it ends.
    * @param {"primary"|"restart"} event
@@ -1724,10 +1795,13 @@ async function main() {
             bar.style.width = `${Math.min(100, (100 * cp.index) / of)}%`;
             progress.setAttribute("aria-valuemax", String(of));
             progress.setAttribute("aria-valuenow", String(cp.index));
-            readout.textContent = `Checkpoint ${cp.index} of ${of}: ` +
-              `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
-              `best log-likelihood ${loglText(cp.best)}` +
-              (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
+            // A run that waits for its leave keeps the message of the save.
+            if (!thisPause.leaving) {
+              readout.textContent = `Checkpoint ${cp.index} of ${of}: ` +
+                `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
+                `best log-likelihood ${loglText(cp.best)}` +
+                (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
+            }
             announce.progress(`Checkpoint ${cp.index} of ${of}, ${cp.nFilled} niches, ` +
               `best log-likelihood ${loglText(cp.best)}.`);
           },
@@ -1746,6 +1820,9 @@ async function main() {
           },
         });
         if (asked !== generation) return;
+        // A left survey that can go on is saved, and the selection that
+        // left it is shown next.
+        if (thisPause.leaving && resumable(result)) return await settle(task, result);
         const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
           stopped: "Stopped.", paused: "Paused.",
           "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
@@ -1761,6 +1838,7 @@ async function main() {
         keep(task, result);
         lastResult = carried ? result : null;
         move(carried ? "finished" : "ended");
+        return { task, result };
       } catch (error) {
         if (asked !== generation) return;
         readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -1873,8 +1951,9 @@ async function main() {
     });
   }
   // A new gene shows its recommended chart; a new chart keeps the gene.
+  // A run that goes on is saved at its next checkpoint before the change.
   gene.addEventListener("change", () => act(async () => {
-    await discard();
+    await leaveRun();
     move("select");
     await chooseGene();
   }));
@@ -1883,7 +1962,7 @@ async function main() {
       fillCharts(true, true);
       return;
     }
-    await discard();
+    await leaveRun();
     move("select");
     await showChart(chartSelect.value);
   }));
