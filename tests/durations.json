@@ -1503,7 +1503,7 @@
  "tests/test_wgsl_splits.py::test_search_equals_the_cuda_engines": 0.05,
  "tests/test_wgsl_splits.py::test_search_of_absent_keys_and_small_tables": 0.01,
  "tests/test_wgsl_splits.py::test_split_keys_of_a_tree_equal_the_host": 0.01,
- "tests/test_wgsl_support.py::test_a_refused_variant_fails_when_run_anyway[fast-fma]": 0.01,
+ "tests/test_wgsl_support.py::test_each_refused_variant_fails_when_run_anyway": 0.01,
  "tests/test_wgsl_survey.py::test_a_host_snapshot_is_refused_on_a_device": 0.29,
  "tests/test_wgsl_survey.py::test_a_snapshot_resumes_on_the_other_engine[cuda-wgsl]": 0.69,
  "tests/test_wgsl_survey.py::test_a_snapshot_resumes_on_the_other_engine[wgsl-cuda]": 0.64,

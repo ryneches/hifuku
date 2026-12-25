@@ -100,12 +100,16 @@ def test_the_quality_bound_refuses_a_value_that_the_program_does_not_give():
         chart_quality_error(_quality(anchor) * (1.0 + 1e-6), anchor, [0.0] * 3)
 
 
-@pytest.mark.parametrize("seed", range(8))
+#: Seeds whose anchor triangle has a quality above 0.1.  A chart search keeps
+#: no thinner triangle, so the misfit bound is tested on these alone.
+_SEEDS_ABOVE_QUALITY_FLOOR = (102, 103, 106, 107)
+
+
+@pytest.mark.parametrize("seed", _SEEDS_ABOVE_QUALITY_FLOOR)
 def test_the_misfit_of_moved_distances_is_within_the_bound(seed):
-    rng = np.random.default_rng(100 + seed)
+    rng = np.random.default_rng(seed)
     anchor, gene = _points(rng)
-    if not 0.1 < _quality(anchor):
-        pytest.skip("a thin triangle, which no chart search keeps")
+    assert 0.1 < _quality(anchor)
     a_bounds = [1e-10 * d for d in anchor]
     g_bounds = [1e-10 * s for s in gene]
     m = _misfit(anchor, gene)

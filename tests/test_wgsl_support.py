@@ -11,8 +11,6 @@ the kernels cannot use.  Whether the code is correct is the business of the
 kernel tests, which run every supported variant; whether the device meets
 the WGSL specification is the business of test_wgsl_conformance.py.
 """
-import pytest
-
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic
 from tests.wgsl_support import needs_device, unsupported_reason
 
@@ -39,17 +37,17 @@ def test_production_chooses_the_first_supported_variant():
     assert choose_arithmetic() == supported[0]
 
 
-@pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
-def test_a_refused_variant_fails_when_run_anyway(arithmetic):
+def test_each_refused_variant_fails_when_run_anyway():
     # A refusal by a probe alone could be too cautious.  The self-test, run
     # past the probe, must show the variant inexact on this device.  If it
     # does not, the probe refuses a variant that the self-test cannot fault
-    # here, which is worth knowing.
+    # here, which is worth knowing.  A device that supports every variant
+    # refuses none, and the test then has nothing to check.  A device that
+    # does not round to nearest fails test_the_device_rounds_to_nearest.
     from hifuku.wgsl.likelihood import self_test
-    reason = unsupported_reason(arithmetic)
-    if reason is None:
-        pytest.skip(f"this device supports {arithmetic}")
-    if reason == "float32 addition not rounded to nearest":
-        pytest.skip("the device does not round to nearest, which every variant needs")
-    assert self_test(arithmetic) is not None, (
-        f"{arithmetic} was refused ({reason}), but its self-test passes on this device")
+    refused = {str(a): (a, unsupported_reason(a)) for a in ARITHMETICS}
+    for name, (arithmetic, reason) in refused.items():
+        if reason is None or reason == "float32 addition not rounded to nearest":
+            continue
+        assert self_test(arithmetic) is not None, (
+            f"{name} was refused ({reason}), but its self-test passes on this device")

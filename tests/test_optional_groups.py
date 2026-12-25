@@ -18,6 +18,9 @@ from hifuku.wgsl.arithmetic import ARITHMETICS
 
 pytest_plugins = ["pytester"]
 
+#: The inner runs load no plugin they do not need.
+_PLAIN = ("-p", "no:xdist", "-p", "no:benchmark")
+
 _FILES = '''
 import pytest
 
@@ -52,31 +55,31 @@ def _outcomes(result):
 
 
 def test_group_skips_by_default_naming_group_and_flag(inner):
-    result = inner.runpytest("-p", "no:xdist", "-rs")
+    result = inner.runpytest(*_PLAIN, "-rs")
     assert _outcomes(result) == {"passed": 1, "skipped": 2}
     result.stdout.fnmatch_lines(["*milestone*--optional=milestone*"])
 
 
 def test_group_runs_with_its_name(inner):
-    result = inner.runpytest("-p", "no:xdist", "--optional=milestone")
+    result = inner.runpytest(*_PLAIN, "--optional=milestone")
     # The test marked with the group and datasets still waits for --datasets.
     assert _outcomes(result) == {"passed": 2, "skipped": 1}
 
 
 def test_group_runs_with_all(inner):
-    result = inner.runpytest("-p", "no:xdist", "--optional=all")
+    result = inner.runpytest(*_PLAIN, "--optional=all")
     assert _outcomes(result) == {"passed": 2, "skipped": 1}
 
 
 def test_group_and_datasets_runs_only_with_both_flags(inner):
-    result = inner.runpytest("-p", "no:xdist", "--optional=all", "--datasets")
+    result = inner.runpytest(*_PLAIN, "--optional=all", "--datasets")
     assert _outcomes(result) == {"passed": 3}
-    result = inner.runpytest("-p", "no:xdist", "--datasets")
+    result = inner.runpytest(*_PLAIN, "--datasets")
     assert _outcomes(result) == {"passed": 1, "skipped": 2}
 
 
 def _collected_order(inner, *args):
-    result = inner.runpytest("-p", "no:xdist", "--collect-only", "-q", *args)
+    result = inner.runpytest(*_PLAIN, "--collect-only", "-q", *args)
     return [line for line in result.outlines if line.startswith("test_inner.py::")]
 
 
@@ -114,13 +117,13 @@ def variants(pytester, monkeypatch):
 
 
 def test_only_the_production_variant_runs_by_default(variants):
-    result = variants.runpytest("-p", "no:xdist", "-v")
+    result = variants.runpytest(*_PLAIN, "-v")
     assert _outcomes(result) == {"passed": 1, "skipped": len(ARITHMETICS) - 1}
     result.stdout.fnmatch_lines([f"*test_each?{ARITHMETICS[1]}? PASSED*"])
 
 
 def test_every_variant_runs_with_the_group(variants):
-    result = variants.runpytest("-p", "no:xdist", "--optional=arithmetic_variants")
+    result = variants.runpytest(*_PLAIN, "--optional=arithmetic_variants")
     assert _outcomes(result) == {"passed": len(ARITHMETICS)}
 
 
@@ -156,7 +159,7 @@ def test_every_group_is_a_registered_marker(pytester, monkeypatch):
         f"@pytest.mark.{group}\ndef test_{group}():\n    pass\n"
         for group in OPTIONAL_GROUPS))
     result = pytester.runpytest_subprocess(
-        "-p", "no:xdist", "-p", "no:cacheprovider", "--strict-markers", "--optional=all")
+        *_PLAIN, "-p", "no:cacheprovider", "--strict-markers", "--optional=all")
     assert _outcomes(result) == {"passed": len(OPTIONAL_GROUPS)}
 
 
@@ -176,13 +179,13 @@ def test_the_readme_describes_each_group_as_the_list_does():
 
 
 def test_unknown_group_beside_all_is_a_usage_error(inner):
-    result = inner.runpytest("-p", "no:xdist", "--optional=all,bogus")
+    result = inner.runpytest(*_PLAIN, "--optional=all,bogus")
     assert result.ret != 0
     result.stderr.fnmatch_lines(["*bogus*"])
 
 
 def test_unknown_group_is_a_usage_error_listing_the_groups(inner):
-    result = inner.runpytest("-p", "no:xdist", "--optional=nosuchgroup")
+    result = inner.runpytest(*_PLAIN, "--optional=nosuchgroup")
     assert result.ret != 0
     result.stderr.fnmatch_lines(["*nosuchgroup*"])
     result.stderr.fnmatch_lines(["*milestone*"])
