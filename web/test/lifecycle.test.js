@@ -177,18 +177,21 @@ describe("events of the reader", () => {
   /** @type {PageEvent[]} */
   const reader = [PRIMARY, RESTART, { type: "SELECT", address: C }, { type: "OPEN_DATA", files: [], key: null },
     { type: "STOP_TREE" }];
-  /** @type {[string, PageState][]} */
+  /**
+   * Each transient state, with the reason that its notice gives.
+   * @type {[string, PageState, "opening"|"saving"|"searching"|"loading"][]}
+   */
   const transient = [
-    ["opening", at("opening", { tree: "asked" })],
-    ["leaving", at("leaving", { tree: "asked" })],
-    ["saving", at("saving", { tree: "asked" })],
-    ["building", at("keptPaused", { data: "building", target: C, tree: "asked" })],
-    ["showing", at("keptPaused", { target: B, tree: "asked" })],
-    ["loading", at("keptPaused", { data: "building", tree: "asked" })],
+    ["opening", at("opening", { tree: "asked" }), "opening"],
+    ["leaving", at("leaving", { tree: "asked" }), "saving"],
+    ["saving", at("saving", { tree: "asked" }), "saving"],
+    ["building", at("keptPaused", { data: "building", target: C, tree: "asked" }), "searching"],
+    ["showing", at("keptPaused", { target: B, tree: "asked" }), "searching"],
+    ["loading", at("keptPaused", { data: "building", tree: "asked" }), "loading"],
   ];
 
-  test("every reader event in a transient state is dropped with a notice, except SELECT in leaving", () => {
-    for (const [name, state] of transient) {
+  test("every reader event in a transient state is dropped with a notice of its reason, except SELECT in leaving", () => {
+    for (const [name, state, why] of transient) {
       for (const event of reader) {
         const step = transition(state, event);
         if (name === "leaving" && event.type === "SELECT") {
@@ -203,7 +206,7 @@ describe("events of the reader", () => {
         }
         // The page tells the reader that it did not take the action.
         expect(step.state, `${name} + ${event.type}`).toBe(state);
-        expect(step.effects, `${name} + ${event.type}`).toEqual([{ kind: "notice", event: event.type }]);
+        expect(step.effects, `${name} + ${event.type}`).toEqual([{ kind: "notice", event: event.type, why }]);
       }
     }
   });
@@ -288,7 +291,7 @@ describe("the races of a leave", () => {
   test("a SELECT during a save is dropped", () => {
     const state = at("saving");
     expect(transition(state, { type: "SELECT", address: C })).toEqual({ state,
-      effects: [{ kind: "notice", event: "SELECT" }] });
+      effects: [{ kind: "notice", event: "SELECT", why: "saving" }] });
   });
 
   test("a kept survey reopens, and goes live only when the backend opens", () => {

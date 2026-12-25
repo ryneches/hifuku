@@ -139,7 +139,7 @@ describe("the dispatch of the page", () => {
     showA(page);
     page.dispatch({ type: "PRIMARY" });
     page.dispatch({ type: "OPEN_DATA", files: [], key: "synthetic_2d" });
-    expect(notices).toEqual([{ kind: "notice", event: "OPEN_DATA" }]);
+    expect(notices).toEqual([{ kind: "notice", event: "OPEN_DATA", why: "opening" }]);
     expect(page.state.survey).toBe("opening");
   });
 });

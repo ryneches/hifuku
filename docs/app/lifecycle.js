@@ -60,7 +60,9 @@ import { controlsFor } from "./controls.js";
  * the address read-only, with the reason.  The runners use the address of
  * the effect, not the address shown, because the page can go to another
  * address before an effect runs.  notice tells the reader that the page
- * did not take an action of the reader, because the page is busy.
+ * did not take an action of the reader, because the page is busy.  why is
+ * the reason: a survey opens, a survey saves, a chart search or a go to an
+ * address is under way, or the page reads data files.
  * @typedef {{kind: "open", leg: number, from: "seed"|"saved"} | {kind: "run", leg: number, from: "seed"|"carry"}
  *   | {kind: "askPause"} | {kind: "resume"} | {kind: "leave"} | {kind: "saveAndRelease", leg: number}
  *   | {kind: "release"} | {kind: "keep", address: Address, leg: number, phase: "keptPaused"|"keptFinished"|"ended"}
@@ -69,9 +71,10 @@ import { controlsFor } from "./controls.js";
  *   | {kind: "goLive", address: Address, leg: number, restart: boolean}
  *   | {kind: "build", address: Address} | {kind: "show", address: Address} | {kind: "restore", address: Address}
  *   | {kind: "askTree", leg: number} | {kind: "stopTree"} | {kind: "loadData", files: DataFiles, key: string|null}
- *   | {kind: "notice", event: "PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA"}
+ *   | {kind: "notice", event: "PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA", why: BusyReason}
  * } Effect
  */
+/** @typedef {"opening"|"saving"|"searching"|"loading"} BusyReason */
 /** @typedef {{state: PageState, effects: Effect[]}} Step */
 /**
  * A move of a phase on one event type.  It gives null when a guard refuses
@@ -164,7 +167,7 @@ export function transition(state, event) {
   if (dropped(state, event)) {
     if (state.device === "lost" && (event.type === "PRIMARY" || event.type === "RESTART")) return unchanged;
     const type = /** @type {"PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA"} */ (event.type);
-    return { state, effects: [{ kind: "notice", event: type }] };
+    return { state, effects: [{ kind: "notice", event: type, why: busyReason(state) }] };
   }
   const move = /** @type {Move<any>|undefined} */ (PHASES[state.survey][event.type] ?? ANY[event.type]);
   return move?.(state, event) ?? unchanged;
@@ -180,6 +183,18 @@ function dropped(state, event) {
   if (state.survey === "leaving") return event.type !== "SELECT";
   return state.survey === "opening" || state.survey === "saving" || state.data === "building" ||
     state.target !== null;
+}
+
+/**
+ * Why a transient state is busy.  An open or a save of the survey comes
+ * first.  A load of data has no target, and a build or a go has one.
+ * @param {PageState} state
+ * @returns {BusyReason}
+ */
+function busyReason(state) {
+  if (state.survey === "opening") return "opening";
+  if (state.survey === "leaving" || state.survey === "saving") return "saving";
+  return state.data === "building" && state.target === null ? "loading" : "searching";
 }
 
 /**

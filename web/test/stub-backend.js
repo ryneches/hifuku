@@ -1,6 +1,62 @@
 // A backend, framework and task with no device, for tests of the checkpoint
-// loop (docs/app/driver.js) that are about its control flow and not about
-// the kernels.
+// loop (docs/app/driver.js) and of the leg runner (docs/app/runner.js) that
+// are about their control flow and not about the kernels.
+import { SavedStateRefused } from "../../docs/app/backend.js";
+import { DeviceLost } from "../../docs/app/gpu/pairs.js";
+
+/**
+ * What a step of the stub opener does: give its value, reject with an
+ * error, reject with a device loss, reject with a refusal of the saved
+ * state, or wait until the test settles it (held).
+ * @typedef {"resolve"|"reject"|"lost"|"refuse"|"hold"} StepMode
+ */
+
+/**
+ * An opener of stub backends, as the leg runner takes it.  open(task, null)
+ * opens a growingBackend for the task, and open(task, saved) reopens one.
+ * The field of how for each step (open, reopen and save) tells what the
+ * step does.  A held step waits in held until the test calls give or fail.
+ * Each backend that opens goes in opened, and each backend that is
+ * released goes in released.
+ */
+export function stubOpener() {
+  /** @type {{open: StepMode, reopen: StepMode, save: StepMode}} */
+  const how = { open: "resolve", reopen: "resolve", save: "resolve" };
+  /** @type {any[]} */
+  const opened = [];
+  /** @type {any[]} */
+  const released = [];
+  /** @type {{give(): void, fail(error: unknown): void}[]} */
+  const held = [];
+  /**
+   * Do a step in its mode.
+   * @template T
+   * @param {"open"|"reopen"|"save"} step @param {T} value
+   * @returns {Promise<T>}
+   */
+  const settle = (step, value) => {
+    const mode = how[step];
+    if (mode === "reject") return Promise.reject(new Error(`the ${step} failed`));
+    if (mode === "lost") return Promise.reject(new DeviceLost({ reason: "destroyed" }));
+    if (mode === "refuse") return Promise.reject(new SavedStateRefused("another walker count"));
+    if (mode === "hold") {
+      return new Promise((resolve, reject) => { held.push({ give: () => resolve(value), fail: reject }); });
+    }
+    return Promise.resolve(value);
+  };
+  return {
+    how, opened, released, held,
+    /** @param {any} task @param {any} saved */
+    async open(task, saved) {
+      const b = growingBackend(task);
+      b.saveState = () => settle("save", { header: {} });
+      b.release = () => { released.push(b); };
+      await settle(saved === null ? "open" : "reopen", b);
+      opened.push(b);
+      return b;
+    },
+  };
+}
 
 /**
  * A backend whose archive gains a niche at each submission, and never ends.
