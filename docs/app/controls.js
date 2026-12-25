@@ -10,7 +10,9 @@
  * survey, at the next checkpoint of a run that goes on.  readonly: a kept
  * survey whose saved state this device cannot continue bit for bit.  The
  * reader can view it, download it and start it again, but not resume it.
- * @typedef {"ready"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"|"readonly"} RunState
+ * opening: the page opens a backend for a leg, from the seed or from a
+ * saved state.
+ * @typedef {"ready"|"opening"|"running"|"stopping"|"saving"|"paused"|"finished"|"ended"|"readonly"} RunState
  */
 /** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"|"leave"} RunEvent */
 /**
@@ -22,6 +24,9 @@
 const CONTROLS = {
   ready: { primary: { label: "Illuminate", enabled: true, animated: false },
     restart: false, download: false, selectors: true },
+  // No control works until the backend opens.
+  opening: { primary: { label: "Opening...", enabled: false, animated: true },
+    restart: false, download: false, selectors: false },
   // A new selection during a run saves the survey at the next checkpoint.
   running: { primary: { label: "Stop", enabled: true, animated: true },
     restart: false, download: false, selectors: true },
@@ -46,6 +51,8 @@ const CONTROLS = {
 /** @type {Record<RunState, Partial<Record<RunEvent, RunState>>>} */
 const NEXT = {
   ready: { primary: "running", select: "ready" },
+  // The page statechart (lifecycle.js) holds the moves out of opening.
+  opening: {},
   running: { primary: "stopping", leave: "saving", finished: "finished", ended: "ended" },
   stopping: { paused: "paused", leave: "saving", finished: "finished", ended: "ended" },
   // The survey is saved and the new selection is shown; a survey that
@@ -59,6 +66,9 @@ const NEXT = {
   ended: { primary: "running", select: "ready" },
   readonly: { restart: "running", select: "ready" },
 };
+
+/** The legal moves of each run state, for the tests of the page statechart. */
+export { NEXT as RUN_MOVES };
 
 /**
  * The controls of a state: the primary button's label, whether it is

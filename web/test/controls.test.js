@@ -4,6 +4,8 @@ import { continueSettings, controlsFor, nextState, openKept } from "../../docs/a
 test("each state has its primary label and its enabled controls", () => {
   expect(controlsFor("ready")).toEqual({ primary: { label: "Illuminate", enabled: true, animated: false },
     restart: false, download: false, selectors: true });
+  expect(controlsFor("opening")).toEqual({ primary: { label: "Opening...", enabled: false, animated: true },
+    restart: false, download: false, selectors: false });
   expect(controlsFor("running")).toEqual({ primary: { label: "Stop", enabled: true, animated: true },
     restart: false, download: false, selectors: true });
   expect(controlsFor("stopping")).toEqual({ primary: { label: "Stopping...", enabled: false, animated: true },
