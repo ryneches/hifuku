@@ -1,8 +1,9 @@
 # The Quartet Metric
 
-Hifuku has two tree metrics for its charts. The branch-score metric
-([Section 3](index.md#3-the-distance-between-trees) of the theory overview) is the default. The quartet
-Jensen-Shannon metric is the second. It is built on quartets of taxa, it uses
+Hifuku has two tree metrics for its charts. The quartet Jensen-Shannon
+metric is the default. The branch-score metric
+([Section 3](index.md#3-the-distance-between-trees) of the theory overview) is the
+second. The quartet metric is built on quartets of taxa, it uses
 both the topology and the relative branch lengths of a tree, and it has the
 form of an entropy. Smith (2022) compares topological tree distances on the
 tree spaces of 128 data sets. The Robinson-Foulds distance performs poorly in
@@ -15,13 +16,15 @@ study does not evaluate the branch score or this metric as such. The quartet
 metric takes its topological part from the quartet comparison that he
 recommends, and adds the relative branch lengths of each tree.
 
-A framework selects the metric with `metric = "quartet"` in its plan, and
-`hifuku run` and `hifuku charts` with `--metric quartet`. The metric does the
+A framework selects the metric with `metric` in its plan, and `hifuku run`
+and `hifuku charts` with `--metric quartet` or `--metric branch_score`. A
+stored file that names no metric is a branch-score file. The quartet metric
+does the
 same two jobs as the branch score. During a survey it gives the distance from
 each walker's tree to the three anchors of a chart, which sets the walker's
 place on the chart and so its niche. After a survey it gives distances between
-stored trees, for ordination and for the measures of a mapping. The branch
-score stays the default, and its results do not change.
+stored trees, for ordination and for the measures of a mapping. The results
+of the branch score do not change.
 
 This page gives the definition, the scale, the quality and its floor, the
 quartet sample and its size for each gene, and the precision. Each relation is

@@ -264,9 +264,8 @@ describe only what is current.
   Branch score and Quartet. The page builds the charts of a data set one
   time for each metric. It builds them when the reader first chooses that
   metric.
-  - The example list does not show the quartet example. To survey the
-    NCLDV example with the quartet metric, choose Quartet. The page then
-    builds the quartet charts from the alignments.
+  - The example list has two examples. The page builds the charts of an
+    example from its alignments, for each metric.
   - The data set, the metric, the gene and the chart are the address of a
     survey. Each address holds one survey. A change of address during a
     run saves the survey at its next checkpoint.
@@ -352,6 +351,21 @@ describe only what is current.
   file or recipe that names no metric is still a branch-score framework, so
   stored files do not change. The quick start gives `--metric branch_score`,
   because its genes share too few taxa for the quartet metric.
+- The browser page opens with the quartet metric selected.
+  - When the quartet chart search finds no usable chart for a data set,
+    the page opens the data set with the branch score, and the readout
+    gives the reason. The three simulated genes of the first example open
+    in this way.
+- The browser page opens each example from its alignment files, in the same
+  way as a drop of those files.
+  - The export writes the alignment files of each example and a manifest,
+    `docs/app/data/examples/index.json`, in place of a framework file and
+    a prepared survey. The frameworks that Python builds are in
+    `web/fixtures/frameworks/`.
+  - An example is a whole data set. Its files do not join the genes of the
+    data set that the page shows.
+  - The page makes no quartet example framework to open. The tests compare
+    the quartet build of the page with the quartet framework fixture.
 - Hifuku needs Python 3.12 or later (`requires-python = ">=3.12"`).
   Python 3.11 reached its end of life in 2026-12, and CI does not test it.
   The 3.11 classifier is removed. The README badge, the requirements in

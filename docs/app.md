@@ -37,9 +37,15 @@ hide:
     ### Choose a metric, a gene and a chart
 
     The **Metric** list gives the tree metric of the charts: **Branch
-    score** or **Quartet**. The page builds the charts of a data set one
-    time for each metric, when you first choose that metric. The quartet
-    charts take longer to build than the branch-score charts.
+    score** or **Quartet**. The page opens with **Quartet**. It builds the
+    charts of a data set one time for each metric, when you first choose
+    that metric. The quartet charts take longer to build than the
+    branch-score charts.
+
+    A quartet chart needs genes that share enough taxa. When the page finds
+    no usable quartet chart for a data set, it opens the data set with the
+    branch score, and the readout gives the reason. The three simulated
+    genes of the first example open in this way.
 
     The **Chart** list shows the charts for the chosen gene, best first.
     The chart that the chart selection assigns the gene to is first, and is
