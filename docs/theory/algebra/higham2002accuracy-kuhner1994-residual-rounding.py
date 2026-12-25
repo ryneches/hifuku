@@ -39,7 +39,7 @@ device with the same closed form in float-float, its float64 constants split:
 The WGSL device returns z = (-c) rsqrt(-c) as a float-float value, or 0 when
 -c < 2^-60, and the host squares the float64 value of z.
 
-This script confirms, with SymPy, each step of the bound in hifuku/precision.py:
+This script confirms, with SymPy, each step of the bound in hifuku/precision/bounds.py:
 
 1.  Lemma 3.3: gamma_j + gamma_k + gamma_j gamma_k <= gamma_{j+k}.
 2.  A weighted mean of relative factors in [lo, hi] lies in [lo, hi], and a
@@ -79,7 +79,8 @@ error analysis, section 3.3).
 Ref: joldes2017tight and muller2022formalization (the float-float bounds);
 w3c2026wgsl (section 15.7.4.1).
 Ref: kuhner1994branch (branch score), robinson1981rf (Robinson-Foulds count).
-Implements hifuku/precision.py.
+Implements hifuku/precision/bounds.py, and the float-float UNIT_ROUNDOFF of
+hifuku/precision/model.py.
 """
 import sympy as sp
 

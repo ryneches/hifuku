@@ -282,8 +282,9 @@ describe only what is current.
     `COMPENSATED_SUM_LIMIT`.
   - `HOST_HYPOT_ERROR` and `HOST_TRIG_ERROR` are in
     `hifuku.precision.assumptions`.
-  - `QUARTET_X_STAR` is in `hifuku.precision.metric`, computed from its
-    closed form `2 + W_0(-4 / (3 e^2))`.
+  - `QUARTET_X_STAR` is in `hifuku.precision.metric`. Its value is the
+    root of `(x - 2) e^x + 4/3`, which is equal to `2 + W_0(-4 / (3 e^2))`.
+    Newton's iteration in 40-digit decimal arithmetic finds the root.
   - `ARCHIVE_LOGL_MARGIN` is a test tolerance, in `tests/tolerances.py`.
   - The package `hifuku.precision` exports each of these names. The
     values do not change: a dump of every moved value and of the bounds at

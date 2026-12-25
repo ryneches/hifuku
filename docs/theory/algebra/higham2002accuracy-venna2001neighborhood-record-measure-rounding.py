@@ -9,7 +9,7 @@ the C library can add in other orders and round library functions in other
 ways.  Each bound below is on one reading against the exact value of the
 same formula.  Two readings thus differ by at most the sum of their bounds.
 
-The steps, each in hifuku/precision.py:
+The steps, each in hifuku/precision/bounds.py:
 
 1.  Lemma 3.3 in the form (1 + gamma_k)(1 + u) <= 1 + gamma_{k+1}.
 2.  split_coordinate_error.  ordination.split_coordinates forms each
@@ -83,7 +83,7 @@ Ref: higham2002accuracy (model (2.4) and (2.5); Lemma 3.1; Lemma 3.3; (3.5);
 (4.4); (4.10)).
 Ref: venna2001neighborhood (equations 1 and 2).
 Ref: smith2022robust (the minimum spanning tree extension factor).
-Implements hifuku/precision.py.
+Implements hifuku/precision/bounds.py.
 """
 import sympy as sp
 
