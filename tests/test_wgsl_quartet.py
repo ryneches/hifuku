@@ -35,8 +35,9 @@ from hifuku.metric import QuartetMetric
 from hifuku.metric.quartet import AnchorTable, quartet_columns
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (_gamma, quartet_distance_error, quartet_lambda_error,
+from hifuku.precision import (quartet_distance_error, quartet_lambda_error,
                               quartet_squared_distance_error)
+from hifuku.precision.bounds import _gamma
 from hifuku.substitution import jc69, lg
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable

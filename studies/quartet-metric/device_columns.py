@@ -102,7 +102,8 @@ from hifuku.metric.quartet import (_anchor_divergences_kernel, quartet_columns,
                                    sample_rows, scale_constant, scaled_lengths)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import _gamma, _scale_errors, quartet_squared_distance_error
+from hifuku.precision import quartet_squared_distance_error
+from hifuku.precision.bounds import _gamma, _scale_errors
 from hifuku.substitution import jc69, lg
 from hifuku.synthetic_trees import caterpillar
 from hifuku.taxa import TaxonTable

@@ -1,14 +1,9 @@
-"""The precision of a stored quantity, and the precision two quantities share.
+"""Bounds on the rounding error of hifuku's computations.
 
-The device and the host compute some quantities at different precisions.  A
-survey record carries the precision of each quantity it stores, copied from the
-``Capabilities.precision`` of its engine.  Two quantities are compared at the
-coarser of their two precisions, because neither engine can resolve a
-difference that the coarser precision cannot resolve.
-
-A precision that was not recorded is refused.  A guessed precision gives a
-guessed tolerance, and a file written before precision was recorded cannot say
-what its engine did at the time.
+Each function returns a bound that follows from the precisions at which a
+quantity is computed, by a derivation in ``docs/theory/algebra/`` that the
+function names.  A test compares two readings of a quantity within the sum of
+their bounds.
 """
 from __future__ import annotations
 

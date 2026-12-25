@@ -127,7 +127,8 @@ def pair_squared_bounds(metric, trees, squared) -> np.ndarray:
         float64, the same shape as ``squared``.
     """
     from hifuku.constants import UNIT_ROUNDOFF
-    from hifuku.precision import _gamma, quartet_squared_distance_error
+    from hifuku.precision import quartet_squared_distance_error
+    from hifuku.precision.bounds import _gamma
     trees = list(trees)
     squared = np.asarray(squared, dtype=np.float64)
     n = len(metric.sample)

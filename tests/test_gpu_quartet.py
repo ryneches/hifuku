@@ -42,9 +42,10 @@ from hifuku.metric.quartet_device import (quartet_column_device,
                                           quartet_column_pass_device)
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.precision import (_gamma, quartet_distance_error,
+from hifuku.precision import (quartet_distance_error,
                               quartet_lambda_error,
                               quartet_squared_distance_error)
+from hifuku.precision.bounds import _gamma
 from hifuku.substitution import jc69, lg
 from hifuku.taxa import TaxonTable
 

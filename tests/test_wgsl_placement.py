@@ -5,7 +5,7 @@ import pytest
 from hifuku.archive import _set_global_leaf_indices
 from hifuku.constants import UNIT_ROUNDOFF
 from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
-from hifuku.precision import _gamma
+from hifuku.precision.bounds import _gamma
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -137,7 +137,7 @@ def test_parts_agree_with_the_host(subset):
     # The host adds the runs in float64; a float32 run of r lengths is within
     # gamma_(r-1)(u), which enters A twice and B once.
     from hifuku.metric.branch_score import _shared_parts
-    from hifuku.precision import _anchor_reading
+    from hifuku.precision.bounds import _anchor_reading
     from hifuku.wgsl.placement import anchor_parts, chart_data
     states, ctrees, anchors, table = _case(160, 6, subset, seed=5)
     got = anchor_parts(states, chart_data(ctrees[0], anchors))
@@ -276,8 +276,8 @@ def test_the_float_float_arithmetic_adds_only_its_own_rounding(three_gene_anchor
     # inputs, which sets the bounds against the exact values, cancels here.
     import math
     from hifuku.anchor_triangle import barycentric_from_squared
-    from hifuku.precision import (_FF_SPLIT_ERROR, _lambda_error, _residual_squared_error,
-                                  ff_rsqrt_error)
+    from hifuku.precision import ff_rsqrt_error
+    from hifuku.precision.bounds import _FF_SPLIT_ERROR, _lambda_error, _residual_squared_error
     from hifuku.wgsl.placement import anchor_parts, chart_data, walker_placement
     s = three_gene_anchors
     states, ctrees = _chart_walkers(s, n_random=16)
