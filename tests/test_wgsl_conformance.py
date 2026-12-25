@@ -42,9 +42,11 @@ def test_the_device_meets_the_rule(probe):
     ("floor", "floor(x[i]) + 1.0"),
 ])
 def test_a_result_outside_the_rule_is_a_violation(name, broken):
+    from dataclasses import replace
+
     from hifuku.wgsl.profile import run
     probe = next(p for p in RULES if p.name == name)
-    assert run(probe.with_expression(broken))["violations"] > 0
+    assert run(replace(probe, expression=broken))["violations"] > 0
 
 
 def test_each_rule_interval_holds_its_exact_value():

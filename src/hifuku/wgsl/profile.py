@@ -89,10 +89,6 @@ class Probe:
         return [x] + [zero if v is None else np.ascontiguousarray(v, dtype=np.float32)
                       for v in (self.y, self.z)]
 
-    def with_expression(self, expression: str) -> Probe:
-        """The same probe with another expression, for a test that breaks it."""
-        return Probe(**{**self.__dict__, "expression": expression})
-
 
 # -- rounding on the host ------------------------------------------------------
 
