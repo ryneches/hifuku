@@ -1954,7 +1954,9 @@ def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: flo
 # bound its rounding error to first order in the unit roundoff u, and the
 # differences between it and the closed forms or the compiled kernels that the
 # tests compare it with.  u_f is the relative error of the C library functions
-# exp, log, log1p, log2 and cosh in float64, from ARITHMETIC_ERROR.  Products
+# exp, log, log1p, log2 and cosh in float64, from ARITHMETIC_ERROR.  A bound
+# that takes a largest scaled length uses HOST_EXP_ERROR as the error of exp,
+# and refuses a length outside HOST_EXP_DOMAIN.  Products
 # of error terms are dropped.  Each function names the derivation of its
 # bound.
 
@@ -2135,7 +2137,7 @@ def quartet_distribution_error() -> QuartetDistributionError:
         eta + 2.0 * (_QR_LIBRARY + _QR_UNIT) / 3.0 + _qr_gamma(2))
 
 
-def quartet_distribution_difference_error(n_quartets: int) -> float:
+def quartet_distribution_difference_error(n_quartets: int, largest_x: float) -> float:
     """Return the absolute difference of two float64 quartet distributions
     from the same columns, whose sums for s differ only in their order.
 
@@ -2144,7 +2146,8 @@ def quartet_distribution_difference_error(n_quartets: int) -> float:
     entry has slope at most ``(2/3) e^-x`` in x, and
     ``(2/3) x e^-x <= 2 / (3e)``.  The term ``4 (u_f + u)`` covers the
     other roundings of x and the evaluation of each distribution, each with
-    its own exp within u_f.
+    its own exp.  u_f is HOST_EXP_ERROR, the error of the exp of each
+    implementation.
 
     Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
     bounds.py, section 4.
@@ -2153,13 +2156,21 @@ def quartet_distribution_difference_error(n_quartets: int) -> float:
     ----------
     n_quartets : int
         N, the number of quartets in the sample.
+    largest_x : float
+        The largest scaled length of the columns.
 
     Returns
     -------
     float
+
+    Raises
+    ------
+    ValueError
+        If ``largest_x`` is outside the domain of HOST_EXP_ERROR.
     """
+    _qr_exp_domain(largest_x)
     g = _qr_gamma(n_quartets - 1)
-    return 2.0 * g / (1.0 - g) * 2.0 / (3.0 * math.e) + 4.0 * (_QR_LIBRARY + _QR_UNIT)
+    return 2.0 * g / (1.0 - g) * 2.0 / (3.0 * math.e) + 4.0 * (HOST_EXP_ERROR + _QR_UNIT)
 
 
 def quartet_jsd_error(divergence: float) -> float:

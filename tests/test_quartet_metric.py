@@ -202,7 +202,7 @@ def test_tree_distributions_match_the_reference():
     # Both compute the scale, e^-x, a division by 3 and 1 - 2 v, each with its
     # own exp, and they add the terms of s in different orders
     # (hifuku.precision.quartet_distribution_difference_error).
-    bound = quartet_distribution_difference_error(len(quartets))
+    bound = quartet_distribution_difference_error(len(quartets), float(x.max()))
     assert np.all(np.abs(got - want) <= bound)
 
 

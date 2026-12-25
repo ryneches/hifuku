@@ -49,12 +49,16 @@ def test_the_restriction_bound_is_refused_where_it_does_not_hold():
 
 
 def test_the_quartet_exp_bounds_are_refused_outside_the_exp_domain():
-    """The baseline and floor bounds use HOST_EXP_ERROR, which holds only
-    for 0 <= x <= HOST_EXP_DOMAIN."""
-    from hifuku.precision import HOST_EXP_DOMAIN, quartet_baseline_difference_error
+    """The distribution, baseline and floor bounds use HOST_EXP_ERROR, which
+    holds only for 0 <= x <= HOST_EXP_DOMAIN."""
+    from hifuku.precision import (HOST_EXP_DOMAIN, quartet_baseline_difference_error,
+                                  quartet_distribution_difference_error)
     assert quartet_baseline_difference_error(100, 0.0, 1.0, HOST_EXP_DOMAIN) > 0.0
     with pytest.raises(ValueError, match="HOST_EXP_ERROR"):
         quartet_baseline_difference_error(100, 0.0, 1.0, 2.0 * HOST_EXP_DOMAIN)
+    assert quartet_distribution_difference_error(100, HOST_EXP_DOMAIN) > 0.0
+    with pytest.raises(ValueError, match="HOST_EXP_ERROR"):
+        quartet_distribution_difference_error(100, 2.0 * HOST_EXP_DOMAIN)
 
 
 @pytest.fixture(scope="module")
