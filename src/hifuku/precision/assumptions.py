@@ -30,8 +30,9 @@ class Assumption:
     Attributes
     ----------
     value : float or None
-        The relative error that the bounds use, or None for a property that
-        has no value.
+        The value that the bounds use: a relative error, or for a domain the
+        largest magnitude of an argument.  None for a property that has no
+        value.
     basis : str
         The source of the value, and why the value is an assumption.
     check : str
@@ -68,11 +69,26 @@ ASSUMPTIONS: dict = {
         value=4 * FLOAT64_UNIT_ROUNDOFF,
         basis=(
             "The relative error of the host sine and cosine of a float64 number "
-            "in Python (math.sin, math.cos), which call the C library.  The "
-            "table of known maximum errors of the GNU C Library manual lists "
-            "these functions, but no source states the accuracy of the macOS "
-            "library.  The value is that of HOST_LIBM_ERROR, 2 ULP."),
+            "x with |x| <= HOST_TRIG_DOMAIN, in Python (math.sin, math.cos), "
+            "which call the C library.  The table of known maximum errors of "
+            "the GNU C Library manual lists these functions, but no source "
+            "states the accuracy of the macOS library.  The value is that of "
+            "HOST_LIBM_ERROR, 2 ULP.  The assumption does not cover larger "
+            "arguments: there the reduction modulo pi / 2 can lose accuracy."),
         check="tests/test_precision_assumptions.py::test_the_host_sine_and_cosine"),
+    "HOST_TRIG_DOMAIN": Assumption(
+        value=1024.0,
+        basis=(
+            "The largest |x| at which hifuku passes a float64 to the host sine "
+            "or cosine, and the domain of HOST_TRIG_ERROR.  The one such call "
+            "is the map of the tree-space fixture of scripts/phylo_conformance.py, "
+            "which adds 0.01 sin(3 i) and 0.01 cos(5 i) for i = 0 .. n - 1, n "
+            "the number of trees of one cloud.  So |x| <= 5 (n - 1).  The clouds "
+            "hold at most 40 trees, so |x| <= 195.  The value 1024 is a fixed "
+            "bound with a margin: it covers clouds of up to 205 trees.  The "
+            "script refuses a cloud whose arguments pass the domain."),
+        check=("scripts/phylo_conformance.py, at run time; "
+               "tests/test_precision_assumptions.py::test_the_host_sine_and_cosine")),
     "CUDA_FLOAT32_FUNCTIONS": Assumption(
         value=None,
         basis=(
@@ -99,3 +115,4 @@ ASSUMPTIONS: dict = {
 HOST_LIBM_ERROR: float = ASSUMPTIONS["HOST_LIBM_ERROR"].value
 HOST_HYPOT_ERROR: float = ASSUMPTIONS["HOST_HYPOT_ERROR"].value
 HOST_TRIG_ERROR: float = ASSUMPTIONS["HOST_TRIG_ERROR"].value
+HOST_TRIG_DOMAIN: float = ASSUMPTIONS["HOST_TRIG_DOMAIN"].value

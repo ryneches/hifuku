@@ -15,8 +15,9 @@ import mpmath
 import numpy as np
 import pytest
 
-from hifuku.precision import (ARITHMETIC_ERROR, ASSUMPTIONS, HOST_HYPOT_ERROR,
-                              HOST_LIBM_ERROR, HOST_TRIG_ERROR)
+from hifuku.precision import (ARITHMETIC_ERROR, ASSUMPTIONS, FLOAT64_UNIT_ROUNDOFF,
+                              HOST_HYPOT_ERROR, HOST_LIBM_ERROR, HOST_TRIG_DOMAIN,
+                              HOST_TRIG_ERROR)
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -91,22 +92,70 @@ def test_the_host_hypot():
             f"past the assumed {HOST_HYPOT_ERROR:.3g}")
 
 
-def test_the_host_sine_and_cosine():
-    """HOST_TRIG_ERROR: math.sin and math.cos are within 2 ULP of the exact
-    value, at the arguments 3 i and 5 i of the tree-space map of the
-    conformance fixture and on a wider sample."""
-    rng = np.random.default_rng(20261227)
-    i = np.arange(1, 1001, dtype=np.float64)
-    wide = rng.uniform(-1.0e4, 1.0e4, _SAMPLES)
-    for function, reference, x in ((math.sin, mpmath.sin, np.concatenate([3.0 * i, wide])),
-                                   (math.cos, mpmath.cos, np.concatenate([5.0 * i, wide]))):
+def _near_multiples_of_pi(offset, limit: float) -> np.ndarray:
+    """The float64 values nearest to (k + offset) pi for every k >= 0 with
+    (k + offset) pi <= limit, and their two neighbors."""
+    with mpmath.workprec(_REFERENCE_BITS):
+        count = int(mpmath.floor(limit / mpmath.pi - offset)) + 1
+        nearest = np.array([float((mpmath.mpf(k) + offset) * mpmath.pi) for k in range(count)])
+    nearest = nearest[(nearest > 0.0) & (nearest <= limit)]
+    return np.concatenate([nearest, np.nextafter(nearest, 0.0), np.nextafter(nearest, np.inf)])
+
+
+def _trig_errors(x) -> dict:
+    """The largest relative error of math.sin and of math.cos over x."""
+    out = {}
+    for function, reference in ((math.sin, mpmath.sin), (math.cos, mpmath.cos)):
         with mpmath.workprec(_REFERENCE_BITS):
             exact = [reference(mpmath.mpf(float(v))) for v in x]
-        computed = [function(float(v)) for v in x]
-        error = _largest_relative_error(computed, exact)
+        out[function.__name__] = _largest_relative_error([function(float(v)) for v in x], exact)
+    return out
+
+
+def test_the_host_sine_and_cosine():
+    """HOST_TRIG_ERROR: math.sin and math.cos are within 2 ULP of the exact
+    value for |x| <= HOST_TRIG_DOMAIN.  The arguments are those of the
+    tree-space map of the conformance fixture, a uniform sample of the
+    domain, and the hard arguments of the domain: the float64 values nearest
+    to every multiple k pi and (k + 1/2) pi in it, where sin or cos is near
+    zero, and their neighbors."""
+    rng = np.random.default_rng(20261227)
+    i = np.arange(0, int(HOST_TRIG_DOMAIN // 5) + 1, dtype=np.float64)
+    wide = rng.uniform(-HOST_TRIG_DOMAIN, HOST_TRIG_DOMAIN, _SAMPLES)
+    hard = np.concatenate([_near_multiples_of_pi(0, HOST_TRIG_DOMAIN),
+                           _near_multiples_of_pi(mpmath.mpf(1) / 2, HOST_TRIG_DOMAIN)])
+    x = np.concatenate([3.0 * i, 5.0 * i, wide, hard, -hard])
+    x = x[x != 0.0]
+    assert np.all(np.abs(x) <= HOST_TRIG_DOMAIN)
+    for name, error in _trig_errors(x).items():
         assert error <= HOST_TRIG_ERROR, (
-            f"math.{function.__name__} errs by {error:.3g} relative, "
-            f"past the assumed {HOST_TRIG_ERROR:.3g}")
+            f"math.{name} errs by {error:.3g} relative, past the assumed {HOST_TRIG_ERROR:.3g}")
+
+
+#: Arguments far outside HOST_TRIG_DOMAIN, where the reduction modulo pi / 2
+#: is hardest: large values, where a reduction with too few bits of pi fails,
+#: and 6381956970095103 * 2^797, the float64 value closest to a multiple of
+#: pi / 2.
+_LARGE_TRIG = [1e22, 2.0 ** 1000, 1e300, 6381956970095103.0 * 2.0 ** 797]
+
+
+@pytest.mark.platform_pins
+def test_the_host_sine_and_cosine_at_large_arguments():
+    """sin and cos at arguments far outside HOST_TRIG_DOMAIN, with the errors
+    measured on one machine.  No bound uses these arguments.
+
+    On an NVIDIA GB10 (aarch64, GNU C Library), math.sin is within 0.53u of
+    the exact value at each argument.  math.cos is within 0.81u except at
+    6381956970095103 * 2^797, where it returns -0x1.14ae72e6ba227p-61 and the
+    exact value rounds to -0x1.14ae72e6ba22fp-61: a relative error of 14.7u,
+    about 8 ULP, past HOST_TRIG_ERROR = 4u.  numpy.cos gives the same value.
+    The test pins these figures: sin within HOST_TRIG_ERROR and cos within
+    16u.
+    """
+    x = np.array(_LARGE_TRIG + [-v for v in _LARGE_TRIG])
+    errors = _trig_errors(x)
+    assert errors["sin"] <= HOST_TRIG_ERROR, errors
+    assert errors["cos"] <= 16.0 * FLOAT64_UNIT_ROUNDOFF, errors
 
 
 def _cuda_available() -> bool:

@@ -33,6 +33,7 @@ from hifuku.precision.assumptions import (
     ASSUMPTIONS,
     HOST_HYPOT_ERROR,
     HOST_LIBM_ERROR,
+    HOST_TRIG_DOMAIN,
     HOST_TRIG_ERROR,
     Assumption,
 )
@@ -156,6 +157,7 @@ __all__ = [
     "FLOAT_TYPES",
     "HOST_HYPOT_ERROR",
     "HOST_LIBM_ERROR",
+    "HOST_TRIG_DOMAIN",
     "HOST_TRIG_ERROR",
     "QUARTET_PAIR_SIZE_LIMIT",
     "QUARTET_X_STAR",
