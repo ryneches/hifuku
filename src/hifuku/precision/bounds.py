@@ -165,20 +165,20 @@ def gamma_bound(k: int, unit: float) -> float:
     return k * unit / (1.0 - k * unit)
 
 
-def sum_difference_error(terms: int, first: str = "float32",
+def sum_difference_error(roundings: int, first: str = "float32",
                          second: str = "float64") -> float:
     """Return the relative bound on the difference of one recursive sum of
     nonnegative terms at two precisions.
 
-    Each sum is within ``gamma_(terms)`` of the exact sum at its own unit
+    Each sum is within ``gamma_(roundings)`` of the exact sum at its own unit
     roundoff, relative to the exact sum.  The two sums therefore differ by at
-    most ``gamma_(terms)(u_first) + gamma_(terms)(u_second)`` times the exact
-    sum.  A quartet column, which is a sum of the edge lengths of a path,
-    differs between a device and the host by at most this bound.
+    most ``gamma_(roundings)(u_first) + gamma_(roundings)(u_second)`` times
+    the exact sum.  A quartet column, which is a sum of the edge lengths of a
+    path, differs between a device and the host by at most this bound.
 
     Parameters
     ----------
-    terms : int
+    roundings : int
         The number of roundings of each sum, one fewer than the number of
         terms.
     first, second : str
@@ -190,8 +190,8 @@ def sum_difference_error(terms: int, first: str = "float32",
 
     Ref: higham2002accuracy (Lemma 3.1).
     """
-    return (gamma_bound(terms, UNIT_ROUNDOFF[first])
-            + gamma_bound(terms, UNIT_ROUNDOFF[second]))
+    return (gamma_bound(roundings, UNIT_ROUNDOFF[first])
+            + gamma_bound(roundings, UNIT_ROUNDOFF[second]))
 
 
 def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float) -> float:
