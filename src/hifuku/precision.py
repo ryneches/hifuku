@@ -62,28 +62,6 @@ def coarser(a, b) -> str:
     return FLOAT_TYPES[min(FLOAT_TYPES.index(a), FLOAT_TYPES.index(b))]
 
 
-def shared_precision(first, second, quantity: str) -> str:
-    """Return the precision at which ``quantity`` of two survey records compares.
-
-    Raises
-    ------
-    ValueError
-        If either record has no precision for ``quantity``.  The message names
-        the record, so a reader knows which file to write again.
-    """
-    kinds = []
-    for record in (first, second):
-        kind = record.precision.get(quantity)
-        if not kind:
-            raise ValueError(
-                f"the {quantity} of {record.gene} on chart {record.chart}, "
-                f"surveyed on {record.device!r}, has no recorded precision, so "
-                f"it cannot be compared.  Survey files record precision from "
-                f"schema version 10.")
-        kinds.append(kind)
-    return coarser(*kinds)
-
-
 def z_squared_tolerance(tree, triangle, taxon_table, first: str,
                         second: str) -> tuple[float, float]:
     """Return a float64 reading of ``z^2`` for ``tree``, and a bound on how far

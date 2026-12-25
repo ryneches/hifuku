@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.precision import coarser, shared_precision
+from hifuku.precision import coarser
 
 
 def test_float32_is_coarser_than_float64():
@@ -37,29 +37,6 @@ def test_an_unrecorded_precision_is_refused(missing):
 def test_an_unknown_float_type_is_refused():
     with pytest.raises(ValueError, match="float16"):
         coarser("float16", "float64")
-
-
-def test_two_records_compare_at_the_coarser_precision(framework):
-    from tests.conftest import make_record
-
-    device = make_record(framework, "gA")
-    device.precision = {"logL": "float32", "z": "float32", "edge_len": "float32"}
-    host = make_record(framework, "gA")
-    host.precision = {"logL": "float32", "z": "float64", "edge_len": "float64"}
-    assert shared_precision(device, host, "z") == "float32"
-    assert shared_precision(host, host, "edge_len") == "float64"
-
-
-def test_a_record_without_a_precision_is_named_when_it_is_refused(framework):
-    """The error says which record lacks it, so a reader knows which file to
-    rewrite."""
-    from tests.conftest import make_record
-
-    recorded = make_record(framework, "gA")
-    recorded.precision = {"z": "float32"}
-    unrecorded = make_record(framework, "gB")
-    with pytest.raises(ValueError, match="gB"):
-        shared_precision(recorded, unrecorded, "z")
 
 
 @pytest.fixture(scope="module")
