@@ -1,7 +1,6 @@
 """SurveyView on a live run and on a stored survey, without a browser."""
 import importlib
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,6 +10,8 @@ pytest.importorskip("anywidget")
 
 from hifuku.digest import AB_INITIO  # noqa: E402
 from hifuku.widgets import SurveyView  # noqa: E402
+
+from tests.fixture_inputs import STORED_BRANCH_SCORE_SURVEY  # noqa: E402
 
 
 def _framework():
@@ -304,42 +305,84 @@ def test_the_branch_score_extension_factor_is_the_pinned_value(synthetic_spec, f
 #: log differently), and the factor is 2.3965002235641477.
 PINNED_BRANCH_SCORE_EXTENSION = 2.554209223887062
 
-_STORED_SURVEY = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
-                  / "20261217T065140Z" / "geneB__m0-s0.h5")
-
-#: The extension factor of the stored branch-score survey _STORED_SURVEY.
+#: The extension factor of the stored branch-score survey STORED_BRANCH_SCORE_SURVEY.
 STORED_BRANCH_SCORE_EXTENSION = 1.6519897743115879
 
 
-@pytest.mark.skipif(not _STORED_SURVEY.is_file(), reason="the shipped survey file is absent")
+def _swap_gap(D, edges):
+    """The smallest amount by which an edge outside the spanning tree
+    ``edges`` is longer than the longest edge of the tree path that it
+    closes.  If every distance moves by less than half of it, the tree stays
+    the one minimum spanning tree (the cycle property)."""
+    n = D.shape[0]
+    neighbors = {i: [] for i in range(n)}
+    for a, b in edges:
+        neighbors[int(a)].append(int(b))
+        neighbors[int(b)].append(int(a))
+    gap = np.inf
+    for start in range(n):
+        longest = np.full(n, -1.0)
+        longest[start] = 0.0
+        stack = [start]
+        while stack:
+            here = stack.pop()
+            for there in neighbors[here]:
+                if longest[there] < 0.0:
+                    longest[there] = max(longest[here], D[here, there])
+                    stack.append(there)
+        for end in range(start + 1, n):
+            if end not in neighbors[start]:
+                gap = min(gap, D[start, end] - longest[end])
+    return gap
+
+
+@pytest.mark.skipif(not STORED_BRANCH_SCORE_SURVEY.is_file(),
+                    reason="the shipped survey file is absent")
 def test_the_branch_score_extension_factor_of_a_stored_survey_is_the_pinned_value():
     """The branch-score path of show_mst keeps its factor on a stored survey,
     on any platform.
 
-    The file holds the elites' trees and chart positions, so no walk runs.
-    Every float of the factor is formed from at most n W rounded terms of
-    the n elites' split coordinates of width W.  Two orders of summation
-    differ by at most twice gamma_{n W} relative, so the tolerance is
-    2 gamma_{n W} at float64.  The spanning trees are unique: a swap of one
-    edge makes either tree longer by 1e-4 relative at least, far above the
-    tolerance.
-    Ref: higham2002accuracy (Lemma 3.1).
-    """
-    import math
+    The file holds the trees and places of the elites, so no walk runs.  The
+    split coordinates select the edges of the minimum spanning tree.  The
+    test makes sure that the tree is unique: each edge swap is longer by
+    more than twice the change of a distance that a reading can cause.  The
+    factor is then the ratio of two tree lengths on the chart positions.
+    These come from stored places through correctly rounded operations in a
+    fixed order, so they are the same on every platform.  The tolerance is
+    twice the bound of one reading of that ratio.
 
-    from hifuku.constants import UNIT_ROUNDOFF
+    Derived in
+    docs/theory/algebra/higham2002accuracy-venna2001neighborhood-record-measure-rounding.py,
+    sections 3, 8 and 9.
+    Ref: higham2002accuracy; smith2022robust (the extension factor).
+    """
+    from hifuku.fidelity import minimum_spanning_tree, minimum_spanning_tree_of_distances
     from hifuku.ordination import split_coordinates
-    from hifuku.precision import _gamma
+    from hifuku.precision import (coordinate_distance_error, ratio_error,
+                                  split_coordinate_error, tree_length_error)
     from hifuku.survey_io import Survey
 
-    survey = Survey.load(_STORED_SURVEY, verify=False)
+    survey = Survey.load(STORED_BRANCH_SCORE_SURVEY, verify=False)
     view = SurveyView(survey, gene="geneB", chart=0)
     archive = view._record().archive
-    n, width = split_coordinates([archive.tree_at(key) for key in archive.elites],
-                                 survey.metric).shape
-    rel = 2 * _gamma(n * width, UNIT_ROUNDOFF["float64"])
-    assert math.isclose(view.show_mst(), STORED_BRANCH_SCORE_EXTENSION,
-                        rel_tol=rel, abs_tol=0.0)
+    V = split_coordinates([archive.tree_at(key) for key in archive.elites], survey.metric)
+    x, y, _logL, _z = archive.points(coords="cartesian")
+    X = np.column_stack([x, y])
+    diff = V[:, None, :] - V[None, :, :]
+    D = np.sqrt(np.einsum("ijk,ijk->ij", diff, diff))
+    edges = minimum_spanning_tree_of_distances(D)
+    tree_error = coordinate_distance_error(V, split_coordinate_error(V.shape[1] // 2))
+    assert _swap_gap(D, edges) > 4 * tree_error
+
+    def length(tree_edges):
+        return float(np.linalg.norm(X[tree_edges[:, 0]] - X[tree_edges[:, 1]], axis=1).sum())
+
+    chart_error = coordinate_distance_error(X)
+    on_chart, own = length(edges), length(minimum_spanning_tree(X))
+    n_edges = len(edges)
+    bound = ratio_error(on_chart, tree_length_error(n_edges, chart_error, on_chart),
+                        own, tree_length_error(n_edges, chart_error, own))
+    assert abs(view.show_mst() - STORED_BRANCH_SCORE_EXTENSION) <= 2 * bound
 
 
 def test_without_the_extra_the_import_names_it(monkeypatch):

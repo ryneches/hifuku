@@ -13,8 +13,6 @@ Ref: venna2001neighborhood, gower1966pcoa.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import h5py
 import numpy as np
 import pytest
@@ -25,6 +23,7 @@ from hifuku.ordination import faithfulness
 from hifuku.survey_io import Survey
 
 from tests.conftest import make_record, make_run
+from tests.fixture_inputs import STORED_BRANCH_SCORE_SURVEY
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH
 
 
@@ -455,8 +454,7 @@ def test_the_quartet_distance_count_has_no_step_at_the_exact_limit():
     assert distance_pairs(limit + 1) == FIDELITY_SAMPLE * (limit + 1)
 
 
-_PINNED_SURVEY = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
-                  / "20261217T065140Z" / "geneB__m0-s0.h5")
+_PINNED_SURVEY = STORED_BRANCH_SCORE_SURVEY
 
 
 def _record_digest(survey, **kwargs):
@@ -542,53 +540,182 @@ _PINNED_SAMPLED_MEDIANS = [
     0.41515106434614035, 0.4113048246549757, 0.436154507839691, 0.4015646600077998]
 
 
+#: For each record of _PINNED_SURVEY, the sums P of the integer penalties of
+#: the trustworthiness and of the continuity, so that each measure is
+#: 1 - c n P / m (venna2001neighborhood, equations 1 and 2).
+_PINNED_EXACT_PENALTIES = [
+    (1425, 785), (2762, 1573), (2769, 1570), (2813, 1559), (2910, 1567), (2885, 1540),
+    (2897, 1541), (2889, 1539)]
+
+#: As _PINNED_EXACT_PENALTIES, on the sampled path (12 sampled elites).
+_PINNED_SAMPLED_PENALTIES = [
+    (458, 276), (908, 497), (866, 367), (709, 359), (724, 365), (596, 268), (723, 386),
+    (793, 432)]
+
+
+def _distances(P):
+    """The direct distances between the rows of ``P``."""
+    diff = P[:, None, :] - P[None, :, :]
+    return np.sqrt(np.einsum("ijk,ijk->ij", diff, diff))
+
+
+def _spread_of(P):
+    """The spread of the rows of ``P``, as hifuku.fidelity computes it."""
+    centered = P - P.mean(axis=0)
+    return float(np.einsum("ij,ij->", centered, centered))
+
+
+def _chains(row, error, squared_error):
+    """The positions of ``row`` in ascending order, cut into chains.
+
+    ``row`` holds distances, each within ``error`` of the exact distance.  A
+    reading of the squared distances is within ``squared_error`` of the
+    exact one, so two readings can order two positions differently only if
+    their exact squared distances differ by ``2 squared_error`` at most.
+    Each chain joins neighbors in the order that can change places.
+    """
+    order = np.argsort(row, kind="stable")
+    chains = [[int(order[0])]]
+    for a, b, j in zip(row[order[:-1]], row[order[1:]], order[1:]):
+        if max(b - error, 0.0) ** 2 - (a + error) ** 2 <= 2.0 * squared_error:
+            chains[-1].append(int(j))
+        else:
+            chains.append([int(j)])
+    return chains
+
+
+def _row_allowance(rank_chains, near_chains, k, n):
+    """A bound on the change of one penalty when ties change order.
+
+    The penalty sums max(r - k, 0) over the elites that are among the k
+    nearest by ``near_chains``, with r the rank by ``rank_chains``.  A rank
+    in a chain of g positions moves by g - 1 at most, and max(r - k, 0) is
+    1-Lipschitz.  An elite in a chain of the near order that holds rank k
+    and rank k + 1 can enter or leave the k nearest, which changes the
+    penalty by n - 1 - k at most.
+    """
+    near, straddle, count = set(), set(), 0
+    for chain in near_chains:
+        first, count = count + 1, count + len(chain)
+        if first <= k:
+            near |= set(chain)
+            if count > k:
+                straddle |= set(chain)
+    allowance = (n - 1 - k) * len(straddle)
+    for chain in rank_chains:
+        allowance += (len(chain) - 1) * len(set(chain) & near)
+    return allowance
+
+
+def _tie_allowances(tree, tree_error, tree_squared_error, chart, chart_error,
+                    chart_squared_error, k):
+    """Bounds on the change of the penalty sums of the trustworthiness and of
+    the continuity, over every row, when ties change order."""
+    n = tree.shape[0]
+    trust = cont = 0
+    for i in range(n):
+        others = np.delete(np.arange(n), i)
+        by_tree = [[int(others[j]) for j in c]
+                   for c in _chains(tree[i, others], tree_error, tree_squared_error)]
+        by_chart = [[int(others[j]) for j in c]
+                    for c in _chains(chart[i, others], chart_error, chart_squared_error)]
+        trust += _row_allowance(by_tree, by_chart, k, n)
+        cont += _row_allowance(by_chart, by_tree, k, n)
+    return trust, cont
+
+
 @pytest.mark.skipif(not _PINNED_SURVEY.is_file(), reason="the shipped survey file is absent")
-@pytest.mark.parametrize("kwargs, rows, medians", [
-    ({}, None, _PINNED_EXACT_MEDIANS),
-    (dict(exact_max=30, sample=12), 12, _PINNED_SAMPLED_MEDIANS),
+@pytest.mark.parametrize("kwargs, rows, medians, penalties", [
+    ({}, None, _PINNED_EXACT_MEDIANS, _PINNED_EXACT_PENALTIES),
+    (dict(exact_max=30, sample=12), 12, _PINNED_SAMPLED_MEDIANS, _PINNED_SAMPLED_PENALTIES),
 ])
-def test_the_record_measure_keeps_its_values_that_ties_do_not_change(kwargs, rows, medians):
+def test_the_record_measure_keeps_its_values_that_ties_do_not_change(
+        kwargs, rows, medians, penalties):
     """The record measure of a branch-score survey does not change, on any
     platform.
 
     The test reads the shipped survey file of
-    test_the_branch_score_record_measure_is_pinned and compares the fields
-    that do not depend on the order of tied distances.  The indicator block
-    of the branch score makes some tree distances equal in exact arithmetic.
-    The ranks of the trustworthiness and the continuity then depend on the
-    last bits of a BLAS inner product, which differ between numpy versions,
-    so the test requires only that those two measures are in [0, 1].
+    test_the_branch_score_record_measure_is_pinned.  It compares each field
+    with its pinned value, within twice the bound of one float64 reading
+    from hifuku.precision.  The split coordinates carry the error of
+    split_coordinate_error.  The chart positions come from stored places
+    through correctly rounded operations in a fixed order, so they are the
+    same on every platform.  The z values are stored.
 
-    Each other float is formed from at most n W rounded terms of the n
-    elites' split coordinates of width W.  Two orders of summation differ by
-    at most twice gamma_{n W} relative to the value, so the tolerance is
-    2 gamma_{n W} at float64.  Integers must be equal.
-    Ref: higham2002accuracy (Lemma 3.1).
+    The trustworthiness and the continuity are 1 - c n P / m, with an
+    integer penalty sum P.  The test recovers P within the rounding bound
+    of neighborhood_measure_error.  The indicator block of the branch score
+    makes some tree distances equal in exact arithmetic.  A BLAS sum then
+    decides their order, so P can change when ties change order.  The test
+    counts the pairs that can change order from the data and allows the
+    change that they can cause.  For a record with no such pair, P must be
+    equal.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-venna2001neighborhood-record-measure-rounding.py.
+    Ref: higham2002accuracy; venna2001neighborhood (equations 1 and 2).
     """
-    import math
+    from fractions import Fraction
 
-    from hifuku.constants import UNIT_ROUNDOFF
-    from hifuku.fidelity import measure_record
+    from hifuku.constants import FIDELITY_EXACT_MAX, FIDELITY_SAMPLE
+    from hifuku.fidelity import _rows, measure_record
     from hifuku.ordination import split_coordinates
-    from hifuku.precision import _gamma
+    from hifuku.precision import (coordinate_distance_error, gram_squared_distance_error,
+                                  neighborhood_measure_error, order_statistic_error,
+                                  ratio_error, root_error, split_coordinate_error,
+                                  spread_error)
 
     survey = Survey.load(_PINNED_SURVEY, verify=False)
     records = [rec for _run, rec in survey.records()]
     assert len(records) == len(_PINNED_MEASURES)
-    for rec, pinned, median in zip(records, _PINNED_MEASURES, medians):
+    for rec, pinned, median, pinned_sums in zip(records, _PINNED_MEASURES, medians,
+                                                penalties):
         m = measure_record(rec, survey.metric, **kwargs)
-        width = split_coordinates([rec.archive.tree_at(key) for key in rec.archive.elites],
-                                  survey.metric).shape[1]
-        rel = 2 * _gamma(m.n * width, UNIT_ROUNDOFF["float64"])
         n, k, kept, z_median, z_p90, cell_pairs, cell_median, cell_p90 = pinned
         assert (m.n, m.k, m.rows, m.cell_pairs) == (n, k, rows or n, cell_pairs)
-        for got, want in [(m.squared_distance_kept, kept), (m.z_median, z_median),
-                          (m.z_p90, z_p90), (m.cell_median, cell_median),
-                          (m.cell_p90, cell_p90), (m.distance_median, median)]:
-            assert math.isclose(got, want, rel_tol=rel, abs_tol=0.0), (got, want, rel)
-        assert 0.0 <= m.trustworthiness <= 1.0
-        assert 0.0 <= m.continuity <= 1.0
         assert m.result_digest == rec.result_digest
+
+        V = split_coordinates([rec.archive.tree_at(key) for key in rec.archive.elites],
+                              survey.metric)
+        x, y, _logL, z = rec.archive.points(coords="cartesian")
+        X = np.column_stack([x, y])
+        eps = split_coordinate_error(V.shape[1] // 2)
+        tree, chart = _distances(V), _distances(X)
+        tree_error, chart_error = coordinate_distance_error(V, eps), coordinate_distance_error(X)
+        tree_sq_error = gram_squared_distance_error(V, eps)
+        chart_sq_error = gram_squared_distance_error(X)
+        largest = float(tree.max()) + tree_error
+
+        spread_x, spread_v = _spread_of(X), _spread_of(V)
+        bound = ratio_error(spread_x, spread_error(X, spread_x),
+                            spread_v, spread_error(V, spread_v, eps))
+        assert abs(m.squared_distance_kept - kept) <= 2 * bound
+        bound = order_statistic_error(0.0, float(np.abs(z).max()))
+        assert abs(m.z_median - z_median) <= 2 * bound
+        assert abs(m.z_p90 - z_p90) <= 2 * bound
+        bound = order_statistic_error(tree_error, largest)
+        assert abs(m.cell_median - cell_median) <= 2 * bound
+        assert abs(m.cell_p90 - cell_p90) <= 2 * bound
+        # The pairs of distance_median, and the lower of its order statistics.
+        sampled = _rows(n, kwargs.get("exact_max", FIDELITY_EXACT_MAX),
+                        kwargs.get("sample", FIDELITY_SAMPLE), int(rec.seed))
+        pairs = (tree[np.triu_indices(n, 1)] if sampled.size == n
+                 else tree[sampled][np.arange(n)[None, :] != sampled[:, None]])
+        middle = np.sort(pairs)[(pairs.size - 1) // 2] - tree_error
+        bound = order_statistic_error(root_error(tree_sq_error, middle, largest), largest)
+        assert abs(m.distance_median - median) <= 2 * bound
+
+        c = Fraction(2, n * k * (2 * n - 3 * k - 1)) * n / m.rows
+        allowances = _tie_allowances(tree, tree_error, tree_sq_error,
+                                     chart, chart_error, chart_sq_error, k)
+        for measure, pinned_sum, allowance in zip((m.trustworthiness, m.continuity),
+                                                  pinned_sums, allowances):
+            total = (1 - Fraction(measure)) / c
+            rounding = Fraction(neighborhood_measure_error(measure)) / c
+            assert rounding < Fraction(1, 2)
+            assert abs(total - round(total)) <= rounding, (measure, total)
+            assert abs(round(total) - pinned_sum) <= allowance, (round(total), pinned_sum,
+                                                                 allowance)
 
 
 @_present
