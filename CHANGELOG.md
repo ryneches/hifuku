@@ -18,11 +18,17 @@ describe only what is current.
   reference has a page for it.
   - `hifuku.precision.ASSUMPTIONS` lists the platform properties that the
     bounds take as given: the error of the host C library functions
-    (`HOST_LIBM_ERROR`), of `math.hypot`, of `math.sin` and `math.cos`, and
-    of the CUDA float32 functions, and that a WebGPU device rounds to
+    (`HOST_LIBM_ERROR`), of `math.hypot`, of `math.sin` and `math.cos` for
+    |x| <= `HOST_TRIG_DOMAIN` (1024), of e^-x from `math.exp` and from
+    `numpy.exp` for 0 <= x <= `HOST_EXP_DOMAIN` (708, `HOST_EXP_ERROR`),
+    and of the CUDA float32 functions, and that a WebGPU device rounds to
     nearest. Each entry gives its value, its basis and its check.
     `tests/test_precision_assumptions.py` measures the host functions
-    against `mpmath` on the running machine.
+    against `mpmath` on the running machine. A test in the optional group
+    `platform_pins` records the error of `math.cos` far outside its domain:
+    14.7u at 6381956970095103 * 2^797 on an NVIDIA GB10.
+    `scripts/phylo_conformance.py` refuses a cloud whose sine and cosine
+    arguments pass `HOST_TRIG_DOMAIN`.
   - New public bound functions: `gamma_bound`, `sum_difference_error`,
     `engine_total_difference_error`, `barycentric_arithmetic_error`,
     `anchor_reading` and `ff_rsqrt_start_error`.
@@ -31,7 +37,17 @@ describe only what is current.
     example `quartet_jsd_error`, `quartet_scaled_length_error` and
     `quartet_scale_constant_difference_error`. They are derived in
     `docs/theory/algebra/higham2002accuracy-quartet-reference-bounds.py`
-    and in the scripts that each function names.
+    and in the scripts that each function names. `quartet_restriction_error`
+    refuses a node count where its bound does not hold.
+  - `quartet_floor_difference_error` bounds the difference of the quality
+    floor of the compiled kernels, which evaluate the trace through the Gram
+    matrices 2 H'H, and of the reference, which evaluates it through
+    G = H1 Delta H2'. It includes the rounding of the histogram terms and of
+    each matrix product. `quartet_baseline_difference_error` bounds the
+    difference of the two values of E0, and takes the exp of the kernels
+    (`numpy.exp`) and of the reference (`math.exp`) as two separate errors.
+    The tolerances of the two tests that compare these values are larger:
+    by 12 % and 15 % for the floor, and by 44u (4.9e-15) for E0.
   - `hifuku.constants` has two new named values that the float-float
     bounds use: `FF_TRUNCATION_TARGET` (2^-48) and
     `FF_EXPM1_REDUCTION_MARGIN`.

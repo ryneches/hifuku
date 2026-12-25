@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 
 from hifuku.precision import (ARITHMETIC_ERROR, ASSUMPTIONS, FLOAT64_UNIT_ROUNDOFF,
-                              HOST_HYPOT_ERROR, HOST_LIBM_ERROR, HOST_TRIG_DOMAIN,
-                              HOST_TRIG_ERROR)
+                              HOST_EXP_DOMAIN, HOST_EXP_ERROR, HOST_HYPOT_ERROR,
+                              HOST_LIBM_ERROR, HOST_TRIG_DOMAIN, HOST_TRIG_ERROR)
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -90,6 +90,25 @@ def test_the_host_hypot():
         assert error <= HOST_HYPOT_ERROR, (
             f"{implementation.__module__}.hypot errs by {error:.3g} relative, "
             f"past the assumed {HOST_HYPOT_ERROR:.3g}")
+
+
+def test_the_host_exp_of_a_scaled_length():
+    """HOST_EXP_ERROR: math.exp and numpy.exp on an array give e^-x within
+    2 ULP of the exact value for 0 <= x <= HOST_EXP_DOMAIN.  The arguments
+    are a uniform sample of the domain, small x on a log scale, and x near
+    the end of the domain."""
+    rng = np.random.default_rng(20261229)
+    x = np.concatenate([[0.0, HOST_EXP_DOMAIN],
+                        rng.uniform(0.0, HOST_EXP_DOMAIN, _SAMPLES),
+                        _log_uniform(rng, -300.0, 0.0, _SAMPLES // 2),
+                        HOST_EXP_DOMAIN - rng.uniform(0.0, 1.0, _SAMPLES // 2)])
+    with mpmath.workprec(_REFERENCE_BITS):
+        exact = [mpmath.exp(-mpmath.mpf(float(v))) for v in x]
+    for name, computed in (("math.exp", [math.exp(-float(v)) for v in x]),
+                           ("numpy.exp", np.exp(-x))):
+        error = _largest_relative_error(computed, exact)
+        assert error <= HOST_EXP_ERROR, (
+            f"{name} errs by {error:.3g} relative, past the assumed {HOST_EXP_ERROR:.3g}")
 
 
 def _near_multiples_of_pi(offset, limit: float) -> np.ndarray:

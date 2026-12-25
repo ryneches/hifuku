@@ -18,9 +18,10 @@ cuda_math_accuracy (section 5.6, the accuracy tables); w3c2026wgsl
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
-from hifuku.precision.formats import FLOAT64_UNIT_ROUNDOFF
+from hifuku.precision.formats import FLOAT64_MIN_NORMAL, FLOAT64_UNIT_ROUNDOFF
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,30 @@ ASSUMPTIONS: dict = {
             "language specifies the accuracy of its hypot.  The value is that "
             "of HOST_LIBM_ERROR, 2 ULP."),
         check="tests/test_precision_assumptions.py::test_the_host_hypot"),
+    "HOST_EXP_ERROR": Assumption(
+        value=4 * FLOAT64_UNIT_ROUNDOFF,
+        basis=(
+            "The relative error of e^-x in float64 for 0 <= x <= HOST_EXP_DOMAIN, "
+            "from math.exp and from numpy.exp on an array, each on its own.  The "
+            "quartet reference computes its distributions with math.exp, which "
+            "calls the C library.  The compiled quartet kernels call numpy.exp on "
+            "arrays, and numpy can use its own vector code in place of the C "
+            "library.  So the two can differ in the last bits, and a bound that "
+            "compares them carries an error for each.  The value is that of "
+            "HOST_LIBM_ERROR, 2 ULP."),
+        check="tests/test_precision_assumptions.py::test_the_host_exp_of_a_scaled_length"),
+    "HOST_EXP_DOMAIN": Assumption(
+        value=float(math.floor(-math.log(FLOAT64_MIN_NORMAL))),
+        basis=(
+            "The largest x of HOST_EXP_ERROR: -ln of the smallest normal float64, "
+            "708.4, rounded down to an integer, 708.  Above -ln of the smallest "
+            "normal float64, e^-x is subnormal and has no relative error bound.  "
+            "The scaled lengths x of the quartet metric are nonnegative.  The "
+            "bounds that use HOST_EXP_ERROR refuse a largest scaled length above "
+            "HOST_EXP_DOMAIN."),
+        check=("hifuku.precision.quartet_baseline_difference_error and "
+               "quartet_floor_difference_error, at run time; "
+               "tests/test_precision_assumptions.py::test_the_host_exp_of_a_scaled_length")),
     "HOST_TRIG_ERROR": Assumption(
         value=4 * FLOAT64_UNIT_ROUNDOFF,
         basis=(
@@ -114,5 +139,7 @@ ASSUMPTIONS: dict = {
 #: The values of the assumptions with a value, under their names.
 HOST_LIBM_ERROR: float = ASSUMPTIONS["HOST_LIBM_ERROR"].value
 HOST_HYPOT_ERROR: float = ASSUMPTIONS["HOST_HYPOT_ERROR"].value
+HOST_EXP_ERROR: float = ASSUMPTIONS["HOST_EXP_ERROR"].value
+HOST_EXP_DOMAIN: float = ASSUMPTIONS["HOST_EXP_DOMAIN"].value
 HOST_TRIG_ERROR: float = ASSUMPTIONS["HOST_TRIG_ERROR"].value
 HOST_TRIG_DOMAIN: float = ASSUMPTIONS["HOST_TRIG_DOMAIN"].value

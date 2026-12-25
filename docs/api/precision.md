@@ -109,3 +109,7 @@ scripts that each function names.
 ::: hifuku.precision.quartet_scale_constant_rescaled_error
 
 ::: hifuku.precision.quartet_scale_constant_difference_error
+
+::: hifuku.precision.quartet_baseline_difference_error
+
+::: hifuku.precision.quartet_floor_difference_error

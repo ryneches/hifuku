@@ -28,7 +28,7 @@ from hifuku.constants import (
     QUARTET_RHO,
     _N_THREADS,
 )
-from hifuku.precision.assumptions import HOST_HYPOT_ERROR
+from hifuku.precision.assumptions import HOST_EXP_DOMAIN, HOST_EXP_ERROR, HOST_HYPOT_ERROR
 from hifuku.precision.formats import FLOAT32_MIN_NORMAL, FLOAT32_UNIT_ROUNDOFF, FLOAT_TYPES
 from hifuku.precision.model import (
     ARITHMETIC_ERROR,
@@ -2517,6 +2517,172 @@ def quartet_scale_constant_difference_error(n_quartets: int, path_edges: int,
     """
     one = quartet_ratio_error(n_quartets, path_edges) + quartet_geometric_mean_error(ratios) + _QR_UNIT
     return 2.0 * one
+
+
+def _qr_exp_domain(largest_x: float) -> None:
+    """Refuse a scaled length outside the domain of HOST_EXP_ERROR."""
+    if not 0.0 <= largest_x <= HOST_EXP_DOMAIN:
+        raise ValueError(f"a scaled length of {largest_x} is outside the domain "
+                         f"[0, {HOST_EXP_DOMAIN}] of HOST_EXP_ERROR.")
+
+
+def _qr_distribution_errors() -> tuple:
+    """Return ``(eta_c, eta_r)``: the relative error of each entry of a
+    quartet distribution from the exact one, ``3u + 2 e_exp``, for the
+    compiled kernels (numpy.exp) and the reference (math.exp).  Each exp has
+    the error HOST_EXP_ERROR.  Section 10a of docs/theory/algebra/
+    higham2002accuracy-quartet-reference-bounds.py."""
+    return (3.0 * _QR_UNIT + 2.0 * HOST_EXP_ERROR, 3.0 * _QR_UNIT + 2.0 * HOST_EXP_ERROR)
+
+
+def quartet_baseline_difference_error(n_terms: int, error: float, magnitude: float,
+                                      largest_x: float) -> float:
+    """Return the bound on the difference of the float64 unrelated baseline
+    E0 of the compiled kernels and of the reference, from the same scaled
+    lengths.
+
+    Each implementation computes its own distributions, the compiled kernels
+    with numpy.exp and the reference with math.exp, each within
+    HOST_EXP_ERROR.  An entry of a distribution is then within
+    ``eta = 3u + 2 e_exp`` of the exact entry, relative, and each divergence
+    within ``2 eta`` of the divergence of the exact distributions.  Each
+    divergence also has the error of its evaluation, whose mean over the
+    terms is ``error``.  Each mean adds the sum of ``n_terms`` values and
+    four roundings, relative to ``magnitude``.  The bound is
+    ``2 error + 2 (eta_c + eta_r) + 2 (gamma_(n_terms - 1) + 4u) magnitude``,
+    with ``eta_c`` for the compiled kernels and ``eta_r`` for the reference.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 10.
+
+    Parameters
+    ----------
+    n_terms : int
+        The number of terms of the mean, N^2.
+    error : float
+        The mean of (e(J_same) + 2 e(J_diff)) / 3 over the terms, with e the
+        bound of :func:`quartet_jsd_error`.
+    magnitude : float
+        The larger of the two values of E0.
+    largest_x : float
+        The largest scaled length of the two trees.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If ``largest_x`` is outside the domain of HOST_EXP_ERROR.
+    """
+    _qr_exp_domain(largest_x)
+    eta_c, eta_r = _qr_distribution_errors()
+    return (2.0 * error + 2.0 * (eta_c + eta_r)
+            + 2.0 * (_qr_gamma(n_terms - 1) + 4.0 * _QR_UNIT) * magnitude)
+
+
+def quartet_floor_difference_error(n_quartets: int, n_taxa: int, abs_h1, abs_h2, contrast,
+                                   v_pair: float, v_quartet: float, baseline: float,
+                                   baseline_error: float, largest_x: float) -> tuple:
+    """Return the bounds on the difference of the float64 quality floor of
+    the compiled kernels and of the reference, from the same scaled lengths.
+
+    The floor is ``sqrt((1 - delta) / delta) sqrt(V_pair + V_quartet) / E0``.
+    Both implementations put each distinct resolved length in its own group.
+    V_pair is ``c T`` with ``c = (9/8) / (m (m - 3))`` and
+    ``T = 4 sum_ij G_ij^2``, ``G = H1 Delta H2'``.  The reference computes T
+    from G.  The compiled kernels compute it as
+    ``sum((Delta' M1 Delta) * M2)`` with the Gram matrices ``M = 2 H' H``.
+    A1 and A2 hold the sums of the absolute values of the terms of H1 and
+    H2, a and b are their row sums, and ``K = A1 |Delta| A2'``.  The
+    rounding of both evaluations is in proportion to ``sum K^2``, which is
+    larger than ``T / 4`` when the terms of H or of G cancel.
+
+    The bound on the two values of V_pair is
+    ``c (8 (e_c + e_r) a' K b + 4 W sum K^2) + 4u V_pair``, with
+    ``W = 4 eta_hc + 2 gamma_P + gamma_(2 F1) + gamma_(F2^2) + 4 eta_hr
+    + 2 gamma_(F1 + F2) + gamma_(P^2)``.  P is the number of pairs, and F1
+    and F2 the numbers of groups.  ``e_c`` and ``e_r`` bound the error of
+    an entry of Delta in the compiled kernels and in the reference, and
+    ``eta_hc = gamma_(N-1) + 3.5u`` and ``eta_hr = 4.5u`` the error of an
+    entry of H relative to A, with the rounding of its terms.  The
+    bound on the two values of V_quartet and the bound of
+    :func:`quartet_baseline_difference_error` on E0 carry to the floor with
+    eight roundings.  Each exp is within HOST_EXP_ERROR, and both
+    implementations evaluate ``sqrt((1 - delta) / delta)`` in the same
+    float64 operations.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 11.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    n_taxa : int
+        m, the number of taxa of the relabeling.
+    abs_h1, abs_h2 : np.ndarray
+        A1 and A2: for each pair of taxa that a resolved quartet holds and
+        each length group, the sum of the absolute values of the terms of H.
+        Shapes (P, F1) and (P, F2).
+    contrast : np.ndarray
+        Delta, shape (F1, F2).
+    v_pair, v_quartet : float
+        V_pair and V_quartet.
+    baseline : float
+        E0.
+    baseline_error : float
+        The error of the divergences of E0, as
+        :func:`quartet_baseline_difference_error` takes it.
+    largest_x : float
+        The largest scaled length of the two trees.
+
+    Returns
+    -------
+    tuple
+        ``(relative, v_pair_bound)``: the bound on the difference of the two
+        floors relative to the floor, and the bound on the difference of the
+        two values of V_pair.
+
+    Raises
+    ------
+    ValueError
+        If ``largest_x`` is outside the domain of HOST_EXP_ERROR.
+    """
+    _qr_exp_domain(largest_x)
+    u = _QR_UNIT
+    n = int(n_quartets)
+    a1 = np.asarray(abs_h1, dtype=np.float64)
+    a2 = np.asarray(abs_h2, dtype=np.float64)
+    c_abs = np.abs(np.asarray(contrast, dtype=np.float64))
+    n_pairs, f1 = a1.shape
+    f2 = a2.shape[1]
+    eta_c, eta_r = _qr_distribution_errors()
+    jsd_one = quartet_jsd_error(1.0)
+    # Each divergence of one implementation, from the exact distributions
+    # (section 10b), and an entry of Delta = J_diff - J_same (section 11c).
+    d_c = jsd_one + 2.0 * eta_c
+    d_r = jsd_one + 2.0 * eta_r
+    e_c = 2.0 * d_c + u
+    e_r = 2.0 * d_r + u
+    # An entry of H, relative to A (section 11b).
+    eta_hc = _qr_gamma(n - 1) + 3.5 * u
+    eta_hr = 4.5 * u
+    k_mag = a1 @ c_abs @ a2.T
+    cross = float(a1.sum(axis=1) @ k_mag @ a2.sum(axis=1))
+    square = float(np.sum(k_mag * k_mag))
+    scale = 9.0 / 8.0 / (n_taxa * (n_taxa - 3))
+    w = (4.0 * eta_hc + 2.0 * _qr_gamma(n_pairs) + _qr_gamma(2 * f1) + _qr_gamma(f2 * f2)
+         + 4.0 * eta_hr + 2.0 * _qr_gamma(f1 + f2) + _qr_gamma(n_pairs * n_pairs))
+    d_pair = scale * (8.0 * (e_c + e_r) * cross + 4.0 * w * square) + 4.0 * u * v_pair
+    # V_quartet (section 11g).
+    d_quartet = ((4.0 * d_c + 4.0 * d_r + 6.0 * _qr_gamma(n + 4)) / n
+                 + 2.0 * _qr_gamma(n + 1) * v_quartet)
+    e0_bound = quartet_baseline_difference_error(n * n, baseline_error, baseline, largest_x)
+    v = v_pair + v_quartet
+    relative = (d_pair + d_quartet) / (2.0 * v) + e0_bound / baseline + 8.0 * u
+    return relative, d_pair
 
 
 # -- two readings of the chart quality and the misfit -----------------------------

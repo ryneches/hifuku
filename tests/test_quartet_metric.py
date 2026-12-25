@@ -34,23 +34,17 @@ from hifuku.constants import QUARTET_N, QUARTET_QUALITY_DELTA, QUARTET_RHO, QUAR
 from hifuku.metric import QuartetMetric, QuartetSample, TreeMetric
 from hifuku.metric import quartet as qm
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (FLOAT64_UNIT_ROUNDOFF, gamma_bound, quartet_distance_error,
-                              quartet_distribution_difference_error, quartet_jsd_error,
+from hifuku.precision import (quartet_baseline_difference_error, quartet_distance_error,
+                              quartet_distribution_difference_error,
+                              quartet_floor_difference_error, quartet_jsd_error,
                               quartet_path_sum_difference_error, quartet_rescaled_length_error,
                               quartet_scale_constant_difference_error,
                               quartet_scaled_length_error, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-U64 = FLOAT64_UNIT_ROUNDOFF
-
 #: An arbitrary scale constant.  Every property below holds for any k > 0.
 K = 10.0
-
-
-def gamma(k: int) -> float:
-    """``gamma_k`` in float64 (:func:`hifuku.precision.gamma_bound`)."""
-    return gamma_bound(k, U64)
 
 
 # -- trees ------------------------------------------------------------------
@@ -205,8 +199,8 @@ def test_tree_distributions_match_the_reference():
     got = qm.tree_distributions(topology, central, pendant, K)
     x = qr.scaled_lengths(central, pendant, K)
     want = np.array([qr.distribution(int(t), v) for t, v in zip(topology, x)])
-    # The same operations on the same inputs: the scale, exp, a division by
-    # 3 and 1 - 2 v.  Only the order of the sum for s differs
+    # Both compute the scale, e^-x, a division by 3 and 1 - 2 v, each with its
+    # own exp, and they add the terms of s in different orders
     # (hifuku.precision.quartet_distribution_difference_error).
     bound = quartet_distribution_difference_error(len(quartets))
     assert np.all(np.abs(got - want) <= bound)
@@ -473,12 +467,11 @@ def test_baseline_is_zero_when_every_length_is_zero():
 
 @pytest.mark.parametrize("factor", [1.0, 1e-9, 30.0])
 def test_baseline_matches_the_reference_divergence(factor):
-    """The kernel and the reference compute the same distributions from the
-    same x, with the same exp.  Each computed divergence is within
-    quartet_jsd_error of the exact divergence of those distributions, so the
-    two means differ by at most twice the mean error, plus two summations of
-    N^2 terms (gamma_(N^2 - 1) each) and two roundings of B and of the
-    mean."""
+    """The kernel and the reference compute the distributions from the same
+    x, the kernel with numpy.exp and the reference with math.exp.  The two
+    means differ by at most hifuku.precision.quartet_baseline_difference_error:
+    twice the mean error of the divergences, the rounding of the two sets of
+    distributions, and two summations of N^2 terms with their roundings."""
     rng = np.random.default_rng(16)
     table = TaxonTable()
     t1 = make_tree(30, rng, table, 0.1, factor)
@@ -489,8 +482,9 @@ def test_baseline_matches_the_reference_divergence(factor):
     got = qm.unrelated_baseline(x1, x2)
     want, error = reference_baseline(x1, x2)
     n2 = len(x1) * len(x2)
-    rounding = 2.0 * (gamma(n2 - 1) + 4.0 * U64) * max(got, want)
-    assert abs(got - want) <= 2.0 * error + rounding
+    largest_x = float(max(np.max(x1), np.max(x2)))
+    assert abs(got - want) <= quartet_baseline_difference_error(n2, error, max(got, want),
+                                                                largest_x)
 
 
 def test_quality_is_one_minus_shape_over_baseline():
@@ -521,14 +515,13 @@ POSITION_PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
 
 def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
     """The floor of the derivation from the reference divergences, with one
-    group for each distinct x, and float64 bounds on its difference from
-    another implementation of the same formula.
+    group for each distinct x, and float64 bounds on its difference from the
+    library floor.
 
-    The bounds add, for the two implementations: e = quartet_jsd_error(1)
-    for each divergence (each J <= 1), gamma_N for each sum over quartets,
-    and gamma_(F1 F2 + 2) for each bilinear form h1' Delta h2.  They carry
-    these to the trace, to V_quartet and to the square root, to first order,
-    with the error of E0 from reference_baseline.
+    The reference computes T = 4 sum G^2 with G = H1 Delta H2'.  The bounds
+    are those of hifuku.precision.quartet_floor_difference_error, which
+    covers this evaluation and the Gram path of the library, each with its
+    own exp, with the error of E0 from reference_baseline.
 
     Returns
     -------
@@ -573,15 +566,6 @@ def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
     scale = 9.0 / 8.0 / (n_taxa * (n_taxa - 3))
     v_pair = scale * trace
 
-    e = quartet_jsd_error(1.0)
-    a1 = A1.sum(axis=1)
-    a2 = A2.sum(axis=1)
-    c = 2.0 * (2.0 * e + 2.0 * gamma(n) + gamma(len(v1) * len(v2) + 2))
-    dg = c * np.outer(a1, a2)
-    d_trace = (4.0 * float(np.sum(2.0 * np.abs(G) * dg + dg * dg))
-               + 2.0 * gamma(len(pairs) ** 2 + 2) * trace)
-    d_pair = scale * d_trace + 4.0 * U64 * v_pair
-
     u1, w1 = np.unique(np.asarray(x1), return_counts=True)
     u2, w2 = np.unique(np.asarray(x2), return_counts=True)
 
@@ -603,14 +587,13 @@ def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
         return total / (n * n)
 
     v_quartet = max(quartet_variance(u1, w1, u2, w2), quartet_variance(u2, w2, u1, w1))
-    g_n = gamma(n + 4)
-    d_quartet = 2.0 * (5.0 * e + 3.0 * g_n) / n + 2.0 * g_n * v_quartet
 
     e0, e0_error = reference_baseline(x1, x2)
-    e0_bound = 2.0 * e0_error + 2.0 * (gamma(n * n - 1) + 4.0 * U64) * e0
     v = v_pair + v_quartet
     floor = math.sqrt((1.0 - delta) / delta) * math.sqrt(v) / e0
-    rel = (d_pair + d_quartet) / (2.0 * v) + e0_bound / e0 + 8.0 * U64
+    largest_x = float(max(np.max(x1), np.max(x2)))
+    rel, d_pair = quartet_floor_difference_error(n, n_taxa, A1, A2, delta_m, v_pair, v_quartet,
+                                                 e0, e0_error, largest_x)
     return {"floor": floor, "floor_bound": rel * floor,
             "v_pair": v_pair, "v_pair_bound": d_pair}
 

@@ -46,16 +46,31 @@ of hifuku.precision.bounds that return them name the section here.
      has relative error at most (u_f + 2u) mean |ln r_i| + u_f.  A relative
      change e of one of n ratios changes their geometric mean by e / n, and
      relative changes up to e of all of them change it by at most e.
+ 10. The unrelated baseline E0 from the compiled kernels (numpy.exp) and the
+     reference (math.exp).  With exp errors e_c and e_r, an entry of a
+     distribution has relative error eta_i = 3u + 2 e_i, and the two values
+     of E0 differ by at most
+     2 error + 2 (eta_c + eta_r) + 2 (gamma_(N^2-1) + 4u) E0.
+ 11. The quality floor from the Gram path of the compiled kernels,
+     T = sum((Delta' M1 Delta) * M2) with M = 2 H'H, and from the reference,
+     T = 4 sum G^2 with G = H1 Delta H2'.  The rounding of the histogram
+     terms, of the sums of H and of each matrix product is in proportion to
+     sum K^2, K = A1 |Delta| A2', with A the sums of the absolute values of
+     the terms of H.
 
-Underived, carried as a free symbol: u_f, the relative error of the library
-functions exp, log, log2 and cosh in float64.  The basic operations +, -, *,
+Underived, carried as free symbols: u_f, the relative error of the library
+functions exp, log, log2 and cosh in float64, and in sections 10 and 11 e_c
+and e_r, the relative errors of e^-x from numpy.exp and from math.exp, which
+need not agree.  The basic operations +, -, *,
 / and sqrt are correctly rounded, with relative error at most u
 (higham2002accuracy, section 2.2, eq. (2.4)), and math.fsum is correctly
 rounded.  Products of error terms are dropped, except where a section says
 that it keeps the exact form.
 
 Ref: higham2002accuracy (section 2.2, the standard model; Lemma 3.1,
-     gamma_n; section 4.2, the backward form of the summation error).
+     gamma_n; Lemma 3.3, products of (1 + theta) factors; eq. (3.5), the
+     error of an inner product, which bounds each entry of a matrix product;
+     section 4.2, the backward form of the summation error).
 """
 import sympy as sp
 
@@ -457,3 +472,218 @@ assert gamma(0) == 0
 print("9. a ratio s_A / cbar_A has relative error <= 2 gamma_(N-1) + "
       "2 gamma_(k-1) + 4u; the geometric mean adds (u_f + 2u) mean |ln r| + "
       "u_f; one of n ratios moves it by e/n  [OK]")
+
+# ---------------------------------------------------------------------------
+# 10. The unrelated baseline E0 from two implementations, each with its own
+#     exp.
+#
+#     The compiled kernels compute e^-x with numpy.exp, and the reference with
+#     math.exp.  Each has its own relative error, e_c and e_r, both free.
+#     E0 = (1/N^2) sum_q sum_q' B(x1_q, x2_q'), B = (J_same + 2 J_diff) / 3.
+#
+# (a) An entry of a distribution.  o = fl(fl(e^-x) / 3) and the type entry
+#     fl(1 - 2 o), as in section 3b, with the exp error e_i in place of u_f.
+#     The other entries have relative error e_i + u, and the type entry, with
+#     f >= 1/3, eta_i = 3u + 2 e_i.  e_i + u <= eta_i.  For x = 0 both
+#     implementations use the entries fl(1/3), with no exp.
+e_c, e_r = sp.symbols("e_c e_r", positive=True)
+
+
+def entry_error(e_i):
+    return 3 * u + 2 * e_i
+
+
+for e_i in (e_c, e_r):
+    err_t_i = (1 - F) * (e_i + u) + u * F
+    assert nonnegative_on(entry_error(e_i) * F - err_t_i, F, sp.Rational(1, 3))
+    assert sp.simplify(entry_error(e_i) - (e_i + u)).is_positive
+
+# (b) A divergence.  A relative change eta of every entry of one distribution
+#     changes the divergence in bits by at most eta (the forms script,
+#     endres2003metric-hellinger1909begrundung-quartet-reference-forms.py,
+#     section 3d), so the rounding of both distributions changes it by at
+#     most 2 eta_i.  The evaluation adds e(J) of section 3c of that script,
+#     the bound of quartet_jsd_error.  So each computed J of implementation i
+#     is within 2 eta_i + e(J) of the divergence of the exact distributions.
+#
+# (c) B is linear in the two divergences, with coefficients 1/3 and 2/3, so a
+#     change of at most d in each changes B by at most d.  E0 is a weighted
+#     mean of B, so it changes by at most 2 eta_i plus the mean of
+#     (e(J_same) + 2 e(J_diff)) / 3, which the test calls error.
+ds, dd = sp.symbols("d_s d_d", real=True)
+Js, Jd = sp.symbols("J_s J_d", nonnegative=True)
+B_hat = ((Js + ds) + 2 * (Jd + dd)) / 3
+assert first_order(B_hat, [ds, dd]) == [sp.Rational(1, 3), sp.Rational(2, 3)]
+assert sum(first_order(B_hat, [ds, dd])) == 1
+
+# (d) The rounding.  Every term of the sum is nonnegative, so the rounding is
+#     relative to E0 (higham2002accuracy, section 4.2).  The reference adds
+#     N^2 terms, each with two roundings in B, and divides by N^2: N^2 + 2
+#     roundings.  The kernel adds K2 terms with three roundings in each, the
+#     weight of the row, K1 rows and one division: K1 + K2 + 3 roundings, and
+#     K1, K2 <= N, so K1 + K2 <= N^2 for N >= 2.  Both are at most N^2 + 3,
+#     which is gamma_(N^2 - 1) + 4u to first order.
+Nq = sp.Symbol("N", positive=True)
+assert sp.simplify(sp.series(gamma(Nq ** 2 - 1) + 4 * u - gamma(Nq ** 2 + 3), u, 0, 2)
+                   .removeO()) == 0
+
+# (e) The two implementations differ by at most the sum of their distances
+#     from the E0 of the exact distributions and exact arithmetic:
+#     2 error + 2 (eta_c + eta_r) + 2 (gamma_(N^2 - 1) + 4u) max(E0_c, E0_r).
+#     With e_c = e_r this is 2 (eta_c + eta_r) = 4 (3u + 2 e_c) larger than a
+#     bound that takes the two exps to agree.
+E0s, err_s = sp.symbols("E0 error", nonnegative=True)
+baseline_bound = (2 * err_s + 2 * (entry_error(e_c) + entry_error(e_r))
+                  + 2 * (gamma(Nq ** 2 - 1) + 4 * u) * E0s)
+same_exp = 2 * err_s + 2 * (gamma(Nq ** 2 - 1) + 4 * u) * E0s
+assert sp.simplify((baseline_bound - same_exp).subs(e_r, e_c) - 4 * (3 * u + 2 * e_c)) == 0
+print("10. two implementations of E0, each with its own exp, differ by at most "
+      "2 error + 2 (eta_c + eta_r) + 2 (gamma_(N^2-1) + 4u) E0, "
+      "eta_i = 3u + 2 e_i  [OK]")
+
+# ---------------------------------------------------------------------------
+# 11. The quality floor from two implementations: the Gram path of the
+#     compiled kernels and the reference.
+#
+#     Both put each distinct resolved x in its own group.  H1 (P x F1) and
+#     H2 (P x F2) hold, for each pair of taxa and each group, the sum of the
+#     terms s p over the resolved quartets of the group that hold the pair,
+#     with s = 1/N for the first tree and C(m, 2) / (6 N) for the second, and
+#     p = 2/3 when the tree puts the two taxa together and -1/3 when it does
+#     not.  Delta (F1 x F2) holds J_diff - J_same for each pair of groups.
+#     V_pair = c T with c = (9/8) / (m (m - 3)).  The kernels compute
+#     T = sum((Delta' M1 Delta) * M2), M = 2 H' H.  The reference computes
+#     G = H1 Delta H2' and T = 4 sum G^2.  A1 and A2 are the sums of |s p|
+#     over the same terms, a and b their row sums, and K = A1 |Delta| A2'.
+#
+# (a) The two forms of T agree: tr(Delta' M1 Delta M2) = 4 ||H1 Delta H2'||^2.
+#     The same identity with A1, |Delta| and A2 gives
+#     tr(|Delta|' (2 A1'A1) |Delta| (2 A2'A2)) = 4 sum K^2.
+P_, F1_, F2_ = 3, 2, 2
+H1s = sp.Matrix(P_, F1_, lambda i, j: sp.Symbol(f"h1_{i}{j}", real=True))
+H2s = sp.Matrix(P_, F2_, lambda i, j: sp.Symbol(f"h2_{i}{j}", real=True))
+Ds = sp.Matrix(F1_, F2_, lambda i, j: sp.Symbol(f"D_{i}{j}", real=True))
+M1s, M2s = 2 * H1s.T * H1s, 2 * H2s.T * H2s
+Gs = H1s * Ds * H2s.T
+T_gram = (Ds.T * M1s * Ds * M2s).trace()
+T_ref = 4 * sum(g ** 2 for g in Gs)
+assert sp.expand(T_gram - T_ref) == 0
+assert sp.expand(sum(((Ds.T * M1s * Ds).multiply_elementwise(M2s))) - T_gram) == 0
+
+# (b) A histogram term.  s has one rounding (1.0 / N, or the correctly
+#     rounded integer division C(m, 2) / (6 N)).  p = 1 - fl(1/3) or
+#     -fl(1/3): two roundings in 1 - fl(1/3), with relative weights 1/2 and
+#     1, and one in -fl(1/3).  The product adds one rounding.  So a term has
+#     relative error at most 3.5u.
+rs, r13, rsub, rprod = sp.symbols("r_s r_13 r_sub r_prod", real=True)
+S_ = sp.Symbol("s", positive=True)
+together = S_ * (1 + rs) * (1 - (1 + r13) / 3) * (1 + rsub) * (1 + rprod)
+apart = S_ * (1 + rs) * (-(1 + r13) / 3) * (1 + rprod)
+co_t = first_order(together / (S_ * sp.Rational(2, 3)), [rs, r13, rsub, rprod])
+co_a = first_order(apart / (-S_ / 3), [rs, r13, rprod])
+assert sum(sp.Abs(ci) for ci in co_t) == sp.Rational(7, 2)
+assert sum(sp.Abs(ci) for ci in co_a) == 3
+#     An entry of H is the sum of k <= N such terms, of both signs.  The
+#     kernels add them in any order: |H_hat - H| <= (gamma_(N-1) + 3.5u) A.
+#     The reference adds them with math.fsum, which is correctly rounded:
+#     |H_hat - H| <= 3.5u A + u |H| <= 4.5u A.
+eta_hc = gamma(Nq - 1) + sp.Rational(7, 2) * u
+eta_hr = sp.Rational(9, 2) * u
+
+# (c) An entry of Delta.  Each divergence of implementation i is within
+#     e_J + 2 eta_i of the divergence of the exact distributions (section
+#     10b), with e_J = e(1) because each J <= 1 and e(J) increases with J.
+#     The subtraction adds u |Delta| <= u.
+eJ = sp.Symbol("e_J", positive=True)
+e_delta_c = 2 * (eJ + 2 * entry_error(e_c)) + u
+e_delta_r = 2 * (eJ + 2 * entry_error(e_r)) + u
+
+# (d) The inputs.  To first order T changes by 8 sum G dG, with
+#     dG = dH1 Delta H2' + H1 dDelta H2' + H1 Delta dH2'.
+t = sp.Symbol("t", real=True)
+dH1 = sp.Matrix(P_, F1_, lambda i, j: sp.Symbol(f"dh1_{i}{j}", real=True))
+dH2 = sp.Matrix(P_, F2_, lambda i, j: sp.Symbol(f"dh2_{i}{j}", real=True))
+dD = sp.Matrix(F1_, F2_, lambda i, j: sp.Symbol(f"dD_{i}{j}", real=True))
+Gt = (H1s + t * dH1) * (Ds + t * dD) * (H2s + t * dH2).T
+dT = sp.diff(4 * sum(g ** 2 for g in Gt), t).subs(t, 0)
+dG = dH1 * Ds * H2s.T + H1s * dD * H2s.T + H1s * Ds * dH2.T
+assert sp.expand(dT - 8 * sum(g * dg for g, dg in zip(Gs, dG))) == 0
+#     With |dH1| <= eta_h A1, |dH2| <= eta_h A2, |dDelta| <= e_Delta and
+#     |G| <= K: |dG| <= 2 eta_h K + e_Delta a b', so
+#     |dT| <= 16 eta_h sum K^2 + 8 e_Delta a' K b for one implementation.
+#
+# (e) The rounding of the evaluation.  A float64 matrix product with inner
+#     dimension n is within gamma_n |A| |B| of the exact product, because
+#     each entry is an inner product (higham2002accuracy, eq. (3.5)), and
+#     two products in sequence are within gamma_(n1 + n2) to first order
+#     (Lemma 3.3).  The kernels: each M within
+#     gamma_P 2 A'A, Delta' M1 Delta within gamma_(2 F1) of its magnitude, and
+#     the elementwise product and its sum of F2^2 terms within gamma_(F2^2).
+#     Each magnitude is at most 4 sum K^2 by (a), so the kernels add
+#     4 (2 gamma_P + gamma_(2 F1) + gamma_(F2^2)) sum K^2.  The reference: G
+#     within gamma_(F1 + F2) K, which adds 8 gamma_(F1 + F2) sum K^2, and
+#     4 sum G^2 within gamma_(P^2) 4 sum G^2 <= 4 gamma_(P^2) sum K^2.
+Pn, F1n, F2n = sp.symbols("P F1 F2", positive=True)
+assert sp.simplify(sp.series((1 + gamma(F1n)) * (1 + gamma(F2n)) - 1 - gamma(F1n + F2n),
+                             u, 0, 2).removeO()) == 0
+#     The scale c and its product add two roundings in each implementation:
+#     4u V_pair.
+#
+# (f) The bound on the two values of V_pair:
+#     c (8 (e_Delta_c + e_Delta_r) a' K b + 4 W sum K^2) + 4u V_pair, with
+#     W = 4 eta_hc + 2 gamma_P + gamma_(2 F1) + gamma_(F2^2)
+#         + 4 eta_hr + 2 gamma_(F1 + F2) + gamma_(P^2).
+Ks, cross_s, c_s, Vp = sp.symbols("SK2 aKb c V_pair", nonnegative=True)
+kernel_part = (16 * eta_hc * Ks + 8 * e_delta_c * cross_s
+               + 4 * (2 * gamma(Pn) + gamma(2 * F1n) + gamma(F2n ** 2)) * Ks)
+reference_part = (16 * eta_hr * Ks + 8 * e_delta_r * cross_s
+                  + 8 * gamma(F1n + F2n) * Ks + 4 * gamma(Pn ** 2) * Ks)
+W = (4 * eta_hc + 2 * gamma(Pn) + gamma(2 * F1n) + gamma(F2n ** 2)
+     + 4 * eta_hr + 2 * gamma(F1n + F2n) + gamma(Pn ** 2))
+d_pair = c_s * (8 * (e_delta_c + e_delta_r) * cross_s + 4 * W * Ks) + 4 * u * Vp
+assert sp.simplify(c_s * (kernel_part + reference_part) + 4 * u * Vp - d_pair) == 0
+
+# (g) V_quartet = (1/N^2) sum_q w_q v_q, v = s2 - s1^2, with s1 the mean of
+#     B and s2 the mean of (J_same^2 + 2 J_diff^2) / 3 over the second tree.
+#     A change of at most d in each J changes v by at most 4 d to first
+#     order, because J <= 1 and s1 <= 1.
+s1m, s2m = sp.symbols("s1 s2", nonnegative=True)
+d1, d2 = sp.symbols("d1 d2", real=True)
+second_hat = ((Js + ds) ** 2 + 2 * (Jd + dd) ** 2) / 3
+co_2 = first_order(second_hat, [ds, dd])
+assert co_2 == [2 * Js / 3, 4 * Jd / 3]
+assert sum(c.subs({Js: 1, Jd: 1}) for c in co_2) == 2
+co_v = first_order((s2m + d2) - (s1m + d1) ** 2, [d1, d2])
+assert co_v == [-2 * s1m, 1]
+#     So |dv| <= 2 d + 2 s1 d <= 4 d.  The rounding: s1 has at most N + 3
+#     roundings in each term (three in the term, K - 1 <= N - 1 in the sum,
+#     one in the division by N), s2 at most N + 4, the product s1 s1 and the
+#     subtraction one each.  With s1, s2 <= 1, this is
+#     (N + 4) + 2 (N + 3) + 2 = 3 (N + 4) units of u: 3 gamma_(N+4) to first
+#     order.  sum_q w_q = N, so the mean over q divides each change by N.
+#     The weights, the sum and the division by N^2 add gamma_(N+1)
+#     relative.  Both implementations take the larger value of the two
+#     orders of the trees, and max changes by at most the larger change.
+assert sp.expand((Nq + 4) + 2 * (Nq + 3) + 2 - 3 * (Nq + 4)) == 0
+Vq = sp.Symbol("V_quartet", nonnegative=True)
+d_quartet = ((4 * (eJ + 2 * entry_error(e_c)) + 4 * (eJ + 2 * entry_error(e_r))
+              + 6 * gamma(Nq + 4)) / Nq + 2 * gamma(Nq + 1) * Vq)
+
+# (h) The floor k sqrt(V) / E0, k = sqrt((1 - delta) / delta), which both
+#     implementations compute with the same operations on the same delta.
+#     Relative to the floor: dV / (2 V) + dE0 / E0, and four roundings in
+#     each implementation (V_pair + V_quartet, sqrt, the product with k and
+#     the division).
+k_, V_, E_ = sp.symbols("k V E", positive=True)
+dv_, de_ = sp.symbols("dv de", real=True)
+rr4 = sp.symbols("q1:5", real=True)
+floor_hat = (k_ * sp.sqrt(V_ * (1 + dv_) * (1 + rr4[0])) * (1 + rr4[1]) * (1 + rr4[2])
+             / (E_ * (1 + de_)) * (1 + rr4[3]))
+co = first_order(floor_hat / (k_ * sp.sqrt(V_) / E_), [dv_, de_] + list(rr4))
+assert co == [sp.Rational(1, 2), -1, sp.Rational(1, 2), 1, 1, 1]
+#     The square root halves the rounding of the sum, and 3.5u <= 4u.  Two
+#     implementations: 8u.  With the bound of section 10 on E0:
+#     relative = (d_pair + d_quartet) / (2 V) + e0_bound / E0 + 8u.
+print("11. the floor of the Gram path and of the reference differ by at most "
+      "(d_pair + d_quartet) / (2 V) + e0_bound / E0 + 8u, relative; d_pair "
+      "grows with sum K^2, K = A1 |Delta| A2'  [OK]")
