@@ -59,7 +59,8 @@ import { controlsFor } from "./controls.js";
  * survey at the address as failed.  keepReadonly keeps the kept entry at
  * the address read-only, with the reason.  The runners use the address of
  * the effect, not the address shown, because the page can go to another
- * address before an effect runs.
+ * address before an effect runs.  notice tells the reader that the page
+ * did not take an action of the reader, because the page is busy.
  * @typedef {{kind: "open", leg: number, from: "seed"|"saved"} | {kind: "run", leg: number, from: "seed"|"carry"}
  *   | {kind: "askPause"} | {kind: "resume"} | {kind: "leave"} | {kind: "saveAndRelease", leg: number}
  *   | {kind: "release"} | {kind: "keep", address: Address, leg: number, phase: "keptPaused"|"keptFinished"|"ended"}
@@ -68,6 +69,7 @@ import { controlsFor } from "./controls.js";
  *   | {kind: "goLive", address: Address, leg: number, restart: boolean}
  *   | {kind: "build", address: Address} | {kind: "show", address: Address} | {kind: "restore", address: Address}
  *   | {kind: "askTree", leg: number} | {kind: "stopTree"} | {kind: "loadData", files: DataFiles, key: string|null}
+ *   | {kind: "notice", event: "PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA"}
  * } Effect
  */
 /** @typedef {{state: PageState, effects: Effect[]}} Step */
@@ -147,9 +149,11 @@ export function controlsOf(state) {
  * The next page state and its effects, for an event.  An event of a leg
  * that is not the live leg changes nothing.  A transient state (opening,
  * leaving, saving, a load or a build of data, or a go to an address) drops the events of the
- * reader, but a leave takes a new address.  A lost device drops a press of
- * the primary button and of Restart.  An event that the state does not
- * take gives the same state and no effects.
+ * reader, but a leave takes a new address.  Each event that a transient
+ * state drops gives a notice for the reader.  A lost device drops a press
+ * of the primary button and of Restart with no notice, because these
+ * buttons are off.  An event that the state does not take gives the same
+ * state and no effects.
  * @param {PageState} state
  * @param {PageEvent} event
  * @returns {Step}
@@ -157,7 +161,11 @@ export function controlsOf(state) {
 export function transition(state, event) {
   const unchanged = { state, effects: [] };
   if ("leg" in event && OF_LEG.has(event.type) && event.leg !== state.leg) return unchanged;
-  if (dropped(state, event)) return unchanged;
+  if (dropped(state, event)) {
+    if (state.device === "lost" && (event.type === "PRIMARY" || event.type === "RESTART")) return unchanged;
+    const type = /** @type {"PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA"} */ (event.type);
+    return { state, effects: [{ kind: "notice", event: type }] };
+  }
   const move = /** @type {Move<any>|undefined} */ (PHASES[state.survey][event.type] ?? ANY[event.type]);
   return move?.(state, event) ?? unchanged;
 }

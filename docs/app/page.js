@@ -21,7 +21,9 @@ import { initialState, transition } from "./lifecycle.js";
  * queue, and runs after it, in the order that it came.  The dispatch
  * stores the next state before it calls the runners of the effects.  When
  * a runner throws or gives a promise that rejects, the page writes the
- * error to the console and sends no event.  After the queue is empty, the
+ * error to the console and sends no event.  When the transition of an
+ * event throws, the page writes the error to the console, drops the
+ * event and goes on with the queue.  After the queue is empty, the
  * dispatch calls draw one time with the state.
  * @param {Runners} runners
  * @param {(state: PageState) => void} draw
@@ -43,7 +45,16 @@ export function createPage(runners, draw) {
     dispatching = true;
     try {
       while (queue.length > 0) {
-        const step = transition(state, /** @type {PageEvent} */ (queue.shift()));
+        const event = /** @type {PageEvent} */ (queue.shift());
+        /** @type {import("./lifecycle.js").Step} */
+        let step;
+        try {
+          step = transition(state, event);
+        } catch (error) {
+          // The event is dropped, and the state stays as it was.
+          console.error(`The page state could not take an event (${event?.type}):`, error);
+          continue;
+        }
         state = step.state;
         for (const effect of step.effects) {
           const runner = /** @type {(effect: Effect, dispatch: (event: PageEvent) => void) => void|Promise<void>} */ (

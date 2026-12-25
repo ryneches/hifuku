@@ -8,7 +8,7 @@ import { adapterIdentity, Backend, restoreRefusal, SAVED_STATE_FORMAT, SAVED_STA
   SavedStateRefused } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { continueSettings, nextState, openKept } from "./controls.js";
-import { controlsOf } from "./lifecycle.js";
+import { controlsOf, runState } from "./lifecycle.js";
 import { createPage } from "./page.js";
 import { browserHeap, createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pageBytes, pairProgressText, probeMessage }
   from "./diagnostics.js";
@@ -48,6 +48,17 @@ const READER_NAME = "Your alignments";
 /** Why the page refuses a quartet chart search when it cannot start a worker. */
 const QUARTET_NEEDS_WORKER = "The quartet chart search needs a Web Worker, which this browser could not start.";
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
+/**
+ * What the readout says when the page does not take an action of the
+ * reader, because a survey opens or saves, or the page loads data or goes
+ * to an address.
+ */
+const BUSY_NOTICES = {
+  OPEN_DATA: "The page is busy. Open the files again when the survey has opened or saved.",
+  SELECT: "The page is busy. Choose again when the survey has opened or saved.",
+  PRIMARY: "The page is busy. Press the button again when the survey has opened or saved.",
+  RESTART: "The page is busy. Press Restart again when the survey has opened or saved.",
+};
 /** The value of the Chart list's last entry, which shows every chart. */
 const MORE_CHARTS = "more";
 
@@ -1695,7 +1706,11 @@ async function main() {
     if (!framework) go.disabled = true;
     // The run settings show at any time, and change while no run is going.
     runToggle.disabled = !framework;
-    const live = state === "running" || state === "stopping" || state === "saving" || busy;
+    // The run settings change only while no leg runs, opens or saves, and
+    // the page loads no data and goes to no address.
+    const run = runState(page.state);
+    const live = run === "opening" || run === "running" || run === "stopping" || run === "saving" ||
+      page.state.data === "building" || page.state.target !== null;
     for (const f of Array.from(runPanel.querySelectorAll("input"))) f.disabled = live;
     showRunSettings();
   }
@@ -1794,6 +1809,8 @@ async function main() {
           await reopenKept();
         }
       } catch (error) {
+        // After a refusal the phase is readonly (OPEN_REFUSED), so a later
+        // throw sends nothing.
         if (page.state.survey === "opening" && page.state.leg === effect.leg) {
           page.dispatch({ type: "OPEN_FAILED", leg: effect.leg });
         }
@@ -1824,6 +1841,10 @@ async function main() {
     }),
     // stopPairs is also part of each action that stops the tree.
     stopTree: () => stopPairs(),
+    notice: (effect) => {
+      readout.textContent = BUSY_NOTICES[effect.event];
+      announce.urgent(readout.textContent);
+    },
     // goTo, leaveRun, settle, start, reopenKept and the spanning tree do
     // these.
     release: () => {}, keep: () => {}, keepFailed: () => {}, keepReadonly: () => {}, goLive: () => {},

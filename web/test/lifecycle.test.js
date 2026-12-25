@@ -187,7 +187,7 @@ describe("events of the reader", () => {
     ["loading", at("keptPaused", { data: "building", tree: "asked" })],
   ];
 
-  test("every reader event in a transient state is dropped, except SELECT in leaving", () => {
+  test("every reader event in a transient state is dropped with a notice, except SELECT in leaving", () => {
     for (const [name, state] of transient) {
       for (const event of reader) {
         const step = transition(state, event);
@@ -201,8 +201,9 @@ describe("events of the reader", () => {
           expect(step.effects, name).toEqual([{ kind: "stopTree" }]);
           continue;
         }
+        // The page tells the reader that it did not take the action.
         expect(step.state, `${name} + ${event.type}`).toBe(state);
-        expect(step.effects, `${name} + ${event.type}`).toEqual([]);
+        expect(step.effects, `${name} + ${event.type}`).toEqual([{ kind: "notice", event: event.type }]);
       }
     }
   });
@@ -248,8 +249,9 @@ describe("events of the reader", () => {
   test("a lost device takes no press of the primary button or of Restart, and a kept survey still shows", () => {
     const lost = play(at("keptPaused"), [{ type: "DEVICE_LOST" }]).state;
     expect(lost.device).toBe("lost");
-    expect(transition(lost, PRIMARY).state).toBe(lost);
-    expect(transition(lost, RESTART).state).toBe(lost);
+    // The buttons are off, so the page gives no notice.
+    expect(transition(lost, PRIMARY)).toEqual({ state: lost, effects: [] });
+    expect(transition(lost, RESTART)).toEqual({ state: lost, effects: [] });
     expect(transition(lost, SELECT_B).effects).toEqual([{ kind: "show", address: B }]);
   });
 });
@@ -285,7 +287,8 @@ describe("the races of a leave", () => {
 
   test("a SELECT during a save is dropped", () => {
     const state = at("saving");
-    expect(transition(state, { type: "SELECT", address: C })).toEqual({ state, effects: [] });
+    expect(transition(state, { type: "SELECT", address: C })).toEqual({ state,
+      effects: [{ kind: "notice", event: "SELECT" }] });
   });
 
   test("a kept survey reopens, and goes live only when the backend opens", () => {

@@ -11,7 +11,7 @@ const A = { dataset: "d1", metric: "branch_score", gene: "g1", chart: "a+b+c" };
 
 /** The kinds of effect, each with a runner in the page. @type {Effect["kind"][]} */
 const KINDS = ["open", "run", "askPause", "resume", "leave", "saveAndRelease", "release", "keep", "keepFailed",
-  "keepReadonly", "goLive", "build", "show", "restore", "askTree", "stopTree", "loadData"];
+  "keepReadonly", "goLive", "build", "show", "restore", "askTree", "stopTree", "loadData", "notice"];
 
 /**
  * Runners that write each effect that they get in a log, with the survey
@@ -97,5 +97,49 @@ describe("the dispatch of the page", () => {
     expect(page.state.survey).toBe("opening");
     expect(draws).toBe(after.draws);
     expect(log).toEqual(after.log);
+  });
+
+  test("a runner that throws is logged, and the other runners of the event still run", () => {
+    const error = new Error("no backend");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { log, runners } = recorder(() => page.state, { goLive: () => { throw error; } });
+    const page = createPage(runners, () => {});
+    showA(page);
+    log.length = 0;
+    page.dispatch({ type: "PRIMARY" });
+    expect(logged).toHaveBeenCalledWith(expect.any(String), error);
+    expect(log).toEqual(["goLive in opening", "open in opening"]);
+    expect(page.state.survey).toBe("opening");
+  });
+
+  test("an event whose transition throws is logged and dropped, and the queue goes on", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { runners } = recorder(() => page.state, {
+      goLive: (/** @type {any} */ effect, /** @type {(e: PageEvent) => void} */ dispatch) => {
+        // An event that is not an object makes the transition throw.
+        dispatch(/** @type {any} */ (null));
+        dispatch({ type: "OPENED", leg: effect.leg });
+      },
+    });
+    let draws = 0;
+    const page = createPage(runners, () => { draws += 1; });
+    showA(page);
+    draws = 0;
+    page.dispatch({ type: "PRIMARY" });
+    expect(logged).toHaveBeenCalledWith(expect.any(String), expect.any(TypeError));
+    expect(page.state.survey).toBe("running");
+    expect(draws).toBe(1);
+  });
+
+  test("an event that the state drops gives its notice to the runner of notices", () => {
+    /** @type {any[]} */
+    const notices = [];
+    const { runners } = recorder(() => page.state, { notice: (/** @type {any} */ effect) => notices.push(effect) });
+    const page = createPage(runners, () => {});
+    showA(page);
+    page.dispatch({ type: "PRIMARY" });
+    page.dispatch({ type: "OPEN_DATA", files: [], key: "synthetic_2d" });
+    expect(notices).toEqual([{ kind: "notice", event: "OPEN_DATA" }]);
+    expect(page.state.survey).toBe("opening");
   });
 });
