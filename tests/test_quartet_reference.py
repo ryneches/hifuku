@@ -30,77 +30,38 @@ import pytest
 
 from hifuku.constants import QUARTET_RHO, QUARTET_SALT
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (ARITHMETIC_ERROR, FLOAT64_UNIT_ROUNDOFF, QUARTET_X_STAR, gamma_bound,
-                              quartet_distance_error, quartet_squared_distance_error)
+from hifuku.precision import (QUARTET_X_STAR, quartet_distance_error, quartet_distribution_error,
+                              quartet_entropy_form_error, quartet_jsd_error,
+                              quartet_path_sum_error, quartet_rate_definition_form_error,
+                              quartet_rate_mixture_error, quartet_rate_sech_form_error,
+                              quartet_rescaled_length_error, quartet_resolved_divergence_error,
+                              quartet_restriction_error,
+                              quartet_scale_constant_exact_columns_error,
+                              quartet_scale_constant_exact_sums_error,
+                              quartet_scale_constant_rescaled_error, quartet_scaled_length_error,
+                              quartet_squared_distance_error, quartet_uniform_divergence_bound,
+                              quartet_uniform_divergence_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import leaf_value, read_tree
 from hifuku.wgsl.xoroshiro import _splitmix64
 from tests.quartet_oracle import QuartetOracle, oracle_column
 
-U64 = FLOAT64_UNIT_ROUNDOFF
 KAPPA = 0.5 * math.log2(3.0) - 1.0 / 3.0   # JSD of resolved against unresolved
-
-
-def gamma(k: int) -> float:
-    """``gamma_k`` in float64 (:func:`hifuku.precision.gamma_bound`)."""
-    return gamma_bound(k, U64)
 
 
 # -- rounding bounds ---------------------------------------------------------
 #
-# The bounds of single functions below are first order in u.  They come from
-# section 3 of docs/theory/algebra/endres2003metric-hellinger1909begrundung-
-# quartet-reference-forms.py and section 6 of docs/theory/algebra/
-# lin1991divergence-higham2002accuracy-quartet-mean-length-sensitivity.py.
-# The bounds of the distance come from hifuku.precision
-# (quartet_squared_distance_error and quartet_distance_error), derived in
-# docs/theory/algebra/higham2002accuracy-endres2003metric-quartet-rounding.py.
-
-#: The relative error of the C library functions exp, log, log1p, log2 and
-#: cosh in float64: 2 units in the last place, 4u.  This is an assumption
-#: from the maximum known errors that the GNU C Library lists, which are
-#: measured and not guaranteed (hifuku.precision.ARITHMETIC_ERROR).
-U_F = ARITHMETIC_ERROR["float64"]["log"][1]
-assert U_F == ARITHMETIC_ERROR["float64"]["exp"][0] == 4.0 * U64
-
-
-def scale_error(n: int, k: int) -> float:
-    """delta: the relative error of a computed scaled length, for a sample of
-    n quartets and central and pendant paths of at most k edges (mean-length
-    script, section 6b): gamma_(n-1) + 2 gamma_(k-1) + 4u."""
-    return gamma(n - 1) + 2.0 * gamma(k - 1) + 4.0 * U64
-
+# The first-order float64 bounds of single functions of the reference are in
+# hifuku.precision (quartet_jsd_error, quartet_scaled_length_error and the
+# other functions imported above), each with its derivation.  The bounds of
+# the distance come from quartet_squared_distance_error and
+# quartet_distance_error, derived in docs/theory/algebra/
+# higham2002accuracy-endres2003metric-quartet-rounding.py.
 
 #: The scale constant of the distance in the tests that do not build it from
 #: anchor trees.  The value is arbitrary.  Every property that these tests
 #: check holds for any fixed positive k.
 K = 10.0
-
-
-def kappa_bound(x: float) -> float:
-    """B(x) = (2/3) log2 3 x + x^2 / (6 ln 2), a bound on the divergence of a
-    quartet at scaled length x from the uniform distribution (mean-length
-    script, section 7b)."""
-    return 2.0 / 3.0 * math.log2(3.0) * x + x * x / (6.0 * math.log(2.0))
-
-
-def jsd_error(j: float) -> float:
-    """The error of jsd_bits for given distributions (forms script, section
-    3c): (3 / ln 2 + 8) u + 2 u_f + (u_f + u) JSD."""
-    return (3.0 / math.log(2.0) + 8.0) * U64 + 2.0 * U_F + (U_F + U64) * j
-
-
-def entropy_form_error() -> float:
-    """The error of H((p+q)/2) - (H(p) + H(q))/2 as the tests compute it.
-
-    Each H sums three terms v log2 v, each with error (u_f + u) |v log2 v|,
-    and the sum adds gamma_2 times their total, which is H <= log2 3.  So
-    each H has error (u_f + 3u) log2 3.  The rounding of m = (p + q)/2 changes
-    H(m) by at most u sum_k m_k |log2 m_k + 1/ln 2| <= u (log2 3 + 1/ln 2).
-    The sum H(p) + H(q) and the final subtraction add u log2 3 each.  In all,
-    (2 u_f + 9u) log2 3 + u / ln 2.
-    """
-    return (2.0 * U_F + 9.0 * U64) * math.log2(3.0) + U64 / math.log(2.0)
 
 
 def squared_distance_error(d2: float, n: int, k: int, rho: float) -> float:
@@ -114,11 +75,6 @@ def distance_error(d: float, n: int, k: int, rho: float) -> float:
     """The float64 bound on a computed d, read at the exact or the computed
     d.  It holds at d = 0 without a special case."""
     return quartet_distance_error(n, "float64", d, k, rho)
-
-
-#: The error of KAPPA as computed above: log2 3 (u_f) times 1/2, the division
-#: 1/3 (u, on a value of 1/3), and the subtraction (u, on a value below 1/2).
-KAPPA_ERROR = 0.5 * math.log2(3.0) * U_F + U64 / 3.0 + U64 / 2.0
 
 
 # -- trees ------------------------------------------------------------------
@@ -251,7 +207,7 @@ def assert_column_matches(tree, quartet, exact):
     topology, central, pendant = qr.column(tree, quartet)
     e_topology, e_central, e_pendant = exact
     assert topology == e_topology, (quartet, topology, e_topology)
-    bound = gamma(tree.n_nodes - 2)
+    bound = quartet_path_sum_error(tree.n_nodes)
     assert abs(Fraction(central) - e_central) <= bound * e_central, quartet
     assert abs(Fraction(pendant) - e_pendant) <= bound * e_pendant, quartet
     if e_topology == -1:
@@ -323,7 +279,7 @@ def test_restriction_does_not_change_a_quartet():
     tree = make_tree(random_topology(40, rng), rng, table)
     keep = [f"t{i}" for i in sorted(rng.choice(40, size=15, replace=False))]
     small = tree.restrict(keep)
-    bound = 2.0 * gamma(tree.n_nodes)
+    bound = quartet_restriction_error(tree.n_nodes)
     for q in random_quartets(small, 400, rng):
         full = qr.column(tree, q)
         part = qr.column(small, q)
@@ -353,7 +309,7 @@ def test_scaled_lengths_against_exact_fractions():
     pendant = [0.7, 0.4, 1.1, 0.35, 0.9]
     x = qr.scaled_lengths(central, pendant, K)
     s = sum(Fraction(c) + Fraction(p) for c, p in zip(central, pendant)) / len(central)
-    bound = gamma(len(central) - 1) + 4.0 * U64
+    bound = quartet_scaled_length_error(len(central), 1)
     assert x.dtype == np.float64
     for xq, c in zip(x, central):
         exact = Fraction(K) * Fraction(c) / s
@@ -374,25 +330,22 @@ def test_scaled_lengths_are_zero_when_every_length_is_zero():
 
 
 def test_distribution_of_a_resolved_quartet():
-    """The reference entries have relative errors eta = 3u + 2 u_f (type of
-    the tree) and u_f + u (other types), by section 3d of the forms script.
-    The test's f = 1 - (2/3) e^-x has the rounding of 2/3, exp, the product
-    and the subtraction, and f >= 1/3, so its relative error is at most
-    5u + 2 u_f.  Its e^-x / 3 has u_f + u.  The sum of the three reference
-    entries adds gamma_2."""
-    eta = 3.0 * U64 + 2.0 * U_F
+    """The reference entries against the closed forms f = 1 - (2/3) e^-x and
+    e^-x / 3, evaluated in float64, within the bounds of
+    hifuku.precision.quartet_distribution_error."""
+    bound = quartet_distribution_error()
     for topology in range(3):
         for x in (0.0, 0.3, QUARTET_X_STAR, 40.0, 1000.0):
             p = qr.distribution(topology, x)
             f = 1.0 - (2.0 / 3.0) * math.exp(-x)
-            assert abs(p[topology] - f) <= (eta + 5.0 * U64 + 2.0 * U_F) * f
+            assert abs(p[topology] - f) <= bound.tree_type * f
             others = [p[k] for k in range(3) if k != topology]
             assert others[0] == others[1]
             # (1 - f) / 2 = e^-x / 3, which keeps its relative precision where
             # f rounds to one.
             off = math.exp(-x) / 3.0
-            assert abs(others[0] - off) <= 2.0 * (U_F + U64) * off
-            assert abs(sum(p) - 1.0) <= eta + 2.0 * (U_F + U64) / 3.0 + gamma(2)
+            assert abs(others[0] - off) <= bound.other_types * off
+            assert abs(sum(p) - 1.0) <= bound.total
 
 
 def test_distribution_of_an_unresolved_quartet_is_uniform():
@@ -405,11 +358,9 @@ def test_jsd_limits():
     other = np.array([0.0, 1.0, 0.0])
     uniform = np.full(3, 1.0 / 3.0)
     assert qr.jsd_bits(one, one) == 0.0
-    assert abs(qr.jsd_bits(one, other) - 1.0) <= jsd_error(1.0)
-    # The uniform entries 1.0 / 3.0 carry a relative rounding u, which
-    # changes the divergence by at most u (forms script, section 3d).
+    assert abs(qr.jsd_bits(one, other) - 1.0) <= quartet_jsd_error(1.0)
     j = qr.jsd_bits(one, uniform)
-    assert abs(j - KAPPA) <= jsd_error(j) + U64 + KAPPA_ERROR
+    assert abs(j - KAPPA) <= quartet_uniform_divergence_error(j)
 
 
 def test_jsd_agrees_with_the_entropy_form_and_is_symmetric():
@@ -423,7 +374,7 @@ def test_jsd_agrees_with_the_entropy_form_and_is_symmetric():
         m = (p + q) / 2.0
         entropy_form = h(m) - (h(p) + h(q)) / 2.0
         j = qr.jsd_bits(p, q)
-        assert abs(j - entropy_form) <= jsd_error(j) + entropy_form_error()
+        assert abs(j - entropy_form) <= quartet_jsd_error(j) + quartet_entropy_form_error()
         assert j == qr.jsd_bits(q, p)
 
 
@@ -438,7 +389,7 @@ def test_jsd_where_the_ratio_rounds_to_one():
     h = lambda v: -sum(vk * math.log2(vk) for vk in v if vk > 0)  # noqa: E731
     entropy_form = h(m) - (h(p) + h(q)) / 2.0
     assert math.isfinite(j)
-    assert abs(j - entropy_form) <= jsd_error(j) + entropy_form_error()
+    assert abs(j - entropy_form) <= quartet_jsd_error(j) + quartet_entropy_form_error()
     assert qr.jsd_bits(p, q) == qr.jsd_bits(q, p)
     assert qr.jsd_bits(p, p.copy()) == 0.0
 
@@ -475,18 +426,10 @@ def test_jsd_of_identical_distributions_is_zero():
 # -- rate term ---------------------------------------------------------------
 
 def test_rate_term():
-    """rate_term has error 2u + 5u H^2 (forms script, section 3e).
-
-    The definition form 1 - 2 sqrt(s1 s2)/(s1 + s2): the product (u), the
-    sqrt (u, plus u/2 from the product), the sum (u) and the division (u)
-    give the ratio a relative error of 3.5u on a value at most 1, and the
-    subtraction adds u H^2.
-
-    The sech form 1 - 1/cosh(ln(r)/2): r = s1/s2 (u) and log (u_f) give
-    ln r an error u + u_f |ln r|, and dH^2/d(ln r) <= 1/4.  cosh (u_f) and
-    the division (u) give sech an error (u_f + u) sech <= u_f + u.  The
-    subtraction adds u H^2 <= u.
-    """
+    """rate_term against its definition form 1 - 2 sqrt(s1 s2)/(s1 + s2)
+    and its sech form 1 - 1/cosh(ln(r)/2), each evaluated in float64, within
+    hifuku.precision.quartet_rate_definition_form_error and
+    quartet_rate_sech_form_error."""
     assert qr.rate_term(0.7, 0.7) == 0.0
     assert qr.rate_term(0.0, 0.0) == 0.0
     assert qr.rate_term(0.0, 2.0) == 1.0
@@ -494,14 +437,12 @@ def test_rate_term():
     for _ in range(100):
         s1, s2 = (float(v) for v in rng.exponential(1.0, size=2))
         got = qr.rate_term(s1, s2)
-        own = 2.0 * U64 + 5.0 * U64 * got
         h2 = 1.0 - 2.0 * math.sqrt(s1 * s2) / (s1 + s2)
-        assert abs(got - h2) <= own + 3.5 * U64 + U64 * got
+        assert abs(got - h2) <= quartet_rate_definition_form_error(got)
         assert got == qr.rate_term(s2, s1)
         r = s1 / s2
         h2_sech = 1.0 - 1.0 / math.cosh(math.log(r) / 2.0)
-        sech_error = (U64 + U_F * abs(math.log(r))) / 4.0 + U_F + 2.0 * U64
-        assert abs(got - h2_sech) <= own + sech_error
+        assert abs(got - h2_sech) <= quartet_rate_sech_form_error(got, r)
 
 
 # -- the quartet sample ------------------------------------------------------
@@ -623,13 +564,10 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     d^2 changes by at most (delta_1 + delta_2) G_max (section 6a), with
     G_max the maximum of G(x) = (x/3) e^-x (2 log2 3 + x / ln 2) (section 4).
 
-    delta_1 = gamma_(N-1) + 2 gamma_(k_e-1) + 4u (section 6b): the sum of the
-    N totals c_q + p_q for s, the sums of at most k_e edges for c_q and p_q,
-    whose error enters once in c_q and once through s, and four roundings:
-    c_q + p_q, the division by N, the division by s and the product with k.
-    k_e is at most the edge count n_nodes - 1.  delta_2 = delta_1 + 2u: each
-    edge of 2.5 T is rounded once, which changes c_q and s by a relative u
-    each.  The scale constant k is the same for both trees.
+    delta_1 is hifuku.precision.quartet_scaled_length_error, with k_e at
+    most the edge count n_nodes - 1.  delta_2 is
+    quartet_rescaled_length_error: each edge of 2.5 T is rounded once.  The
+    scale constant k is the same for both trees.
 
     J and its gradient are zero where the two distributions are equal
     (endres2003metric-lin1991divergence-quartet-jsd.py, section 4), so the
@@ -645,8 +583,8 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     q = qr.sample(global_taxa(tree), 2000, QUARTET_SALT)
     n = len(q)
     k = tree.n_nodes - 1
-    delta_1 = scale_error(n, k)
-    delta_2 = delta_1 + 2.0 * U64
+    delta_1 = quartet_scaled_length_error(n, k)
+    delta_2 = quartet_rescaled_length_error(n, k)
     x1 = scaled_lengths_of(tree, q, K)
     x2 = scaled_lengths_of(big, q, K)
     for a, b in zip(x1, x2):
@@ -733,8 +671,8 @@ def test_star_tree_cases():
     d = qr.distance(star, resolved, q, K)
     assert math.isfinite(d)
     k = resolved.n_nodes - 1
-    # KAPPA + KAPPA_ERROR is an upper bound on the exact squared distance.
-    kappa_upper = KAPPA + KAPPA_ERROR
+    # KAPPA plus its rounding is an upper bound on the exact squared distance.
+    kappa_upper = KAPPA + quartet_resolved_divergence_error()
     assert 0.0 < d * d <= (kappa_upper
                            + squared_distance_error(kappa_upper, len(q), k, QUARTET_RHO))
     assert math.isfinite(qr.distance(star, resolved, q, K, rho=0.5))
@@ -774,7 +712,7 @@ def test_distance_to_the_star_goes_to_zero_as_internal_edges_shrink():
     for t in (1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6):
         near = shrink_internal_edges(tree, t)
         d = qr.distance(near, star, q, K)
-        bound = sum(kappa_bound(K * t * c / s_leaf) for c in central) / n
+        bound = sum(quartet_uniform_divergence_bound(K * t * c / s_leaf) for c in central) / n
         assert d * d <= bound + squared_distance_error(bound, n, edges, QUARTET_RHO)
         assert d < previous
         previous = d
@@ -785,22 +723,15 @@ def test_distance_to_the_star_goes_to_zero_as_internal_edges_shrink():
 
 def test_rate_mixture():
     """T against 2 T: the shape term is exactly zero, and s2 = 2 s1 exactly,
-    so both sides evaluate H^2 of the same ratio.  Each evaluation of
-    rate_term has error 2u + 5u H^2 (forms script, section 3e).  The products
-    with rho add u rho H^2 on each side.  So the two values of d^2, a and b,
-    differ by at most dd2 = rho (2 (2u + 5u H^2) + 2u H^2).  Then
-    |sqrt(a) - sqrt(b)| <= |a - b| / sqrt(b) (quartet rounding derivation,
-    section 10), with sqrt(b) >= expected / (1 + u), and the two square roots
-    add u sqrt(a) + u sqrt(b)."""
+    so both sides evaluate H^2 of the same ratio
+    (hifuku.precision.quartet_rate_mixture_error)."""
     (tree,), _ = _forest(1, 20, 26)
     q = qr.sample(global_taxa(tree), 1000, QUARTET_SALT)
     double = scaled(tree, 2.0)
     h2 = qr.rate_term(1.0, 2.0)
     for rho in (1.0, 0.25):
         expected = math.sqrt(rho * h2)
-        dd2 = rho * (2.0 * (2.0 * U64 + 5.0 * U64 * h2) + 2.0 * U64 * h2)
-        m = dd2 * (1.0 + U64) / expected
-        bound = m + U64 * (2.0 * expected / (1.0 - U64) + m)
+        bound = quartet_rate_mixture_error(rho, h2)
         assert abs(qr.distance(tree, double, q, K, rho=rho) - expected) <= bound
 
 
@@ -812,46 +743,22 @@ def test_distance_refuses_an_empty_sample():
 
 # -- the scale constant of a framework --------------------------------------
 
-def geometric_mean_error(ratios) -> float:
-    """The relative error of exp(fsum(log r_i) / n) for computed ratios.
-
-    Each log adds u_f |ln r_i|.  fsum is correctly rounded (u) and the
-    division by n adds u, on a value of at most mean |ln r_i|.  The exp
-    turns an absolute argument error into the same relative error and adds
-    u_f.
-    """
-    mean_abs_log = sum(abs(math.log(r)) for r in ratios) / len(ratios)
-    return (U_F + 2.0 * U64) * mean_abs_log + U_F
-
-
-def ratio_error(n: int, k: int) -> float:
-    """The relative error of a computed s_A / cbar_A, to first order.  s_A
-    has gamma_(n-1) + gamma_(k-1) + 2u: the edge sums of at most k terms,
-    c_q + p_q, the sum of the n totals and the division by n.  cbar_A has
-    gamma_(n-1) + gamma_(k-1) + u (the sums and the division by n), and the
-    division adds u."""
-    return 2.0 * gamma(n - 1) + 2.0 * gamma(k - 1) + 4.0 * U64
-
-
 def test_scale_constant_of_one_anchor_by_hand():
     """One quartet: c = 0.5 + 0.25 and p = 1 + 2 + 3 + 4, so s / cbar = 10.75
     / 0.75 and k = x* 10.75 / 0.75.  The sums of these binary fractions are
-    exact.  On each side the division and the product with x* add u each,
-    and the reference adds the error of the geometric mean."""
+    exact (hifuku.precision.quartet_scale_constant_exact_sums_error)."""
     table = TaxonTable()
     anchor = read_tree("((a:1,b:2):0.5,(c:3,d:4):0.25);", table, from_string=True)
     expected = QUARTET_X_STAR * (10.75 / 0.75)
     got = qr.scale_constant([anchor])
-    bound = geometric_mean_error([10.75 / 0.75]) + 4.0 * U64
+    bound = quartet_scale_constant_exact_sums_error(10.75 / 0.75)
     assert abs(got - expected) <= bound * expected
 
 
 def test_scale_constant_against_exact_columns():
     """One anchor on 30 taxa: the ratio from the reference columns in exact
     fractions, against the reference's float sums.  The columns are exact
-    inputs here, so the ratio has the error of the sums and divisions only
-    (ratio_error with no edge sums).  The test rounds the exact ratio once
-    and multiplies by x* (2u), and the reference multiplies by x* (u)."""
+    inputs here (hifuku.precision.quartet_scale_constant_exact_columns_error)."""
     (anchor,), _ = _forest(1, 30, 31)
     n = 2000
     q = qr.sample(global_taxa(anchor), n, QUARTET_SALT)
@@ -860,28 +767,24 @@ def test_scale_constant_against_exact_columns():
     central = sum(Fraction(c) for _, c, _ in columns)
     ratio = float(total / central)
     expected = QUARTET_X_STAR * ratio
-    bound = ratio_error(n, 1) + geometric_mean_error([ratio]) + 3.0 * U64
+    bound = quartet_scale_constant_exact_columns_error(n, ratio)
     assert abs(qr.scale_constant([anchor], n=n) - expected) <= bound * expected
 
 
 def test_scale_constant_does_not_change_when_one_anchor_is_rescaled():
     """Each ratio s_A / cbar_A is a ratio of lengths of one anchor.  Doubling
-    an anchor is exact.  Scaling by 2.5 rounds each edge once, which changes
-    c_q and the totals by a relative u, so the ratio by at most 2u beyond the
-    rounding of the two evaluations."""
+    an anchor is exact.  Scaling by 2.5 rounds each edge once
+    (hifuku.precision.quartet_scale_constant_rescaled_error)."""
     trees, _ = _forest(3, 20, 32)
     n = 1000
     base = qr.scale_constant(trees, n=n)
     assert qr.scale_constant([trees[0], scaled(trees[1], 2.0), trees[2]], n=n) == base
     moved = qr.scale_constant([trees[0], scaled(trees[1], 2.5), trees[2]], n=n)
     edges = max(t.n_nodes for t in trees) - 1
-    per_ratio = 2.0 * ratio_error(n, edges) + 2.0 * U64
-    # A relative change e of one of three ratios changes the geometric mean
-    # by e / 3 to first order.  Both evaluations of the mean add their own
-    # error.  Every ratio is at least 1, because s_A >= cbar_A, so the mean
-    # of |ln r| is ln r_F = ln(k / x*).
+    # Every ratio is at least 1, because s_A >= cbar_A, so the mean of |ln r|
+    # is ln r_F = ln(k / x*).
     ratio = base / QUARTET_X_STAR
-    bound = per_ratio / 3.0 + 2.0 * (geometric_mean_error([ratio]) + U64)
+    bound = quartet_scale_constant_rescaled_error(n, edges, ratio)
     assert abs(moved - base) <= bound * base
 
 

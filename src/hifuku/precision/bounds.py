@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import math
 from fractions import Fraction
+from typing import NamedTuple
 
 import numpy as np
 
@@ -1944,6 +1945,568 @@ def quartet_floor_error(quartets, n_taxa: int, top1, x1, top2, x2, baseline: flo
         change = c * (moved / e_low + math.sqrt(v_hi) * eps_e / (e_lo * e_low))
         total += change + final * c * (math.sqrt(v_hi) + moved) / e_low
     return total
+
+
+# -- first-order float64 bounds of the quartet reference ---------------------------
+#
+# The pure Python reference of the quartet distance
+# (hifuku.metric.quartet_reference) computes in float64.  The functions below
+# bound its rounding error to first order in the unit roundoff u, and the
+# differences between it and the closed forms or the compiled kernels that the
+# tests compare it with.  u_f is the relative error of the C library functions
+# exp, log, log1p, log2 and cosh in float64, from ARITHMETIC_ERROR.  Products
+# of error terms are dropped.  Each function names the derivation of its
+# bound.
+
+_QR_UNIT = UNIT_ROUNDOFF["float64"]
+_QR_LIBRARY = ARITHMETIC_ERROR["float64"]["log"][1]
+
+
+def _qr_gamma(k: int) -> float:
+    return gamma_bound(k, _QR_UNIT)
+
+
+def quartet_path_sum_error(n_nodes: int) -> float:
+    """Return the relative error of a float64 central or pendant length.
+
+    A length sums at most ``n_nodes - 1`` nonnegative edge lengths of a
+    tree, in any order, so it is within ``gamma_(n_nodes - 2)`` of the exact
+    sum, relative to that sum.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 1.  Ref: higham2002accuracy (section 4.2, the
+    backward form of the summation error).
+
+    Parameters
+    ----------
+    n_nodes : int
+        The node count of the tree.
+
+    Returns
+    -------
+    float
+    """
+    return _qr_gamma(n_nodes - 2)
+
+
+def quartet_path_sum_difference_error(n_nodes: int) -> float:
+    """Return the relative difference of two float64 sums of the same edges.
+
+    Each sum is within ``g = gamma_(n_nodes - 2)`` of the exact sum S, so
+    two sums a and b differ by at most ``2 g S``, and
+    ``S <= max(a, b) / (1 - g)``.  The bound is ``2 g / (1 - g)``, relative
+    to ``max(a, b)``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 1.
+
+    Parameters
+    ----------
+    n_nodes : int
+        The node count of the tree.
+
+    Returns
+    -------
+    float
+    """
+    g = _qr_gamma(n_nodes - 2)
+    return 2.0 * g / (1.0 - g)
+
+
+def quartet_restriction_error(n_nodes: int) -> float:
+    """Return the relative difference of a quartet length on a tree and on a
+    restriction of it.
+
+    A restriction merges each chain of edges into one edge, one rounding for
+    each merge.  So each length on the restricted tree is a float64 sum of
+    the same edge lengths as on the full tree, and no edge length takes part
+    in more than ``n_nodes - 2`` roundings.  The bound is
+    ``2 gamma_(n_nodes)``, relative to the length on the full tree.  It
+    holds when ``n_nodes (n_nodes - 2) u <= 2`` and ``2 n_nodes u < 1``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 1.
+
+    Parameters
+    ----------
+    n_nodes : int
+        The node count of the full tree.
+
+    Returns
+    -------
+    float
+    """
+    return 2.0 * _qr_gamma(n_nodes)
+
+
+def quartet_scaled_length_error(n_quartets: int, path_edges: int) -> float:
+    """Return delta, the relative error of a float64 scaled length.
+
+    The scaled length is x_q = k c_q / s for a sample of N quartets, with
+    central and pendant lengths of at most ``path_edges`` edges.  To first
+    order, ``delta = gamma_(N - 1) + 2 gamma_(path_edges - 1) + 4u``.  With
+    ``path_edges = 1`` the lengths are exact inputs.
+
+    Derived in docs/theory/algebra/lin1991divergence-higham2002accuracy-
+    quartet-mean-length-sensitivity.py, section 6b.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    path_edges : int
+        The largest number of edges that one central or pendant length adds.
+
+    Returns
+    -------
+    float
+    """
+    return _qr_gamma(n_quartets - 1) + 2.0 * _qr_gamma(path_edges - 1) + 4.0 * _QR_UNIT
+
+
+def quartet_rescaled_length_error(n_quartets: int, path_edges: int) -> float:
+    """Return the relative error of a float64 scaled length of a tree whose
+    edge lengths were each multiplied by a constant and rounded.
+
+    Each rounded edge changes c_q and s by a relative u, so the bound is
+    :func:`quartet_scaled_length_error` plus 2u.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 2.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    path_edges : int
+        The largest number of edges that one central or pendant length adds.
+
+    Returns
+    -------
+    float
+    """
+    return quartet_scaled_length_error(n_quartets, path_edges) + 2.0 * _QR_UNIT
+
+
+class QuartetDistributionError(NamedTuple):
+    """The bounds of :func:`quartet_distribution_error`."""
+
+    tree_type: float
+    other_types: float
+    total: float
+
+
+def quartet_distribution_error() -> QuartetDistributionError:
+    """Return the bounds on a float64 quartet distribution against its
+    closed forms.
+
+    The reference gives the type of the tree ``1 - 2 (e^-x / 3)`` and each
+    other type ``e^-x / 3``.  The closed forms ``f = 1 - (2/3) e^-x`` and
+    ``e^-x / 3``, evaluated in float64, are the comparison.
+
+    Returns
+    -------
+    QuartetDistributionError
+        ``tree_type``: the bound on the difference of the entry of the type
+        of the tree from f, relative to f: ``(3u + 2 u_f) + 5u + 2 u_f``.
+        ``other_types``: the bound on the difference of another entry from
+        ``e^-x / 3``, relative to that value: ``2 (u_f + u)``.
+        ``total``: the bound on the difference of the sum of the three
+        entries from 1: ``3u + 2 u_f + 2 (u_f + u) / 3 + gamma_2``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 3, from section 3d of docs/theory/algebra/
+    endres2003metric-hellinger1909begrundung-quartet-reference-forms.py.
+    """
+    eta = 3.0 * _QR_UNIT + 2.0 * _QR_LIBRARY
+    return QuartetDistributionError(
+        eta + 5.0 * _QR_UNIT + 2.0 * _QR_LIBRARY,
+        2.0 * (_QR_LIBRARY + _QR_UNIT),
+        eta + 2.0 * (_QR_LIBRARY + _QR_UNIT) / 3.0 + _qr_gamma(2))
+
+
+def quartet_distribution_difference_error(n_quartets: int) -> float:
+    """Return the absolute difference of two float64 quartet distributions
+    from the same columns, whose sums for s differ only in their order.
+
+    The sums for s differ by at most ``g = gamma_(N - 1)`` each, so the two
+    scaled lengths differ by at most ``2 g x / (1 - g)`` from the sums.  An
+    entry has slope at most ``(2/3) e^-x`` in x, and
+    ``(2/3) x e^-x <= 2 / (3e)``.  The term ``4 (u_f + u)`` covers the
+    other roundings of x and the evaluation of each distribution, each with
+    its own exp within u_f.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 4.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+
+    Returns
+    -------
+    float
+    """
+    g = _qr_gamma(n_quartets - 1)
+    return 2.0 * g / (1.0 - g) * 2.0 / (3.0 * math.e) + 4.0 * (_QR_LIBRARY + _QR_UNIT)
+
+
+def quartet_jsd_error(divergence: float) -> float:
+    """Return the float64 error of one quartet divergence J, in bits, from
+    given distributions.
+
+    The bound is ``(3 / ln 2 + 8) u + 2 u_f + (u_f + u) J``.
+
+    Derived in docs/theory/algebra/endres2003metric-hellinger1909begrundung-
+    quartet-reference-forms.py, section 3c.
+
+    Parameters
+    ----------
+    divergence : float
+        J, the exact or the computed divergence.
+
+    Returns
+    -------
+    float
+    """
+    return ((3.0 / math.log(2.0) + 8.0) * _QR_UNIT + 2.0 * _QR_LIBRARY
+            + (_QR_LIBRARY + _QR_UNIT) * divergence)
+
+
+def quartet_entropy_form_error() -> float:
+    """Return the float64 error of the entropy form of a quartet divergence.
+
+    The entropy form is ``H((p + q)/2) - (H(p) + H(q))/2`` with
+    ``H(v) = -sum_k v_k log2 v_k`` over three types.  The bound is
+    ``(2 u_f + 9u) log2 3 + u / ln 2``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 5.
+
+    Returns
+    -------
+    float
+    """
+    return (2.0 * _QR_LIBRARY + 9.0 * _QR_UNIT) * math.log2(3.0) + _QR_UNIT / math.log(2.0)
+
+
+def quartet_uniform_divergence_bound(x: float) -> float:
+    """Return B(x) = (2/3) log2 3 x + x^2 / (6 ln 2), a bound on the
+    divergence of a quartet at scaled length x from the uniform distribution.
+
+    Derived in docs/theory/algebra/lin1991divergence-higham2002accuracy-
+    quartet-mean-length-sensitivity.py, section 7b.
+
+    Parameters
+    ----------
+    x : float
+        The scaled length, x >= 0.
+
+    Returns
+    -------
+    float
+    """
+    return 2.0 / 3.0 * math.log2(3.0) * x + x * x / (6.0 * math.log(2.0))
+
+
+def quartet_resolved_divergence_error() -> float:
+    """Return the error of ``0.5 * log2(3.0) - 1.0 / 3.0`` in float64.
+
+    The value is kappa, the divergence of a fully resolved quartet from the
+    uniform distribution.  log2 3 adds u_f on a value of log2 3, halved.  The
+    division 1/3 adds u on a value of 1/3, and the subtraction u on a value
+    below 1/2.  The bound is ``(1/2) log2 3 u_f + u/3 + u/2``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 6.
+
+    Returns
+    -------
+    float
+    """
+    return 0.5 * math.log2(3.0) * _QR_LIBRARY + _QR_UNIT / 3.0 + _QR_UNIT / 2.0
+
+
+def quartet_uniform_divergence_error(divergence: float) -> float:
+    """Return the bound on the difference of a float64 divergence of a
+    fully resolved distribution from the uniform one, and the float64 value
+    of kappa.
+
+    The divergence has the error of :func:`quartet_jsd_error`.  The uniform
+    entries ``1/3`` carry a relative rounding u, which changes the
+    divergence by at most u.  The value of kappa has the error of
+    :func:`quartet_resolved_divergence_error`.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 6.
+
+    Parameters
+    ----------
+    divergence : float
+        The computed divergence.
+
+    Returns
+    -------
+    float
+    """
+    return quartet_jsd_error(divergence) + _QR_UNIT + quartet_resolved_divergence_error()
+
+
+def quartet_rate_term_error(h2: float) -> float:
+    """Return the float64 error of the rate term H^2, from given s1 and s2.
+
+    The bound is ``2u + 5u H^2``.
+
+    Derived in docs/theory/algebra/endres2003metric-hellinger1909begrundung-
+    quartet-reference-forms.py, section 3e.
+
+    Parameters
+    ----------
+    h2 : float
+        The exact or the computed H^2.
+
+    Returns
+    -------
+    float
+    """
+    return 2.0 * _QR_UNIT + 5.0 * _QR_UNIT * h2
+
+
+def quartet_rate_definition_form_error(h2: float) -> float:
+    """Return the bound on the difference of the float64 rate term and the
+    float64 value of its definition ``1 - 2 sqrt(s1 s2) / (s1 + s2)``.
+
+    The bound is :func:`quartet_rate_term_error` plus ``3.5u + u H^2``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 7.
+
+    Parameters
+    ----------
+    h2 : float
+        The computed H^2.
+
+    Returns
+    -------
+    float
+    """
+    return quartet_rate_term_error(h2) + 3.5 * _QR_UNIT + _QR_UNIT * h2
+
+
+def quartet_rate_sech_form_error(h2: float, ratio: float) -> float:
+    """Return the bound on the difference of the float64 rate term and the
+    float64 value of ``1 - 1 / cosh(ln(r) / 2)`` with ``r = s1 / s2``.
+
+    The bound is :func:`quartet_rate_term_error` plus
+    ``(u + u_f |ln r|) / 4 + u_f + 2u``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 7.
+
+    Parameters
+    ----------
+    h2 : float
+        The computed H^2.
+    ratio : float
+        r = s1 / s2 as computed.
+
+    Returns
+    -------
+    float
+    """
+    sech_error = (_QR_UNIT + _QR_LIBRARY * abs(math.log(ratio))) / 4.0 + _QR_LIBRARY + 2.0 * _QR_UNIT
+    return quartet_rate_term_error(h2) + sech_error
+
+
+def quartet_rate_mixture_error(rho: float, h2: float) -> float:
+    """Return the bound on the difference of a float64 distance with a zero
+    shape term and ``sqrt(rho H^2)`` evaluated in float64.
+
+    Both sides evaluate H^2 of the same ratio, each within
+    :func:`quartet_rate_term_error`, and multiply it by rho.  So the two
+    squares differ by at most ``dd2 = rho (2 (2u + 5u H^2) + 2u H^2)``.
+    Then ``|sqrt(a) - sqrt(b)| <= |a - b| / sqrt(b)``, and the two square
+    roots add u each.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 8.
+
+    Parameters
+    ----------
+    rho : float
+        The weight of the rate term.
+    h2 : float
+        The computed H^2.
+
+    Returns
+    -------
+    float
+    """
+    expected = math.sqrt(rho * h2)
+    dd2 = rho * (2.0 * (2.0 * _QR_UNIT + 5.0 * _QR_UNIT * h2) + 2.0 * _QR_UNIT * h2)
+    m = dd2 * (1.0 + _QR_UNIT) / expected
+    return m + _QR_UNIT * (2.0 * expected / (1.0 - _QR_UNIT) + m)
+
+
+def quartet_ratio_error(n_quartets: int, path_edges: int) -> float:
+    """Return the relative error of a float64 ratio s_A / cbar_A of one
+    anchor.
+
+    The bound is ``2 gamma_(N - 1) + 2 gamma_(path_edges - 1) + 4u``.  With
+    ``path_edges = 1`` the columns are exact inputs.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 9.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    path_edges : int
+        The largest number of edges that one central or pendant length adds.
+
+    Returns
+    -------
+    float
+    """
+    return 2.0 * _qr_gamma(n_quartets - 1) + 2.0 * _qr_gamma(path_edges - 1) + 4.0 * _QR_UNIT
+
+
+def quartet_geometric_mean_error(ratios) -> float:
+    """Return the relative error of ``exp(fsum(log r_i) / n)`` in float64,
+    for given ratios.
+
+    The bound is ``(u_f + 2u) mean_i |ln r_i| + u_f``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 9.
+
+    Parameters
+    ----------
+    ratios : sequence of float
+        The ratios r_i, each positive.
+
+    Returns
+    -------
+    float
+    """
+    mean_abs_log = sum(abs(math.log(r)) for r in ratios) / len(ratios)
+    return (_QR_LIBRARY + 2.0 * _QR_UNIT) * mean_abs_log + _QR_LIBRARY
+
+
+def quartet_scale_constant_exact_sums_error(ratio: float) -> float:
+    """Return the relative bound on the difference of the reference k_F of
+    one anchor whose sums are exact, and ``x* ratio`` evaluated in float64
+    from the same sums.
+
+    Each side divides the sums and multiplies by x*, u each.  The reference
+    adds the error of the geometric mean.  The bound is
+    ``quartet_geometric_mean_error([ratio]) + 4u``.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 9.
+
+    Parameters
+    ----------
+    ratio : float
+        s_A / cbar_A.
+
+    Returns
+    -------
+    float
+    """
+    return quartet_geometric_mean_error([ratio]) + 4.0 * _QR_UNIT
+
+
+def quartet_scale_constant_exact_columns_error(n_quartets: int, ratio: float) -> float:
+    """Return the relative bound on the difference of the reference k_F of
+    one anchor and ``x* fl(ratio)``, with ratio the exact s_A / cbar_A of
+    its float64 columns.
+
+    The reference has the error of the ratio with exact columns and of the
+    geometric mean.  The rounding of the exact ratio and the two products
+    with x* add 3u.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 9.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    ratio : float
+        The exact ratio, rounded to float64.
+
+    Returns
+    -------
+    float
+    """
+    return quartet_ratio_error(n_quartets, 1) + quartet_geometric_mean_error([ratio]) + 3.0 * _QR_UNIT
+
+
+def quartet_scale_constant_rescaled_error(n_quartets: int, path_edges: int,
+                                          ratio: float, n_anchors: int = 3) -> float:
+    """Return the relative change of the float64 reference k_F when the edge
+    lengths of one of its anchors are multiplied by a constant and rounded.
+
+    The ratio of that anchor changes by at most two evaluations of
+    :func:`quartet_ratio_error` and 2u.  A relative change e of one of n
+    ratios changes the geometric mean by e / n to first order.  Each
+    evaluation of the mean adds the error of the geometric mean, at
+    ``mean |ln r| = ln(ratio)``, and u for the product with x*.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 9.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in the sample.
+    path_edges : int
+        The largest number of edges that one central or pendant length adds.
+    ratio : float
+        k_F / x*, the geometric mean of the ratios, at least 1.
+    n_anchors : int
+        The number of anchors.
+
+    Returns
+    -------
+    float
+    """
+    per_ratio = 2.0 * quartet_ratio_error(n_quartets, path_edges) + 2.0 * _QR_UNIT
+    return per_ratio / n_anchors + 2.0 * (quartet_geometric_mean_error([ratio]) + _QR_UNIT)
+
+
+def quartet_scale_constant_difference_error(n_quartets: int, path_edges: int,
+                                            ratios) -> float:
+    """Return the relative bound on the difference of two float64 values of
+    k_F from the same anchors, computed by different implementations.
+
+    Each value is within the error of its ratios, the error of the
+    geometric mean and u for the product with x*, of the exact value.  The
+    geometric mean of ratios with relative errors up to e has a relative
+    error up to e to first order.  The bound is twice the sum, relative to
+    the larger value.
+
+    Derived in docs/theory/algebra/higham2002accuracy-quartet-reference-
+    bounds.py, section 9.
+
+    Parameters
+    ----------
+    n_quartets : int
+        N, the number of quartets in each sample.
+    path_edges : int
+        The largest number of edges that one central or pendant length adds.
+    ratios : sequence of float
+        The ratios s_A / cbar_A of the anchors.
+
+    Returns
+    -------
+    float
+    """
+    one = quartet_ratio_error(n_quartets, path_edges) + quartet_geometric_mean_error(ratios) + _QR_UNIT
+    return 2.0 * one
 
 
 # -- two readings of the chart quality and the misfit -----------------------------

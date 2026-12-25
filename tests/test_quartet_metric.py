@@ -34,15 +34,15 @@ from hifuku.constants import QUARTET_N, QUARTET_QUALITY_DELTA, QUARTET_RHO, QUAR
 from hifuku.metric import QuartetMetric, QuartetSample, TreeMetric
 from hifuku.metric import quartet as qm
 from hifuku.metric import quartet_reference as qr
-from hifuku.precision import (ARITHMETIC_ERROR, FLOAT64_UNIT_ROUNDOFF, gamma_bound,
-                              quartet_distance_error, quartet_squared_distance_error)
+from hifuku.precision import (FLOAT64_UNIT_ROUNDOFF, gamma_bound, quartet_distance_error,
+                              quartet_distribution_difference_error, quartet_jsd_error,
+                              quartet_path_sum_difference_error, quartet_rescaled_length_error,
+                              quartet_scale_constant_difference_error,
+                              quartet_scaled_length_error, quartet_squared_distance_error)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
 U64 = FLOAT64_UNIT_ROUNDOFF
-#: The relative error of exp, log and log1p in float64 (an assumption from
-#: the maximum known errors of the GNU C Library; see ARITHMETIC_ERROR).
-U_F = ARITHMETIC_ERROR["float64"]["log"][1]
 
 #: An arbitrary scale constant.  Every property below holds for any k > 0.
 K = 10.0
@@ -106,24 +106,15 @@ def reference_columns(tree, quartets):
             np.array([r[2] for r in rows]))
 
 
-def column_bound(tree) -> float:
-    """The relative bound between two computed sums of the same edges.
-
-    Each implementation adds at most ``n_nodes - 1`` non-negative lengths, so
-    each sum is within gamma_(n_nodes - 2) of the exact sum S.  Two sums a and
-    b then differ by at most 2 gamma S, and S <= max(a, b) / (1 - gamma).
-    """
-    g = gamma(tree.n_nodes - 2)
-    return 2.0 * g / (1.0 - g)
-
-
 def assert_columns_match(tree, quartets):
+    """Each implementation adds at most ``n_nodes - 1`` nonnegative lengths
+    (hifuku.precision.quartet_path_sum_difference_error)."""
     topology, central, pendant = qm.quartet_columns(tree, quartets)
     r_topology, r_central, r_pendant = reference_columns(tree, quartets)
     assert topology.dtype == np.int8
     assert central.dtype == np.float64 and pendant.dtype == np.float64
     assert topology.tolist() == r_topology
-    bound = column_bound(tree)
+    bound = quartet_path_sum_difference_error(tree.n_nodes)
     assert np.all(np.abs(central - r_central)
                   <= bound * np.maximum(central, r_central))
     assert np.all(np.abs(pendant - r_pendant)
@@ -215,12 +206,9 @@ def test_tree_distributions_match_the_reference():
     x = qr.scaled_lengths(central, pendant, K)
     want = np.array([qr.distribution(int(t), v) for t, v in zip(topology, x)])
     # The same operations on the same inputs: the scale, exp, a division by
-    # 3 and 1 - 2 v.  Only the order of the sum for s differs, by at most
-    # gamma_(N-1) relative to s (higham2002accuracy, Eq. 4.4), which moves x
-    # by at most 2 gamma_(N-1) x / (1 - gamma_(N-1)).  The distribution has
-    # slope at most (2/3) e^-x in x, and (2/3) x e^-x <= 2 / (3 e).
-    g = gamma(len(quartets) - 1)
-    bound = 2.0 * g / (1.0 - g) * 2.0 / (3.0 * math.e) + 4.0 * (U_F + U64)
+    # 3 and 1 - 2 v.  Only the order of the sum for s differs
+    # (hifuku.precision.quartet_distribution_difference_error).
+    bound = quartet_distribution_difference_error(len(quartets))
     assert np.all(np.abs(got - want) <= bound)
 
 
@@ -356,10 +344,9 @@ def test_doubling_every_edge_gives_distance_zero_exactly():
 
 def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     """The bound of the reference test of the same name: the computed x of T
-    is x (1 + d1) and that of 2.5 T is x (1 + d2), with |d1| <= delta_1 =
-    gamma_(N-1) + 2 gamma_(k_e-1) + 4u and |d2| <= delta_2 = delta_1 + 2u
-    (docs/theory/algebra/lin1991divergence-higham2002accuracy-quartet-mean-
-    length-sensitivity.py, section 6b).  The order of the sums does not enter
+    is x (1 + d1) and that of 2.5 T is x (1 + d2), with |d1| <= delta_1
+    (hifuku.precision.quartet_scaled_length_error) and |d2| <= delta_2
+    (quartet_rescaled_length_error).  The order of the sums does not enter
     the bound."""
     rng = np.random.default_rng(11)
     tree = make_tree(40, rng, TaxonTable())
@@ -367,8 +354,8 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     sample = QuartetSample(global_taxa(tree), n=2000)
     n = len(sample.quartets)
     k_e = tree.n_nodes - 1
-    delta_1 = gamma(n - 1) + 2.0 * gamma(k_e - 1) + 4.0 * U64
-    delta_2 = delta_1 + 2.0 * U64
+    delta_1 = quartet_scaled_length_error(n, k_e)
+    delta_2 = quartet_rescaled_length_error(n, k_e)
     x1 = qm.scaled_lengths(*qm.quartet_columns(tree, sample.quartets)[1:], K)
     x2 = qm.scaled_lengths(*qm.quartet_columns(big, sample.quartets)[1:], K)
     assert np.all(np.abs(x1 - x2)
@@ -401,13 +388,8 @@ def test_k_is_required_and_keyword_only():
 
 def test_from_anchors_agrees_with_the_reference_scale_constant():
     """The compiled k_F and the reference k_F are each within the bound of
-    the reference tests of the exact value: the error of each ratio
-    s_A / cbar_A (ratio_error), the error of the geometric mean, and u for
-    the product with x*.  The geometric mean of ratios with relative errors
-    up to e has a relative error up to e to first order.  So the two values
-    differ by at most twice that bound."""
-    from tests.test_quartet_reference import geometric_mean_error, ratio_error
-
+    the reference tests of the exact value
+    (hifuku.precision.quartet_scale_constant_difference_error)."""
     rng = np.random.default_rng(13)
     table = TaxonTable()
     anchors = [make_tree(n, rng, table, 0.1) for n in (12, 30, 45)]
@@ -420,8 +402,8 @@ def test_from_anchors_agrees_with_the_reference_scale_constant():
         ratios.append(sum(c + p for _, c, p in columns)
                       / sum(c for _, c, _ in columns))
     edges = max(t.n_nodes for t in anchors) - 1
-    one = ratio_error(800, edges) + geometric_mean_error(ratios) + U64
-    assert abs(metric.k - reference) <= 2.0 * one * max(metric.k, reference)
+    bound = quartet_scale_constant_difference_error(800, edges, ratios)
+    assert abs(metric.k - reference) <= bound * max(metric.k, reference)
     assert metric.rho == 0.2
 
 
@@ -442,13 +424,6 @@ def test_with_sample_keeps_k_and_rho():
 
 # -- quality ------------------------------------------------------------------------
 
-def jsd_error(j: float) -> float:
-    """The float64 error of one divergence from given distributions
-    (endres2003metric-hellinger1909begrundung-quartet-reference-forms.py,
-    section 3c): (3 / ln 2 + 8) u + 2 u_f + (u_f + u) J."""
-    return (3.0 / math.log(2.0) + 8.0) * U64 + 2.0 * U_F + (U_F + U64) * j
-
-
 def reference_baseline(x1, x2):
     """The plug-in baseline (1/N^2) sum_q sum_q' B(x1_q, x2_q') of the
     quality-baseline derivation, with B = (J_same + 2 J_diff) / 3 from the
@@ -465,7 +440,7 @@ def reference_baseline(x1, x2):
             j_same = qr.jsd_bits(p, dist(0, b))
             j_diff = qr.jsd_bits(p, dist(1, b))
             total += (j_same + 2.0 * j_diff) / 3.0
-            error += (jsd_error(j_same) + 2.0 * jsd_error(j_diff)) / 3.0
+            error += (quartet_jsd_error(j_same) + 2.0 * quartet_jsd_error(j_diff)) / 3.0
     n2 = len(x1) * len(x2)
     return total / n2, error / n2
 
@@ -499,10 +474,11 @@ def test_baseline_is_zero_when_every_length_is_zero():
 @pytest.mark.parametrize("factor", [1.0, 1e-9, 30.0])
 def test_baseline_matches_the_reference_divergence(factor):
     """The kernel and the reference compute the same distributions from the
-    same x, with the same exp.  Each computed divergence is within jsd_error
-    of the exact divergence of those distributions, so the two means differ
-    by at most twice the mean error, plus two summations of N^2 terms
-    (gamma_(N^2 - 1) each) and two roundings of B and of the mean."""
+    same x, with the same exp.  Each computed divergence is within
+    quartet_jsd_error of the exact divergence of those distributions, so the
+    two means differ by at most twice the mean error, plus two summations of
+    N^2 terms (gamma_(N^2 - 1) each) and two roundings of B and of the
+    mean."""
     rng = np.random.default_rng(16)
     table = TaxonTable()
     t1 = make_tree(30, rng, table, 0.1, factor)
@@ -548,11 +524,11 @@ def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
     group for each distinct x, and float64 bounds on its difference from
     another implementation of the same formula.
 
-    The bounds add, for the two implementations: e = jsd_error(1) for each
-    divergence (each J <= 1), gamma_N for each sum over quartets, and
-    gamma_(F1 F2 + 2) for each bilinear form h1' Delta h2.  They carry these
-    to the trace, to V_quartet and to the square root, to first order, with
-    the error of E0 from reference_baseline.
+    The bounds add, for the two implementations: e = quartet_jsd_error(1)
+    for each divergence (each J <= 1), gamma_N for each sum over quartets,
+    and gamma_(F1 F2 + 2) for each bilinear form h1' Delta h2.  They carry
+    these to the trace, to V_quartet and to the square root, to first order,
+    with the error of E0 from reference_baseline.
 
     Returns
     -------
@@ -597,7 +573,7 @@ def floor_reference(quartets, n_taxa, top1, x1, top2, x2, delta):
     scale = 9.0 / 8.0 / (n_taxa * (n_taxa - 3))
     v_pair = scale * trace
 
-    e = jsd_error(1.0)
+    e = quartet_jsd_error(1.0)
     a1 = A1.sum(axis=1)
     a2 = A2.sum(axis=1)
     c = 2.0 * (2.0 * e + 2.0 * gamma(n) + gamma(len(v1) * len(v2) + 2))
