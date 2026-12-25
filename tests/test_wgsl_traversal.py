@@ -97,7 +97,9 @@ def test_orders_match_the_host_search(n_taxa):
 
 
 @pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
-@pytest.mark.parametrize("n_taxa", [4, 32, 300])
+@pytest.mark.parametrize("n_taxa", [
+    # test_orders_match_the_host_search checks 300 taxa on every machine.
+    4, 32, pytest.param(300, marks=pytest.mark.engines_agree)])
 def test_orders_match_cuda_after_relabeling(n_taxa):
     from hifuku.wgsl.walker import walker_orders
     states = _shuffled(_states(n_taxa, 20, seed=7), n_taxa, seed=3)

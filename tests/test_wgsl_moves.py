@@ -61,7 +61,10 @@ def _canonical(states):
 
 
 @needs_cuda
+@pytest.mark.engines_agree
 def test_topology_moves_are_bit_identical_to_the_cuda_walk(three_gene_anchors):
+    # A pass of topology moves differs bit for bit when a move does
+    # (test_wgsl_walk.py::test_a_pass_of_topology_moves_matches_the_cuda_walk).
     s = three_gene_anchors
     trees = _walkers(s, 24, seed=1)
     _start, want, got = _both(s, trees, 20, _params(p_move_spr=0.6, p_move_nni=0.4))

@@ -107,9 +107,19 @@ def model_size_walkers(sizes, walkers, deep_walkers):
     return params
 
 
+def _against_cuda():
+    """Test parameters (model, taxa).  One DNA and one protein case at 32
+    taxa run by default; the others are in the group engines_agree, since
+    test_log_likelihood_agrees_with_the_cpu_engine checks every case against
+    the CPU engine, with a bound of the same form."""
+    return [pytest.param(name, n_taxa, id=f"{name}-{n_taxa}",
+                         marks=() if n_taxa == 32 and name in ONE_MODEL_PER_STATE_COUNT
+                         else pytest.mark.engines_agree)
+            for name in ALL_MODELS for n_taxa in (8, 32, 128)]
+
+
 @pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
-@pytest.mark.parametrize("n_taxa", [8, 32, 128])
-@pytest.mark.parametrize("name", list(ALL_MODELS))
+@pytest.mark.parametrize(("name", "n_taxa"), _against_cuda())
 def test_fitness_agrees_with_cuda(tmp_path, name, n_taxa):
     from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.gpu_walk import evaluate_gpu

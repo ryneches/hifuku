@@ -526,7 +526,11 @@ def test_the_counters_can_be_restored():
     np.testing.assert_array_equal(got, moves)
 
 
+@pytest.mark.engines_agree
 def test_the_pool_matches_the_cuda_pool_from_the_same_batches():
+    # test_wgsl_survey.py compares the niches and trees of a whole survey
+    # with the CUDA survey, and test_random_passes_place_what_the_host_rules_place
+    # checks the placement on every machine.
     pytest.importorskip("numba.cuda")
     from numba import cuda
     if not cuda.is_available():

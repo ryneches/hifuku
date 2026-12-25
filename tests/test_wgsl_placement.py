@@ -108,7 +108,10 @@ def _ff(pair):
 
 
 @pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
-@pytest.mark.parametrize("subset", list(SUBSETS))
+@pytest.mark.parametrize("subset", [
+    # test_parts_agree_with_the_host checks each subset on every machine.
+    s if s == "all_but_three" else pytest.param(s, marks=pytest.mark.engines_agree)
+    for s in SUBSETS])
 def test_parts_agree_with_the_cuda_engine(subset):
     # The runs are the same float32 sums on both devices, so only the sums of
     # A and B differ: float64 on CUDA (gamma_(n+2)(v)), float-float here
