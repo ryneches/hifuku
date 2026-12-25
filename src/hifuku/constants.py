@@ -107,9 +107,20 @@ WGSL_PRODUCT_EXPONENT_LIMIT: int = 2 ** 30
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
 # Ref: joldes2017tight (p. 3).
 FF_LOW_PART_MIN: float = 2.0 ** -79
+# The relative error that the derivations of the WGSL float-float expm1 and
+# reciprocal square root choose as their target: the truncation error of the
+# Taylor polynomial of the expm1, and the exact-arithmetic error after the
+# Newton steps of the reciprocal square root, are each below it.  The value is
+# chosen near the float-float precision.  A change to it needs the two
+# derivations run again, which can change FF_EXPM1_TERMS and
+# FF_RSQRT_NEWTON_STEPS.
+# Used in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py and
+# docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+FF_TRUNCATION_TARGET: float = 2.0 ** -48
 # The degree of the Taylor polynomial of the float-float expm1 of the WGSL
 # engine: the smallest N whose relative truncation error,
-# |r|^N e^(2|r|) / (N+1)!, is below 2^-48 for |r| up to ln 2 / 2.
+# |r|^N e^(2|r|) / (N+1)!, is below FF_TRUNCATION_TARGET for |r| up to
+# ln 2 / 2.
 # The argument at or below which that expm1 returns -1: the largest integer L
 # with e^L <= 2^-50.
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
@@ -126,7 +137,7 @@ FF_EXPM1_FLOOR: float = -35.0
 FF_EXPM1_REDUCTION_MARGIN: float = 1e-11
 # The Newton steps of the float-float reciprocal square root of the WGSL
 # engine: the fewest that bring the exact-arithmetic error of a start from
-# WGSL's inverseSqrt (2 ULP) below 2^-48.  Derived in
+# WGSL's inverseSqrt (2 ULP) below FF_TRUNCATION_TARGET.  Derived in
 # docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
 FF_RSQRT_NEWTON_STEPS: int = 2
 

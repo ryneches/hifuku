@@ -1,9 +1,12 @@
 """The rounding model of hifuku's arithmetic at each precision.
 
-Each value follows from the unit roundoff of a format by a closed form, and the
-comment of each value names the source of the closed form or the derivation
-script that gives it.  No value is a measurement, and none is a choice: a value
-here changes only when the arithmetic it describes changes.
+Most values follow from the unit roundoff of a format by a closed form.  The
+others are figures that a source states: the accuracy of the WGSL built-in
+functions, which the WGSL specification gives, and the constants of the
+compensated sum, which a theorem gives.  The comment of each value names its
+source or the derivation script that gives it.  No value is a measurement or
+a tuning choice: a value here changes only when the arithmetic it describes
+changes.
 """
 from __future__ import annotations
 
@@ -70,6 +73,20 @@ UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
 COMPENSATED_SUM_TERM: float = 2.1
 COMPENSATED_SUM_LIMIT: float = 0.1
 
+# The accuracy of the WGSL f32 built-in functions that hifuku uses, in units in
+# the last place (ULP) of the correctly rounded result, as the WGSL
+# specification states them: a division within 2.5 ULP, inverseSqrt within
+# 2 ULP, exp within 3 + 2|x| ULP (the pair), and log within 3 ULP outside
+# [0.5, 2].  WGSL_F32_ABSOLUTE_ERROR holds the functions whose accuracy the
+# specification states as an absolute error: log within 2^-21 on [0.5, 2], and
+# cos within 2^-11 on [-pi, pi].
+# Ref: w3c2026wgsl (section 15.7.4.1).
+WGSL_F32_ULP_ERROR: dict = {"division": 2.5, "inverseSqrt": 2.0, "exp": (3.0, 2.0),
+                            "log": 3.0}
+WGSL_F32_ABSOLUTE_ERROR: dict = {"log": 2.0 ** -21, "cos": 2.0 ** -11}
+# One ULP of a float32 result y is at most 2u |y|.
+_ULP = 2 * _U
+
 # The error of the operations and library functions that a computation at each
 # precision uses, beyond the unit roundoff of +, - and *.  One unit in the last
 # place (ULP) of a result y is at most 2u |y|.
@@ -85,10 +102,9 @@ COMPENSATED_SUM_LIMIT: float = 0.1
 # float64 is the host.  Division and sqrt are correctly rounded (IEEE 754).
 # exp, log, log1p, log2 and cosh are within HOST_LIBM_ERROR, an assumption
 # (hifuku.precision.assumptions).
-# float32 is a device, with the figures of the WGSL specification for f32
-# (section 15.7.4.1): a division within 2.5 ULP, sqrt inherited from
-# 1 / inverseSqrt (inverseSqrt within 2 ULP, then the division), exp within
-# 3 + 2|x| ULP, and log within an absolute 2^-21 on [0.5, 2] and 3 ULP outside.
+# float32 is a device, with the figures of WGSL_F32_ULP_ERROR and
+# WGSL_F32_ABSOLUTE_ERROR.  sqrt is 1 / inverseSqrt: inverseSqrt, then
+# the division.
 # The CUDA engine is within the same figures by the assumption
 # CUDA_FLOAT32_FUNCTIONS.
 # Ref: w3c2026wgsl (section 15.7.4.1); glibc_manual (known maximum errors of
@@ -103,10 +119,11 @@ ARITHMETIC_ERROR: dict = {
         "min_normal": FLOAT64_MIN_NORMAL,
     },
     "float32": {
-        "division": 5 * _U,
-        "sqrt": (1 + 5 * _U) / (1 - 4 * _U) - 1,
-        "exp": (6 * _U, 4 * _U),
-        "log": (2.0 ** -21, 6 * _U),
+        "division": WGSL_F32_ULP_ERROR["division"] * _ULP,
+        "sqrt": ((1 + WGSL_F32_ULP_ERROR["division"] * _ULP)
+                 / (1 - WGSL_F32_ULP_ERROR["inverseSqrt"] * _ULP) - 1),
+        "exp": (WGSL_F32_ULP_ERROR["exp"][0] * _ULP, WGSL_F32_ULP_ERROR["exp"][1] * _ULP),
+        "log": (WGSL_F32_ABSOLUTE_ERROR["log"], WGSL_F32_ULP_ERROR["log"] * _ULP),
         "min_normal": FLOAT32_MIN_NORMAL,
     },
 }

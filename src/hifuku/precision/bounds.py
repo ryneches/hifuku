@@ -22,12 +22,13 @@ from hifuku.constants import (
     FF_LOW_PART_MIN,
     FF_RSQRT_DOMAIN,
     FF_RSQRT_NEWTON_STEPS,
+    FF_TRUNCATION_TARGET,
     GAIN_FIXED_BITS,
     QUARTET_RHO,
     _N_THREADS,
 )
 from hifuku.precision.assumptions import HOST_HYPOT_ERROR
-from hifuku.precision.formats import FLOAT32_MIN_NORMAL, FLOAT_TYPES
+from hifuku.precision.formats import FLOAT32_MIN_NORMAL, FLOAT32_UNIT_ROUNDOFF, FLOAT_TYPES
 from hifuku.precision.model import (
     ARITHMETIC_ERROR,
     COMPENSATED_SUM_LIMIT,
@@ -36,6 +37,8 @@ from hifuku.precision.model import (
     FF_MUL_RELATIVE_ERROR,
     FF_SPLIT_ERROR,
     UNIT_ROUNDOFF,
+    WGSL_F32_ABSOLUTE_ERROR,
+    WGSL_F32_ULP_ERROR,
 )
 
 
@@ -341,7 +344,7 @@ def ff_expm1_error() -> tuple:
         raise AssertionError("the reduction error exceeds the margin the Taylor "
                              "degree was derived for")
     r_bound = r_max + FF_EXPM1_REDUCTION_MARGIN
-    rho_e = dc / 2.0 + 1.5 * ea + 2.0 * em + 2.0 ** -48
+    rho_e = dc / 2.0 + 1.5 * ea + 2.0 * em + FF_TRUNCATION_TARGET
     # k <= -1: the scale 2^k shrinks the reduction error faster than |k| grows it.
     lower = 1.0 - math.exp(r_bound) / 2.0
     e_max = (math.exp(r_bound) - 1.0) / 2.0
@@ -352,6 +355,30 @@ def ff_expm1_error() -> tuple:
     saturation = math.exp(FF_EXPM1_FLOOR) / (1.0 - math.exp(FF_EXPM1_FLOOR))
     absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * FLOAT32_MIN_NORMAL
     return max(rho_e, rho_neg, rho_pos, saturation), absolute
+
+
+def ff_rsqrt_start_error() -> float:
+    """Return a relative bound on the start of :func:`ff_rsqrt_error`'s iteration.
+
+    The start is WGSL's ``inverseSqrt`` of the high part of the scaled
+    argument ``m`` in [1/2, 2).  ``inverseSqrt`` is within 2 ULP.  One ULP is
+    at most ``2u`` on (1/sqrt(2), sqrt(2)], so the relative error of the start
+    is at most ``2 * 2u * sqrt(2)``.  The low part of ``m``, which the start
+    ignores, moves the result by a relative ``u (1 + 4u)`` at most.
+
+    Returns
+    -------
+    float
+        ``(1 + 4u sqrt(2)) (1 + u (1 + 4u)) - 1`` for the float32 unit
+        roundoff u.
+
+    Derived in docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py,
+    item 2.  Ref: w3c2026wgsl (section 15.7.4.1, inverseSqrt).
+    """
+    u = FLOAT32_UNIT_ROUNDOFF
+    ulp = 2 * u
+    start = WGSL_F32_ULP_ERROR["inverseSqrt"] * ulp * math.sqrt(2.0)
+    return (1.0 + start) * (1.0 + u * (1.0 + 4 * u)) - 1.0
 
 
 def ff_rsqrt_error() -> float:
@@ -370,7 +397,7 @@ def ff_rsqrt_error() -> float:
     """
     em, ea = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR
     rho_q = (1.0 + em) ** 2 - 1.0
-    e = (1.0 + 2.0 * 2.0 ** -23 * math.sqrt(2.0)) * (1.0 + 2.0 ** -24 * (1.0 + 2.0 ** -22)) - 1.0
+    e = ff_rsqrt_start_error()
     for _ in range(FF_RSQRT_NEWTON_STEPS):
         d = 2.0 * e + e * e + rho_q * (1.0 + e) ** 2 * (1.0 + ea)
         rounding = ((1.0 + e) / 2.0 * (rho_q * (1.0 + e) ** 2 + ea * d)
@@ -440,15 +467,19 @@ def normal_draw_error(u1, z_wgsl, z_cuda) -> np.ndarray:
     log_u1 = np.log(u1)
     q = -2.0 * log_u1
     r_c = np.sqrt(q)
-    d_log = np.where(u1 >= 0.5, 2.0 ** -21, 3.0 * 2.0 ** -23 * np.abs(log_u1))
+    a_l, r_l = ARITHMETIC_ERROR["float32"]["log"]
+    d_log = np.where(u1 >= 0.5, a_l, r_l * np.abs(log_u1))
     d_q = 2.0 * d_log + 2.0 * v * q
-    # sqrt as 1 / inverseSqrt: inverseSqrt within 2 ULP, the division within 2.5.
-    sqrt_rel = (1 + 2.5 * 2.0 ** -23) / (1 - 2 * 2.0 ** -23) - 1
+    # sqrt as 1 / inverseSqrt.
+    sqrt_rel = ARITHMETIC_ERROR["float32"]["sqrt"]
     r_w = np.sqrt(q + d_q)
     with np.errstate(divide="ignore", invalid="ignore"):
         lipschitz = np.where(r_c > 0, d_q / r_c, np.inf)
     d_r = np.minimum(lipschitz, np.sqrt(d_q)) + sqrt_rel * r_w + (u + v) * r_c
-    d_c = 2.0 ** -11 + math.pi * (2 * u + u * u) + 2.0 ** -22 + u + (4 * math.pi + 3) * v
+    # The angle: WGSL's cos on [-pi, pi], the float32 angle, and pi rounded to
+    # float32, within one unit of pi, 4u (item 1).
+    d_c = (WGSL_F32_ABSOLUTE_ERROR["cos"] + math.pi * (2 * u + u * u) + 4 * u + u
+           + (4 * math.pi + 3) * v)
     return ((1.0 + d_c) * d_r + r_c * d_c
             + u * (np.abs(np.asarray(z_wgsl, np.float64)) + np.abs(np.asarray(z_cuda, np.float64))))
 
@@ -727,8 +758,12 @@ def fitness_log_error(magnitude: float) -> float:
     joldes2017tight; muller2022formalization.
     """
     exponent_term = magnitude + math.log(2.0)
+    # The float32 log of the high part h in [1/2, 1) errs by the absolute a_l
+    # at most.  The low part l, |l| <= ulp(h) / 2 = u / 2, moves log h by less
+    # than 2u (item 2).
+    log_error = ARITHMETIC_ERROR["float32"]["log"][0] + 2 * FLOAT32_UNIT_ROUNDOFF
     # E ln 2 is formed from E_hi, a multiple of 2^12, and E_lo < 2^12.
-    return (2.0 ** -21 + 2.0 ** -23
+    return (log_error
             + (FF_MUL_RELATIVE_ERROR + FF_SPLIT_ERROR) * (exponent_term + 2.0 ** 13 * math.log(2.0))
             + FF_ADD_RELATIVE_ERROR * exponent_term
             + FF_ADD_RELATIVE_ERROR * (exponent_term + 1.0))

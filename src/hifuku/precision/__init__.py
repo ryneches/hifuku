@@ -54,6 +54,8 @@ from hifuku.precision.model import (
     FF_TWO_SUM_MIN,
     QUARTET_PAIR_SIZE_LIMIT,
     UNIT_ROUNDOFF,
+    WGSL_F32_ABSOLUTE_ERROR,
+    WGSL_F32_ULP_ERROR,
 )
 from hifuku.precision.bounds import (
     addition_error,
@@ -66,6 +68,7 @@ from hifuku.precision.bounds import (
     engine_total_difference_error,
     ff_expm1_error,
     ff_rsqrt_error,
+    ff_rsqrt_start_error,
     fitness_log_error,
     form_difference,
     gain_error,
@@ -129,6 +132,8 @@ __all__ = [
     "QUARTET_PAIR_SIZE_LIMIT",
     "UNIT_ROUNDOFF",
     "WGSL_EXPONENT_TRANSFER_LIMIT",
+    "WGSL_F32_ABSOLUTE_ERROR",
+    "WGSL_F32_ULP_ERROR",
     "addition_error",
     "anchor_reading",
     "anchor_snap",
@@ -139,6 +144,7 @@ __all__ = [
     "engine_total_difference_error",
     "ff_expm1_error",
     "ff_rsqrt_error",
+    "ff_rsqrt_start_error",
     "fitness_log_error",
     "form_difference",
     "gain_error",
