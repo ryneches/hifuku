@@ -23,7 +23,7 @@ EXPORT_INPUTS := scripts/web_export.py \
 EXPORT_STAMP := docs/app/data/.exported
 
 .DEFAULT_GOAL := help
-.PHONY: help sync bundle fixtures export clean docs serve test-py test-datasets test-web smoke check refs
+.PHONY: help sync bundle fixtures export export-key clean docs serve test-py test-datasets test-web smoke check refs
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -47,6 +47,11 @@ export: $(EXPORT_STAMP) ## Write the browser export (docs/app/data, web/fixtures
 $(EXPORT_STAMP): $(EXPORT_INPUTS)
 	$(PYTHON) scripts/web_export.py
 	@touch $@
+
+# The CI workflows key their cache of the export on this hash, so the cache
+# and the stamp above follow the same files.
+export-key: ## Print a hash of the names and contents of the files the export reads.
+	@$(PYTHON) scripts/export_key.py $(EXPORT_INPUTS)
 
 # Every output of sync, bundle, fixtures, export and docs.  A file that the
 # scripts no longer write survives in these folders until they are removed,

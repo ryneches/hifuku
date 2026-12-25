@@ -1,0 +1,52 @@
+name: Browser export
+description: >
+  Restore the browser export (docs/app/data and web/fixtures) from the cache,
+  or write it with make export and cache it.  The steps before this action
+  must check out the repository with its history, install Python, the package
+  with its wgsl extra, and on Linux the Mesa Vulkan driver.
+
+outputs:
+  key:
+    description: The cache key of the export.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: Whether the export came from the cache.
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Make the cache key of the export
+      # make export-key hashes the files that the Makefile's export stamp
+      # follows (EXPORT_INPUTS), so the cache and the stamp cannot follow
+      # different files.  The export also records each survey's setup on this
+      # runner's WebGPU device, which depends on the runner image (its Mesa or
+      # macOS version) and on the wgpu package, so the key names both.
+      id: key
+      shell: bash
+      run: |
+        wgpu=$(python -c "import importlib.metadata as m; print(m.version('wgpu'))")
+        inputs=$(make -s export-key)
+        echo "key=browser-export-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-local}-${ImageVersion:-local}-wgpu${wgpu}-${inputs}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the export from the cache
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          docs/app/data
+          web/fixtures
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Write the export
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: make export
+
+    - name: Mark the restored export as current
+      # The checkout gives every source file the time of the checkout, which
+      # is later than the time of the restored stamp.  Without this, make
+      # would write the export again.
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: touch docs/app/data/.exported

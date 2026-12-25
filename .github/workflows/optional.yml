@@ -1,0 +1,108 @@
+name: Optional test groups
+
+# Every optional test group (tests/optional_groups.json), on a runner without
+# a GPU: once a week, on a pull request with the label optional-tests, and by
+# hand.  The CUDA tests skip here, because the runner has no CUDA device;
+# scripts/release_check.sh runs them on a CUDA machine before a release.
+on:
+  schedule:
+    # Mondays at 03:00 UTC.
+    - cron: "0 3 * * 1"
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+concurrency:
+  group: optional-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HIFUKU_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+
+jobs:
+  python:
+    name: tests (CPU), every group · py3.13
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'optional-tests')
+    runs-on: ubuntu-24.04-arm
+    # With every group, the suite took 1498 s of wall time on four cores
+    # without CUDA.  Its longest test took 1487 s of that.  The limit is about
+    # three times the wall time, with the installation.
+    timeout-minutes: 75
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install a software Vulkan driver for the WGSL tests
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Install the package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,wgsl,notebook]"
+
+      - name: Run the test suite with every group
+        # The longest test, the full browser export of the group export_full,
+        # took 1487 s on four cores without CUDA.  The per-test limit is
+        # 3600 s, about 2.4 times that.
+        run: pytest -q -rs --optional=all --timeout=3600 --timeout-method=thread
+
+  web:
+    name: browser app (JavaScript), every group · Linux
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'optional-tests')
+    runs-on: ubuntu-24.04-arm
+    # On four cores with llvmpipe, the export took 850 s when the cache did
+    # not hold it, and the browser suite with every group took 380 s.  The
+    # limit is about twice their sum, with the installation.
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install a software Vulkan driver
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Install the package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wgsl]"
+
+      - name: Restore or write the export
+        # The cache key is that of the export job of ci.yml.
+        uses: ./.github/actions/browser-export
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the development dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Run the tests with every group
+        working-directory: web
+        env:
+          HIFUKU_OPTIONAL: all
+        run: npm test

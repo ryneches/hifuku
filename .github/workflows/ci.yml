@@ -1,5 +1,8 @@
 name: CI
 
+# The default test suite, on every push to main and every pull request.  The
+# optional test groups run in optional.yml, and every group runs on a CUDA
+# machine before a release (scripts/release_check.sh, release.yml).
 on:
   push:
     branches: [main]
@@ -18,6 +21,13 @@ env:
   # does not import hifuku, and before hifuku is imported.
   HIFUKU_THREADS: "1"
   OPENBLAS_NUM_THREADS: "1"
+  # The per-test timeout makes a hung test fail and name itself, instead of
+  # holding the runner until the job limit.  The slowest test of the default
+  # suite took 40 s on four cores of an NVIDIA GB10 host without CUDA and with
+  # WebGPU on llvmpipe, the conditions of these runners.  The limit is 300 s,
+  # 7.5 times that, for a runner that is slower or shared.  The thread method
+  # works on every platform and reports the stack of every thread.
+  PYTEST_TIMEOUT_ARGS: --timeout=300 --timeout-method=thread
 
 jobs:
   test:
@@ -25,7 +35,11 @@ jobs:
     # GitHub-hosted aarch64 runner matches the project target arch.  These
     # runners have no NVIDIA GPU, so the CUDA tests skip; the CPU tests run.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
+    # The default suite took 79 s of wall time on four cores without CUDA,
+    # from an empty Numba cache, and 136 s with other jobs on the host.
+    # The limit leaves room for the installation (h5py builds from source on
+    # Python 3.15), for coverage, and for a slower runner.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -67,20 +81,16 @@ jobs:
         # and the log keeps them for the run in which it happens.
         run: python -m numba -s
 
-      - name: Run the test suite with coverage
+      - name: Run the test suite
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.
-        # .coveragerc.ci omits the device modules the runner cannot execute.
-        #
-        # The timeout makes a hung test fail and name itself, instead of
-        # holding the runner until the job limit.  The slowest single test
-        # takes 115 s on a GB10 GPU; llvmpipe on the CPU runner can take about
-        # five times as long, so the limit is 900 s.  The thread method works
-        # on every platform and reports the stack of every thread.  Revisit the
-        # value after the suite is slimmed.
-        run: pytest -q --timeout=900 --timeout-method=thread --cov=hifuku --cov-config=.coveragerc.ci --cov-report=xml --cov-report=term-missing
+        # One matrix entry measures coverage, which it uploads; the others
+        # run without it, which is faster.  .coveragerc.ci omits the device
+        # modules the runner cannot execute.
+        run: >-
+          pytest -q $PYTEST_TIMEOUT_ARGS
+          ${{ matrix.python-version == '3.13' && '--cov=hifuku --cov-config=.coveragerc.ci --cov-report=xml --cov-report=term-missing' || '' }}
 
       - name: Upload coverage to Codecov
-        # Upload once, from a single matrix entry, to avoid duplicate reports.
         # The "cpu" flag keeps this separate from the "gpu" flag that
         # scripts/coverage.sh uploads from a machine with a GPU.
         if: matrix.python-version == '3.13'
@@ -99,7 +109,7 @@ jobs:
     # few minutes to make again); pytest --datasets runs them.  Tests that
     # need CUDA, or data this repository does not hold, skip here.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -119,7 +129,7 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Test the example data
-        run: pytest -q --datasets -m datasets
+        run: pytest -q $PYTEST_TIMEOUT_ARGS --datasets -m datasets
 
   test-macos:
     name: tests (CPU, Metal) · macOS · py3.13
@@ -127,7 +137,9 @@ jobs:
     # and the CPU engine runs.  Its paravirtualized GPU is a Metal adapter,
     # so the WGSL tests run on Apple's shader compiler.
     runs-on: macos-15
-    timeout-minutes: 40
+    # The runner has three cores, where the Linux runner has four, so the
+    # limit is longer than that of the Linux test job.
+    timeout-minutes: 20
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -151,23 +163,18 @@ jobs:
         run: python -c "from hifuku.wgsl.device import adapter_summary, fused_fma, rounds_to_nearest; print(adapter_summary(), 'fused fma:', fused_fma(), 'rounds to nearest:', rounds_to_nearest())"
 
       - name: Run the test suite
-        # The timeout makes a hung test fail and name itself.  The slowest
-        # single test takes 115 s on a GB10 GPU; a runner without a GPU can
-        # take about five times as long, so the limit is 900 s.  Revisit the
-        # value after the suite is slimmed.
-        run: pytest -q --timeout=900 --timeout-method=thread
+        run: pytest -q $PYTEST_TIMEOUT_ARGS
 
-  web:
-    name: browser app (JavaScript) · ${{ matrix.os }}
-    # The browser application in docs/app runs under Node with Dawn, the
-    # WebGPU of Chrome.  Linux has no GPU and runs Mesa's llvmpipe; macOS runs
-    # Dawn on Metal.  Each compares the browser engine with fixtures that
-    # Python wrote in the export job of the same commit.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
+  export:
+    name: browser export (Linux)
+    # scripts/web_export.py writes what the browser application runs (the
+    # frameworks, the kernels, the probe) and the fixtures its tests compare
+    # with, from the code of this commit.  The export is not in the
+    # repository, so it cannot fall behind the code.  The cache holds the
+    # export of the files it reads; docs.yml restores the same cache.
+    runs-on: ubuntu-24.04-arm
+    # Without a cached export, scripts/web_export.py took 850 s on four cores
+    # with llvmpipe.  The limit is about twice that, with the installation.
     timeout-minutes: 30
     steps:
       - name: Check out the repository
@@ -186,7 +193,6 @@ jobs:
       - name: Install a software Vulkan driver
         # The export records each survey's setup on a WebGPU device; the
         # runner has no GPU, so Mesa's llvmpipe is that device.
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
 
       - name: Install the package
@@ -194,8 +200,98 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[wgsl]"
 
-      - name: Write the export
-        run: make export
+      - name: Restore or write the export
+        uses: ./.github/actions/browser-export
+
+      - name: Keep the export for the browser tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-export-linux
+          # The common parent of the two folders is the repository root, so
+          # the artifact keeps the paths below it.
+          path: |
+            docs/app/data
+            web/fixtures
+          if-no-files-found: error
+          retention-days: 7
+
+  web-linux:
+    name: browser app (JavaScript) · Linux
+    # The browser application in docs/app runs under Node with Dawn, the
+    # WebGPU of Chrome, on Mesa's llvmpipe.  It compares the browser engine
+    # with the fixtures that the export job wrote on the same runner image
+    # and the same software device.
+    needs: export
+    runs-on: ubuntu-24.04-arm
+    # The browser suite took 143 s of wall time on four cores with llvmpipe.
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Get the export of this commit
+        uses: actions/download-artifact@v8
+        with:
+          name: browser-export-linux
+          path: ${{ github.workspace }}
+
+      - name: Install a software Vulkan driver
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the development dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Check the types
+        working-directory: web
+        run: npm run check
+
+      - name: Run the tests
+        working-directory: web
+        run: npm test
+
+  web-macos:
+    name: browser app (JavaScript) · macOS
+    # Dawn on Metal.  This job writes its own export: some fixtures hold the
+    # bits that the export's device computes in the float-float variant it
+    # chooses (the seed placement of setup.json, pass.json and
+    # pass_m96.json), and the tests compare them bit for bit.  Metal fuses
+    # fma and llvmpipe does not, so the two choose different variants, and a
+    # Linux export does not serve the macOS tests.  The cache key names the
+    # runner's system, so this job keeps a cache of its own.
+    runs-on: macos-15
+    # Without a cached export, the export took 850 s on four Linux cores with
+    # llvmpipe, and the browser suite 143 s.  Metal is a GPU, so the export
+    # is not expected to be slower here.
+    timeout-minutes: 35
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # hatch-vcs reads the version from git history and tags.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wgsl]"
+
+      - name: Restore or write the export
+        uses: ./.github/actions/browser-export
 
       - name: Set up Node
         uses: actions/setup-node@v7
