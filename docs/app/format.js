@@ -9,6 +9,18 @@ export async function loadFramework(url) {
 }
 
 /**
+ * The trees of a survey's elites as the text of a Newick file: one tree on
+ * each line, in the order of the elites, and a newline after the last tree.
+ * An elite with no tree has no line.  The text is empty when no elite has a
+ * tree.
+ * @param {{newick: string|null}[]} elites
+ * @returns {string}
+ */
+export function elitesNewick(elites) {
+  return elites.filter((e) => e.newick).map((e) => `${e.newick}\n`).join("");
+}
+
+/**
  * A copy of value in which every number that is not finite is null, so that
  * the result is strict JSON.
  * @param {any} value

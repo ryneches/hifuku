@@ -4,9 +4,16 @@ import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
-import { surveyJson } from "../../docs/app/format.js";
+import { elitesNewick, surveyJson } from "../../docs/app/format.js";
 import { makeTask } from "../../docs/app/inputs.js";
 import { fakeClock } from "./fake-clock.js";
+
+test("elitesNewick gives one tree on each line in the order given, skips null trees, and ends with a newline", () => {
+  expect(elitesNewick([{ newick: "(b,(a,c));" }, { newick: null }, { newick: "(a,(b,c));" }]))
+    .toBe("(b,(a,c));\n(a,(b,c));\n");
+  expect(elitesNewick([{ newick: null }, { newick: null }])).toBe("");
+  expect(elitesNewick([])).toBe("");
+});
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));

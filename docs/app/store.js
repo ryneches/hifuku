@@ -172,6 +172,15 @@ export class SurveyStore {
   }
 
   /**
+   * The base framework of a data set for a metric, when its build has
+   * ended, else undefined.
+   * @param {string} id @param {Metric} metric
+   */
+  builtFramework(id, metric) {
+    return this._built.get(JSON.stringify([id, metric]));
+  }
+
+  /**
    * The resolved frameworks of a data set, one for each metric built.
    * @param {string} id
    * @returns {any[]}

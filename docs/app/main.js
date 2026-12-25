@@ -11,7 +11,7 @@ import { continueSettings, controlsFor, nextState, openKept } from "./controls.j
 import { createDiagnostics, MST_NEXT_PAUSE, MST_STOPPED, pairProgressText, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
-import { loadFramework, surveyJson } from "./format.js";
+import { elitesNewick, loadFramework, surveyJson } from "./format.js";
 import { makeTask, parseTask, placementOfGene, prepareFramework } from "./inputs.js";
 import { DeviceLost, pairSquaredDistances } from "./gpu/pairs.js";
 import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
@@ -20,7 +20,8 @@ import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
-import { attachRefusal, datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
+import { addressKey, attachRefusal, datasetId, METRIC_LABELS, SurveyStore } from "./store.js";
+import { addressLabel, createSurveysTool, stateLabel, surveysView } from "./surveys.js";
 import { checkpointsOf, METRIC_PHRASES, openedText, wholeAddress } from "./address.js";
 /** @typedef {import("./store.js").Address} Address */
 /** @typedef {import("./store.js").Metric} Metric */
@@ -319,14 +320,15 @@ async function main() {
   // In every layout, once data is loaded: open other alignments, or an example.
   const menuOpen = el("button", { type: "button", role: "menuitem", class: "menu-data" }, ["Open alignments…"]);
   const menuExamples = exampleButtons("menu-data");
-  // In the sheet layout, the diagnostics, the help and the settings are in
-  // the menu.  The diagnostics and the settings open over the trace and the
-  // tree; the help opens its dialog.
+  // In the sheet layout, the surveys, the diagnostics, the help and the
+  // settings are in the menu.  The surveys, the diagnostics and the settings
+  // open over the trace and the tree.  The help opens its dialog.
+  const menuSurveys = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Surveys"]);
   const menuDiagnostics = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Diagnostics"]);
   const menuHelp = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Help"]);
   const menuSettings = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Settings"]);
   const menu = el("div", { class: "menu", role: "menu", id: "hifuku-menu" },
-    [menuRestart, menuSave, menuOpen, ...menuExamples, menuDiagnostics, menuHelp, menuSettings]);
+    [menuRestart, menuSave, menuOpen, ...menuExamples, menuSurveys, menuDiagnostics, menuHelp, menuSettings]);
   /** In the sheet layout, the niche shown, in the line at the top of the sheet. */
   const nicheLabel = el("span", { class: "niche-label" });
   const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
@@ -390,12 +392,22 @@ async function main() {
   let onRail = (/** @type {string} */ _id) => false;
   let onTools = (/** @type {Set<string>} */ _open) => {};
   let onAlone = (/** @type {string|null} */ _id) => {};
+  // The Surveys tool lists the surveys that the store keeps (surveys.js).
+  // A press on a row goes to its survey, as the selectors do.
+  const surveysTool = createSurveysTool({
+    onGo: (address) => act(async () => {
+      if (!shown || addressKey(address) !== addressKey(shown)) await goTo(address);
+    }),
+    onDownload: (address) => downloadKept(address),
+    onLayer: (address) => layerOfKept(address),
+  });
   // The open tools are a setting, saved through the settings store.  The
   // settings tool is never one of them: it shows alone, over the others
   // (setOverlay).
   const tools = createTools(rail, side, [
     { id: "trace", title: "Trace", icon: ICONS.trace, body: traceBox },
     { id: "tree", title: "Tree", icon: ICONS.tree, body: treeBox, extra: [labelsToggle], grow: true },
+    { id: "surveys", title: "Surveys", icon: ICONS.surveys, body: surveysTool.element },
     { id: "diagnostics", title: "Diagnostics", icon: ICONS.diagnostics, body: diagnostics.element },
     { id: "settings", title: "Settings", icon: ICONS.settings, body: settingsBox },
   ], { defaults: ["trace", "tree"], storage: settings.storage,
@@ -642,6 +654,7 @@ async function main() {
     else root.dataset.overlay = id;
     settingsButton?.setAttribute("aria-expanded", String(id === "settings"));
   };
+  menuSurveys.addEventListener("click", () => { showMenu(false); setOverlay("surveys"); });
   menuDiagnostics.addEventListener("click", () => { showMenu(false); setOverlay("diagnostics"); });
   menuHelp.addEventListener("click", () => { showMenu(false); helpDialog.showModal(); });
   menuHelp.hidden = !helpNote;
@@ -665,7 +678,8 @@ async function main() {
     if (sheetLayout()) {
       setSheet(root.dataset.sheet === "open" ? "open" : "rest");
     } else {
-      // The diagnostics show alone only on a phone; the settings in either layout.
+      // The surveys and the diagnostics show alone only on a phone.  The
+      // settings show alone in either layout.
       if (root.dataset.overlay && root.dataset.overlay !== "settings") setOverlay(null);
       if (compact()) {
         showColumn(!root.classList.contains("tools-hidden"));
@@ -890,19 +904,29 @@ async function main() {
         notes.unshift(readout.textContent ?? "");
       }
     }
-    for (const { name, text } of newicks) {
-      const layer = layerFromText(name, text, new Set(layers.map((l) => l.id)));
-      layers = [...layers, layer];
-      showLayers();
-      const missing = unplaced.get(layer.id) ?? new Map();
-      const n = layer.trees.length;
-      const [first] = missing;
-      notes.push(`${layer.label}: ${n === 1 ? "1 tree" : `${n.toLocaleString()} trees`}` + (first
-        ? `, of which ${missing.size.toLocaleString()} ${missing.size === 1 ? "has" : "have"} no place on this ` +
-          `chart (tree ${first[0] + 1}, as ${first[1]}${missing.size > 1 ? ", and others" : ""}).` : "."));
-    }
+    for (const { name, text } of newicks) notes.push(addLayer(name, text));
     readout.textContent = notes.join(" ");
     announce.urgent(readout.textContent);
+  }
+
+  /**
+   * Add a layer of the Newick trees in a text, placed on the chart shown.
+   * It gives the readout's note of the layer: its count of trees, and the
+   * first tree with no place on this chart and why.
+   * @param {string} name  the layer's name
+   * @param {string} text  one or more Newick trees
+   * @returns {string}
+   */
+  function addLayer(name, text) {
+    const layer = layerFromText(name, text, new Set(layers.map((l) => l.id)));
+    layers = [...layers, layer];
+    showLayers();
+    const missing = unplaced.get(layer.id) ?? new Map();
+    const n = layer.trees.length;
+    const [first] = missing;
+    return `${layer.label}: ${n === 1 ? "1 tree" : `${n.toLocaleString()} trees`}` + (first
+      ? `, of which ${missing.size.toLocaleString()} ${missing.size === 1 ? "has" : "have"} no place on this ` +
+        `chart (tree ${first[0] + 1}, as ${first[1]}${missing.size > 1 ? ", and others" : ""}).` : ".");
   }
 
   /**
@@ -1191,6 +1215,68 @@ async function main() {
    * @type {{fit: any, bytes: number, grid: {n_side: number}, cell: number}|null}
    */
   let fitShown = null;
+  /**
+   * The result that the leg on the page kept at its pause or its end, or
+   * null while it runs or when it failed.
+   * @type {import("./driver.js").SurveyResult|null}
+   */
+  let legResult = null;
+
+  /**
+   * Draw the Surveys tool from the store, with the survey shown as the
+   * active row.  While a leg runs on the survey shown, the store keeps it
+   * as running (startOnKept), and its row gives the page's state with the
+   * result of the leg.
+   */
+  function showSurveys() {
+    const view = surveysView(store, shown);
+    const live = shown ? store.get(shown) : undefined;
+    const row = view.groups.flatMap((g) => g.rows).find((r) => r.active);
+    if (live?.state === "running" && row && row.state !== "refused") {
+      row.state = stateLabel({ ...live, state, result: legResult });
+    }
+    surveysTool.render(view);
+  }
+
+  /**
+   * Save a survey's JSON, under the name of its data set and its gene.
+   * @param {object} output @param {string} key  the key of the data set @param {string} geneName
+   * @param {boolean} paused  whether the name ends with -paused
+   */
+  function saveJson(output, key, geneName, paused) {
+    const blob = new Blob([JSON.stringify(output)], { type: "application/json" });
+    const href = URL.createObjectURL(blob);
+    el("a", { href, download: `${key}-${geneName}${paused ? "-paused" : ""}.json` }).click();
+    // Safari reads the file after the click returns, so the link outlives it.
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
+  }
+
+  /**
+   * Save the JSON of the survey kept at an address, as the Download JSON
+   * button does for the survey shown.
+   * @param {Address} address
+   */
+  function downloadKept(address) {
+    const entry = store.get(address);
+    if (!entry?.session.output) return;
+    const here = shown !== null && addressKey(address) === addressKey(shown);
+    saveJson(entry.session.output, store.dataset(address.dataset)?.key || "your-alignments", address.gene,
+      here ? state === "paused" : entry.state === "paused");
+  }
+
+  /**
+   * Add the trees of the elites of the survey kept at an address as a layer
+   * on the chart shown.  The readout gives the layer's note, which names a
+   * tree with no place on this chart and why.
+   * @param {Address} address
+   */
+  function layerOfKept(address) {
+    const output = /** @type {{elites: {newick: string|null}[]}|null|undefined} */ (store.get(address)?.session.output);
+    if (!output) return;
+    readout.textContent = addLayer(`${addressLabel(address)} elites`, elitesNewick(output.elites));
+    announce.urgent(readout.textContent);
+  }
+
   /** @type {AbortController|null} */
   let control = null;
   let pause = createPause();
@@ -1474,8 +1560,12 @@ async function main() {
   /** A press of the primary button this soon after the last one is ignored. */
   const SETTLE_MS = 500;
 
-  /** Draw the controls of the state.  While an action is under way, none is enabled. */
+  /**
+   * Draw the controls of the state, and the Surveys tool.  While an action
+   * is under way, no control is enabled.
+   */
   function apply() {
+    showSurveys();
     const c = controlsFor(state);
     go.textContent = c.primary.label;
     go.disabled = !c.primary.enabled || deviceLost || busy;
@@ -1562,6 +1652,7 @@ async function main() {
    * @param {import("./driver.js").SurveyResult} result
    */
   function keep(task, result) {
+    legResult = result;
     keepOutput(task, result);
     showTraces(result.elites);
     // The elites as the run left them, at the places of the last checkpoint.
@@ -1753,8 +1844,8 @@ async function main() {
     if (left && before) {
       keepLeft(before, left);
     } else if (before && store.get(before)?.state === "running") {
-      // A leg that started on a kept survey failed: the survey is kept as
-      // it failed, with its chart and traces and no trees or download.
+      // A leg failed: the survey is kept as it failed, with its chart and
+      // traces and no trees or download.
       const live = /** @type {import("./store.js").SurveyEntry} */ (store.get(before));
       store.put({ ...live, session, view: viewNow(), result: null, saved: null, state: "ended" });
     }
@@ -1833,12 +1924,6 @@ async function main() {
   }
 
   /**
-   * The label of an address: its metric, its gene and its chart.
-   * @param {Address} a
-   */
-  const addressLabel = (a) => `${METRIC_LABELS[a.metric]} · ${a.gene} · ${a.chart}`;
-
-  /**
    * The chart view now: the filled cells, their values and places, the
    * places of the last checkpoint, and the minimum spanning tree drawn with
    * its line in the diagnostics.
@@ -1884,6 +1969,20 @@ async function main() {
     if (!restart) session = session.copy();
     store.put({ ...entry, session, saved: null, state: "running", readOnly: null,
       ...(restart ? { result: null, view: null } : {}) });
+  }
+
+  /**
+   * Keep the new survey that starts at the address shown, before its first
+   * leg runs: live, as startOnKept keeps a leg on a kept survey.  It has
+   * the framework shown and the page's session, and no task, result, view
+   * or saved state yet.  A leg that is left is kept in its place
+   * (keepLeft), and a leg that fails is kept ended (goTo).
+   */
+  function keepNew() {
+    if (!shown) return;
+    store.put({ address: shown, frameworkDigest: framework.framework_digest, framework, task: null, result: null,
+      session, view: null, saved: null, state: "running", readOnly: null, runSettings: { ...runSettings }, raise,
+      seedUsed: null, fit: null });
   }
 
   /**
@@ -2019,6 +2118,7 @@ async function main() {
     diagnostics.setState("failed");
     announce.urgent(readout.textContent);
     lastResult = null;
+    legResult = null;
   }
 
   /**
@@ -2030,9 +2130,11 @@ async function main() {
     const onKept = shownEntry;
     await discard();
     selectGene();
-    // A new run at the address of a kept survey replaces it.
+    // A new run at the address of a kept survey replaces it.  A new run at
+    // another address is kept there, so that the Surveys tool lists it.
     shownEntry = onKept;
-    startOnKept(true);
+    if (onKept) startOnKept(true);
+    else keepNew();
     move(event);
     lastResult = null;
     await launch(null);
@@ -2064,6 +2166,7 @@ async function main() {
    */
   async function launch(from) {
     const asked = generation;
+    legResult = null;
     pause = createPause();
     control = new AbortController();
     const signal = control.signal;
@@ -2149,6 +2252,8 @@ async function main() {
               requestMst(cp.iters, (key) => session.history.get(key)?.newick.at(-1), true);
               traceModel.receive({ kind: "extend",
                 points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
+              // The survey's row gives its elite count at this checkpoint.
+              showSurveys();
               // A tree read during the run is the elite of an earlier
               // checkpoint, so the tree widget asks again for the one it shows.
               treeModel.set("trees", {});
@@ -2346,13 +2451,7 @@ async function main() {
     if (address) await goTo(address);
   }));
   save.addEventListener("click", () => {
-    if (!session.output) return;
-    const blob = new Blob([JSON.stringify(session.output)], { type: "application/json" });
-    const href = URL.createObjectURL(blob);
-    const suffix = state === "paused" ? "-paused" : "";
-    el("a", { href, download: `${downloadKey()}-${gene.value}${suffix}.json` }).click();
-    // Safari reads the file after the click returns, so the link outlives it.
-    setTimeout(() => URL.revokeObjectURL(href), 60000);
+    if (session.output) saveJson(session.output, downloadKey(), gene.value, state === "paused");
   });
   // The page opens empty: the reader opens alignments or chooses an example.
   root.classList.add("empty");

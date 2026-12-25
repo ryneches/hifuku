@@ -4,7 +4,9 @@
 // shows a trace, a click draws a tree, the survey downloads as JSON, a new
 // gene clears the last run, and Stop stops a run.  The Metric, Gene and
 // Chart selectors are the address of a survey: a survey that the reader
-// leaves is kept, and shows again at its address.  Under the quartet
+// leaves is kept, and shows again at its address.  The Surveys tool lists
+// the kept surveys, goes to one, and shows its elites as a layer on another
+// chart.  Under the quartet
 // metric, a paused survey draws its minimum spanning tree, downloads as
 // schema 5, and places a dropped Newick file.
 //
@@ -577,6 +579,44 @@ try {
   check(pausedKeys.length > 0 && JSON.stringify(returned) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2,
     "the branch score again shows the paused survey with the same filled niches and Resume, after two chart searches in all");
 
+  // The Surveys tool lists the kept surveys.  On the quartet address, it
+  // lists the paused branch-score survey.  Its Show as layer puts that
+  // survey's elites on the quartet chart, and a press on its row shows it.
+  const surveysButton = page.locator(".hifuku-app .rail-button[aria-controls=panel-surveys]");
+  await surveysButton.click();
+  const ncldvRows = page.locator(".hifuku-app .tool-surveys .surveys-group")
+    .filter({ has: page.locator("h3", { hasText: EXAMPLE_NAMES.ncldv_markers }) }).locator(".survey-row");
+  const pausedRow = ncldvRows.filter({ hasText: "paused" });
+  const pausedLabel = (await pausedRow.locator(".survey-label").textContent()) ?? "";
+  const currentBefore = await pausedRow.locator("button.survey-go[aria-current=true]").count();
+  await page.selectOption(METRIC, "quartet");
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 120000 });
+  const onQuartet = { rows: await ncldvRows.count(),
+    current: await pausedRow.locator("button.survey-go[aria-current=true]").count() };
+  console.log(`     surveys: ${pausedLabel}; ${onQuartet.rows} NCLDV row on the quartet address`);
+  check(/^Branch score · /.test(pausedLabel) && currentBefore === 1 && onQuartet.rows === 1 && onQuartet.current === 0,
+    "the Surveys tool lists the paused branch-score survey, current at its address, and on the quartet address, "
+    + "which has no survey, it is the data set's only row and is not current");
+  await pausedRow.getByRole("button", { name: "Show as layer" }).click();
+  await readout.filter({ hasText: `${pausedLabel} elites:` }).waitFor({ timeout: 10000 });
+  const elitesLayer = await page.evaluate(async (id) => {
+    const { viewOf } = await import("./widgets/simplex/simplex.js");
+    const view = /** @type {any} */ (viewOf(document.querySelector("canvas.simplex")));
+    return view.layers.find((/** @type {any} */ l) => l.id === id)?.points.length ?? 0;
+  }, `${pausedLabel} elites`);
+  console.log(`     layer: ${await readout.textContent()}`);
+  check(elitesLayer > 0 && /elites: [\d,]+ trees?/.test((await readout.textContent()) ?? ""),
+    "Show as layer puts the branch-score survey's elites on the quartet chart, with a note in the readout");
+  await pausedRow.locator("button.survey-go").click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(JSON.stringify(await filledKeys()) === JSON.stringify(pausedKeys) && ncldvSearches().length === 2
+    && await pausedRow.locator("button.survey-go[aria-current=true]").count() === 1,
+    "a press on the paused survey's row shows that survey, with no chart search");
+  await surveysButton.click();
+
   // A new gene during a run saves the survey at the next checkpoint, and the
   // first gene again shows it paused there; Resume runs on from that
   // checkpoint.
@@ -739,13 +779,27 @@ try {
   check(afterTap === "rest" && afterUp === "open" && await sheetHeight() === "rest",
     "on a phone a tap on the grip lowers and raises the sheet, and a swipe moves it up and down");
   // Restart and Download are in a menu, with the data, the examples, the
-  // diagnostics and the help; after a run the primary button is Continue.
+  // surveys, the diagnostics and the help; after a run the primary button is
+  // Continue.
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
   check(JSON.stringify(menuItems) === JSON.stringify(["Restart", "Download JSON", "Open alignments…",
-    ...Object.values(EXAMPLE_NAMES), "Diagnostics", "Help", "Settings"])
+    ...Object.values(EXAMPLE_NAMES), "Surveys", "Diagnostics", "Help", "Settings"])
     && (await phone.locator(".hifuku-app .md-button--primary").textContent()) === "Continue",
-    "on a phone the menu holds Restart, Download, Open alignments, the examples, the diagnostics, the help and the settings, after a run whose primary button is Continue");
+    "on a phone the menu holds Restart, Download, Open alignments, the examples, the surveys, the diagnostics, "
+    + "the help and the settings, after a run whose primary button is Continue");
+  // The surveys open over the trace and the tree, as the diagnostics do.
+  await phone.locator(".hifuku-app .menu button", { hasText: "Surveys" }).tap();
+  await phone.waitForTimeout(300);
+  const surveysOver = await phone.locator(".hifuku-app .tool-surveys").isVisible()
+    && await phone.locator(".hifuku-app .tool-tree").isHidden()
+    && await phone.locator(".hifuku-app .tool-surveys .survey-row").count() > 0;
+  await phone.locator(".hifuku-app .tool-surveys .tool-close").tap();
+  await phone.waitForTimeout(300);
+  check(surveysOver && await phone.locator(".hifuku-app .tool-surveys").isHidden()
+    && await phone.locator(".hifuku-app .tool-tree").isVisible(),
+    "on a phone the surveys open from the menu over the trace and the tree, and close back to them");
+  await phone.locator(".hifuku-app .more").tap();
   // The diagnostics open over the trace and the tree, and their close button
   // shows the trace and the tree again.
   await phone.locator(".hifuku-app .menu button", { hasText: "Diagnostics" }).tap();

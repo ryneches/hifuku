@@ -303,6 +303,31 @@
 .hifuku-app svg.tree text { fill: currentColor; font-family: var(--md-text-font-family, sans-serif); }
 .hifuku-app .note { font-size: 0.7rem; color: var(--hf-muted); margin: 0.3rem 0; }
 
+/* The surveys: a list for each data set, each row a button that goes to its
+   survey with its JSON and layer buttons at the right, and the total size
+   below. */
+.md-typeset .hifuku-app .surveys { font-size: 0.7rem; color: var(--hf-muted); }
+.md-typeset .hifuku-app .surveys h3 { font-size: 0.7rem; font-weight: 700; margin: 0.4rem 0 0.2rem;
+  color: var(--md-default-fg-color); }
+.md-typeset .hifuku-app .surveys ul { list-style: none; margin: 0; padding: 0; }
+.md-typeset .hifuku-app .surveys li.survey-row { display: flex; align-items: center; gap: 0.4rem; margin: 0;
+  padding: 0.15rem 0; border-bottom: 1px solid var(--hf-line); }
+.hifuku-app .survey-go { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  padding: 0.15rem 0.3rem; border: 0; border-left: 2px solid transparent; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; }
+.hifuku-app .survey-go:not(:disabled):hover .survey-label { color: var(--md-primary-fg-color); }
+.hifuku-app .survey-go[aria-current="true"] { border-left-color: var(--md-primary-fg-color); }
+.hifuku-app .survey-go:disabled { cursor: default; }
+.hifuku-app .survey-label { color: var(--md-default-fg-color); overflow-wrap: anywhere; }
+.hifuku-app .survey-actions { display: flex; flex: 0 0 auto; gap: 0.3rem; }
+.hifuku-app .survey-action { font: inherit; font-size: 0.65rem; padding: 0.1rem 0.5rem; border-radius: 0.2rem;
+  border: 1px solid var(--md-default-fg-color--lighter); background: none; color: inherit; cursor: pointer; }
+.hifuku-app .survey-action:not(:disabled):hover { color: var(--md-primary-fg-color); }
+.hifuku-app .survey-action:disabled { opacity: 0.4; cursor: default; }
+.hifuku-app .survey-go:focus-visible,
+.hifuku-app .survey-action:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
+.md-typeset .hifuku-app .surveys-total { margin: 0.5rem 0 0; font-weight: 700; }
+
 /* The diagnostics: a two-column list, and the probe's rates below it. */
 .md-typeset .hifuku-app .diagnostics { font-size: 0.7rem; color: var(--hf-muted); }
 .md-typeset .hifuku-app .diagnostics dl {
@@ -340,9 +365,9 @@
 /* ---- The sheet layout ---- */
 /* The sheet: the grip, one line, and, raised, the trace and the tree
    together, as one surface with a rounded top over the desk.  The line is
-   the readout, or the niche shown and the trace's deck.  The diagnostics,
-   the help and the settings come from the menu, over the trace and the
-   tree. */
+   the readout, or the niche shown and the trace's deck.  The surveys, the
+   diagnostics, the help and the settings come from the menu, over the
+   trace and the tree. */
 .hifuku-app[data-layout="sheet"] {
   --hf-sheet: 0px;
   grid-template-columns: minmax(0, 1fr);
@@ -367,6 +392,7 @@
 .hifuku-app[data-layout="sheet"] .tool.tool-tree { display: flex; border-bottom: 0; }
 .hifuku-app[data-layout="sheet"] .tool.tool-trace { flex: 0 0 auto; }
 .hifuku-app[data-layout="sheet"] .tool.tool-tree { flex: 1 1 0; min-height: 0; position: relative; }
+.hifuku-app[data-layout="sheet"] .tool.tool-surveys,
 .hifuku-app[data-layout="sheet"] .tool.tool-diagnostics,
 .hifuku-app[data-layout="sheet"] .tool.tool-settings { display: none; }
 .hifuku-app[data-layout="sheet"] .tool-trace .tool-head { display: none; }
@@ -375,12 +401,13 @@
   padding: 0; z-index: 1; }
 .hifuku-app[data-layout="sheet"] .tool-tree .tool-head > :not(.toggle) { display: none; }
 .hifuku-app[data-layout="sheet"] .tool-tree .tree-panel .note { padding-right: 4rem; }
-/* The diagnostics or the settings over the trace and the tree, with its
-   heading and its close button. */
+/* The surveys, the diagnostics or the settings over the trace and the tree,
+   with its heading and its close button. */
 .hifuku-app[data-layout="sheet"][data-overlay] .tool { display: none; }
+.hifuku-app[data-layout="sheet"][data-overlay="surveys"] .tool.tool-surveys,
 .hifuku-app[data-layout="sheet"][data-overlay="diagnostics"] .tool.tool-diagnostics,
 .hifuku-app[data-layout="sheet"][data-overlay="settings"] .tool.tool-settings { display: flex; flex: 1 1 0; }
-/* The menu's Diagnostics, Help and Settings belong to the sheet layout. */
+/* The menu's Surveys, Diagnostics, Help and Settings belong to the sheet layout. */
 .hifuku-app:not([data-layout="sheet"]) .menu .menu-tool { display: none; }
 /* The sheet's grip, as the top of the surface. */
 .hifuku-app[data-layout="sheet"] .grip { display: grid; place-items: center; height: 1.4rem; padding: 0; border: 0;
