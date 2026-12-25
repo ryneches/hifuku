@@ -50,9 +50,15 @@ runs:
         key: ${{ steps.key.outputs.key }}
 
     - name: Write the export
+      # The workflows set HIFUKU_THREADS=1 and OPENBLAS_NUM_THREADS=1, so
+      # that each pytest-xdist worker uses one CPU thread.  The export is one
+      # process, so this step sets both variables to the CPU count of the
+      # runner, and BLAS and Numba use all the cores.
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: make export
+      run: |
+        cpus=$(python -c "import os; print(os.cpu_count())")
+        HIFUKU_THREADS=$cpus OPENBLAS_NUM_THREADS=$cpus make export
 
     - name: Mark the restored export as current
       # The checkout gives every source file the time of the checkout, which

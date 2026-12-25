@@ -324,8 +324,11 @@ describe only what is current.
     (`0.30.1`, not `0.30.1.dev152+g3c0eed06f`). Thus a commit that changes
     no export input uses the cached export. For the same reason, the export
     now records only the release part in `hifuku_version`. The page used
-    only that part before. Only one Python version measures coverage. The
-    per-test timeout is 300 s, 7.5 times the slowest default test (40 s).
+    only that part before. The test steps run each pytest-xdist worker on
+    one CPU thread (`HIFUKU_THREADS=1`). The step that writes the export
+    uses all the CPUs of the runner. Only one Python version measures
+    coverage. The per-test timeout is 300 s, 7.5 times the slowest default
+    test (40 s).
   - Order: `tests/durations.json` holds the duration of each test from
     fresh runs only. The suite starts the longest tests first.
 - The default survey budget (`ARCHIVE_N_ITERS`, the `--n-iters` of
