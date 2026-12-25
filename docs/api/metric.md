@@ -23,8 +23,11 @@ distribution over its three resolved types, from the scaled length of its
 central edge. The squared distance is the mean Jensen-Shannon divergence of
 the two distributions, in bits, with an optional rate term. A framework
 selects it with `metric = "quartet"`, and `hifuku run` and `hifuku charts`
-with `--metric quartet`. The [theory page](../theory/quartet-metric.md) gives
-the definition, the scale, the quality, the sample and the precision.
+with `--metric quartet`. It is the default of the command line and of a new
+`FrameworkSpec`. The branch score is `--metric branch_score`, and a framework
+file that names no metric is a branch-score framework. The
+[theory page](../theory/quartet-metric.md) gives the definition, the scale,
+the quality, the sample and the precision.
 
 ::: hifuku.metric.QuartetMetric
 

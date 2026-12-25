@@ -457,7 +457,8 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
         genes = ("geneA", "geneB", "geneC")
         spec = FrameworkSpec(
             alignments={g: str(data / f"{g}.fasta") for g in genes},
-            charts=[genes], model="auto", min_occupancy=0.0)
+            charts=[genes], model="auto", min_occupancy=0.0,
+            metric="branch_score")
         framework = Framework.build(spec)
         batch = Batch(framework=spec, label="leg",
                       work=[WorkSpec(chart=0, genes=["geneB"])],

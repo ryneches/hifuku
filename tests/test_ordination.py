@@ -135,7 +135,8 @@ def test_distances_accepts_a_survey(tmp_path):
     from hifuku.survey_io import Survey
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
     spec = FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
-                         model="jc69", w=0.5, min_occupancy=0.0)
+                         model="jc69", w=0.5, min_occupancy=0.0,
+                         metric="branch_score")
     batch = Batch(framework=spec, label="one",
                   work=[WorkSpec(chart=0, genes=["A"])],
                   params={"cell": 0.125, "n_iters": 2000, "seed": 0,

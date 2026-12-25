@@ -35,7 +35,8 @@ pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
 def _timed_survey():
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
     spec = FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
-                         model="jc69", w=0.5, min_occupancy=0.0)
+                         model="jc69", w=0.5, min_occupancy=0.0,
+                         metric="branch_score")
     batch = Batch(framework=spec, label="timed",
                   work=[WorkSpec(chart=0, genes=["A", "B"])],
                   # The tests read the timing fields, not the amount of

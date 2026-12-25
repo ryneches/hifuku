@@ -620,10 +620,10 @@ def _subparser(name):
 
 
 @pytest.mark.parametrize("command", ["charts", "run"])
-def test_metric_flag_defaults_to_the_branch_score(command):
+def test_charts_defaults_to_the_quartet_metric(command):
     action = next(a for a in _subparser(command)._actions
                   if "--metric" in a.option_strings)
-    assert action.default == "branch_score"
+    assert action.default == "quartet"
     assert set(action.choices) == {"branch_score", "quartet"}
 
 

@@ -45,7 +45,8 @@ def survey(device: str) -> None:
     """Survey the core alignments into a new run."""
     run = Run(STUDY, "survey", dict(core=str(CORE.relative_to(ROOT)), model=MODEL,
                                     n_iters=N_ITERS, device=device))
-    run.run(*hifuku("run", "--model", MODEL, "--device", device,
+    run.run(*hifuku("run", "--model", MODEL, "--metric", "branch_score",
+                    "--device", device,
                     "--n-iters", N_ITERS, "--save-plan", "plan.toml",
                     *[CORE / f"{gene}.faa" for gene in MARKERS], SURVEY_FILE))
     run.finish()

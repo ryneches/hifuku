@@ -19,7 +19,7 @@ def test_survey_writes_loadable_file(tmp_path):
     main(["survey",
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(out),
-          "--device", "cpu", "--model", "jc69", "--seed", "0",
+          "--device", "cpu", "--model", "jc69", "--metric", "branch_score", "--seed", "0",
           "--n-iters", "500", "--no-halt",
           "--description", "smoke", "--author", "t"])
     assert out.exists()

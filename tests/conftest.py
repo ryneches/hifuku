@@ -205,7 +205,8 @@ def four_taxon_spec(folder: Path) -> FrameworkSpec:
         p.write_text("".join(f">t{i}\n{s}\n" for i, s in enumerate(seqs)))
         paths[label] = str(p)
     return FrameworkSpec(alignments=paths, charts=[("gA", "gB", "gC")],
-                         model="lg", w=0.5, min_occupancy=0.0)
+                         model="lg", w=0.5, min_occupancy=0.0,
+                         metric="branch_score")
 
 
 @pytest.fixture
@@ -232,7 +233,8 @@ def schema11_record():
             p.write_text("".join(f">t{i}\\n{s}\\n" for i, s in enumerate(seqs)))
             paths[label] = str(p)
         spec = FrameworkSpec(alignments=paths, charts=[("gA", "gB", "gC")],
-                             model="lg", w=0.5, min_occupancy=0.0)
+                             model="lg", w=0.5, min_occupancy=0.0,
+                             metric="branch_score")
         framework = Framework.build(spec)
         batch = Batch(framework=spec, label="one",
                       work=[WorkSpec(chart=0, genes=["gA"])],

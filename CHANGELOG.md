@@ -345,6 +345,13 @@ describe only what is current.
     surveys at the Full budget was not measured.
 
 ### Changed
+- The quartet metric is the default tree metric. The `--metric` option of
+  `hifuku charts` and `hifuku run` is `quartet` unless you give
+  `--metric branch_score`. `hifuku survey` and `hifuku framework write` take
+  the same option. A new `FrameworkSpec` has `metric="quartet"`. A framework
+  file or recipe that names no metric is still a branch-score framework, so
+  stored files do not change. The quick start gives `--metric branch_score`,
+  because its genes share too few taxa for the quartet metric.
 - Hifuku needs Python 3.12 or later (`requires-python = ">=3.12"`).
   Python 3.11 reached its end of life in 2026-12, and CI does not test it.
   The 3.11 classifier is removed. The README badge, the requirements in

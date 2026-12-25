@@ -48,6 +48,19 @@ def test_a_stored_framework_opens_as_branch_score_with_its_digest():
     assert isinstance(framework.tree_metric(), BranchScoreMetric)
 
 
+def test_a_framework_file_with_no_metric_reads_as_branch_score(framework,
+                                                                tmp_path):
+    again = _roundtrip(framework, tmp_path)
+    with h5py.File(tmp_path / "f.h5", "r") as f:
+        assert "metric" not in f["framework"].attrs
+    assert again.metric == "branch_score"
+
+
+def test_a_new_framework_spec_defaults_to_the_quartet_metric():
+    from hifuku.framework import FrameworkSpec
+    assert FrameworkSpec(alignments={}, charts=[]).metric == "quartet"
+
+
 def test_stored_task_digests_are_unchanged():
     with h5py.File(STORED, "r") as f:
         framework = Framework.read(f["framework"])

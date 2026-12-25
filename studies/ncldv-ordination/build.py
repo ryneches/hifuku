@@ -189,7 +189,8 @@ def main():
     spec = FrameworkSpec(
         alignments={m: str(CORE / f"{m}.faa") for m in MARKERS},
         charts=[anchors for anchors, _genes in charts],
-        model=MODEL, w=METRIC_W, min_occupancy=variant["min_occupancy"])
+        model=MODEL, w=METRIC_W, min_occupancy=variant["min_occupancy"],
+        metric="branch_score")
 
     print(f"building the framework: {len(MARKERS)} alignments, "
           f"{len(charts)} charts ...", flush=True)

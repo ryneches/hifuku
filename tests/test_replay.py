@@ -258,7 +258,8 @@ def _device_legs(tmp_path_factory, device, n_iters):
     from tests.fixture_inputs import SYNTHETIC_2D as data
     genes = ("geneA", "geneB", "geneC")
     spec = FrameworkSpec(alignments={g: str(data / f"{g}.fasta") for g in genes},
-                         charts=[genes], model="auto", min_occupancy=0.0)
+                         charts=[genes], model="auto", min_occupancy=0.0,
+                         metric="branch_score")
     framework = Framework.build(spec)
     params = dict(seed=0, force_full_run=True, logl_margin=50.0, n_walkers=32,
                   walk_steps=8, n_iters=n_iters)

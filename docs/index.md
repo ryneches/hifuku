@@ -92,9 +92,13 @@ are a run of the study [`synthetic-2d`](studies/synthetic-2d/README.md).
 
 ```
 GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
-hifuku run $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
+hifuku run --metric branch_score $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
 hifuku inspect survey.h5
 ```
+
+The tree metric of the charts is the quartet metric by default. These small
+genes share too few taxa for it, so the command above gives
+`--metric branch_score`. Leave the flag out for a data set of real genes.
 
 The Python API runs a survey and exposes the intermediate objects. This
 example surveys gene A on the chart of the three genes, with the CUDA engine:

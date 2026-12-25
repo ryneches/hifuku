@@ -1233,7 +1233,8 @@ def built_framework_record(framework) -> dict:
             path = Path(folder) / f"{label}.fasta"
             path.write_bytes(framework.alignment(label).source)
             paths.append(path)
-        args = types.SimpleNamespace(model="auto", w=METRIC_W, min_occupancy=MIN_TAXON_OCCUPANCY)
+        args = types.SimpleNamespace(model="auto", w=METRIC_W, min_occupancy=MIN_TAXON_OCCUPANCY,
+                                     metric="branch_score")
         choice = _select_charts(args, paths, labels)
         spec, batch = choice.spec, choice.batch
         built = Framework.build(spec)

@@ -412,7 +412,7 @@ _present = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
 def _survey_args(out, n_iters, *extra):
     return ["survey", str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
             str(_SYNTH / "geneC.fasta"), str(out), "--device", "cpu",
-            "--model", "jc69", "--seed", "0", "--n-iters", str(n_iters),
+            "--model", "jc69", "--metric", "branch_score", "--seed", "0", "--n-iters", str(n_iters),
             "--no-halt", *extra]
 
 

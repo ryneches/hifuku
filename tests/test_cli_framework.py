@@ -34,7 +34,7 @@ _FAST = ["--n-iters", "600", "--cell", "0.2", "--no-halt",
 @pytest.fixture
 def framework_file(tmp_path):
     out = tmp_path / "markers.toml"
-    main(["framework", "write", *_ALNS, "--out", str(out), "--model", "jc69",
+    main(["framework", "write", *_ALNS, "--out", str(out), "--model", "jc69", "--metric", "branch_score",
           "--chart", "geneA,geneB,geneC"])
     return out
 
@@ -63,7 +63,7 @@ def batch_file(tmp_path, framework_file):
 def test_the_framework_command_writes_a_readable_spec(tmp_path):
     out = tmp_path / "f.toml"
     main(["framework", "write", *_ALNS, "--out", str(out),
-          "--chart", "geneA,geneB,geneC", "--model", "jc69"])
+          "--chart", "geneA,geneB,geneC", "--model", "jc69", "--metric", "branch_score"])
     spec = FrameworkSpec.from_toml(out)
     assert spec.charts == [("geneA", "geneB", "geneC")]
     assert set(spec.alignments) == {"geneA", "geneB", "geneC"}
@@ -170,7 +170,7 @@ def test_surveying_into_another_framework_refuses(tmp_path, batch_file):
     out = tmp_path / "s.h5"
     main(["survey", str(batch_file), str(out), *_FAST])
     other = tmp_path / "other.toml"
-    main(["framework", "write", *_ALNS, "--out", str(other), "--model", "jc69",
+    main(["framework", "write", *_ALNS, "--out", str(other), "--model", "jc69", "--metric", "branch_score",
           "--chart", "geneA,geneB,geneC", "--w", "0.25"])
     other_batch = tmp_path / "other-batch.toml"
     other_batch.write_text(
@@ -185,7 +185,7 @@ def test_surveying_straight_from_alignments_still_works(tmp_path):
     """The invocation that names no file but the alignments, unchanged."""
     out = tmp_path / "s.h5"
     main(["survey", *_ALNS, str(out), "--chart", "geneA,geneB,geneC",
-          "--gene", "geneA", "--model", "jc69", *_FAST])
+          "--gene", "geneA", "--model", "jc69", "--metric", "branch_score", *_FAST])
     assert Survey.load(out).index().height == 1
 
 
@@ -237,7 +237,7 @@ def test_merging_across_frameworks_exits(tmp_path, batch_file):
     main(["survey", str(batch_file), str(a), "--label", "one", *_FAST])
     b = tmp_path / "b.h5"
     main(["survey", *_ALNS, str(b), "--chart", "geneA,geneB,geneC",
-          "--gene", "geneA", "--model", "jc69", "--w", "0.25", *_FAST])
+          "--gene", "geneA", "--model", "jc69", "--metric", "branch_score", "--w", "0.25", *_FAST])
     with pytest.raises(SystemExit):
         main(["merge", str(tmp_path / "no.h5"), str(a), str(b)])
 
