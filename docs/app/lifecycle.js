@@ -49,18 +49,21 @@ import { controlsFor } from "./controls.js";
  */
 /**
  * The preparation of a chart search, which the view reads from the page
- * state.  Each build of a base framework starts a new preparation.  steps
- * are the steps that run, in their order.  fallback is true when the
- * quartet chart search found no usable chart, and the steps run again under
- * the branch score.  probe is the phase of the walker probe of the gene
- * shown: waiting (the chart search is under way), running, done, failed, or
- * skipped (the chart search or the show failed, so the probe does not run).
- * walkers and cached are the result of a probe that is done: the walker
- * count, and whether a measurement that the page kept gave it with no timed
- * pass.  reason tells why a probe failed.  While the probe runs, the page
- * takes no action of the reader.
+ * state.  Each build of a base framework starts a new preparation.  When
+ * the store holds the base framework already, no chart search runs: BUILT
+ * then has searched false, and the page holds no preparation (null), so no
+ * walker probe runs.  steps are the steps that run, in their order.
+ * fallback is true when the quartet chart search found no usable chart, and
+ * the steps run again under the branch score.  probe is the phase of the
+ * walker probe of the gene shown: waiting (the chart search is under way),
+ * running, done, failed, or skipped (the chart search or the show failed,
+ * so the probe does not run).  walkers, cached and stated are the result of
+ * a probe that is done: the walker count, whether a measurement that the
+ * page kept gave it with no timed pass, and whether the run settings state
+ * it, in which case it is not a measurement.  reason tells why a probe
+ * failed.  While the probe runs, the page takes no action of the reader.
  * @typedef {{steps: PrepStep[], fallback: boolean, probe: "waiting"|"running"|"done"|"failed"|"skipped",
- *   walkers: number|null, cached: boolean, reason: string|null}} Prep
+ *   walkers: number|null, cached: boolean, stated: boolean, reason: string|null}} Prep
  */
 /** @typedef {{name: string, bytes: Uint8Array}[]} DataFiles */
 /**
@@ -70,11 +73,13 @@ import { controlsFor } from "./controls.js";
  * show the address.  DATA_OPENED comes from the
  * load runner when the load ends, with the address of the data set that
  * the page goes to.  Its address is null when the page does not go to an
- * address, for example when the data set is open already.  BUILD_FAILED
- * has noChart true when the chart search found no usable chart.  PROBED
- * comes from the probe runner with the walker count of the address, and
- * cached true when a measurement that the page kept gave it.  PROBE_FAILED
- * comes when the probe fails, with the reason.
+ * address, for example when the data set is open already.  BUILT has
+ * searched true when a chart search made the base framework, and false
+ * when the store held it already.  BUILD_FAILED has noChart true when the
+ * chart search found no usable chart.  PROBED comes from the probe runner
+ * with the walker count of the address, cached true when a measurement that
+ * the page kept gave it, and stated true when the run settings state it.
+ * PROBE_FAILED comes when the probe fails, with the reason.
  * @typedef {{type: "PRIMARY"} | {type: "RESTART"} | {type: "SELECT", address: Address}
  *   | {type: "OPEN_DATA", files: DataFiles, key: string|null} | {type: "DATA_OPENED", address: Address|null}
  *   | {type: "STOP_TREE"} | {type: "OPENED", leg: number} | {type: "OPEN_FAILED", leg: number}
@@ -83,10 +88,10 @@ import { controlsFor } from "./controls.js";
  *   | {type: "LEG_ENDED", leg: number, carried: boolean, resumable: boolean,
  *       why: "paused"|"halted"|"budget"|"other"}
  *   | {type: "LEG_FAILED", leg: number} | {type: "SAVED", leg: number, saved: boolean}
- *   | {type: "SAVE_FAILED", leg: number} | {type: "BUILT", address: Address}
+ *   | {type: "SAVE_FAILED", leg: number} | {type: "BUILT", address: Address, searched: boolean}
  *   | {type: "BUILD_FAILED", noChart?: boolean}
  *   | {type: "SHOWN", address: Address, phase: ShownPhase} | {type: "SHOW_FAILED"} | {type: "TREE", leg: number}
- *   | {type: "PROBED", address: Address, walkers: number, cached: boolean}
+ *   | {type: "PROBED", address: Address, walkers: number, cached: boolean, stated?: boolean}
  *   | {type: "PROBE_FAILED", address: Address, reason: string}
  *   | {type: "DEVICE_LOST"}} PageEvent
  */
@@ -309,7 +314,7 @@ function goTo(state, address, before = []) {
  * @returns {Prep}
  */
 const newPrep = () => ({ steps: [...PREP_STEPS], fallback: false, probe: "waiting", walkers: null, cached: false,
-  reason: null });
+  stated: false, reason: null });
 
 /**
  * Whether two addresses are the same.
@@ -559,15 +564,18 @@ const ANY = {
   OPEN_DATA: (state, event) => to(state, { data: "building" },
     [{ kind: "loadData", files: event.files, key: event.key }]),
   DATA_OPENED: dataOpened,
+  // A go to a data set and metric whose base framework the store holds
+  // runs no chart search, so the page holds no preparation for it.
   BUILT: (state, event) => (state.data !== "building" || state.target === null ? null
-    : to(state, { data: "held", target: event.address }, [{ kind: "show", address: event.address }])),
+    : to(state, { data: "held", target: event.address, ...(event.searched ? {} : { prep: null }) },
+      [{ kind: "show", address: event.address }])),
   BUILD_FAILED: buildFailed,
   // The address of a show can differ from the target in its gene and
   // chart, because the page makes the target whole, but not in its data set
   // or metric.
   SHOWN: shown,
   PROBED: (state, event) => probed(state, event.address,
-    { probe: "done", walkers: event.walkers, cached: event.cached }),
+    { probe: "done", walkers: event.walkers, cached: event.cached, stated: event.stated ?? false }),
   PROBE_FAILED: (state, event) => probed(state, event.address, { probe: "failed", reason: event.reason }),
   SHOW_FAILED: (state) => (state.target === null || state.data !== "held" || LIVE.has(state.survey) ? null
     : goBack(state)),

@@ -1869,4 +1869,4 @@ function render({ model, el }) {
 }
 
 export default { render };
-export { simplexGeometry, viewOf };
+export { simplexGeometry, viewOf, color as sequentialColor };

@@ -117,7 +117,7 @@ function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, 
 function loadA(page, phase = "none") {
   page.dispatch({ type: "OPEN_DATA", files: [], key: null });
   page.dispatch({ type: "DATA_OPENED", address: A });
-  page.dispatch({ type: "BUILT", address: A });
+  page.dispatch({ type: "BUILT", address: A, searched: true });
   page.dispatch({ type: "SHOWN", address: A, phase });
 }
 
@@ -399,7 +399,7 @@ describe("the walker probe runner", () => {
     loadA(page);
     await until(() => page.state.prep?.probe === "done");
     expect(probed).toEqual([A]);
-    expect(events).toEqual([{ type: "PROBED", address: A, walkers: 128, cached: true }]);
+    expect(events).toEqual([{ type: "PROBED", address: A, walkers: 128, cached: true, stated: false }]);
     expect(page.state.prep).toMatchObject({ walkers: 128, cached: true });
   });
 

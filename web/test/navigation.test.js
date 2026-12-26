@@ -10,8 +10,11 @@ import { fileURLToPath } from "node:url";
 import { NoUsableChartError } from "../../docs/app/charts.js";
 import { createExampleReader } from "../../docs/app/examples.js";
 import { buildAside as realBuildAside, createLoading } from "../../docs/app/loading.js";
+import { PREP_STEPS } from "../../docs/app/lifecycle.js";
 import { createNavigation } from "../../docs/app/navigation.js";
 import { createPage } from "../../docs/app/page.js";
+import { createPrepare } from "../../docs/app/prepare.js";
+import { createSettings } from "../../docs/app/settings.js";
 import { Session } from "../../docs/app/session.js";
 import { datasetId, SurveyStore } from "../../docs/app/store.js";
 
@@ -91,10 +94,15 @@ async function until(check) {
  * page (loading.js, takeFiles), whose readout is the element readout, and
  * announced records what a screen reader hears at once.
  * @param {{failQuartet?: boolean, noQuartetChart?: boolean, example?: (key: string) => Promise<any>,
- *   buildAside?: import("../../docs/app/navigation.js").NavigationDeps["buildAside"], intake?: boolean}} [options]
+ *   buildAside?: import("../../docs/app/navigation.js").NavigationDeps["buildAside"], intake?: boolean,
+ *   prepare?: ReturnType<typeof createPrepare>|null}} [options]
+ *   prepare, when given, is a preparation popup that the view feeds and
+ *   that reads the page state after each dispatch, as the page wires it.
  */
 function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMPLES, buildAside = undefined,
-  intake = false } = {}) {
+  intake = false, prepare = null } = {}) {
+  /** The notices of the page state, by the event dropped and the reason. @type {string[]} */
+  const notices = [];
   const store = new SurveyStore();
   // The page's readout, which the view and the intake share.
   const readout = document.createElement("p");
@@ -150,6 +158,26 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
     memory() {}, opened() {}, keepOutput() {}, freshSurvey() {}, copySession() {},
     survey: () => ({ framework: view.framework, task: null, session: new Session(), view: null,
       runSettings: { budget: 1, tau: 0.5, halt: false }, raise: 1, seedUsed: null, fit: null }),
+    // The preparation popup, which records each chart search that it opens
+    // for, with its note, each failure, and passes them on to prepare.
+    prep: {
+      /** @type {(string|null)[]} */
+      opened: [],
+      /** @type {string[]} */
+      failed: [],
+      /** @param {string|null} note */
+      open(note) {
+        view.prep.opened.push(note);
+        prepare?.open(PREP_STEPS, note);
+      },
+      /** @param {import("../../docs/app/charts.js").StepEvent} event */
+      step(event) { prepare?.step(event); },
+      /** @param {string} text */
+      fail(text) {
+        view.prep.failed.push(text);
+        prepare?.end({ failed: text });
+      },
+    },
   };
   const nav = createNavigation({
     store,
@@ -197,8 +225,12 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
     },
     run: record("run"), askTree: record("askTree"), leave: record("leave"),
     saveAndRelease: record("saveAndRelease"),
-    askPause: () => {}, resume: () => {}, release: () => {}, stopTree: () => {}, notice: () => {},
-  }, (state) => nav.drawn(state));
+    askPause: () => {}, resume: () => {}, release: () => {}, stopTree: () => {},
+    notice: (effect) => { notices.push(`${effect.event}:${effect.why}`); },
+  }, (state) => {
+    nav.drawn(state);
+    prepare?.track(state.prep);
+  });
   /** The layers of the chart model of the intake. @type {Record<string, any>} */
   const model = { layers: [] };
   const loading = intake ? createLoading({ root: document.createElement("div"), page: () => page,
@@ -222,7 +254,7 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
     await until(() => page.state.target === null);
   };
   return { store, builds, counts: { get charts() { return charts; } }, ran, opens, charting, device, legs, view, nav,
-    page, open, go, loading, readout, announced };
+    page, open, go, loading, readout, announced, notices };
 }
 
 /**
@@ -270,6 +302,62 @@ describe("the navigation runners", () => {
       expect(ran.probe).toEqual([{ kind: "probe", address: A }, { kind: "probe", address: nav.shown }]);
       expect(nav.shown?.metric).toBe("quartet");
     });
+
+  test("opening the data set shown opens no popup", async () => {
+    const { builds, ran, view, page, open } = setup();
+    await open(X);
+    expect(view.prep.opened).toEqual([null]);
+    // The data set shown, opened again: no chart search and no popup.
+    await open(X);
+    expect(builds).toEqual(["branch_score"]);
+    expect(view.prep.opened).toEqual([null]);
+    // A data set that the store holds, opened again while another shows:
+    // its framework is built already, so no chart search runs, and the page
+    // starts no preparation and no walker probe.
+    await open(Y);
+    expect(view.prep.opened).toEqual([null, null]);
+    expect(ran.probe.length).toBe(2);
+    await open(X);
+    expect(builds).toEqual(["branch_score", "branch_score"]);
+    expect(view.prep.opened).toEqual([null, null]);
+    expect(ran.probe.length).toBe(2);
+    expect(page.state).toMatchObject({ data: "held", target: null, prep: null });
+  });
+
+  test("a second load while the popup runs gives the busy notice and no second dialog", async () => {
+    document.body.replaceChildren();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const prepare = createPrepare(root, { settings: createSettings(null), keptItems: () => ["settings"],
+      palette: () => "#000" });
+    /** The chart search, held until the test lets it end. @type {(() => void)[]} */
+    const held = [];
+    const s = setup({ prepare, buildAside: (files, _defaults, _progress, metric) => new Promise((resolve) => {
+      held.push(() => resolve(baseOf(`base-${files[0].bytes.join("")}-${metric}`, metric)));
+    }) });
+    s.page.dispatch({ type: "OPEN_DATA", files: X, key: null });
+    await until(() => held.length === 1);
+    const dialog = /** @type {HTMLDialogElement} */ (root.querySelector("dialog.prep"));
+    expect(dialog.open).toBe(true);
+    s.page.dispatch({ type: "OPEN_DATA", files: Y, key: null });
+    expect(s.notices).toEqual(["OPEN_DATA:searching"]);
+    held[0]();
+    await until(() => s.page.state.target === null && s.page.state.prep?.probe === "done");
+    expect(s.builds).toEqual(["branch_score"]);
+    expect(s.view.prep.opened).toEqual([null]);
+    expect(root.querySelectorAll("dialog").length).toBe(1);
+    expect(dialog.querySelector('[data-step="probe"]')?.getAttribute("data-status")).toBe("done");
+  });
+
+  test("a failed chart search marks the popup's step failed with the readout's reason", async () => {
+    const { view, page } = setup({ failQuartet: true });
+    view.selected = "quartet";
+    page.dispatch({ type: "OPEN_DATA", files: X, key: null });
+    await until(() => page.state.data !== "building");
+    expect(view.prep.opened).toEqual([null]);
+    expect(view.prep.failed).toEqual(["The chart search failed: the quartet build failed"]);
+    expect(page.state).toMatchObject({ data: "empty", target: null });
+  });
 
   test("a return to a kept survey builds nothing, opens nothing and asks for no tree", async () => {
     const { store, builds, counts, ran, view, nav, page, open, go } = setup();
@@ -634,6 +722,10 @@ describe("the navigation runners", () => {
     // The walker probe runs once, after the chart search under the branch score.
     expect(s.ran.probe).toEqual([{ kind: "probe", address: s.nav.shown }]);
     expect(s.page.state.prep).toMatchObject({ fallback: true, probe: "done" });
+    // The popup opens for the quartet search, and again, with the note, for
+    // the search under the branch score.
+    expect(s.view.prep.opened).toEqual([null,
+      expect.stringMatching(/^The quartet metric makes no usable chart of these alignments \(.*\), so the page shows them with the branch score\.$/)]);
     expect(s.view.said()).toMatch(new RegExp(`^${MANIFEST.examples.synthetic_2d.name.replace(/[()]/g, "\\$&")}: `
       + "chart selection chose .* The quartet metric makes no usable chart of these alignments \\(no triple of these "
       + "anchors makes a usable chart: .*\\), so the page shows them with the branch score\\.$"));

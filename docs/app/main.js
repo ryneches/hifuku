@@ -9,18 +9,20 @@
 // statechart in lifecycle.js.  The effects run in runner.js (the legs),
 // navigation.js (the addresses and the store) and tree.js (the spanning
 // tree).  The views are layout.js, commands.js, runpanel.js, loading.js,
-// surveyview.js, selection.js, the settings tool (settings.js), surveys.js
-// and diagnostics.js.  web/README.md describes the regions of the page
+// surveyview.js, selection.js, the settings tool (settings.js), surveys.js,
+// diagnostics.js and the preparation popup (prepare.js).  web/README.md
+// describes the regions of the page
 // state, the leg rule and the runner of each effect.
 
 import { adapterIdentity, Backend, fitWalkerCount, SAVED_STATE_FORMAT, SAVED_STATE_VERSION } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { createCommands } from "./commands.js";
-import { runState } from "./lifecycle.js";
+import { PREP_STEPS, runState } from "./lifecycle.js";
 import { COMPACT_QUERY, createLayout, createDialogs, VIEW_KEY, WIDE_QUERY } from "./layout.js";
 import { buildAside, createLoading } from "./loading.js";
 import { createPage } from "./page.js";
 import { createNavigation } from "./navigation.js";
+import { createPrepare } from "./prepare.js";
 import { createRunner } from "./runner.js";
 import { createRunPanel, RUN_KEY } from "./runpanel.js";
 import { createSelection } from "./selection.js";
@@ -41,11 +43,14 @@ import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
 import { channel } from "./widgets/link.js";
-import simplex from "./widgets/simplex/simplex.js";
+import simplex, { sequentialColor } from "./widgets/simplex/simplex.js";
 import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
 
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
+
+/** What the browser keeps when the reader agrees, as the preparation popup lists it. */
+const KEPT_ITEMS = ["GPU measurements", "settings"];
 
 /**
  * Make an element.
@@ -117,8 +122,8 @@ async function main() {
   const diagnostics = createDiagnostics();
   diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
   // The settings the page saves for the next visit, with the reader's
-  // consent, which the welcome asks for.  Until the reader agrees, settings
-  // last for the visit.
+  // consent, which the preparation popup asks for.  Until the reader
+  // agrees, settings last for the visit.
   /** Set by the settings tool below, once it exists. */
   let showSettings = () => {};
   const settings = createSettings((() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(), {
@@ -168,9 +173,12 @@ async function main() {
   // (commands.js).
   const commands = createCommands({ page: () => page, nav: () => nav, store, shown: () => view, progress,
     run: runPanel, showSurveys: () => showSurveys() });
+  // The help dialog, and the welcome's text for the empty state (layout.js).
+  const dialogs = createDialogs(root);
   // The file intake, and the layers of trees that files add (loading.js).
   const loading = createLoading({ root, page: () => page, nav: () => nav, readout, announce, chart: chartModel,
-    framework: () => view.framework, gene: commands.gene, showMenu: (show) => layout.showMenu(show), store });
+    framework: () => view.framework, gene: commands.gene, showMenu: (show) => layout.showMenu(show), store,
+    welcome: dialogs.welcome });
   const settingsBox = el("div", { class: "settings" });
   // The Surveys tool lists the surveys that the store keeps (surveys.js).
   // A press on a row goes to its survey, as the selectors do.
@@ -198,7 +206,9 @@ async function main() {
        onAlone: (id) => layout.onAlone(id) });
   const surveysPanel = /** @type {HTMLElement} */ (side.querySelector("#panel-surveys"));
   const diagnosticsPanel = /** @type {HTMLElement} */ (side.querySelector("#panel-diagnostics"));
-  const dialogs = createDialogs(root, settings);
+  // The preparation popup of a chart search, which asks to keep results in
+  // this browser (prepare.js).
+  const prepare = createPrepare(root, { settings, keptItems: () => KEPT_ITEMS, palette: sequentialColor });
   const layout = createLayout(root, tools, { chart: chartModel, settings }, {
     rail, side, wide: window.matchMedia(WIDE_QUERY), compact: window.matchMedia(COMPACT_QUERY),
     metric: commands.metric, gene: commands.gene, chart: commands.chart, go: commands.go,
@@ -222,8 +232,6 @@ async function main() {
     setView: layout.setView, openTools: () => tools.openIds(), run: runPanel,
     keys: { view: VIEW_KEY, labels: LABELS_KEY, duration: DURATION_KEY, run: RUN_KEY } });
   layout.applyLayout();
-  // The welcome, at each visit until the reader agrees to save settings.
-  dialogs.showWelcome();
 
   // The selection of a niche or a pin, and the trees that the tree widget
   // asks for (selection.js).
@@ -318,6 +326,8 @@ async function main() {
       survey: view.survey,
       freshSurvey: view.selectGene,
       copySession: view.copySession,
+      prep: { open: (note) => prepare.open(PREP_STEPS, note), step: prepare.step,
+        fail: (text) => prepare.end({ failed: text }) },
     },
   });
 
@@ -363,6 +373,7 @@ async function main() {
   const page = createPage(runners, (state) => {
     commands.apply();
     nav.drawn(state);
+    prepare.track(state.prep);
   });
   opened.lost.then(() => page.dispatch({ type: "DEVICE_LOST" }));
 
@@ -402,9 +413,11 @@ async function main() {
    * which holds it for the visit and writes it to the browser's storage
    * only with the reader's consent.  The readout gives the steps of the
    * probe, and then its text from before the probe again.  After a failure,
-   * the readout also says that Illuminate measures again.
+   * the readout also says that Illuminate measures again.  stated is true
+   * when the run settings state the walker count, which is then not
+   * measured.
    * @param {import("./store.js").Address} address
-   * @returns {Promise<{walkers: number, cached: boolean}>}
+   * @returns {Promise<{walkers: number, cached: boolean, stated: boolean}>}
    */
   async function probeGene(address) {
     const before = readout.textContent ?? "";
@@ -417,14 +430,14 @@ async function main() {
       const kernels = view.kernels;
       if (!framework || !kernels) throw new Error("the page shows no chart");
       const task = completeTask(framework, await makeTask(framework, address.gene, runPanel.requestedNow()));
-      const { walkers, cached } = await fitWalkerCount(opened.device, kernels, arithmetic, framework, task,
+      const { walkers, cached, fit } = await fitWalkerCount(opened.device, kernels, arithmetic, framework, task,
         { adapterInfo: opened.adapterInfo, storage: settings.storage, report: (event) => {
           const message = probeMessage(event);
           // A notice of the page in the readout stays.
           if (message === null || readout.textContent !== said) return;
           readout.textContent = said = message;
         } });
-      return { walkers, cached };
+      return { walkers, cached, stated: fit.source === "stated" };
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
       throw error;

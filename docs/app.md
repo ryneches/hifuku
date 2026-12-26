@@ -19,6 +19,9 @@ hide:
 
 !!! note hifuku-help "Help"
 
+    Hifuku searches for trees with high likelihood for a multiple sequence
+    alignment, and maps where it finds them in a 2D chart.
+
     ### Open your alignments
 
     Drop FASTA alignments anywhere on the page, or a ZIP or TAR archive of

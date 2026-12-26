@@ -46,12 +46,13 @@ import { createPause } from "./driver.js";
  * read the elites.  onResult gives a result to the view.  The runner calls
  * them only for the live leg.  probe measures the walker count of the gene
  * of an address on the device (the walker probe), and tells whether a
- * measurement that the page kept gave it.
+ * measurement that the page kept gave it, and whether the run settings
+ * state it (then it is not measured).
  * @typedef {{open(task: any, saved: SavedState|null, leg: number): Promise<Backend>,
  *   runSurvey: typeof import("./driver.js").runSurvey, framework(): any,
  *   task(from: "seed"|"saved"): any, kept(): {result: SurveyResult, saved: SavedState}|null,
  *   settings?: import("./driver.js").RunSettings, lost?: Promise<string>,
- *   probe?(address: import("./store.js").Address): Promise<{walkers: number, cached: boolean}>,
+ *   probe?(address: import("./store.js").Address): Promise<{walkers: number, cached: boolean, stated?: boolean}>,
  *   onCheckpoint(cp: import("./driver.js").Checkpoint, leg: LegView): boolean|Promise<boolean>,
  *   onResult(result: LegResult): void}} RunnerDeps
  */
@@ -208,8 +209,8 @@ export function createRunner(deps) {
     let event = { type: "PROBE_FAILED", address, reason: "the walker probe did not end" };
     try {
       if (!deps.probe) throw new Error("the page has no walker probe");
-      const { walkers, cached } = await untilLost(deps.probe(address));
-      event = { type: "PROBED", address, walkers, cached };
+      const { walkers, cached, stated = false } = await untilLost(deps.probe(address));
+      event = { type: "PROBED", address, walkers, cached, stated };
     } catch (error) {
       event = { type: "PROBE_FAILED", address, reason: error instanceof Error ? error.message : String(error) };
     } finally {

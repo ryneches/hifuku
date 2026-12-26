@@ -1,0 +1,104 @@
+// @vitest-environment happy-dom
+// The schematic figure of the preparation popup (docs/app/prepfigure.js):
+// its legibility tiers, and the state that the build's steps fill.  The
+// drawing itself needs a 2D context, which happy-dom does not give; the
+// tests read the layout and the state that the drawing reads.
+import { describe, expect, test } from "vitest";
+import { BOTH_EDGES_MAX_GENES, createPrepFigure, TOP_EDGE_MAX_GENES, tierOf } from "../../docs/app/prepfigure.js";
+
+/** A canvas whose CSS width is the given width, as a laid-out page gives it. @param {number} width */
+function canvasOf(width) {
+  const canvas = document.createElement("canvas");
+  Object.defineProperty(canvas, "clientWidth", { value: width });
+  document.body.append(canvas);
+  return canvas;
+}
+
+/** A palette that names the quality it is given. @param {number} t */
+const palette = (t) => `q${t.toFixed(2)}`;
+
+/** The labels of n genes. @param {number} n */
+const labelsOf = (n) => Array.from({ length: n }, (_, i) => `g${i + 1}`);
+
+/**
+ * A figure of n genes, with the tree of each, on a canvas of a width.
+ * @param {number} n @param {number} width
+ */
+function filled(n, width) {
+  const figure = createPrepFigure(canvasOf(width), { palette });
+  figure.resize();
+  figure.reset(n);
+  labelsOf(n).forEach((label, index) => figure.tree({ kind: "tree", index, label, newick: "(a:1,b:1,(c:1,d:1):1);" }));
+  figure.pool({ kind: "pool", labels: labelsOf(n), taxa: 4 });
+  return figure;
+}
+
+describe("the legibility tiers of the figure", () => {
+  test("the figure takes the tier for 8, 20 and 40 genes, and for a narrow canvas", () => {
+    expect(BOTH_EDGES_MAX_GENES).toBe(12);
+    expect(TOP_EDGE_MAX_GENES).toBe(30);
+    expect(filled(8, 480).tier).toBe("both");
+    expect(filled(20, 480).tier).toBe("top");
+    expect(filled(40, 480).tier).toBe("plain");
+    // Too narrow for the tree labels that 8 genes would have.
+    expect(filled(8, 150).tier).toBe("plain");
+    // The tier follows the canvas when it resizes.
+    expect([tierOf(12, 480), tierOf(13, 480), tierOf(30, 480), tierOf(31, 2000)]).toEqual(["both", "top", "top",
+      "plain"]);
+  });
+
+  test("the trees label both edges, the top edge, or show as a strip", () => {
+    const both = filled(8, 480).layout;
+    expect(both.left).toBeGreaterThan(0);
+    expect(both.top).toBeGreaterThan(0);
+    expect(both.strip).toBe(0);
+    const top = filled(20, 480).layout;
+    expect(top.left).toBe(0);
+    expect(top.top).toBeGreaterThan(0);
+    expect(top.cell).toBeLessThan(both.cell);
+    const plain = filled(40, 480).layout;
+    expect(plain.left).toBe(0);
+    expect(plain.top).toBe(0);
+    expect(plain.strip).toBeGreaterThan(0);
+    // The matrix and the strips fit the canvas.
+    for (const layout of [both, top, plain]) {
+      expect(layout.left + layout.cell * layout.n).toBeLessThanOrEqual(480);
+      expect(layout.perRow * layout.glyph).toBeLessThanOrEqual(480);
+    }
+  });
+});
+
+describe("the state that the steps fill", () => {
+  test("pairs fill the upper triangle only, with the palette's color of their quality", () => {
+    const figure = filled(4, 480);
+    figure.pair({ kind: "pair", i: 0, j: 2, quality: 0.5 });
+    figure.pair({ kind: "pair", i: 1, j: 3, quality: Number.NaN });
+    expect(figure.cellColor(0, 2)).toBe("q0.50");
+    // A pair with no quality has a neutral dot; the diagonal and the lower
+    // triangle stay empty, and a pair not yet measured has no dot.
+    expect(figure.cellColor(1, 3)).toBe("neutral");
+    expect(figure.cellColor(2, 0)).toBeNull();
+    expect(figure.cellColor(1, 1)).toBeNull();
+    expect(figure.cellColor(0, 1)).toBeNull();
+  });
+
+  test("triples fill the placement strip, and the chosen ones are marked at the end", () => {
+    const figure = filled(4, 480);
+    expect(figure.layout.triples).toBe(4);
+    figure.triple({ kind: "triple", column: 1, anchors: [0, 1, 3], quality: 0.8 });
+    figure.chosen({ kind: "chosen", columns: [1] });
+    expect(figure.glyphs()).toEqual([
+      { color: null, chosen: false }, { color: "q0.80", chosen: true },
+      { color: null, chosen: false }, { color: null, chosen: false }]);
+  });
+
+  test("a new pool, as the quartet rebuild after unplaced genes makes, clears the pairs and the triples", () => {
+    const figure = filled(5, 480);
+    figure.pair({ kind: "pair", i: 0, j: 1, quality: 0.9 });
+    figure.pool({ kind: "pool", labels: ["g1", "g2", "g4", "g5"], taxa: 4 });
+    expect(figure.layout.n).toBe(4);
+    expect(figure.cellColor(0, 1)).toBeNull();
+    // The rows match the trees by label, not by their index among the trees built.
+    expect(figure.rowLabels()).toEqual(["g1", "g2", "g4", "g5"]);
+  });
+});
