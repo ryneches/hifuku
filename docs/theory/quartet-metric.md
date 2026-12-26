@@ -403,21 +403,16 @@ between trees that compares such distributions, quartet by quartet, with a
 divergence. The quartet metric uses the distribution in that way, as a
 representation and not as a model of the data.
 
-<!-- MOVE TO SECTION 9 -->
-The column of $q$ is found from bit values. Leaf $a$ has value 1, $b$ has 2,
-$c$ has 4 and $d$ has 8, every other leaf has 0, and an internal node has the
-bitwise OR of its children. The edge above a node is central when its value
-has two bits set, and that value names the pair below it, so the type. An
-edge whose value has one or three bits set is pendant. Each engine climbs
-from each of the four leaves up the parent pointers and sets the leaf's bit at
-each node that it reaches, which gives each node the value of this pass. The
-cost of a column is then proportional to the depth of the four leaves, not to
-the size of the tree.
-A quartet drawn from a subset of the taxa of a tree has the same column in
-the tree restricted to that subset, so the column needs no masked leaves.
-<!-- END MOVE -->
+## 7. Statistical error
 
-## 2. The quality and its Cantelli floor
+A distance computed on a sample of quartets differs from the distance on all
+quartets, and a pair of unrelated trees has a distance that is not exactly
+predictable. This section bounds both. Section 7.1 gives the quality of a
+pair and the floor below which the chart search refuses it. Sections 7.2 to
+7.4 give the sample that places a gene's trees, its size, and the cell of the
+chart that the size is matched to.
+
+### 7.1 The quality and its floor
 
 `TreeMetric` returns a quality in $[0, 1]$ with each distance: 1 for
 identical trees, and near 0 when the metric is saturated. For the quartet
@@ -448,11 +443,18 @@ The chart search refuses an anchor pair whose quality is below a floor. The
 floor is the value that the quality of an unrelated pair exceeds with
 probability at most $\delta$ (`QUARTET_QUALITY_DELTA`). Under a random
 relabeling, most of the spread of $d^2_\text{shape}$ comes from quartets that
-share taxa, because one relabeling moves all of them together. The variance
-of the part that comes from pairs of taxa is a sum of quadratic assignment
-statistics, whose mean and variance over all relabelings are those of Hubert
-and Schultz (1976). With $V$ the variance of $d^2_\text{shape}$ under the
-relabeling, Cantelli's inequality gives the floor
+share taxa, because one relabeling moves all of them together. A quadratic
+assignment statistic is a sum, over all pairs of objects, of the product of
+an entry of one matrix and the entry of a second matrix at the permuted pair.
+Hubert and Schultz (1976) proposed such statistics as a general strategy of
+data analysis, gave their mean and variance over all permutations, and
+bounded their tails with Cantelli's inequality. The variance of the part of
+$d^2_\text{shape}$ that comes from pairs of taxa is a sum of quadratic
+assignment statistics, and their moments give it. Cantelli's inequality, the
+one-sided form of Chebyshev's inequality, bounds the probability that a
+random variable exceeds its mean by $t$ standard deviations by $1/(1 + t^2)$,
+for every distribution with that mean and variance. With $V$ the variance of
+$d^2_\text{shape}$ under the relabeling, it gives the floor
 
 $$
 q_\text{min} = \sqrt{\frac{1 - \delta}{\delta}} \, \frac{\sqrt{V}}{E_0}.
@@ -463,22 +465,24 @@ $V$ (the terms for three and four taxa, the parts from lengths only, and the
 change of $s_T$ under a relabeling of a sample that is not every quartet),
 the offset of the mean $b = E_0 - E[d^2_\text{shape}]$, which the floor sets
 to 0 by declaration, and $\delta$, which is a declared level. A normal
-approximation in place of Cantelli's inequality would give a lower floor, but
-the combinatorial central limit theorem of Hoeffding (1951) covers a linear
-statistic and not the quadratic one, so Hifuku uses the Cantelli floor. The
+approximation in place of Cantelli's inequality would give a lower floor.
+Hoeffding (1951) proved a combinatorial central limit theorem: a linear
+statistic of a random permutation, a sum of one matrix entry per object, is
+asymptotically normal. That theorem does not cover the quadratic statistic
+here, so Hifuku uses the Cantelli floor. The
 library computes $V$ from groups of scaled lengths, at most
 `QUARTET_FLOOR_BINS` groups for each tree, exact up to that number of
 distinct lengths.
 
-## 3. The sample and the sample size of each gene
-
-### 3.1 One sample for the trees placed together
+### 7.2 One sample for the trees placed together
 
 The walkers of one gene on one chart, and the chart's three anchors, are
 compared on one sample $Q$, drawn from the placement taxa: the taxa that the
 gene shares with all three anchors. The three anchor distances are measured
 again on the same sample. So the distances of its walkers and the anchor
-distances embed together in the plane. One chart has one anchor triangle.
+distances embed together in one Euclidean space (Section 3.2), and each
+walker's position is its projection on the plane of the anchors. One chart
+has one anchor triangle.
 The chart search measures each of its three sides on the taxa that its
 anchor pair shares. The placement of a gene measures the three sides again
 on the placement taxa of the gene, so they differ slightly from the sides of
@@ -489,23 +493,28 @@ measures each distance on the taxa of its own pair, so the genes of one
 chart see slightly different metrics with either metric.
 
 The sample is a uniform random order of all quartets of the taxon set, read
-as a prefix. Its seed is SplitMix64 of the sorted global indices of the taxa,
-mixed with `QUARTET_SALT`. The same taxon set always gets the same sample, on
-every engine and in every later analysis, so the sample is not stored. A gene
-whose placement taxa on a chart number fewer than `QUARTET_MIN_TAXA` is not
-placed on that chart. That floor is measured, not derived.
+as a prefix, and the same taxon set always gets the same sample (Section
+9.3). A gene whose placement taxa on a chart number fewer than
+`QUARTET_MIN_TAXA` is not placed on that chart. That floor is measured, not
+derived.
 
 The chart search measures each anchor pair on a sample from the taxa that the
 pair shares. That distance matrix can be slightly non-Euclidean, which is
 acceptable for ranking. The chart search, the quality floor and ordination of
 stored trees use samples of `QUARTET_N` quartets.
 
-### 3.2 The sample size $N_g$ of each gene
+### 7.3 The sample size $N_g$ of each gene
 
 A gene is placed from a sample of $N_g$ quartets, chosen from the spread of
-that gene. $N$ quartets drawn without replacement from all $Q = \binom{m}{4}$
-quartets of $m$ taxa give a sample mean with variance
-$\sigma^2 (Q - N)/(N (Q - 1))$ (Horvitz and Thompson 1952). To first order,
+that gene. A sample drawn without replacement from a finite population has a
+smaller variance than one drawn with replacement, because no unit is drawn
+twice. The factor $(Q - N)/(Q - 1)$ that expresses this is the
+finite-population correction. Horvitz and Thompson (1952) gave the estimator
+of a population total, and its variance, for samples drawn without
+replacement with unequal probabilities of selection. Their result with equal
+probabilities is the case used here: $N$ quartets drawn without replacement
+from all $Q = \binom{m}{4}$ quartets of $m$ taxa give a sample mean with
+variance $\sigma^2 (Q - N)/(N (Q - 1))$. To first order,
 with the triangle held fixed, each barycentric coordinate of a tree is the
 sample mean of a fixed value per quartet, so coordinate $i$ has standard
 deviation
@@ -546,11 +555,15 @@ sample mean: the total quartet length over its mean, of the tree and of each
 anchor, and the slope of each divergence in $\ln x$. With $C$ the covariance
 of those values over all quartets and the finite-population factor
 $\eta^2 = (Q - N)/(N(Q - 1))$, the deviations have covariance $\eta^2 C$.
-As $N$ and $Q - N$ grow, the sample means of a sample without replacement
-have a limiting normal distribution, if and only if each kind of value meets
-the Lindeberg condition (Hájek 1960). When the deviations are taken as
-normal, their odd moments are zero and their fourth moments are sums of
-products of covariances (Isserlis 1918). The second-order term then has a
+Hájek (1960) studied simple random sampling from a finite population, and
+found when the sample mean is asymptotically normal. As $N$ and $Q - N$ grow,
+the sample means have a limiting normal distribution if and only if each kind
+of value meets the Lindeberg condition: no small set of extreme values may
+carry a share of the variance that stays bounded away from zero. Isserlis
+(1918) gave the product moments of a multivariate normal distribution: the
+odd moments are zero, and each fourth moment is a sum of products of
+covariances. When the deviations are taken as normal, these moments give the
+second-order term a
 root mean square of $\tfrac{1}{2} \eta^2 R_i$, with
 
 $$
@@ -566,7 +579,7 @@ and at a share $s$ the whole error is $\sigma_i \eta \sqrt{1 + s^2}$. The
 normal form of the deviations is the limit for a large sample, and is an
 approximation at a small one.
 
-### 3.3 The cell
+### 7.4 The cell
 
 The resonant cell of the branch score rests on the step of its topology term
 at each interchange, and does not apply to the quartet metric. For a quartet
@@ -575,15 +588,18 @@ chosen so that its position error matches that cell. An explicit cell is
 accepted. A comparison of a quartet survey with a branch-score survey must
 state the cell of each.
 
-## 4. Precision
+## 8. Rounding error
 
 The CPU computes the metric in float64 and is the reference. The CUDA and
 WGSL engines compute the quartet columns and the divergences in float32, and
-place the tree in float64 (CUDA) or in float-float arithmetic (WGSL). The
-error of a computed squared distance has one bound for every precision, with
-the parameters of the arithmetic as free symbols: the unit roundoff, the
-errors of division, square root, exponential and logarithm, and the depth of
-the reductions (Higham 2002). The values of those parameters come from the
+place the tree in float64 (CUDA) or in float-float arithmetic (WGSL). Higham
+(2002) sets out the standard model of floating-point arithmetic, in which each
+operation is exact up to a relative error of at most the unit roundoff, and
+derives from it the error bounds of sums, products and common algorithms. In
+that model, the error of a computed squared distance has one bound for every
+precision, with the parameters of the arithmetic as free symbols: the unit
+roundoff, the errors of division, square root, exponential and logarithm, and
+the depth of the reductions. The values of those parameters come from the
 GNU C library manual for the float64 host, from the WGSL specification for a
 float32 device, and from the CUDA programming guide, whose tables put the
 CUDA float32 functions within the WGSL figures. The reduction depth of a
@@ -598,6 +614,38 @@ exactly 0 at $a = 0$ and at $a = b$, where the exact term is 0. The scale, the
 reductions, the rate term and the step from $d^2$ to $d$ are bounded
 rigorously. The evaluation of the distributions, of one divergence and of
 $H^2$ is bounded to first order in the rounding errors.
+
+## 9. Implementation
+
+### 9.1 Selecting the metric
+
+A framework selects the metric with `metric` in its plan, and `hifuku run`
+and `hifuku charts` with `--metric quartet` or `--metric branch_score`. A
+stored file that names no metric is a branch-score file.
+
+### 9.2 The quartet column of a tree
+
+The type, central length and pendant length of a quartet together form its
+column, and each engine finds the column from bit values. Leaf $a$ has value
+1, $b$ has 2, $c$ has 4 and $d$ has 8, every other leaf has 0, and an internal
+node has the bitwise OR of its children. The edge above a node is central
+when its value has two bits set, and that value names the pair below it, so
+the type. An edge whose value has one or three bits set is pendant. Each
+engine climbs from each of the four leaves up the parent pointers and sets the
+leaf's bit at each node that it reaches, which gives each node the value of
+this pass. The cost of a column is then proportional to the depth of the four
+leaves, not to the size of the tree. A quartet drawn from a subset of the taxa
+of a tree has the same column in the tree restricted to that subset, so the
+column needs no masked leaves.
+
+### 9.3 The sample seed
+
+The sample is a uniform random order of all quartets of the taxon set, read as
+a prefix. Its seed is SplitMix64 of the sorted global indices of the taxa,
+mixed with `QUARTET_SALT`. The same taxon set always gets the same sample, on
+every engine and in every later analysis, so the sample is not stored.
+
+### 9.4 The framework build in the browser
 
 The framework itself, not only a survey, can be built by two programs. The
 browser page has a build that computes $k_F$, the anchor distances, the
@@ -616,12 +664,31 @@ framework digest of the page is its own, and is not the digest of the Python
 build.
 
 !!! info "Sources"
+    - Estabrook, G. F., McMorris, F. R., & Meacham, C. A. (1985). Comparison of undirected phylogenetic trees based on subtrees of four evolutionary units. *Systematic Zoology*, **34**(2), 193-200. A comparison of trees through their quartets: the three types of a quartet, and the quartet distance.
+    - [:material-lock: DOI](https://doi.org/10.2307/2413326)
+    - Pamilo, P., & Nei, M. (1988). Relationships between gene trees and species trees. *Molecular Biology and Evolution*, **5**(5), 568-583. The probability that a gene tree of three species matches the species tree, $1 - \tfrac{2}{3} e^{-T}$.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040517)
+    - Allman, E. S., Degnan, J. H., & Rhodes, J. A. (2010). Identifying the rooted species tree from the distribution of unrooted gene trees under the coalescent. *Journal of Mathematical Biology*, **62**(6), 833-862. The probability of each unrooted gene-tree quartet under the multispecies coalescent, and the unresolved case.
+    - [:material-lock: DOI](https://doi.org/10.1007/s00285-010-0355-7)
+    - Sayyari, E., & Mirarab, S. (2016). Fast coalescent-based computation of local branch support from quartet frequencies. *Molecular Biology and Evolution*, **33**(7), 1654-1668. The same relation applied in ASTRAL to the central path of a quartet, for branch lengths and local posterior probabilities.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/molbev/msw079)
+    - Jukes, T. H., & Cantor, C. R. (1969). Evolution of protein molecules. In H. N. Munro (Ed.), *Mammalian Protein Metabolism*, **3**, 21-132. The model of sequence change with one rate between all states.
+    - Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lectures on Mathematics in the Life Sciences*, **17**, 57-86. The presentation of substitution models as continuous-time Markov chains that the derivation of the resolution mapping uses.
+    - [:material-note-text-outline: Tavaré 1986](literature/tavare1986.md)
+    - Smith, M. R. (2020). Information theoretic generalized Robinson-Foulds metrics for comparing phylogenetic trees. *Bioinformatics*, **36**(20), 5007-5013. The clustering information distance and other split-based information-theoretic distances.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/bioinformatics/btaa614)
     - Smith, M. R. (2022). Robust analysis of phylogenetic tree space. *Systematic Biology*, **71**(5), 1255-1270. The comparison of topological tree distances, and the recommendation of the quartet and information-theoretic distances.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syab100) · [:material-note-text-outline: Smith 2022](literature/smith2022robust.md)
-    - Estabrook, G. F., McMorris, F. R., & Meacham, C. A. (1985). Comparison of undirected phylogenetic trees based on subtrees of four evolutionary units. *Systematic Zoology*, **34**(2), 193-200. The quartet and its three types.
-    - [:material-lock: DOI](https://doi.org/10.2307/2413326)
-    - Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lectures on Mathematics in the Life Sciences*, **17**, 57-86. The resolution mapping.
-    - [:material-note-text-outline: Tavaré 1986](literature/tavare1986.md)
+    - Kuhner, M. K., & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates. *Molecular Biology and Evolution*, **11**(3), 459-468. The branch score.
+    - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040126) · [:material-note-text-outline: Kuhner and Felsenstein 1994](literature/kuhner1994.md)
+    - Billera, L. J., Holmes, S. P., & Vogtmann, K. (2001). Geometry of the space of phylogenetic trees. *Advances in Applied Mathematics*, **27**(4), 733-767. A continuous space of trees with absolute edge lengths.
+    - [:material-lock: DOI](https://doi.org/10.1006/aama.2001.0759) · [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md)
+    - Kendall, M., & Colijn, C. (2016). Mapping phylogenetic trees to reveal distinct patterns of evolution. *Molecular Biology and Evolution*, **33**(10), 2735-2743. A Euclidean vector distance between rooted trees that mixes topology and branch lengths.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/molbev/msw124)
+    - Garba, M. K., Nye, T. M. W., & Boys, R. J. (2018). Probabilistic distances between trees. *Systematic Biology*, **67**(2), 320-327. Divergences between the distributions on alignment columns that two trees induce.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/sysbio/syx080)
+    - Garba, M. K., Nye, T. M. W., Lueg, J., & Huckemann, S. F. (2021). Information geometry for phylogenetic trees. *Journal of Mathematical Biology*, **82**(3), 19. Wald space, a space of trees with the Fisher information geometry of their distributions on characters.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1007/s00285-021-01553-x)
     - Lin, J. (1991). Divergence measures based on the Shannon entropy. *IEEE Transactions on Information Theory*, **37**(1), 145-151. The Jensen-Shannon divergence.
     - [:material-lock: DOI](https://doi.org/10.1109/18.61115)
     - Endres, D. M., & Schindelin, J. E. (2003). A new metric for probability distributions. *IEEE Transactions on Information Theory*, **49**(7), 1858-1860. The square root of the divergence is a metric.
@@ -646,6 +713,7 @@ build.
     - [:material-web: glibc](https://sourceware.org/glibc/manual/) · [:material-web: CUDA](https://docs.nvidia.com/cuda/archive/13.5.0/cuda-programming-guide/05-appendices/mathematical-functions.html) · [:material-web: WGSL](https://www.w3.org/TR/WGSL/)
 
 !!! info "Derivations"
+    - The distinct trees at distance zero, and the interchanges that a sample misses: [`estabrook1985comparison-endres2003metric-quartet-zero-distance.py`](https://github.com/ryneches/hifuku/blob/main/docs/theory/algebra/estabrook1985comparison-endres2003metric-quartet-zero-distance.py).
     - The quartet columns: [`estabrook1985comparison-quartet-columns.py`](https://github.com/ryneches/hifuku/blob/main/docs/theory/algebra/estabrook1985comparison-quartet-columns.py).
     - The resolution mapping: [`tavare1986-quartet-resolution.py`](https://github.com/ryneches/hifuku/blob/main/docs/theory/algebra/tavare1986-quartet-resolution.py).
     - The scale constant, $x^*$ and the rate term: [`endres2003metric-tavare1986-quartet-scale-and-rate.py`](https://github.com/ryneches/hifuku/blob/main/docs/theory/algebra/endres2003metric-tavare1986-quartet-scale-and-rate.py).

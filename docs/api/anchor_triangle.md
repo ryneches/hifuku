@@ -30,7 +30,7 @@ anchor triangle; only the taxa of the three distances change. The sample
 size `N_g` of each gene is the smallest size at which the position error,
 estimated from the gene's own tree, is no larger than the cell side, with
 `QUARTET_N` as a cap. See the
-[quartet metric](../theory/quartet-metric.md#3-the-sample-and-the-sample-size-of-each-gene).
+[quartet metric](../theory/quartet-metric.md#73-the-sample-size-n_g-of-each-gene).
 
 ::: hifuku.anchor_triangle.anchors_on_placement_taxa
 
