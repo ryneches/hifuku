@@ -326,8 +326,7 @@ async function main() {
       survey: view.survey,
       freshSurvey: view.selectGene,
       copySession: view.copySession,
-      prep: { open: (note) => prepare.open(PREP_STEPS, note), step: prepare.step,
-        fail: (text) => prepare.end({ failed: text }) },
+      prep: { open: (note) => prepare.open(PREP_STEPS, note), step: prepare.step },
     },
   });
 

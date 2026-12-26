@@ -29,6 +29,9 @@ import { createPrepFigure } from "./prepfigure.js";
 /** The time from the last step to the close of a popup that asks nothing, in milliseconds. */
 export const PREP_CLOSE_MS = 1500;
 
+/** The failure line of a chart search or a show that failed with no reason. */
+export const PREP_STOPPED_TEXT = "The preparation stopped. The readout tells why.";
+
 /** The name of each step in the popup. @type {Record<PrepStep, string>} */
 const STEP_NAMES = { data: "Data", trees: "Anchor trees", pairs: "Anchor pairs", placement: "Placement",
   probe: "GPU probe" };
@@ -79,6 +82,9 @@ export function createPrepare(root, deps) {
   const canvas = /** @type {HTMLCanvasElement} */ (el("canvas", { class: "prep-figure", "aria-hidden": "true" }));
   const figure = createPrepFigure(canvas, { palette: deps.palette });
   const list = el("ol", { class: "prep-steps" });
+  // The reason of a failure when no step runs, as when the show fails
+  // after the chart search.
+  const failure = el("p", { class: "prep-failure", role: "alert", hidden: "" });
   const question = el("p", {}, ["Keep these results in this browser?"]);
   const items = el("ul", { class: "prep-kept" });
   const keepArea = el("div", { class: "prep-keep", hidden: "" }, [question, items,
@@ -91,7 +97,8 @@ export function createPrepare(root, deps) {
   const closeButton = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button",
     hidden: "" }, ["Close"]));
   const box = dialog(root, "prep", "Preparing the data",
-    [el("div", { class: "prep-body" }, [el("div", { class: "prep-figure-box" }, [canvas]), list]), keepArea],
+    [el("div", { class: "prep-body" }, [el("div", { class: "prep-figure-box" }, [canvas]), list]), failure,
+      keepArea],
     [keep, dontKeep, closeButton]);
 
   /**
@@ -144,20 +151,24 @@ export function createPrepare(root, deps) {
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => figure.resize()).observe(canvas);
 
   /**
-   * End the steps.  A failure marks the step that runs, or else the next
-   * step that waits, with the reason, and shows Close.  Steps that are all
-   * done ask whether to keep the results while the popup shows and the
-   * reader has not answered in this visit; else the popup closes by itself
-   * after PREP_CLOSE_MS.
-   * @param {{failed?: string}} outcome
+   * End the steps.  A failure marks its step with the reason: the step
+   * given, or else the step that runs.  When no step runs, the reason shows
+   * in a line of its own.  A failure shows Close.  Steps that are all done
+   * ask whether to keep the results while the popup shows and the reader
+   * has not answered in this visit; else the popup closes by itself after
+   * PREP_CLOSE_MS.
+   * @param {{failed?: string, step?: PrepStep}} outcome
    */
   function end(outcome) {
     if (!run || run.ended) return;
     run.ended = true;
     if (outcome.failed !== undefined) {
-      const rows = [...run.rows.keys()];
-      const step = rows.find((s) => statusOf(s) === "running") ?? rows.find((s) => statusOf(s) === "waiting");
+      const step = outcome.step ?? [...run.rows.keys()].find((s) => statusOf(s) === "running");
       if (step) mark(step, "failed", outcome.failed);
+      else {
+        failure.textContent = outcome.failed;
+        failure.hidden = false;
+      }
       clearActions();
       closeButton.hidden = false;
       return;
@@ -183,6 +194,8 @@ export function createPrepare(root, deps) {
     open(steps, note = null) {
       clearTimeout(timer);
       clearActions();
+      failure.hidden = true;
+      failure.textContent = "";
       run = { rows: new Map(), ended: false, files: 0, genes: 0, trees: 0, pairs: 0, pairsDone: 0, triples: 0,
         triplesDone: 0 };
       tracked = null;
@@ -253,17 +266,25 @@ export function createPrepare(root, deps) {
     /**
      * Take the preparation of the page state: the phase and the result of
      * the walker probe.  A probe that is done ends the steps, and one that
-     * failed ends them with its reason.
+     * failed ends them with its reason.  A skipped probe, after a chart
+     * search or a show that failed, ends them with the reason of that
+     * failure, or with PREP_STOPPED_TEXT.  A page state that holds no
+     * preparation while the steps run, as after a go that ran no chart
+     * search, ends them and closes the popup.
      * @param {Prep|null} prep
      */
     track(prep) {
-      if (!run || run.ended || prep === null || prep === tracked) return;
+      if (!run || run.ended || prep === tracked) return;
       tracked = prep;
-      if (prep.probe === "running") mark("probe", "running", "measuring the walker count");
+      if (prep === null) {
+        run.ended = true;
+        close();
+      } else if (prep.probe === "running") mark("probe", "running", "measuring the walker count");
       else if (prep.probe === "done") {
         mark("probe", "done", probeResult(prep));
         end({});
-      } else if (prep.probe === "failed") end({ failed: prep.reason ?? "the walker probe failed" });
+      } else if (prep.probe === "failed") end({ failed: prep.reason ?? "the walker probe failed", step: "probe" });
+      else if (prep.probe === "skipped") end({ failed: prep.reason ?? PREP_STOPPED_TEXT });
     },
     end,
     close,

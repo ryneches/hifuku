@@ -49,8 +49,10 @@ hide:
 
     At the end, the window asks whether to keep the GPU measurements and
     the settings in this browser. **Keep** saves them, and **Don't keep**
-    does not. If you answered earlier, the window closes by itself. Nothing
-    is saved before you press **Keep**.
+    does not. If you pressed **Keep** on an earlier visit, or **Don't
+    keep** earlier in this visit, the window closes by itself. **Don't
+    keep** lasts only for this visit; the next visit asks again. Nothing is
+    saved before you press **Keep**.
 
     ### Choose a metric, a gene and a chart
 
@@ -269,7 +271,8 @@ hide:
     them again. It saves nothing until you agree; until then, settings last
     for the visit. The window of the chart search asks you to agree (the
     **Keep** button), and **Settings** has the same choice. **Settings**
-    also shows each setting and lets you change or clear it. **Clear all saved data** returns the page to its first state.
+    also shows each setting and lets you change or clear it. **Clear all
+    saved data** returns the page to its first state.
 
     ### What the page needs
 

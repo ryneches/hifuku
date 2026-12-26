@@ -176,7 +176,9 @@ the chart search, when the first chart of the data set is shown: the event
 `PROBED` with the walker count and the flags `cached` (kept sweeps gave the
 count with no timed pass) and `stated` (the run settings state the count),
 or `PROBE_FAILED` with the reason. It sends one of the two on every path,
-also after a device loss. A failed probe leaves the page usable, and
+also after a device loss. A result for an address that is not the address
+shown ends the probe as failed, so the page does not stay busy. A failed
+probe leaves the page usable, and
 Illuminate then measures the walker count again. While the probe runs, the
 page is busy with the reason `probing`: it refuses the actions that a
 building page refuses, and the readout says to wait for the end of the
@@ -187,16 +189,24 @@ probe waits again.
 The popup shows the preparation. `prepare.js` makes one modal dialog with
 the list of the steps, a keep area that asks to keep the GPU measurements
 and the settings, and the figure. It takes the step events of the build
-through the view `prep` of `navigation.js` (`open`, `step`, `fail`), and
-the state of the probe through `track(prep)` on each draw. `prepfigure.js`
-draws the figure on a canvas: the tree of each gene, the matrix of anchor
-pairs and the triples of the placement. It chooses a tier by the count of
-genes and the width of the canvas: labels on both edges, labels on the top
-edge, or a plain colored grid. Both modules read the state and send no
-event that changes the survey. The popup closes by itself when the reader
-has answered the keep choice earlier, and shows the keep area when the
-reader has not. Nothing goes to browser storage until the reader presses
-Keep (`settings.js`).
+through the view `prep` of `navigation.js` (`open`, `step`), and the
+preparation of the page state through `track(prep)` on each draw. The page
+state ends the steps: a probe that is done, failed or skipped (after a
+build or a show that failed, with the reason that `BUILD_FAILED` or
+`SHOW_FAILED` carries), or no preparation at all (a go that ran no chart
+search), which closes the popup. `prepfigure.js` draws the figure on a
+canvas: the tree of each gene, the matrix of anchor pairs and the triples
+of the placement. It chooses a tier by the count of genes and the width of
+the canvas: labels on both edges, labels on the top edge, or a plain
+colored grid. The figure has a bounded size: above `MATRIX_CELLS_MAX`
+genes a cell stands for a block of genes, and above `PLACEMENT_GLYPHS_MAX`
+triples a glyph stands for a group of triples, each with the best quality
+of its pairs or triples. Both modules read the state and send no event
+that changes the survey. The popup closes by itself when the reader agreed
+on an earlier visit, or declined earlier in this visit; a decline lasts
+only for the visit, so the next visit asks again. Otherwise it shows the
+keep area. Nothing goes to browser storage until the reader presses Keep
+(`settings.js`).
 
 **The leg rule.** Each open of a backend, and each Continue, starts a new
 leg, with a new id. A Resume goes on in the same leg. Every

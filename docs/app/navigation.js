@@ -47,8 +47,8 @@ import { addressLabel } from "./surveys.js";
  * the view of a new survey.  copySession puts a copy of the session shown in
  * its place.  prep, when given, is the preparation popup: open tells it
  * that a chart search starts, with the note of a quartet chart search that
- * found no usable chart or null; step gives it each step of the search; and
- * fail gives it the readout of a go that failed.
+ * found no usable chart or null; and step gives it each step of the
+ * search.  The popup gets the end of the search from the page state.
  * @typedef {{fillSelectors(base: any, address: Address): void, showFramework(framework: any): Promise<void>,
  *   showKept(entry: SurveyEntry, kind: KeptKind): Promise<void>, readout(text: string, urgent?: boolean): void,
  *   said(): string, metric(value?: Metric): Metric, memory(): void, opened(): void,
@@ -57,8 +57,7 @@ import { addressLabel } from "./surveys.js";
  */
 /**
  * The preparation popup, as the navigation tells it of a chart search.
- * @typedef {{open(note: string|null): void, step(event: import("./charts.js").StepEvent): void,
- *   fail(text: string): void}} PrepView
+ * @typedef {{open(note: string|null): void, step(event: import("./charts.js").StepEvent): void}} PrepView
  */
 /**
  * What the navigation uses.  buildAside builds the base framework of data
@@ -217,16 +216,16 @@ export function createNavigation(deps) {
     fallback = noChart === null ? null : `The quartet metric makes no usable chart of these alignments (${noChart}), ` +
       "so the page shows them with the branch score.";
     const target = page.state.target;
-    page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED", noChart: noChart !== null }
-      : { type: "SHOW_FAILED" });
+    // The failure event carries the readout's text, which the preparation
+    // of the page state keeps for the popup.
+    const reason = text === null ? {} : { reason: text };
+    page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED", noChart: noChart !== null, ...reason }
+      : { type: "SHOW_FAILED", ...reason });
     if (fallback !== null && page.state.target !== null && page.state.target !== target) {
       failure = null;
       return;
     }
     fallback = null;
-    // The popup of a chart search marks the step that failed with the
-    // readout's text.
-    if (text !== null) view.prep?.fail(text);
     if (page.state.shown === null) {
       shown = null;
       dataset = null;

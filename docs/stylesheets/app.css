@@ -115,6 +115,8 @@
 .hifuku-app .prep-step[data-status="failed"] .prep-mark { border-color: #b3261e; color: #b3261e; }
 .hifuku-app .prep-step[data-status="failed"] .prep-mark::after { content: "✕"; }
 .hifuku-app .prep-step[data-status="failed"] .prep-result { color: #b3261e; }
+/* The reason of a failure when no step runs, as a show that fails. */
+.md-typeset .hifuku-app .prep-failure { margin: 0.9rem 0 0; color: #b3261e; }
 @keyframes hifuku-turn { to { transform: rotate(1turn); } }
 /* The keep choice, under a hairline, as the close of the popup. */
 .md-typeset .hifuku-app .prep-keep { margin-top: 0.9rem; padding-top: 0.7rem; border-top: 1px solid var(--hf-line); }

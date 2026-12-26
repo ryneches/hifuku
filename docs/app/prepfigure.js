@@ -17,6 +17,14 @@
 // - plain: more genes, or a canvas too narrow for the labels of its tier:
 //   the trees show as a strip that fills during the tree step, and the
 //   matrix is a plain grid of colored cells.
+//
+// The figure has a bounded size and draws a bounded count of shapes in a
+// frame, whatever the count of genes.  Above MATRIX_CELLS_MAX genes, each
+// cell of the plain matrix stands for a block of genes on each side, and
+// shows the best quality of the pairs in the block.  Above
+// PLACEMENT_GLYPHS_MAX triples, each glyph stands for a group of
+// consecutive triples, shows the best quality Q in the group, and is
+// outlined when the group holds a chosen chart.
 import { equalAngleLayout } from "./widgets/tree/tree.js";
 
 /** The most genes whose trees label both edges of the matrix. */
@@ -27,6 +35,10 @@ export const TOP_EDGE_MAX_GENES = 30;
 export const BOTH_EDGES_CELL_MIN_PX = 24;
 /** The least width of a cell, in CSS pixels, at which a tree labels a column. */
 export const TOP_EDGE_CELL_MIN_PX = 12;
+/** The most cells on a side of the matrix; above it, a cell stands for a block of genes. */
+export const MATRIX_CELLS_MAX = 120;
+/** The most glyphs in the strip of triples; above it, a glyph stands for a group of triples. */
+export const PLACEMENT_GLYPHS_MAX = 2048;
 /** The largest side of a cell, in CSS pixels. */
 const CELL_MAX_PX = 44;
 /** The largest side of the matrix with its labels, in CSS pixels. */
@@ -52,12 +64,15 @@ const FAINT = 0.08, NEUTRAL = 0.35;
  * stripTree the side of a tree in it and stripPerRow the trees in a row.
  * left and top are the widths of the bands of tree labels at the left of
  * the matrix and above it.  x0 is the left edge of the figure's block.
- * cell is the side of a cell.  triples is the count of triples, glyph the
- * side of a glyph and perRow the glyphs in a row.  height is the height of
- * the whole figure.
+ * block is the count of genes on each side of a cell, cells the count of
+ * cells on a side of the matrix, and cell the side of a cell.  triples is
+ * the count of triples, group the count of triples of a glyph, glyphs the
+ * count of glyphs, glyph the side of a glyph and perRow the glyphs in a
+ * row.  height is the height of the whole figure.
  * @typedef {{tier: Tier, n: number, width: number, x0: number, strip: number, stripTree: number,
- *   stripPerRow: number, left: number, top: number, cell: number, matrixY: number, triples: number,
- *   glyph: number, perRow: number, placementY: number, height: number}} FigureLayout
+ *   stripPerRow: number, left: number, top: number, block: number, cells: number, cell: number,
+ *   matrixY: number, triples: number, group: number, glyphs: number, glyph: number, perRow: number,
+ *   placementY: number, height: number}} FigureLayout
  */
 
 /**
@@ -76,6 +91,25 @@ export function tierOf(n, width) {
 const triplesOf = (n) => (n < 3 ? 0 : (n * (n - 1) * (n - 2)) / 6);
 
 /**
+ * The count of genes on each side of a cell of the matrix of n genes, and
+ * the count of cells on a side.
+ * @param {number} n
+ */
+function blocksOf(n) {
+  const block = Math.max(1, Math.ceil(n / MATRIX_CELLS_MAX));
+  return { block, cells: Math.ceil(n / block) };
+}
+
+/**
+ * The count of triples of a glyph, and the count of glyphs, for a count of triples.
+ * @param {number} triples
+ */
+function groupsOf(triples) {
+  const group = Math.max(1, Math.ceil(triples / PLACEMENT_GLYPHS_MAX));
+  return { group, glyphs: Math.ceil(triples / group) };
+}
+
+/**
  * The side of the squares of count items that fill a width in rows, aimed
  * at a height, between a least and a largest side.
  * @param {number} count @param {number} width @param {number} height @param {number} least @param {number} most
@@ -91,29 +125,31 @@ const sideOf = (count, width, height, least, most) =>
 export function layoutOf(n, triples, width) {
   const tier = tierOf(n, width);
   const side = Math.min(width, MATRIX_MAX_PX);
-  const count = Math.max(n, 1);
+  // The tiers with tree labels have at most TOP_EDGE_MAX_GENES genes, thus
+  // one gene on each side of a cell.
+  const { block, cells } = blocksOf(Math.max(n, 1));
   let cell, left = 0, top = 0, strip = 0, stripTree = 0, stripPerRow = 0;
   if (tier === "both") {
-    cell = Math.min(CELL_MAX_PX, Math.floor(side / (count + 1)));
+    cell = Math.min(CELL_MAX_PX, Math.floor(side / (cells + 1)));
     left = top = cell;
   } else if (tier === "top") {
-    cell = Math.min(CELL_MAX_PX, Math.floor(side / count));
+    cell = Math.min(CELL_MAX_PX, Math.floor(side / cells));
     top = cell;
   } else {
-    cell = Math.min(CELL_MAX_PX, side / count);
-    stripTree = sideOf(count, width, STRIP_HEIGHT_PX, STRIP_TREE_MIN_PX, STRIP_TREE_MAX_PX);
+    cell = Math.min(CELL_MAX_PX, side / cells);
+    stripTree = sideOf(Math.max(n, 1), width, STRIP_HEIGHT_PX, STRIP_TREE_MIN_PX, STRIP_TREE_MAX_PX);
     stripPerRow = Math.max(1, Math.floor(width / stripTree));
     strip = n === 0 ? 0 : Math.ceil(n / stripPerRow) * stripTree;
   }
-  const block = left + cell * count;
-  const x0 = Math.max(0, Math.floor((width - block) / 2));
+  const x0 = Math.max(0, Math.floor((width - (left + cell * cells)) / 2));
   const matrixY = strip + (strip > 0 ? GAP_PX : 0);
-  const glyph = sideOf(triples, width, PLACEMENT_HEIGHT_PX, GLYPH_MIN_PX, GLYPH_MAX_PX);
+  const { group, glyphs } = groupsOf(triples);
+  const glyph = sideOf(glyphs, width, PLACEMENT_HEIGHT_PX, GLYPH_MIN_PX, GLYPH_MAX_PX);
   const perRow = Math.max(1, Math.floor(width / glyph));
-  const placementY = matrixY + top + cell * count + GAP_PX;
-  const height = Math.ceil(placementY + (triples === 0 ? 0 : Math.ceil(triples / perRow) * glyph));
-  return { tier, n, width, x0, strip, stripTree, stripPerRow, left, top, cell, matrixY, triples, glyph, perRow,
-    placementY, height };
+  const placementY = matrixY + top + cell * cells + GAP_PX;
+  const height = Math.ceil(placementY + (glyphs === 0 ? 0 : Math.ceil(glyphs / perRow) * glyph));
+  return { tier, n, width, x0, strip, stripTree, stripPerRow, left, top, block, cells, cell, matrixY, triples,
+    group, glyphs, glyph, perRow, placementY, height };
 }
 
 /**
@@ -154,15 +190,21 @@ export function createPrepFigure(canvas, { palette }) {
   const trees = new Map();
   /** The labels of the pool, which index the pairs and the triples, or null before the pool. @type {string[]|null} */
   let labels = null;
-  /** The quality of each pair i < j, at i * n + j; NaN where it has none. */
-  let pairs = new Float64Array(0);
-  /** Whether each pair is measured. */
-  let pairSet = new Uint8Array(0);
-  /** The quality Q of each triple, by its column. */
-  let triples = new Float64Array(0);
-  /** Whether each triple is measured. */
-  let tripleSet = new Uint8Array(0);
-  /** The columns of the chosen charts. @type {Set<number>} */
+  /** The count of genes on each side of a cell, and the count of cells on a side of the matrix. */
+  let blocks = blocksOf(0);
+  /** The best quality of the pairs measured in each cell, at row * cells + column; NaN where it has none. */
+  let cellBest = new Float64Array(0);
+  /** Whether each cell holds a pair measured. */
+  let cellSet = new Uint8Array(0);
+  /** The count of triples of the pool. */
+  let tripleCount = 0;
+  /** The count of triples of a glyph, and the count of glyphs. */
+  let groups = groupsOf(0);
+  /** The best quality Q of the triples measured in each glyph's group; NaN where it has none. */
+  let glyphBest = new Float64Array(0);
+  /** Whether each glyph's group holds a triple measured. */
+  let glyphSet = new Uint8Array(0);
+  /** The glyphs whose groups hold a chosen chart. @type {Set<number>} */
   let chosen = new Set();
   /** @type {FigureLayout} */
   let layout = layoutOf(0, 0, FALLBACK_WIDTH_PX);
@@ -175,10 +217,17 @@ export function createPrepFigure(canvas, { palette }) {
   const width = () => canvas.clientWidth || canvas.parentElement?.clientWidth || FALLBACK_WIDTH_PX;
   /** The color of a quality, or null for one that is not a number. @param {number} q */
   const colorOf = (q) => (Number.isFinite(q) ? palette(Math.min(1, Math.max(0, q))) : null);
+  /**
+   * Keep the best of the qualities of a bin: the largest number.
+   * @param {Float64Array} best @param {number} k @param {number} q
+   */
+  const keepBest = (best, k, q) => {
+    if (Number.isFinite(q) && !(best[k] >= q)) best[k] = q;
+  };
 
   // The canvas carries its tier, for the page's styles and checks.
   const relayout = () => {
-    layout = layoutOf(count(), labels ? triples.length : triplesOf(genes), width());
+    layout = layoutOf(count(), labels ? tripleCount : triplesOf(genes), width());
     canvas.dataset.tier = layout.tier;
   };
 
@@ -247,13 +296,16 @@ export function createPrepFigure(canvas, { palette }) {
       });
     }
     // The matrix: the cells of the upper triangle, faint, then the pairs
-    // measured.
+    // measured.  A cell on the diagonal holds pairs when it stands for a
+    // block of more than one gene.
     const mx = x0 + left, my = matrixY + top;
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
+    const { cells } = layout;
+    const diagonal = layout.block > 1 ? 0 : 1;
+    for (let i = 0; i < cells; i++) {
+      for (let j = i + diagonal; j < cells; j++) {
         const x = mx + j * cell, y = my + i * cell;
-        const set = pairSet[i * n + j] === 1;
-        const color = set ? colorOf(pairs[i * n + j]) : null;
+        const set = cellSet[i * cells + j] === 1;
+        const color = set ? colorOf(cellBest[i * cells + j]) : null;
         if (layout.tier === "plain") {
           ctx.globalAlpha = set ? (color ? 1 : NEUTRAL) : FAINT;
           ctx.fillStyle = color ?? ink;
@@ -271,15 +323,15 @@ export function createPrepFigure(canvas, { palette }) {
         }
       }
     }
-    // The strip of triples.
+    // The strip of triples, one glyph for each group of triples.
     const g = layout.glyph;
     const inset = g >= 6 ? 1 : 0;
     // Centered while it is one row, and wrapped after.
-    const gx = Math.floor((layout.width - Math.min(layout.triples, layout.perRow) * g) / 2);
-    for (let t = 0; t < layout.triples; t++) {
+    const gx = Math.floor((layout.width - Math.min(layout.glyphs, layout.perRow) * g) / 2);
+    for (let t = 0; t < layout.glyphs; t++) {
       const x = gx + (t % layout.perRow) * g, y = layout.placementY + Math.floor(t / layout.perRow) * g;
-      const set = tripleSet[t] === 1;
-      const color = set ? colorOf(triples[t]) : null;
+      const set = glyphSet[t] === 1;
+      const color = set ? colorOf(glyphBest[t]) : null;
       ctx.globalAlpha = set ? (color ? 1 : NEUTRAL) : FAINT;
       ctx.fillStyle = color ?? ink;
       ctx.beginPath();
@@ -304,10 +356,13 @@ export function createPrepFigure(canvas, { palette }) {
       genes = geneCount;
       trees.clear();
       labels = null;
-      pairs = new Float64Array(0);
-      pairSet = new Uint8Array(0);
-      triples = new Float64Array(0);
-      tripleSet = new Uint8Array(0);
+      blocks = blocksOf(0);
+      cellBest = new Float64Array(0);
+      cellSet = new Uint8Array(0);
+      tripleCount = 0;
+      groups = groupsOf(0);
+      glyphBest = new Float64Array(0);
+      glyphSet = new Uint8Array(0);
       chosen = new Set();
       relayout();
       schedule();
@@ -330,33 +385,48 @@ export function createPrepFigure(canvas, { palette }) {
     pool(event) {
       labels = [...event.labels];
       const n = labels.length;
-      pairs = new Float64Array(n * n).fill(Number.NaN);
-      pairSet = new Uint8Array(n * n);
-      triples = new Float64Array(triplesOf(n)).fill(Number.NaN);
-      tripleSet = new Uint8Array(triplesOf(n));
+      blocks = blocksOf(n);
+      cellBest = new Float64Array(blocks.cells * blocks.cells).fill(Number.NaN);
+      cellSet = new Uint8Array(blocks.cells * blocks.cells);
+      tripleCount = triplesOf(n);
+      groups = groupsOf(tripleCount);
+      glyphBest = new Float64Array(groups.glyphs).fill(Number.NaN);
+      glyphSet = new Uint8Array(groups.glyphs);
       chosen = new Set();
       relayout();
       schedule();
     },
-    /** An anchor pair measured. @param {Extract<StepEvent, {kind: "pair"}>} event */
+    /**
+     * An anchor pair measured, which fills the cell of its block.
+     * @param {Extract<StepEvent, {kind: "pair"}>} event
+     */
     pair({ i, j, quality }) {
       const n = labels?.length ?? 0;
       const [a, b] = i < j ? [i, j] : [j, i];
       if (a === b || b >= n) return;
-      pairs[a * n + b] = quality;
-      pairSet[a * n + b] = 1;
+      const k = Math.floor(a / blocks.block) * blocks.cells + Math.floor(b / blocks.block);
+      keepBest(cellBest, k, quality);
+      cellSet[k] = 1;
       schedule();
     },
-    /** A triple of anchors measured. @param {Extract<StepEvent, {kind: "triple"}>} event */
+    /**
+     * A triple of anchors measured, which fills the glyph of its group.
+     * @param {Extract<StepEvent, {kind: "triple"}>} event
+     */
     triple({ column, quality }) {
-      if (column < 0 || column >= triples.length) return;
-      triples[column] = quality;
-      tripleSet[column] = 1;
+      if (!(column >= 0 && column < tripleCount)) return;
+      const t = Math.floor(column / groups.group);
+      keepBest(glyphBest, t, quality);
+      glyphSet[t] = 1;
       schedule();
     },
-    /** The charts chosen, which the strip outlines. @param {Extract<StepEvent, {kind: "chosen"}>} event */
+    /**
+     * The charts chosen, whose glyphs the strip outlines.
+     * @param {Extract<StepEvent, {kind: "chosen"}>} event
+     */
     chosen(event) {
-      chosen = new Set(event.columns.filter((c) => Number.isInteger(c)));
+      chosen = new Set(event.columns.filter((c) => Number.isInteger(c) && c >= 0 && c < tripleCount)
+        .map((c) => Math.floor(c / groups.group)));
       schedule();
     },
     /** Lay the figure out again for the canvas's width. */
@@ -371,18 +441,22 @@ export function createPrepFigure(canvas, { palette }) {
     /** The labels of the matrix's rows, in their order. */
     rowLabels: () => rows().slice(0, layout.n),
     /**
-     * The color of the dot of the cell at row i and column j: the palette's
-     * color of the pair's quality, neutral for a pair with no quality, and
-     * null for an empty cell.
+     * The color of the cell at row i and column j of the matrix: the
+     * palette's color of the best quality of its pairs, neutral for pairs
+     * with no quality, and null for an empty cell.
      * @param {number} i @param {number} j
      */
     cellColor(i, j) {
-      const n = labels?.length ?? 0;
-      if (i >= j || j >= n || pairSet[i * n + j] !== 1) return null;
-      return colorOf(pairs[i * n + j]) ?? "neutral";
+      const { cells } = blocks;
+      if (i > j || (i === j && blocks.block === 1) || j >= cells || cellSet[i * cells + j] !== 1) return null;
+      return colorOf(cellBest[i * cells + j]) ?? "neutral";
     },
-    /** The glyph of each triple: its color, or null before it is measured, and whether it is chosen. */
-    glyphs: () => Array.from(triples, (q, t) => ({ color: tripleSet[t] === 1 ? colorOf(q) ?? "neutral" : null,
+    /**
+     * Each glyph: the color of the best quality Q of its group, or null
+     * before a triple of the group is measured, and whether the group holds
+     * a chosen chart.
+     */
+    glyphs: () => Array.from(glyphBest, (q, t) => ({ color: glyphSet[t] === 1 ? colorOf(q) ?? "neutral" : null,
       chosen: chosen.has(t) })),
   };
 }

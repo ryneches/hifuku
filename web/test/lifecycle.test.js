@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { RUN_MOVES } from "../../docs/app/controls.js";
-import { controlsOf, initialState, PREP_STEPS, runState, transition } from "../../docs/app/lifecycle.js";
+import { controlsOf, initialState, PREP_STEPS, PROBE_ADDRESS_CHANGED, runState, transition }
+  from "../../docs/app/lifecycle.js";
 
 /** @typedef {import("../../docs/app/lifecycle.js").PageState} PageState */
 /** @typedef {import("../../docs/app/lifecycle.js").PageEvent} PageEvent */
@@ -584,15 +585,33 @@ describe("the preparation of a chart search", () => {
     expect(controlsOf(back).primary.enabled).toBe(true);
   });
 
-  test("a probe result for another address, or with no probe under way, changes nothing", () => {
+  test("the reason of a failed build or show goes into the skipped preparation", () => {
+    const failed = play(initialState(), [{ type: "SELECT", address: C },
+      { type: "BUILD_FAILED", reason: "The chart search failed: no genes" }]).state;
+    expect(failed.prep).toEqual(prepAt("skipped", { reason: "The chart search failed: no genes" }));
+    const unshown = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
+      { type: "SHOW_FAILED", reason: "The page could not show the chart" }]).state;
+    expect(unshown.prep).toEqual(prepAt("skipped", { reason: "The page could not show the chart" }));
+  });
+
+  test("a probe result with no probe under way changes nothing", () => {
+    /** @type {Extract<PageEvent, {type: "PROBED"|"PROBE_FAILED"}>[]} */
+    const results = [{ type: "PROBED", address: A, walkers: 4, cached: false },
+      { type: "PROBE_FAILED", address: A, reason: "late" }];
+    for (const event of results) expect(transition(at("none"), event).state.prep).toBeNull();
+  });
+
+  test("a probe result for another address ends the probe as failed, so the page is not left busy", () => {
     const shown = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
       { type: "SHOWN", address: WHOLE, phase: "none" }]).state;
     /** @type {Extract<PageEvent, {type: "PROBED"|"PROBE_FAILED"}>[]} */
     const results = [{ type: "PROBED", address: B, walkers: 4, cached: false },
       { type: "PROBE_FAILED", address: B, reason: "late" }];
     for (const event of results) {
-      expect(transition(shown, event).state).toBe(shown);
-      expect(transition(at("none"), { ...event, address: A }).state.prep).toBeNull();
+      const { state, effects } = transition(shown, event);
+      expect(effects).toEqual([]);
+      expect(state.prep).toEqual(prepAt("failed", { reason: PROBE_ADDRESS_CHANGED }));
+      expect(controlsOf(state).primary.enabled).toBe(true);
     }
   });
 });

@@ -159,12 +159,10 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
     survey: () => ({ framework: view.framework, task: null, session: new Session(), view: null,
       runSettings: { budget: 1, tau: 0.5, halt: false }, raise: 1, seedUsed: null, fit: null }),
     // The preparation popup, which records each chart search that it opens
-    // for, with its note, each failure, and passes them on to prepare.
+    // for, with its note, and passes them on to prepare.
     prep: {
       /** @type {(string|null)[]} */
       opened: [],
-      /** @type {string[]} */
-      failed: [],
       /** @param {string|null} note */
       open(note) {
         view.prep.opened.push(note);
@@ -172,11 +170,6 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
       },
       /** @param {import("../../docs/app/charts.js").StepEvent} event */
       step(event) { prepare?.step(event); },
-      /** @param {string} text */
-      fail(text) {
-        view.prep.failed.push(text);
-        prepare?.end({ failed: text });
-      },
     },
   };
   const nav = createNavigation({
@@ -350,13 +343,46 @@ describe("the navigation runners", () => {
   });
 
   test("a failed chart search marks the popup's step failed with the readout's reason", async () => {
-    const { view, page } = setup({ failQuartet: true });
+    const root = document.createElement("div");
+    root.className = "hifuku-app";
+    document.body.append(root);
+    const prepare = createPrepare(root, { settings: createSettings(null), keptItems: () => ["settings"],
+      palette: () => "#000" });
+    const { view, page } = setup({ failQuartet: true, prepare });
     view.selected = "quartet";
     page.dispatch({ type: "OPEN_DATA", files: X, key: null });
     await until(() => page.state.data !== "building");
     expect(view.prep.opened).toEqual([null]);
-    expect(view.prep.failed).toEqual(["The chart search failed: the quartet build failed"]);
+    expect(page.state.prep).toMatchObject({ probe: "skipped",
+      reason: "The chart search failed: the quartet build failed" });
+    const dialog = /** @type {HTMLDialogElement} */ (root.querySelector("dialog.prep"));
+    expect(dialog.querySelector('[data-step="data"] .prep-result')?.textContent)
+      .toBe("The chart search failed: the quartet build failed");
+    expect(dialog.open).toBe(true);
     expect(page.state).toMatchObject({ data: "empty", target: null });
+  });
+
+  test("a fallback onto a branch-score framework that the store holds closes the popup", async () => {
+    const root = document.createElement("div");
+    root.className = "hifuku-app";
+    document.body.append(root);
+    const prepare = createPrepare(root, { settings: createSettings(null), keptItems: () => ["settings"],
+      palette: () => "#000" });
+    const s = setup({ noQuartetChart: true, prepare });
+    await s.open(X);
+    const held = /** @type {string} */ (s.nav.shown?.dataset);
+    await s.open(Y);
+    expect(s.builds).toEqual(["branch_score", "branch_score"]);
+    const dialog = /** @type {HTMLDialogElement} */ (root.querySelector("dialog.prep"));
+    // A go to X under the quartet metric finds no usable chart.  The store
+    // holds the branch-score base of X, so no second chart search runs.
+    s.page.dispatch({ type: "SELECT", address: { dataset: held, metric: "quartet", gene: "", chart: "" } });
+    await until(() => s.page.state.target === null);
+    expect(s.builds).toEqual(["branch_score", "branch_score", "quartet"]);
+    expect(s.view.prep.opened).toEqual([null, null, null]);
+    expect(s.nav.shown).toMatchObject({ dataset: held, metric: "branch_score" });
+    expect(s.page.state.prep).toBeNull();
+    expect(dialog.open).toBe(false);
   });
 
   test("a return to a kept survey builds nothing, opens nothing and asks for no tree", async () => {

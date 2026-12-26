@@ -61,7 +61,9 @@ import { controlsFor } from "./controls.js";
  * a probe that is done: the walker count, whether a measurement that the
  * page kept gave it with no timed pass, and whether the run settings state
  * it, in which case it is not a measurement.  reason tells why a probe
- * failed.  While the probe runs, the page takes no action of the reader.
+ * failed, or why the chart search or the show failed when the failure
+ * gives a reason.  While the probe runs, the page takes no action of the
+ * reader.
  * @typedef {{steps: PrepStep[], fallback: boolean, probe: "waiting"|"running"|"done"|"failed"|"skipped",
  *   walkers: number|null, cached: boolean, stated: boolean, reason: string|null}} Prep
  */
@@ -76,9 +78,11 @@ import { controlsFor } from "./controls.js";
  * address, for example when the data set is open already.  BUILT has
  * searched true when a chart search made the base framework, and false
  * when the store held it already.  BUILD_FAILED has noChart true when the
- * chart search found no usable chart.  PROBED comes from the probe runner
- * with the walker count of the address, cached true when a measurement that
- * the page kept gave it, and stated true when the run settings state it.
+ * chart search found no usable chart.  BUILD_FAILED and SHOW_FAILED have
+ * the reason of the failure when the go gives one.  PROBED comes from the
+ * probe runner with the walker count of the address, cached true when a
+ * measurement that the page kept gave it, and stated true when the run
+ * settings state it.
  * PROBE_FAILED comes when the probe fails, with the reason.
  * @typedef {{type: "PRIMARY"} | {type: "RESTART"} | {type: "SELECT", address: Address}
  *   | {type: "OPEN_DATA", files: DataFiles, key: string|null} | {type: "DATA_OPENED", address: Address|null}
@@ -89,8 +93,9 @@ import { controlsFor } from "./controls.js";
  *       why: "paused"|"halted"|"budget"|"other"}
  *   | {type: "LEG_FAILED", leg: number} | {type: "SAVED", leg: number, saved: boolean}
  *   | {type: "SAVE_FAILED", leg: number} | {type: "BUILT", address: Address, searched: boolean}
- *   | {type: "BUILD_FAILED", noChart?: boolean}
- *   | {type: "SHOWN", address: Address, phase: ShownPhase} | {type: "SHOW_FAILED"} | {type: "TREE", leg: number}
+ *   | {type: "BUILD_FAILED", noChart?: boolean, reason?: string}
+ *   | {type: "SHOWN", address: Address, phase: ShownPhase} | {type: "SHOW_FAILED", reason?: string}
+ *   | {type: "TREE", leg: number}
  *   | {type: "PROBED", address: Address, walkers: number, cached: boolean, stated?: boolean}
  *   | {type: "PROBE_FAILED", address: Address, reason: string}
  *   | {type: "DEVICE_LOST"}} PageEvent
@@ -158,6 +163,9 @@ const RUN_STATE = { none: "ready", opening: "opening", running: "running", stopp
  * @type {readonly PrepStep[]}
  */
 export const PREP_STEPS = Object.freeze(["data", "trees", "pairs", "placement", "probe"]);
+
+/** The reason of a walker probe whose result is for an address that is not the address shown. */
+export const PROBE_ADDRESS_CHANGED = "the address shown changed during the walker probe";
 
 /**
  * The state of the page before it holds data.
@@ -497,13 +505,14 @@ const dataOpened = (state, event) => {
  * goes back to its state before the go, and the address shown before
  * shows again.  The page shows its survey again from the store, so an
  * ended entry is then a kept entry that the page shows.  The walker probe
- * of a failed chart search does not run.
- * @param {PageState} state
+ * of a failed chart search does not run, and its preparation keeps the
+ * reason of the failure, when the go gives one.
+ * @param {PageState} state @param {string} [reason]
  * @returns {Step}
  */
-const goBack = (state) => to(state, { data: state.shown === null ? "empty" : "held", target: null,
+const goBack = (state, reason) => to(state, { data: state.shown === null ? "empty" : "held", target: null,
   entry: state.entry === "ended" ? "kept" : state.entry,
-  prep: state.prep?.probe === "waiting" ? { ...state.prep, probe: "skipped" } : state.prep },
+  prep: state.prep?.probe === "waiting" ? { ...state.prep, probe: "skipped", reason: reason ?? null } : state.prep },
 state.shown === null ? [] : [{ kind: "restore", address: state.shown }]);
 
 /**
@@ -525,7 +534,7 @@ const buildFailed = (state, event) => {
     const address = { dataset: target.dataset, metric: "branch_score", gene: "", chart: "" };
     return to(state, { target: address, prep: { ...newPrep(), fallback: true } }, [{ kind: "build", address }]);
   }
-  return goBack(state);
+  return goBack(state, event.reason);
 };
 
 /**
@@ -545,13 +554,15 @@ const shown = (state, event) => {
 };
 
 /**
- * The end of the walker probe of the address shown.  A result of another
- * address, or with no probe under way, changes nothing.
+ * The end of the walker probe of the address shown.  A result with no
+ * probe under way changes nothing.  A result of another address ends the
+ * probe as failed, so that the page does not stay busy.
  * @param {PageState} state @param {Address} address @param {Partial<Prep>} result
  * @returns {Step|null}
  */
-const probed = (state, address, result) => (state.prep?.probe !== "running" || !same(state.shown, address) ? null
-  : to(state, { prep: { ...state.prep, ...result } }));
+const probed = (state, address, result) => (state.prep?.probe !== "running" ? null
+  : to(state, { prep: { ...state.prep,
+    ...(same(state.shown, address) ? result : { probe: "failed", reason: PROBE_ADDRESS_CHANGED }) } }));
 
 /** @type {Record<ShownPhase, PageState["stop"]>} */
 const STOP_OF = { none: null, keptPaused: "paused", keptFinished: "finished", readonly: null, ended: null };
@@ -577,8 +588,8 @@ const ANY = {
   PROBED: (state, event) => probed(state, event.address,
     { probe: "done", walkers: event.walkers, cached: event.cached, stated: event.stated ?? false }),
   PROBE_FAILED: (state, event) => probed(state, event.address, { probe: "failed", reason: event.reason }),
-  SHOW_FAILED: (state) => (state.target === null || state.data !== "held" || LIVE.has(state.survey) ? null
-    : goBack(state)),
+  SHOW_FAILED: (state, event) => (state.target === null || state.data !== "held" || LIVE.has(state.survey) ? null
+    : goBack(state, event.reason)),
   // The tree worker answers in the order of the requests, so each reply of
   // the live leg is the newest.
   TREE: (state) => (state.tree === "asked" || state.tree === "drawn" ? to(state, { tree: "drawn" }) : null),

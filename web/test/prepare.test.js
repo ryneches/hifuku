@@ -4,7 +4,7 @@
 // keep choice that closes the popup, and Escape before the end.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { PREP_STEPS } from "../../docs/app/lifecycle.js";
-import { createPrepare, PREP_CLOSE_MS } from "../../docs/app/prepare.js";
+import { createPrepare, PREP_CLOSE_MS, PREP_STOPPED_TEXT } from "../../docs/app/prepare.js";
 import { createSettings } from "../../docs/app/settings.js";
 
 /** @typedef {import("../../docs/app/lifecycle.js").Prep} Prep */
@@ -271,6 +271,55 @@ describe("the steps that run again", () => {
     // A search with no fallback shows no note.
     prepare.open(PREP_STEPS);
     expect(dialog.querySelector(".prep-note")).toBeNull();
+  });
+
+  test("a failed chart search in the page state marks the step that runs with its reason", () => {
+    const { prepare, steps, buttons } = setup();
+    prepare.open(PREP_STEPS);
+    prepare.step({ kind: "data", files: 3, genes: 3 });
+    prepare.step({ kind: "pool", labels: ["g1", "g2", "g3"], taxa: 5 });
+    prepare.track(prepAt("skipped", { reason: "The chart search failed: the worker stopped" }));
+    expect(steps()).toMatchObject({ pairs: "failed: The chart search failed: the worker stopped",
+      probe: "waiting: " });
+    expect(buttons()).toEqual(["Close"]);
+  });
+
+  test("a show that fails after the chart search gives its reason in a line of its own", () => {
+    const { prepare, dialog, steps, buttons } = setup();
+    prepare.open(PREP_STEPS);
+    search(prepare);
+    prepare.track(prepAt("skipped", { reason: "The page could not show the chart" }));
+    // No step runs, so the reason is not on the step of the walker probe.
+    expect(steps()).toMatchObject({ placement: "done: 1 chart chosen of 1", probe: "waiting: " });
+    const line = /** @type {HTMLElement} */ (dialog.querySelector(".prep-failure"));
+    expect(line.hidden).toBe(false);
+    expect(line.textContent).toBe("The page could not show the chart");
+    expect(buttons()).toEqual(["Close"]);
+    // A failure with no reason gives a line that points to the readout.
+    const bare = setup();
+    bare.prepare.open(PREP_STEPS);
+    search(bare.prepare);
+    bare.prepare.track(prepAt("skipped"));
+    expect(bare.dialog.querySelector(".prep-failure")?.textContent).toBe(PREP_STOPPED_TEXT);
+    expect(bare.buttons()).toEqual(["Close"]);
+    // The next chart search starts with no failure line.
+    bare.prepare.open(PREP_STEPS);
+    expect(/** @type {HTMLElement} */ (bare.dialog.querySelector(".prep-failure")).hidden).toBe(true);
+  });
+
+  test("a page state that holds no preparation while the steps run closes the popup", () => {
+    // The page goes to a branch-score framework that the store holds after a
+    // quartet search with no usable chart, so no chart search runs.
+    const { prepare, dialog, steps } = setup();
+    prepare.open(PREP_STEPS);
+    prepare.step({ kind: "data", files: 3, genes: 3 });
+    prepare.track(prepAt("waiting"));
+    prepare.track(null);
+    expect(dialog.open).toBe(false);
+    // The steps that come late change nothing.
+    prepare.track(prepAt("done", { walkers: 64 }));
+    expect(steps().probe).toBe("waiting: ");
+    expect(dialog.open).toBe(false);
   });
 
   test("a preparation that the popup did not open for changes nothing", () => {
