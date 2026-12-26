@@ -195,6 +195,12 @@
 .hifuku-app .empty-state.listing .empty-examples { display: grid; position: absolute; top: calc(100% + 0.3rem);
   left: 50%; transform: translateX(-50%); z-index: 5; min-width: 16rem; padding: 0.3rem 0;
   background: var(--md-default-bg-color); border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); }
+/* In the sheet layout the canvas is short and the sheet lies below it, over
+   anything that leaves the canvas.  The list opens above its button, over
+   the welcome, and the empty state scrolls when its content is taller than
+   the canvas. */
+.hifuku-app[data-layout="sheet"].empty .empty-state { overflow-y: auto; align-content: safe center; }
+.hifuku-app[data-layout="sheet"] .empty-state.listing .empty-examples { top: auto; bottom: calc(100% + 0.3rem); }
 .hifuku-app .empty-examples button { font: inherit; font-size: 0.75rem; text-align: left; padding: 0.5rem 0.9rem;
   border: 0; background: none; cursor: pointer; color: var(--md-default-fg-color); }
 .hifuku-app .empty-examples button:hover { background: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent); }
