@@ -1,50 +1,409 @@
 # The Quartet Metric
 
-Hifuku has two tree metrics for its charts. The quartet Jensen-Shannon
-metric is the default. The branch-score metric
-([Section 3](index.md#3-the-distance-between-trees) of the theory overview) is the
-second. The quartet metric is built on quartets of taxa, it uses
-both the topology and the relative branch lengths of a tree, and it has the
-form of an entropy. Smith (2022) compares topological tree distances on the
-tree spaces of 128 data sets. The Robinson-Foulds distance performs poorly in
-most of his tests. The Euclidean vector distances that he tests (the path,
-Kendall-Colijn and split size vector distances, all topological) map with
-little distortion because they discard information about the relationships.
-He recommends the quartet and the information-theoretic distances. Smith
-states that he does not consider distances that use branch lengths, so his
-study does not evaluate the branch score or this metric as such. The quartet
-metric takes its topological part from the quartet comparison that he
-recommends, and adds the relative branch lengths of each tree.
+A Hifuku chart needs a distance between trees for two jobs. During a survey,
+the distance from each walker's tree to the three anchor trees of a chart sets
+the walker's place on the chart, and so its niche. After a survey, the
+distances between stored trees feed ordination and the measures of a mapping.
+Hifuku has two such distances. The quartet Jensen-Shannon metric, described
+here, is the default. The branch-score metric
+([Section 3](index.md#3-the-distance-between-trees) of the theory overview) is
+the other.
 
-A framework selects the metric with `metric` in its plan, and `hifuku run`
-and `hifuku charts` with `--metric quartet` or `--metric branch_score`. A
-stored file that names no metric is a branch-score file. The quartet metric
-does the
-same two jobs as the branch score. During a survey it gives the distance from
-each walker's tree to the three anchors of a chart, which sets the walker's
-place on the chart and so its niche. After a survey it gives distances between
-stored trees, for ordination and for the measures of a mapping. The results
-of the branch score do not change.
-
-This page gives the definition, the scale, the quality and its floor, the
-quartet sample and its size for each gene, and the precision. Each relation is
-derived in a script in `docs/theory/algebra/`, linked below. The measurements
-behind the design choices, and a survey of the *Nucleocytoviricota* core genes
-with each metric, are in the study
+The quartet metric compares two trees through their quartets, the subtrees
+that they induce on four taxa. It uses both the topology of each tree and the
+lengths of its internal edges relative to the tree's own scale, and it
+compares the two trees with a divergence from information theory. Sections 1
+to 4 give the idea, the definition, the properties of the distance and the
+meaning of its parts. Section 5 sets the scale that lets genes share a chart,
+and Section 6 places the metric among other distances between trees. Sections
+7 to 9 cover the error of a distance computed on a sample of quartets, the
+rounding error, and the implementation. Each relation on this page is derived
+in a SymPy script in `docs/theory/algebra/`, listed at the end. The
+measurements behind the design choices, and a survey of the
+*Nucleocytoviricota* core genes with each metric, are in the study
 [`quartet-metric`](../studies/quartet-metric/README.md).
 
-## 1. Definition
+## 1. The idea
 
-### 1.1 The quartet column of a tree
+A quartet is a set of four taxa. An unrooted tree restricted to four taxa
+$\{a, b, c, d\}$ has one of three resolved shapes, written $ab|cd$, $ac|bd$
+and $ad|bc$: the internal edge of the restricted tree separates one pair from
+the other. Quartets are the smallest sets of taxa that carry information about
+branching order, since three taxa have only one unrooted tree. A binary tree
+is determined by the shapes of its quartets. Estabrook, McMorris and Meacham
+(1985) used this to compare two trees: their quartet distance counts the
+quartets that the two trees resolve differently.
 
-Four taxa $q = \{a, b, c, d\}$ induce in a tree $T$ a quartet tree with one
-central edge and four pendant edges. The quartet has one of three resolved
-types, $ab|cd$, $ac|bd$ or $ad|bc$ (Estabrook et al. 1985), and a central
-length $c_q$: the sum of the lengths of the edges of $T$ on the path between
-the two pairs. Its pendant length $p_q$ is the sum of the lengths of the other
-edges of the quartet tree. A quartet with $c_q = 0$ is unresolved, and needs
-no special case.
+That count treats every quartet as all or nothing. A quartet whose shape rests
+on an internal path of almost zero length counts as much as one whose shape
+rests on a long path. When a nearest-neighbor interchange moves a short edge,
+the count jumps, although the two trees differ by very little. The quartet
+metric replaces the one shape of each quartet with a probability distribution
+over its three shapes. The distribution is almost certain of the tree's shape
+when the quartet's internal path is long compared with the tree's own scale.
+It is uniform when the path has length zero. Two trees are compared quartet by
+quartet, by how far apart their two distributions are, and the result is
+averaged over the quartets.
 
+!!! figure "The quartet metric on one quartet"
+
+    ![Four panels: an eight-taxon tree with one quartet highlighted and its quartet tree; a triangle of the three quartet types with the path of a distribution from the center to one corner; the path of an interchange through the center of the triangle; and the curves of f(x) and of the Fisher information, which peaks at x*](figures/quartet-metric-concept.png){ loading=lazy }
+
+    (a) The quartet $\{a, b, c, e\}$ of an eight-taxon tree and the quartet
+    tree it induces: central path in blue, pendant paths in dark gray.
+    (b) The distribution of the quartet over its three types. Each corner is
+    one type and the center is the uniform distribution of an unresolved
+    quartet. As the scaled length $x$ grows, the distribution moves from the
+    center toward the corner of the tree's type. The two points are the tree
+    of (a) and its neighbor across the central edge. (c) A nearest-neighbor
+    interchange across the central edge: the distribution moves in to the
+    center as the edge shrinks, and out along another spoke as it grows in the
+    new topology. (d) $f(x)$, and the Fisher information with respect to
+    $\ln x$, largest at $x^*$. This triangle is the space of one quartet's
+    distribution, not the anchor triangle of a chart. Drawn by
+    `studies/quartet-metric/draw_concept.py`.
+
+Three properties follow from this construction, and Section 3 states them
+exactly. The distance changes continuously through an interchange, as panel
+(c) shows. When every internal path is long, the distance reduces to the
+quartet distance of Estabrook and colleagues. A tree whose edges are all
+multiplied by one factor has distance zero from the original tree, because
+each length is read relative to its own tree.
+
+## 2. Definition
+
+### 2.1 Central and pendant lengths
+
+In a tree $T$, the paths that join four taxa $q = \{a, b, c, d\}$ form a
+subtree, the quartet tree of $q$. It has one central path and four pendant
+paths. When the type is $ab|cd$, the central path joins the point where the
+paths from $a$ and $b$ meet to the point where the paths from $c$ and $d$
+meet. The central length $c_q$ is the sum of the lengths of the edges of $T$
+on the central path. The pendant length $p_q$ is the sum of the lengths of the
+edges on the four pendant paths. A quartet with $c_q = 0$ is unresolved. It
+needs no special case.
+
+### 2.2 The scaled length
+
+The metric reads each central length relative to the lengths of its own tree:
+
+$$
+x_q = k_F \, \frac{c_q}{s_T}, \qquad
+s_T = \frac{1}{N} \sum_{q \in Q} (c_q + p_q),
+$$
+
+with $Q$ the sample of $N$ quartets and $s_T$ the mean total quartet length of
+$T$ over it. $s_T$ is computed again, exactly, at every evaluation on every
+engine. A global rescaling of $T$ changes no $x_q$, so it changes no distance
+from $T$. When every internal edge shrinks by one factor, each $x_q$ goes to 0
+and the tree goes continuously to the star tree. The constant $k_F$ belongs
+to the framework $F$ and is the same for all its genes (Section 5).
+
+### 2.3 The resolution mapping
+
+Each tree gives each quartet a distribution over its three types:
+
+$$
+\pi_T(q)[\tau_q] = f(x_q), \qquad
+\pi_T(q)[\text{each other type}] = \frac{1 - f(x_q)}{2}, \qquad
+f(x) = 1 - \tfrac{2}{3} e^{-x},
+$$
+
+with $\tau_q$ the type of $q$ in $T$. $f(0) = 1/3$, so an unresolved quartet
+has the uniform distribution, and $f$ rises strictly to 1 as $x$ grows.
+Section 4 gives the origin of this form and what the distribution does and
+does not mean.
+
+### 2.4 The Jensen-Shannon divergence and the distance
+
+The Kullback-Leibler divergence $D(P \,\|\, M) = \sum_i P_i \log_2 (P_i / M_i)$
+measures the information lost, in bits, when a distribution $M$ is used in
+place of $P$. It is not symmetric, and it is infinite when $M$ gives zero
+probability to an outcome that $P$ allows. Lin (1991) introduced a class of
+divergences built on the Shannon entropy that avoid both problems, and bounded
+them by the variational distance and by the probability of a
+misclassification. The Jensen-Shannon divergence is the member with equal
+weights. It is the mean divergence of the two distributions from their
+average:
+
+$$
+\mathrm{JSD}(P, R) = \tfrac{1}{2} D(P \,\|\, M) + \tfrac{1}{2} D(R \,\|\, M),
+\qquad M = \tfrac{1}{2}(P + R).
+$$
+
+In bits it lies in $[0, 1]$. It is 0 only when $P = R$, and 1 when the two
+distributions have no outcome in common. For two trees on one fixed sample $Q$,
+the squared shape distance is the mean divergence over the quartets:
+
+$$
+d^2_\text{shape}(T_1, T_2) = \frac{1}{N} \sum_{q \in Q}
+\mathrm{JSD}\big(\pi_{T_1}(q), \pi_{T_2}(q)\big).
+$$
+
+### 2.5 The rate term
+
+The shape distance ignores the overall scale of each tree. An optional term
+compares the scales:
+
+$$
+H^2 = 1 - \frac{2\sqrt{s_{T_1} s_{T_2}}}{s_{T_1} + s_{T_2}}, \qquad
+d^2 = (1 - \rho)\, d^2_\text{shape} + \rho\, H^2 .
+$$
+
+Hellinger (1909), in a study of quadratic forms in infinitely many variables,
+introduced the integral from which the Hellinger distance between probability
+distributions takes its name. $H^2$ is the squared Hellinger distance between
+two exponential distributions with means $s_{T_1}$ and $s_{T_2}$. It depends
+only on their ratio, is at most 1, and embeds in a Hilbert space, so the
+mixture keeps the properties of Section 3. The branch lengths of Hifuku are
+substitutions per site, so $s_T$ is a rate per site and is not divided by the
+alignment length. $\rho$ is set by the user, with default 0 (`QUARTET_RHO`).
+The two terms have different scales, so $\rho$ is not the importance of the
+rate.
+
+## 3. Properties
+
+### 3.1 A pseudometric on trees
+
+A metric $d$ on a set obeys four axioms: $d(x, y) \ge 0$; $d(x, y) = 0$ only
+when $x = y$; $d(x, y) = d(y, x)$; and $d(x, z) \le d(x, y) + d(y, z)$. A
+pseudometric obeys all of them except the second: it can give distance zero
+to two distinct objects. A pseudometric is a metric on the classes of objects
+that it cannot separate.
+
+The quartet distance is a pseudometric on trees, on every sample, the
+exhaustive one included. It is a metric on the classes of trees that have the
+same type and the same $x_q$ on every quartet of the sample. Two distinct
+trees can share a class for two reasons, and the two reasons differ greatly in
+how often they matter.
+
+The first reason is part of the construction. Every central path consists of
+internal edges, so the leaf edges enter the distance only through $s_T$, and
+there only through their weighted total $\sum_i (n_i / N)\, l_i$, with $n_i$
+the number of sampled quartets that contain leaf $i$. The internal edges enter
+only relative to $s_T$. Two trees of one topology have distance zero when
+their leaf edges differ but keep that weighted total, or when their internal
+edges are multiplied by one factor $\lambda$ and their leaf edges change so
+that $s_T$ is also multiplied by $\lambda$. A binary tree on $n$ taxa has
+$2n - 3$ edge lengths, and on the exhaustive sample the shape distance sees
+$n - 3$ independent combinations of them. Around every tree there is a family
+of dimension $n$ of trees at distance zero from it. Two trees drawn
+independently from a continuous distribution fall in one family with
+probability zero, but every tree has such a family. On a chart, the trees of
+one family share a position and so a niche, and the archive keeps the one
+with the highest likelihood. The chart thus places trees by the shape and the
+relative internal lengths, and selection within a niche chooses among the
+leaf-edge lengths. The rate term separates trees with different $s_T$. It
+separates a global rescaling, and it does not separate a change of leaf edges
+that keeps $s_T$.
+
+The second reason comes from sampling. A nearest-neighbor interchange across
+an internal edge whose four subtrees hold $a$, $b$, $c$ and $e$ taxa changes
+the type of the $K = abce$ quartets that take one taxon from each subtree. A
+uniform sample of $N$ of the $Q$ quartets misses all of them with probability
+at most $(1 - K/Q)^N$. The smallest interchange, with three subtrees of one
+taxon, has $K = m - 3$ among $m$ taxa. In the `ncldv_markers` example each
+gene has 49 taxa, so $Q = 211{,}876$, and the placement samples hold 6,088 to
+12,518 quartets. A sample of that size misses every changed type of the
+smallest interchange with probability 0.27 to 0.066, and a sample of
+`QUARTET_N` = 16,384 quartets with probability 0.029. A missed change of type
+does not leave the distance at zero. The interchanged edge splits some
+quartets two and two before the interchange but not after, or after but not
+before. It moves onto or off the central path of each of those quartets, and
+of no other quartet. For the smallest
+interchange there are $(m - 3)(m - 4)$ such quartets, $m - 4$ times as many as
+the changed types. With all edge lengths held, a sample of the example's size
+misses both groups with probability below $10^{-26}$. A sample therefore sees
+nearly every interchange. It can see the interchange of a short edge as a
+change of length only, and the distance it reports then goes to zero with the
+length of that edge, as the distance of the exhaustive sample does.
+
+### 3.2 Embedding in Euclidean space
+
+Endres and Schindelin (2003) sought a metric on probability distributions
+that is bounded and has an information-theoretic meaning. They proved that
+the square root of the Jensen-Shannon divergence obeys the triangle
+inequality, and so is a metric. Fuglede and Topsøe (2004) showed more: the
+square root of the divergence embeds isometrically in a Hilbert space. Each
+tree on a fixed sample gives one point of that space for each quartet, and
+$d_\text{shape}$ is, up to the factor $1/\sqrt{N}$, the Euclidean norm of the
+difference of the two lists of points. So $d_\text{shape}$ also embeds in a
+Hilbert space, and so does the mixture with the rate term. Any finite set of
+trees compared on one sample is then realized exactly as a set of points in a
+Euclidean space, with trees of one class at one point.
+
+A walker and the three anchors of a chart are four points, and four points
+need three dimensions. The chart shows the projection of the walker onto the
+plane of the anchors, and reports the height above that plane as the
+out-of-plane residual. A principal component plot reports the variance that
+its two axes leave out in the same way. Unlike a principal component plot, a
+chart does not choose its plane to hold the most variance: the anchors fix
+it.
+
+### 3.3 Limits and continuity
+
+When every quartet has a long central path compared with its tree's scale,
+each tree is in effect certain of every quartet. A quartet that the two trees
+resolve alike then contributes 0, and a quartet that they resolve differently
+contributes 1 bit, the divergence between two distributions with no outcome
+in common. The squared shape distance becomes the share of sampled quartets
+that the two trees resolve differently:
+
+$$
+\lim_{\text{all } x_q \to \infty} d^2_\text{shape}(T_1, T_2)
+= \frac{1}{N} \, \#\{q \in Q : \tau_{q}(T_1) \ne \tau_{q}(T_2)\}.
+$$
+
+On the exhaustive sample of two binary trees, this is the quartet distance of
+Estabrook and colleagues divided by the number of quartets. At the other
+extreme, when every internal edge of a tree goes to zero, each of its
+quartets goes to the uniform distribution and the tree goes to the star tree.
+Between the two, the distance is continuous in every edge length, also when a
+central length passes through zero at an interchange: the quartets whose type
+changes pass through the uniform distribution, as panel (c) of the figure
+shows.
+
+## 4. The meaning of the quartet distribution
+
+The form of $f$ is that of a known probability. Pamilo and Nei (1988) studied
+how often a gene tree differs from the species tree when ancestral lineages
+fail to coalesce within a short internal branch of the species tree. For three
+species and an internal branch of length $T$ in units of $2N$ generations,
+the gene tree matches the species tree with probability $1 - \tfrac{2}{3}
+e^{-T}$, and has each of the two other shapes with probability
+$\tfrac{1}{3} e^{-T}$. Allman, Degnan and Rhodes (2010) studied which features
+of a species tree can be recovered from the distribution of unrooted gene
+trees under this multispecies coalescent model. For a quartet whose internal
+branch has length $x$ in coalescent units, the unrooted gene tree has the
+species tree's shape with probability $1 - \tfrac{2}{3} e^{-x}$, and an
+unresolved species quartet gives each shape probability $\tfrac{1}{3}$.
+Sayyari and Mirarab (2016) used the same relation in ASTRAL to compute, for
+each branch of a species tree, a local posterior probability and a length in
+coalescent units from the frequencies of the three quartet shapes in a set of
+gene trees. Their length is the total length between the two internal nodes
+of the quartet, the same path as the central path of Section 2.1.
+
+The same form also follows from a substitution count under one idealization.
+Jukes and Cantor (1969) gave the simplest model of sequence change, in which
+every state changes to every other at one rate. Tavaré (1986) set out such
+models as continuous-time Markov chains, and the derivation uses his
+presentation. Read $x$ as the expected number of substitutions on the central
+path summed over the sites of an alignment. Under the Jukes-Cantor model no
+substitution falls on that path with probability $e^{-x}$. Assume that the
+alignment identifies the tree's type when at least one substitution falls on
+the path, and that the three types are equally probable when none does. Then
+the tree's type has probability $e^{-x}/3 + (1 - e^{-x}) = f(x)$. The
+assumption ignores substitutions on the central path that later changes hide,
+and parallel changes that mimic a wrong type.
+
+Hifuku reads $x$ in neither way. Its $x_q$ is a ratio of lengths within one
+tree, so it is neither a length in coalescent units nor a count of
+substitutions. $\pi_T(q)$ is therefore a constructed representation of how
+firmly $T$ resolves $q$ relative to its own scale. It is not a probability
+that the quartet is correct, a measure of support, or a frequency of gene
+trees, and $f$ is a declared mapping that the two readings motivate. What the
+metric needs from $f$ holds for every $x \ge 0$: $f(0) = 1/3$, $f$ rises
+strictly to 1, and the three entries sum to 1.
+
+## 5. Calibration across genes
+
+The genes of a framework have different rates, so their trees have different
+scales. $s_T$ removes the scale of each tree, but the ratio of central to
+total length also differs between genes. One constant, the same for every
+gene, puts the anchor trees of all genes in the part of $f$ where a change of
+length moves the distribution most:
+
+$$
+k_F = x^* \, r_F, \qquad
+r_F = \Big( \prod_{A} \frac{s_A}{\bar c_A} \Big)^{1/|A|},
+$$
+
+with $r_F$ the geometric mean, over the anchor tree $A$ of every gene of the
+framework $F$, each on its own sample, of the ratio of its mean total quartet
+length $s_A$ to its mean central length $\bar c_A$.
+
+The Fisher information of a family of distributions with a parameter
+$\theta$ is the expected square of the rate at which the log-probability of an
+outcome changes with $\theta$. It measures how far a small change of $\theta$
+moves the distribution, in the sense of the Kullback-Leibler divergence. Taken
+with respect to $\ln x$, it measures the effect of a relative change of
+length. $x^* = 1.7737\ldots$ (`hifuku.precision.QUARTET_X_STAR`) is the value
+of $x$ at which the Fisher information of the quartet distribution with
+respect to $\ln x$ is largest (panel (d) of the figure). It is the positive
+root of $(x - 2) e^x + 4/3 = 0$, which is $2 + W_0(-4 / (3 e^2))$, with $W_0$
+the principal branch of the Lambert $W$ function. With $k_F$, a quartet of an
+anchor at its mean central length sits near $x^*$. $k_F$ is computed once,
+when the framework is built and before the chart search, and is stored in the
+framework and its digest. A framework with an anchor of $\bar c_A = 0$ is
+refused. The denominator $s_T$, the geometric mean and the choice of $x^*$ are
+declared choices, and the derivation says so.
+
+## 6. The metric among tree distances
+
+The quartet metric combines three established ideas: the quartet as the unit
+of comparison, the use of branch lengths, and the comparison of probability
+distributions by a divergence. Each has a literature, and the metric relates
+to each differently.
+
+**Quartets.** Estabrook, McMorris and Meacham (1985) compared undirected trees
+through their subtrees on four taxa, and defined the quartet distance as the
+count of quartets that two trees resolve differently. The quartet metric keeps
+their unit and reduces to their distance when every internal path is long
+(Section 3.3). Smith (2022) compared eight topological tree distances on the
+tree spaces of 128 data sets. The Robinson-Foulds distance, which counts the
+splits that one tree has and the other lacks, performed poorly in most of his
+tests. The path, Kendall-Colijn and split size vector distances map into two
+or three dimensions with little distortion, but he showed that they achieve
+this by discarding information about the relationships among taxa. He
+recommended the quartet distance and the clustering information distance, one
+of the information-theoretic generalizations of Robinson-Foulds that he had
+introduced earlier (Smith 2020), which score partial agreement between splits
+by the information they share. Smith states that he set aside distances that
+use branch lengths. The quartet metric is a response to that gap: it starts
+from the quartet comparison that he recommends, and adds the relative lengths
+of each tree.
+
+**Branch lengths.** Kuhner and Felsenstein (1994), in a simulation comparison
+of methods of tree estimation, measured accuracy with the branch score: the
+sum, over all splits of either tree, of the squared difference of the split's
+branch lengths in the two trees. A normalized form of it is the length term of
+Hifuku's other metric. Billera, Holmes and Vogtmann (2001) built a continuous space of trees,
+in which the internal edge lengths of each topology fill an orthant and the
+orthants of different topologies are joined along their faces. Both distances
+depend on absolute edge lengths, so trees of genes with different rates are
+far apart even when their shapes agree. The shape term of the quartet metric
+is invariant to global rescaling by design, and its rate term restores the
+scale only when the user asks for it. Kendall and Colijn (2016) represented a
+rooted tree by the vector of path lengths from the root to the most recent
+common ancestor of each pair of taxa, counted in edges, in branch length, or
+in a mixture set by a parameter $\lambda$, and compared trees by Euclidean
+distance. Their distance belongs to the class that Smith found maps with
+little distortion because it discards relationship information.
+
+**Divergences between distributions.** Garba, Nye and Boys (2018) compared
+trees as probability models: each tree with its substitution model gives a
+distribution on the columns of an alignment, and they compared these
+distributions by the Hellinger, Jensen-Shannon and Kullback-Leibler
+divergences, estimated by Monte Carlo simulation. Their distance goes to zero
+as one taxon's pendant edge grows, because that taxon's sequence becomes
+independent of the others. Garba, Nye, Lueg and Huckemann (2021) built wald
+space, a space of trees whose geometry is the Fisher information of those
+distributions on characters. Both works combine information theory with
+branch lengths, as the quartet metric does, but over a model of the whole
+tree in absolute lengths. The quartet metric applies a divergence quartet by
+quartet, to constructed distributions, and is invariant to the scale of each
+tree. The two constructions are blind to different things: their distance
+loses a taxon whose pendant edge saturates, and the quartet metric sees leaf
+edges only through $s_T$ (Section 3.1).
+
+The multispecies coalescent methods of Section 4 use the same distribution
+over three quartet shapes as a function of an internal length, to estimate a
+species tree and its support from gene trees. We found no published distance
+between trees that compares such distributions, quartet by quartet, with a
+divergence. The quartet metric uses the distribution in that way, as a
+representation and not as a model of the data.
+
+<!-- MOVE TO SECTION 9 -->
 The column of $q$ is found from bit values. Leaf $a$ has value 1, $b$ has 2,
 $c$ has 4 and $d$ has 8, every other leaf has 0, and an internal node has the
 bitwise OR of its children. The edge above a node is central when its value
@@ -56,96 +415,7 @@ cost of a column is then proportional to the depth of the four leaves, not to
 the size of the tree.
 A quartet drawn from a subset of the taxa of a tree has the same column in
 the tree restricted to that subset, so the column needs no masked leaves.
-
-### 1.2 The scale: $s_T$ and $k_F$
-
-The metric reads a central length relative to the lengths of its own tree:
-
-$$
-x_q = k_F \, \frac{c_q}{s_T}, \qquad
-s_T = \frac{1}{N} \sum_{q \in Q} (c_q + p_q),
-$$
-
-with $Q$ the sample of $N$ quartets and $s_T$ the mean total quartet length of
-$T$ over it. $s_T$ is computed again, exactly, at every evaluation on every
-engine. A global rescaling of $T$ does not change any $x_q$, so it does not
-change any distance from $T$. When every internal edge shrinks by one factor,
-each $x_q$ goes to 0 and the tree goes continuously to the star tree.
-
-The scale constant is
-
-$$
-k_F = x^* \, r_F, \qquad
-r_F = \Big( \prod_{A} \frac{s_A}{\bar c_A} \Big)^{1/|A|},
-$$
-
-with $r_F$ the geometric mean over the anchor tree $A$ of every gene of the
-framework $F$, each on its own sample, of the ratio of its mean total quartet
-length $s_A$ to its mean central length $\bar c_A$. $x^* = 1.7737\ldots$
-(`hifuku.precision.QUARTET_X_STAR`) is the value of $x$ at which the Fisher
-information of the quartet distribution with respect to $\ln x$ is largest, so
-where a relative change of length moves the distribution most. It is the
-positive root of $(x - 2) e^x + 4/3 = 0$, which is
-$2 + W_0(-4 / (3 e^2))$, with $W_0$ the principal branch of the Lambert $W$
-function. With $k_F$, a quartet of an
-anchor at its mean central length sits near $x^*$. $k_F$ is computed once,
-when the framework is built and before the chart search, and is stored in the
-framework and its digest. A framework with an anchor of $\bar c_A = 0$ is
-refused. The denominator $s_T$, the geometric mean and the choice of $x^*$ are
-declared choices, and the derivation says so.
-
-### 1.3 The resolution mapping
-
-Each tree gives each quartet a distribution over its three types:
-
-$$
-\pi_T(q)[\tau_q] = f(x_q), \qquad
-\pi_T(q)[\text{each other type}] = \frac{1 - f(x_q)}{2}, \qquad
-f(x) = 1 - \tfrac{2}{3} e^{-x}.
-$$
-
-$f(0) = 1/3$, so an unresolved quartet has the uniform distribution, and $f$
-goes to 1 as $x$ grows. When $x$ is read as a count of expected substitutions
-on the central path, the Jukes-Cantor model (Tavaré 1986) gives this form of
-$f$ under an idealization that the derivation states. The metric reads $x$ as
-the tree-scaled length, which counts no substitutions, so for the metric $f$
-is a declared mapping that this reading motivates. The distance is continuous
-in every edge length, also when a central length passes through zero at a
-nearest-neighbor interchange.
-
-### 1.4 The Jensen-Shannon divergence and the distance
-
-For two trees on one fixed sample $Q$,
-
-$$
-d^2_\text{shape}(T_1, T_2) = \frac{1}{N} \sum_{q \in Q}
-\mathrm{JSD}\big(\pi_{T_1}(q), \pi_{T_2}(q)\big),
-$$
-
-with the Jensen-Shannon divergence of Lin (1991), equal weights, in bits, so
-each term lies in $[0, 1]$. The square root of the divergence is a metric that
-embeds in a Hilbert space (Endres and Schindelin 2003; Fuglede and Topsøe
-2004), and so is the root of a mean over a fixed set of quartets. The distance
-is a metric for a fixed sample, and the distances among the trees compared on
-one sample embed in Euclidean space. So every anchor triangle and every
-placement on one sample is realizable in the plane.
-
-### 1.5 The rate term
-
-An optional term compares the overall rates of the two trees:
-
-$$
-H^2 = 1 - \frac{2\sqrt{s_{T_1} s_{T_2}}}{s_{T_1} + s_{T_2}}, \qquad
-d^2 = (1 - \rho)\, d^2_\text{shape} + \rho\, H^2 .
-$$
-
-$H^2$ is the squared Hellinger distance (Hellinger 1909) between two
-exponential distributions with means $s_{T_1}$ and $s_{T_2}$. It depends only
-on their ratio, is at most 1, and embeds in a Hilbert space, so the mixture is
-again a metric. The branch lengths of Hifuku are substitutions per site, so
-$s_T$ is a rate per site and is not divided by the alignment length. $\rho$ is
-set by the user, with default 0 (`QUARTET_RHO`). The two terms have different
-scales, so $\rho$ is not the importance of the rate.
+<!-- END MOVE -->
 
 ## 2. The quality and its Cantelli floor
 
