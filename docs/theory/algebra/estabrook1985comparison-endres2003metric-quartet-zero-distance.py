@@ -224,13 +224,53 @@ def count(kk):
 changed_type = [kk for kk in compositions if kk == (1, 1, 1, 1)]
 central_moves = [kk for kk in compositions
                  if kk != (1, 1, 1, 1) and ((kk[0] + kk[1] == 2) != (kk[0] + kk[2] == 2))]
-for kk in compositions:
-    before_c = le if kk[0] + kk[1] == 2 else 0
-    after_c = le if kk[0] + kk[2] == 2 else 0
-    if kk in central_moves:
-        assert sp.simplify(after_c - before_c) in (le, -le)
-    elif kk != (1, 1, 1, 1):
-        assert after_c == before_c
+
+# Check the rule on a tree with subtrees A = {a1, a2}, B = {b1},
+# C = {c1, c2}, D = {d1, d2}, every edge a free symbol, before and after the
+# interchange, over all 35 quartets.  The quartet columns are computed from
+# the paths, independently of the rule.
+side = {"a1": 0, "a2": 0, "b1": 1, "c1": 2, "c2": 2, "d1": 3, "d2": 3}
+inner = [("a1", "pA"), ("a2", "pA"), ("pA", "X"), ("c1", "pC"), ("c2", "pC"),
+         ("d1", "pD"), ("d2", "pD"), ("pD", "Y"), ("X", "Y")]
+before_edges = inner + [("b1", "X"), ("pC", "Y")]
+after_edges = inner + [("b1", "Y"), ("pC", "X")]
+# One symbol per edge.  A stem keeps its symbol when the interchange moves it
+# from one end of e to the other.
+stem = {"pA": "A", "b1": "B", "pC": "C", "pD": "D"}
+edge_sym = {}
+for u, v in before_edges + after_edges:
+    if (u, v) == ("X", "Y"):
+        edge_sym[(u, v)] = le
+    elif v in ("X", "Y"):
+        edge_sym[(u, v)] = sp.Symbol(f"stem_{stem[u]}", positive=True)
+    else:
+        edge_sym[(u, v)] = sp.Symbol(f"leaf_{u}", positive=True)
+assert len(set(edge_sym[e] for e in before_edges)) == len(before_edges)
+for kq in itertools.combinations(sorted(side), 4):
+    t0, c0, tot0 = quartet_column(before_edges, [edge_sym[e] for e in before_edges], kq)
+    t1, c1, tot1 = quartet_column(after_edges, [edge_sym[e] for e in after_edges], kq)
+    kk = tuple(sum(1 for x in kq if side[x] == s) for s in range(4))
+    pairs = lambda t: frozenset(map(frozenset, (t, set(kq) - set(t))))
+    assert (pairs(t0) != pairs(t1)) == (kk == (1, 1, 1, 1))
+    if kk == (1, 1, 1, 1):
+        continue
+    expected_dc = le * ((kk[0] + kk[2] == 2) - (kk[0] + kk[1] == 2))
+    assert sp.simplify(c1 - c0 - expected_dc) == 0
+    assert (kk in central_moves) == (expected_dc != 0)
+    # e lies on the quartet tree when it splits the quartet: the total length
+    # changes by le times the change of that indicator.
+    on0 = 1 <= kk[0] + kk[1] <= 3
+    on1 = 1 <= kk[0] + kk[2] <= 3
+    assert sp.simplify(tot1 - tot0 - le * (on1 - on0)) == 0
+
+# The change of s_T does not cancel the change of c_q.  Let the sample miss
+# every changed type, and hold a quartet whose central path does not contain
+# e (c unchanged, c > 0) and a quartet whose central path gains e.  Equal x on
+# the first needs s' = s, and then equal x on the second needs l_e = 0.
+c_u, c_m, s_, s2_ = sp.symbols("c_u c_m s s_new", positive=True)
+sol = sp.solve([sp.Eq(k * c_u / s_, k * c_u / s2_),
+                sp.Eq(k * c_m / s_, k * (c_m + le) / s2_)], [s2_, le], dict=True)
+assert sol == [{s2_: s_, le: 0}]
 
 K_type = sp.expand_func(sum(count(kk) for kk in changed_type))
 K_central = sp.expand_func(sum(count(kk) for kk in central_moves))

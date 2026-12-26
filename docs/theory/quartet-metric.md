@@ -65,10 +65,10 @@ averaged over the quartets.
 
 Three properties follow from this construction, and Section 3 states them
 exactly. The distance changes continuously through an interchange, as panel
-(c) shows. When every internal path is long, the distance reduces to the
-quartet distance of Estabrook and colleagues. A tree whose edges are all
-multiplied by one factor has distance zero from the original tree, because
-each length is read relative to its own tree.
+(c) shows. In the limit where every quartet is resolved with certainty, the
+distance reduces to the quartet distance of Estabrook and colleagues. And a
+tree whose edges are all multiplied by one factor has shape distance zero
+from the original tree, because each length is read relative to its own tree.
 
 ## 2. Definition
 
@@ -94,8 +94,8 @@ $$
 
 with $Q$ the sample of $N$ quartets and $s_T$ the mean total quartet length of
 $T$ over it. $s_T$ is computed again, exactly, at every evaluation on every
-engine. A global rescaling of $T$ changes no $x_q$, so it changes no distance
-from $T$. When every internal edge shrinks by one factor, each $x_q$ goes to 0
+engine. A global rescaling of $T$ changes no $x_q$, so it changes no shape
+distance from $T$ (the rate term of Section 2.5 does see it). When every internal edge shrinks by one factor, each $x_q$ goes to 0
 and the tree goes continuously to the star tree. The constant $k_F$ belongs
 to the framework $F$ and is the same for all its genes (Section 5).
 
@@ -120,10 +120,10 @@ The Kullback-Leibler divergence $D(P \,\|\, M) = \sum_i P_i \log_2 (P_i / M_i)$
 measures the information lost, in bits, when a distribution $M$ is used in
 place of $P$. It is not symmetric, and it is infinite when $M$ gives zero
 probability to an outcome that $P$ allows. Lin (1991) introduced a class of
-divergences built on the Shannon entropy that avoid both problems, and bounded
-them by the variational distance and by the probability of a
-misclassification. The Jensen-Shannon divergence is the member with equal
-weights. It is the mean divergence of the two distributions from their
+divergences built on the Shannon entropy that stay finite without that
+condition, and bounded them by the variational distance and by the
+probability of a misclassification. The Jensen-Shannon divergence is the
+symmetric member with equal weights, so it avoids both problems. It is the mean divergence of the two distributions from their
 average:
 
 $$
@@ -172,8 +172,10 @@ to two distinct objects. A pseudometric is a metric on the classes of objects
 that it cannot separate.
 
 The quartet distance is a pseudometric on trees, on every sample, the
-exhaustive one included. It is a metric on the classes of trees that have the
-same type and the same $x_q$ on every quartet of the sample. Two distinct
+exhaustive one included. It is a metric on the classes of trees that give
+every quartet of the sample the same distribution: the same $x_q$, and the
+same type wherever $x_q > 0$ (at $x_q = 0$ the distribution is uniform
+whatever the type). Two distinct
 trees can share a class for two reasons, and the two reasons differ greatly in
 how often they matter.
 
@@ -242,8 +244,11 @@ it.
 
 ### 3.3 Limits and continuity
 
-When every quartet has a long central path compared with its tree's scale,
-each tree is in effect certain of every quartet. A quartet that the two trees
+When every scaled length $x_q$ is large, each tree is in effect certain of
+every quartet. No tree reaches this regime by its shape alone: the mean of
+$c_q / s_T$ over the sample is below 1, so the mean $x_q$ is below $k_F$.
+The limit is formal, approached as $k_F$ grows, and it shows what the
+distance measures at its extreme. A quartet that the two trees
 resolve alike then contributes 0, and a quartet that they resolve differently
 contributes 1 bit, the divergence between two distributions with no outcome
 in common. The squared shape distance becomes the share of sampled quartets
@@ -348,12 +353,13 @@ to each differently.
 **Quartets.** Estabrook, McMorris and Meacham (1985) compared undirected trees
 through their subtrees on four taxa, and defined the quartet distance as the
 count of quartets that two trees resolve differently. The quartet metric keeps
-their unit and reduces to their distance when every internal path is long
-(Section 3.3). Smith (2022) compared eight topological tree distances on the
+their unit and reduces to their distance in the limit where every quartet is
+resolved with certainty (Section 3.3). Smith (2022) compared eight topological tree distances on the
 tree spaces of 128 data sets. The Robinson-Foulds distance, which counts the
 splits that one tree has and the other lacks, performed poorly in most of his
-tests. The path, Kendall-Colijn and split size vector distances map into two
-or three dimensions with little distortion, but he showed that they achieve
+tests. The path, Kendall-Colijn and split size vector distances, all in
+topological forms, map into two or three dimensions with little distortion,
+but he showed that they achieve
 this by discarding information about the relationships among taxa. He
 recommended the quartet distance and the clustering information distance, one
 of the information-theoretic generalizations of Robinson-Foulds that he had
@@ -377,18 +383,22 @@ scale only when the user asks for it. Kendall and Colijn (2016) represented a
 rooted tree by the vector of path lengths from the root to the most recent
 common ancestor of each pair of taxa, counted in edges, in branch length, or
 in a mixture set by a parameter $\lambda$, and compared trees by Euclidean
-distance. Their distance belongs to the class that Smith found maps with
-little distortion because it discards relationship information.
+distance. Smith tested its topological form, $\lambda = 0$, which discards
+branch lengths, and found that it maps with little distortion because it
+also discards relationship information. Its forms with branch lengths were
+outside his comparison.
 
 **Divergences between distributions.** Garba, Nye and Boys (2018) compared
 trees as probability models: each tree with its substitution model gives a
 distribution on the columns of an alignment, and they compared these
 distributions by the Hellinger, Jensen-Shannon and Kullback-Leibler
-divergences, estimated by Monte Carlo simulation. Their distance goes to zero
-as one taxon's pendant edge grows, because that taxon's sequence becomes
-independent of the others. Garba, Nye, Lueg and Huckemann (2021) built wald
-space, a space of trees whose geometry is the Fisher information of those
-distributions on characters. Both works combine information theory with
+divergences, estimated by Monte Carlo simulation. For two trees that differ
+only in the position of one taxon, their distance goes to zero as that
+taxon's pendant edge grows, because its sequence becomes independent of the
+others. Garba, Nye, Lueg and Huckemann (2021) built wald space, a space of
+trees with two related geometries: the Fisher information of those
+distributions on characters, and an analogous geometry from a Gaussian
+process on each tree. Both works combine information theory with
 branch lengths, as the quartet metric does, but over a model of the whole
 tree in absolute lengths. The quartet metric applies a divergence quartet by
 quartet, to constructed distributions, and is invariant to the scale of each
