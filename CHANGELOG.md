@@ -10,6 +10,15 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- A window on the browser page shows the preparation of a chart search.
+  It lists five steps (data, trees, anchor pairs, placement and the walker
+  probe) and draws the trees, the pairs and the charts as they come. At
+  the end it asks to keep the GPU measurements and the settings in the
+  browser. The answer is the only consent that the page asks for.
+- The browser page uses almost no CPU, GPU or storage at load. The walker
+  probe runs after the chart search, not at the first Illuminate. The page
+  is busy while the probe runs. The welcome window is removed, and its
+  steps show in the empty page.
 - The option `--metric` of `hifuku survey` and `hifuku framework write`. It
   has the same values and the same default as the option of `hifuku charts`.
 - When the quartet metric finds no usable chart, `hifuku charts` and

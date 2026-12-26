@@ -119,7 +119,12 @@ The page state has three regions:
 - **device**: `ok`, or `lost`. After a device loss, Illuminate, Resume,
   Continue and Restart are off, and kept surveys still show.
 - **data**: `empty`, `building` (the page reads data files or makes the
-  base framework of a data set and metric), or `held`.
+  base framework of a data set and metric), or `held`. The field `prep`
+  of the page state holds the preparation of a chart search, or null: the
+  steps `PREP_STEPS` (data, trees, pairs, placement, probe), whether the
+  quartet fallback made them run again, and the state of the walker probe
+  (`waiting`, `running`, `done`, `failed` or `skipped`) with its walker
+  count, its `cached` and `stated` flags and its failure reason.
 - **survey**: the phase of the survey at the address shown, with the
   spanning tree of its elites (`none`, `asked`, `drawn` or `stopped`).
   `asked` means that a request for a tree can be under way: the tree
@@ -157,6 +162,42 @@ under the branch score. The readout then tells the reader why. On the
 data set shown, the page shows the address shown again, and the readout
 says that the page stays on the branch score.
 
+**The preparation of a chart search.** Loading the page opens the device
+and runs the arithmetic check, and nothing heavier. The chart search and
+the walker probe wait for a data load. When a go to a data set makes the
+base framework with a chart search, the event `BUILT` has the field
+`searched` true, and the statechart starts a preparation (`prep`). When the
+store already holds the framework, `searched` is false, the page holds no
+preparation, and no popup and no probe follow. The walker probe runs after
+the chart search, when the first chart of the data set is shown: the event
+`SHOWN` of that address gives the effect `probe`. The probe runner
+(`runner.js`) fits the walker count for the gene shown, with
+`fitWalkerCount` of `backend.js`, which `Backend.open` also uses. It sends
+`PROBED` with the walker count and the flags `cached` (kept sweeps gave the
+count with no timed pass) and `stated` (the run settings state the count),
+or `PROBE_FAILED` with the reason. It sends one of the two on every path,
+also after a device loss. A failed probe leaves the page usable, and
+Illuminate then measures the walker count again. While the probe runs, the
+page is busy with the reason `probing`: it refuses the actions that a
+building page refuses, and the readout says to wait for the end of the
+probe. A failed chart search sets a waiting probe to `skipped`. The
+quartet fallback starts the preparation again (`fallback` true), and the
+probe waits again.
+
+The popup shows the preparation. `prepare.js` makes one modal dialog with
+the list of the steps, a keep area that asks to keep the GPU measurements
+and the settings, and the figure. It takes the step events of the build
+through the view `prep` of `navigation.js` (`open`, `step`, `fail`), and
+the state of the probe through `track(prep)` on each draw. `prepfigure.js`
+draws the figure on a canvas: the tree of each gene, the matrix of anchor
+pairs and the triples of the placement. It chooses a tier by the count of
+genes and the width of the canvas: labels on both edges, labels on the top
+edge, or a plain colored grid. Both modules read the state and send no
+event that changes the survey. The popup closes by itself when the reader
+has answered the keep choice earlier, and shows the keep area when the
+reader has not. Nothing goes to browser storage until the reader presses
+Keep (`settings.js`).
+
 **The leg rule.** Each open of a backend, and each Continue, starts a new
 leg, with a new id. A Resume goes on in the same leg. Every
 event of a leg carries its id. The statechart drops an event whose id is
@@ -175,7 +216,7 @@ Each effect runs in one module:
 
 | Effects | Runner |
 |---|---|
-| `open`, `run`, `askPause`, `resume`, `leave`, `saveAndRelease`, `release` | `runner.js` |
+| `open`, `run`, `askPause`, `resume`, `leave`, `saveAndRelease`, `release`, `probe` | `runner.js` |
 | `build`, `show`, `restore`, `keep`, `keepFailed`, `keepReadonly`, `goLive`, `loadData` | `navigation.js` |
 | `askTree`, `stopTree` | `tree.js` |
 | `notice` | `surveyview.js` |
@@ -186,7 +227,9 @@ The modules of the page lifecycle, and the one task of each:
 |---|---|
 | `lifecycle.js` | The statechart: the page state, the events, the effects and `transition` |
 | `page.js` | The page state and the dispatch, which runs each effect through its runner |
-| `runner.js` | The legs of a survey: open a backend, run the checkpoint loop (`driver.js`), pause, resume, leave, save and release |
+| `runner.js` | The legs of a survey: open a backend, run the checkpoint loop (`driver.js`), pause, resume, leave, save and release; the walker probe of a preparation |
+| `prepare.js` | The popup of the preparation: the steps, the keep area and the buttons |
+| `prepfigure.js` | The figure of the popup: the gene trees, the anchor-pair matrix and the triples |
 | `navigation.js` | The moves between addresses and data sets: build a base framework, go to an address, show a kept survey, keep a survey in the store and load data files |
 | `tree.js` | The minimum spanning tree of the elites, in a worker, and the quartet pair distances on the GPU |
 | `layout.js` | The wide and the sheet layouts, the menus, the dialogs and the chart's view |
