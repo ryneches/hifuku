@@ -62,14 +62,21 @@ import { anchorDistances, barycentricFromSquared, chartConstants, embedTriangle,
  */
 
 /**
- * @typedef {{kind: "data", genes: number, taxa: number, files: number}
+ * @typedef {{kind: "data", genes: number, files: number}
  *   | {kind: "tree", index: number, label: string, newick: string}
+ *   | {kind: "pool", labels: string[], taxa: number}
  *   | {kind: "pair", i: number, j: number, quality: number}
  *   | {kind: "triple", column: number, anchors: [number, number, number], quality: number}
  *   | {kind: "chosen", columns: number[]}} StepEvent
- *   A structured report of one step of the framework build: the data read,
- *   a gene's tree, an anchor pair measured, a triple of anchors measured, and
- *   the charts chosen.
+ *   A structured report of one step of the framework build: the data read
+ *   (genes is the count of candidate genes, files that decoded as text), a
+ *   gene's tree (index is its position among the trees built), the pool of
+ *   a chart search, an anchor pair measured, a triple of anchors measured,
+ *   and the charts chosen.  The pool event lists the labels of the genes
+ *   that the search measures, and its order is the indexing of every pair
+ *   and triple event that follows, until the next pool event (a search is
+ *   repeated when genes that no chart places are left out).  A view
+ *   matches trees to the pool by label.
  */
 
 /** The Euclidean distances between the rows of X. @param {number[][]} X */
@@ -472,7 +479,8 @@ function triplesOf(D, maxSweeps) {
 /**
  * chartTable under the quartet metric.
  * @param {Tree[]} trees @param {string[]} labels @param {QuartetSearchMetric} metric @param {Numerics} numerics
- * @param {(text: string) => void} progress @param {(event: StepEvent) => void} onStep
+ * @param {(text: string) => void} progress
+ * @param {(event: StepEvent) => void} onStep
  * @returns {ChartTable}
  */
 function quartetChartTable(trees, labels, metric, numerics, progress, onStep) {
@@ -675,7 +683,8 @@ export function selectCharts(table, options) {
  * charts.assign_genes: the least misfit, the first on a tie; a chart no gene
  * chose is left out.
  * @param {ChartTable} table @param {number[]} rows
- * @returns {{anchors: string[][], genes: string[][]}}
+ * @returns {{anchors: string[][], genes: string[][], columns: number[]}}
+ *   columns holds the table column of each chart kept
  */
 export function assignGenes(table, rows) {
   if (!rows.length) throw new Error("no charts were given to assign genes to");
@@ -692,5 +701,5 @@ export function assignGenes(table, rows) {
   });
   const chosen = [...placed].filter(([, names]) => names.length);
   return { anchors: chosen.map(([r]) => table.triples[r].map((i) => table.labels[i])),
-           genes: chosen.map(([, names]) => names) };
+           genes: chosen.map(([, names]) => names), columns: chosen.map(([r]) => r) };
 }

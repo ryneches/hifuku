@@ -3157,7 +3157,8 @@ function assignGenes(table2, rows) {
   const chosen = [...placed].filter(([, names]) => names.length);
   return {
     anchors: chosen.map(([r]) => table2.triples[r].map((i) => table2.labels[i])),
-    genes: chosen.map(([, names]) => names)
+    genes: chosen.map(([, names]) => names),
+    columns: chosen.map(([r]) => r)
   };
 }
 
@@ -3313,21 +3314,22 @@ async function buildFramework(files, defaults, { progress = () => {
   const trees = /* @__PURE__ */ new Map();
   let seqType = null;
   const labelsRead = Object.keys(texts);
+  onStep({ kind: "data", genes: labelsRead.length, files: files.length });
   for (const [k, label] of labelsRead.entries()) {
     progress(`Building the tree of ${label} (${k + 1} of ${labelsRead.length})...`);
     await breath();
     try {
       seqType ??= readAlignment(texts[label]).seqType;
       const tree = geneTree({ alignments: texts, constants }, label);
+      const index = trees.size;
       trees.set(label, tree);
-      onStep({ kind: "tree", index: k, label, newick: writeNewick(tree) });
+      onStep({ kind: "tree", index, label, newick: writeNewick(tree) });
     } catch (error) {
       failed.push({ label, reason: reasonOf(error) });
     }
   }
   const c = constants;
   const numerics = { maxSweeps: c.jacobi_max_sweeps, smacofIters: c.smacof_iters, smacofTol: c.smacof_tol };
-  let dataReported = false;
   const model = () => resolveModel(
     settings.model,
     /** @type {"DNA"|"AA"} */
@@ -3353,10 +3355,7 @@ async function buildFramework(files, defaults, { progress = () => {
     progress("Choosing the charts...");
     await breath();
     const taxa = frameworkTaxa(framework);
-    if (!dataReported) {
-      dataReported = true;
-      onStep({ kind: "data", genes: labels.length, taxa: taxa.length, files: files.length });
-    }
+    onStep({ kind: "pool", labels, taxa: taxa.length });
     const globalIndex = new Map(taxa.map((t, i) => [t, i]));
     const pool = labels.map((label) => (
       /** @type {Tree} */
@@ -3403,12 +3402,9 @@ async function buildFramework(files, defaults, { progress = () => {
       }
       continue;
     }
-    const { anchors, genes } = assignGenes(table2, rows);
+    const { anchors, genes, columns } = assignGenes(table2, rows);
     const chosen = anchors.map((a, i) => ({ index: i, anchors: a, label: a.join("+"), genes: genes[i] }));
-    onStep({ kind: "chosen", columns: chosen.map((chart) => (
-      /** @type {number} */
-      rows.find((r) => table2.triples[r].map((i) => table2.labels[i]).join("\0") === chart.anchors.join("\0"))
-    )) });
+    onStep({ kind: "chosen", columns });
     const check = { ...metricOptions, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min, maxSweeps: c.jacobi_max_sweeps };
     const warnings = metric === "quartet" ? sampleSizeWarnings(chosen, trees, fields.quartet, c, globalIndex) : [];
     progress("Taking the digests...");

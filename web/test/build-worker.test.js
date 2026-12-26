@@ -93,7 +93,7 @@ describe("the flag of no usable chart", () => {
     /** @type {string[]} */
     const kinds = [];
     await buildAside(SYNTHETIC, DEFAULTS, () => {}, "branch_score", (e) => kinds.push(e.kind));
-    expect(new Set(kinds)).toEqual(new Set(["data", "tree", "pair", "triple", "chosen"]));
+    expect(new Set(kinds)).toEqual(new Set(["data", "tree", "pool", "pair", "triple", "chosen"]));
   });
 
   test("a branch-score build on the page's thread rejects with a NoUsableChartError", async () => {
