@@ -83,12 +83,18 @@ const UNPLACED = "it does not fit any of the chosen charts";
  * out and listed in pool.failed with the reason, and the framework is built
  * again from the rest.  pool.warnings holds Python's warning for each gene
  * that needs more quartets than the cap on its chart at the default cell.
+ *
+ * onStep is given a structured event for the data read (once), each gene's
+ * tree, each anchor pair and each triple measured, and the charts chosen
+ * (the StepEvent of charts.js).  It reports the work and changes none of it.
  * @param {NamedBytes[]} files
  * @param {any} defaults  defaults.json
- * @param {{progress?: (text: string) => void, metric?: "branch_score"|"quartet"}} [options]
+ * @param {{progress?: (text: string) => void, onStep?: (event: import("./charts.js").StepEvent) => void,
+ *   metric?: "branch_score"|"quartet"}} [options]
  * @returns {Promise<any>}
  */
-export async function buildFramework(files, defaults, { progress = () => {}, metric = "branch_score" } = {}) {
+export async function buildFramework(files, defaults,
+  { progress = () => {}, onStep = () => {}, metric = "branch_score" } = {}) {
   if (metric !== "branch_score" && metric !== "quartet") throw new Error(`unknown tree metric ${metric}`);
   /** @type {Map<string, Uint8Array>} */
   const bytes = new Map();
@@ -122,13 +128,16 @@ export async function buildFramework(files, defaults, { progress = () => {}, met
     await breath();
     try {
       seqType ??= readAlignment(texts[label]).seqType;
-      trees.set(label, geneTree({ alignments: texts, constants }, label));
+      const tree = geneTree({ alignments: texts, constants }, label);
+      trees.set(label, tree);
+      onStep({ kind: "tree", index: k, label, newick: writeNewick(tree) });
     } catch (error) {
       failed.push({ label, reason: reasonOf(error) });
     }
   }
   const c = constants;
   const numerics = { maxSweeps: c.jacobi_max_sweeps, smacofIters: c.smacof_iters, smacofTol: c.smacof_tol };
+  let dataReported = false;
   const model = () => resolveModel(settings.model, /** @type {"DNA"|"AA"} */ (seqType)).label;
   for (;;) {
     const labels = [...trees.keys()];
@@ -145,6 +154,10 @@ export async function buildFramework(files, defaults, { progress = () => {}, met
     progress("Choosing the charts...");
     await breath();
     const taxa = frameworkTaxa(framework);
+    if (!dataReported) {
+      dataReported = true;
+      onStep({ kind: "data", genes: labels.length, taxa: taxa.length, files: files.length });
+    }
     const globalIndex = new Map(taxa.map((t, i) => [t, i]));
     const pool = labels.map((label) => /** @type {Tree} */ (trees.get(label)));
     const branchScore = { w: framework.metric_w, snap: c.anchor_snap, minShared: c.metric_min_shared_taxa, globalIndex };
@@ -162,10 +175,10 @@ export async function buildFramework(files, defaults, { progress = () => {}, met
       const search = { kind: /** @type {"quartet"} */ ("quartet"), globalIndex,
                        quartet: { ...metricOptions.quartet, delta: c.quartet_quality_delta,
                                   bins: c.quartet_floor_bins, minTaxa: c.quartet_min_taxa } };
-      table = chartTable(pool, labels, search, numerics, { progress });
+      table = chartTable(pool, labels, search, numerics, { progress, onStep });
       fields = { metric: "quartet", quartet };
     } else {
-      table = chartTable(pool, labels, branchScore, numerics);
+      table = chartTable(pool, labels, branchScore, numerics, { onStep });
     }
     const { rows } = selectCharts(table, { tol: c.selection_tol, qMin: c.anchor_q_min,
                                            bFracMin: c.b_frac_threshold, ...numerics });
@@ -181,6 +194,9 @@ export async function buildFramework(files, defaults, { progress = () => {}, met
     const { anchors, genes } = assignGenes(table, rows);
     /** @type {Chart[]} */
     const chosen = anchors.map((/** @type {string[]} */ a, i) => ({ index: i, anchors: a, label: a.join("+"), genes: genes[i] }));
+    // The table column of each chosen chart, in the order of the charts.
+    onStep({ kind: "chosen", columns: chosen.map((chart) => /** @type {number} */ (rows.find((r) =>
+      table.triples[r].map((/** @type {number} */ i) => table.labels[i]).join("\0") === chart.anchors.join("\0")))) });
     const check = { ...metricOptions, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min, maxSweeps: c.jacobi_max_sweeps };
     const warnings = metric === "quartet" ? sampleSizeWarnings(chosen, trees, fields.quartet, c, globalIndex) : [];
     progress("Taking the digests...");

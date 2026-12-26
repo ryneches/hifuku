@@ -2,7 +2,7 @@
 // Worker, so that the page goes on drawing and answering while neighbor
 // joining and chart selection run.  The page posts the alignment files,
 // defaults.json and the tree metric ("branch_score" when it posts none);
-// the worker posts each progress line, then the framework or the reason it
+// the worker posts each progress line, each structured step (step), then the framework or the reason it
 // could not be built.  With the reason, noChart tells whether no triple made
 // a usable chart (NoUsableChartError).
 //
@@ -22,6 +22,7 @@ scope.onmessage = async (/** @type {MessageEvent} */ event) => {
   try {
     const framework = await buildFramework(files, defaults, {
       metric, progress: (/** @type {string} */ text) => scope.postMessage({ progress: text }),
+      onStep: (/** @type {object} */ step) => scope.postMessage({ step }),
     });
     scope.postMessage({ framework });
   } catch (error) {

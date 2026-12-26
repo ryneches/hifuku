@@ -38,7 +38,7 @@ test("posted the NCLDV example's files, the bundle posts its progress and Python
     scope.postMessage = before.postMessage;
   }
   const last = posted.at(-1);
-  expect(posted.slice(0, -1).every((m) => typeof m.progress === "string")).toBe(true);
+  expect(posted.slice(0, -1).every((m) => typeof m.progress === "string" || typeof m.step?.kind === "string")).toBe(true);
   expect(last.error).toBeUndefined();
   const want = read("../fixtures/host_math.json").datasets.ncldv_markers.built;
   expect(last.framework.framework_digest).toBe(want.framework_digest);

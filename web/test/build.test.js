@@ -5,6 +5,7 @@
 // file named by its label.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { readNewick } from "@hifuku/phylo/newick.js";
 import { sampleRows } from "@hifuku/phylo/quartet.js";
 import { buildFramework, chartChoices, formatG4, stemOf, withChart } from "../../docs/app/build.js";
 import { frameworkTaxa, genePlacement, geneTree, makeTask } from "../../docs/app/inputs.js";
@@ -264,4 +265,50 @@ test("a file that cannot be used is left out with its reason, and the rest make 
   expect(withBad.pool.failed[0].reason).toMatch(/at least 3|taxa/);
   expect(Object.keys(withBad.alignments)).not.toContain("tf2s");
   expect(withBad.framework_digest).toBe(full.framework_digest);
+});
+
+test("the build reports each tree, each pair, each triple and the chosen charts", async () => {
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
+  const files = filesOf(fw);
+  /** @type {any[]} */
+  const events = [];
+  /** @type {string[]} */
+  const lines = [];
+  const built = await buildFramework(files, DEFAULTS, { progress: (text) => lines.push(text), onStep: (e) => events.push(e) });
+  const n = built.pool.labels.length;
+
+  const data = events.filter((e) => e.kind === "data");
+  expect(data).toEqual([{ kind: "data", genes: n, taxa: built.pool.taxa.length, files: files.length }]);
+
+  const trees = events.filter((e) => e.kind === "tree");
+  expect(trees.map((e) => e.label)).toEqual(built.pool.labels);
+  expect(trees.map((e) => e.index)).toEqual(built.pool.labels.map((/** @type {string} */ _l, /** @type {number} */ k) => k));
+  for (const e of trees) expect(readNewick(e.newick).tree.nLeaves).toBeGreaterThan(2);
+
+  const pairs = events.filter((e) => e.kind === "pair");
+  expect(pairs.length).toBe((n * (n - 1)) / 2);
+  for (const e of pairs) {
+    expect(e.i).toBeGreaterThanOrEqual(0);
+    expect(e.i).toBeLessThan(e.j);
+    expect(e.j).toBeLessThan(n);
+    expect(typeof e.quality).toBe("number");
+    expect(e.quality).toBeCloseTo(built.pool.table.B[e.i][e.j], 12);
+  }
+
+  const triples = events.filter((e) => e.kind === "triple");
+  expect(triples.map((e) => e.anchors)).toEqual(built.pool.table.triples);
+  expect(triples.map((e) => e.column)).toEqual(built.pool.table.triples.map((/** @type {number[]} */ _t, /** @type {number} */ k) => k));
+  triples.forEach((e) => expect(Object.is(e.quality, built.pool.table.Q[e.column])).toBe(true));
+
+  const chosen = events.filter((e) => e.kind === "chosen");
+  expect(chosen.length).toBe(1);
+  expect(chosen[0].columns.map((/** @type {number} */ c) => built.pool.table.triples[c].map((/** @type {number} */ i) => built.pool.labels[i])))
+    .toEqual(built.charts.map((/** @type {any} */ c) => c.anchors));
+  expect(events.at(-1)).toBe(chosen[0]);
+
+  // The text lines are the ones the build gave before, step events or not.
+  /** @type {string[]} */
+  const plain = [];
+  await buildFramework(files, DEFAULTS, { progress: (text) => plain.push(text) });
+  expect(lines).toEqual(plain);
 });

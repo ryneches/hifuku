@@ -70,11 +70,13 @@ function el(tag, attrs = {}, children = []) {
  * @param {NamedBytes[]} files @param {any} defaults
  * @param {(text: string) => void} progress
  * @param {Metric} metric
+ * @param {(event: import("./charts.js").StepEvent) => void} [onStep]  given each structured
+ *   step of the build, from the worker or from this thread
  * @returns {Promise<any>}
  */
-export function buildAside(files, defaults, progress, metric) {
+export function buildAside(files, defaults, progress, metric, onStep = () => {}) {
   const here = () => (metric === "quartet" ? Promise.reject(new Error(QUARTET_NEEDS_WORKER))
-    : buildFramework(files, defaults, { progress, metric }));
+    : buildFramework(files, defaults, { progress, metric, onStep }));
   /** @type {Worker} */
   let worker;
   try {
@@ -86,6 +88,10 @@ export function buildAside(files, defaults, progress, metric) {
     worker.onmessage = ({ data }) => {
       if (data.progress !== undefined) {
         progress(data.progress);
+        return;
+      }
+      if (data.step !== undefined) {
+        onStep(data.step);
         return;
       }
       worker.terminate();

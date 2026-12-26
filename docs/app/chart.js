@@ -44,10 +44,12 @@ export function treeDistance(t1, t2, options) {
 /**
  * The pairwise distances and qualities of trees, as anchor_triangle.anchor_distances:
  * the metric of trees[i] against trees[j] for i < j, symmetric, with a zero
- * diagonal of distances and a diagonal of one of qualities.
+ * diagonal of distances and a diagonal of one of qualities.  onPair, when
+ * given, is called with i, j and the quality as each pair is measured.
  * @param {Tree[]} trees @param {MetricOptions} options
+ * @param {(i: number, j: number, quality: number) => void} [onPair]
  */
-export function anchorDistances(trees, options) {
+export function anchorDistances(trees, options, onPair) {
   const n = trees.length;
   const dist = Array.from({ length: n }, () => new Array(n).fill(0));
   const qual = Array.from({ length: n }, () => new Array(n).fill(1));
@@ -56,6 +58,7 @@ export function anchorDistances(trees, options) {
       const [s, q] = treeDistance(trees[i], trees[j], options);
       dist[i][j] = dist[j][i] = s;
       qual[i][j] = qual[j][i] = q;
+      onPair?.(i, j, q);
     }
   }
   return { dist, qual };

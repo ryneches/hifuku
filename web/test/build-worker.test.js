@@ -2,7 +2,7 @@
 // (docs/app/build-worker.js) to the page (buildAside, loading.js).  The
 // worker posts noChart beside the message of the error, and buildAside
 // rejects with a NoUsableChartError when the flag is set.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { NoUsableChartError } from "../../docs/app/charts.js";
 import { buildAside } from "../../docs/app/loading.js";
@@ -53,6 +53,47 @@ describe("the flag of no usable chart", () => {
     const plain = await buildAside([], DEFAULTS, () => {}, "quartet").catch((error) => error);
     expect(plain).toBeInstanceOf(Error);
     expect(plain).not.toBeInstanceOf(NoUsableChartError);
+  });
+
+  test("the worker posts step messages and buildAside passes them on", async () => {
+    /** @type {any[]} */
+    const posted = [];
+    scope.postMessage = (/** @type {any} */ message) => { posted.push(message); };
+    // The worker module sets onmessage when it loads; an earlier test loaded it once.
+    vi.resetModules();
+    await import("../../docs/app/build-worker.js");
+    await scope.onmessage({ data: { files: SYNTHETIC, defaults: DEFAULTS, metric: "branch_score" } });
+    const steps = posted.filter((m) => m.step !== undefined).map((m) => m.step);
+    expect(steps.map((s) => s.kind)).toContain("tree");
+    expect(steps.at(-1).kind).toBe("chosen");
+    expect(posted.at(-1).framework).toBeDefined();
+
+    // A stub worker that posts a step, a text line and then the framework.
+    scope.Worker = class {
+      /** @type {((event: {data: any}) => void)|null} */
+      onmessage = null;
+      postMessage() {
+        setTimeout(() => this.onmessage?.({ data: { step: { kind: "fallback-test" } } }), 0);
+        setTimeout(() => this.onmessage?.({ data: { progress: "a line" } }), 0);
+        setTimeout(() => this.onmessage?.({ data: { framework: { ok: true } } }), 0);
+      }
+      terminate() {}
+    };
+    /** @type {any[]} */
+    const got = [];
+    /** @type {string[]} */
+    const lines = [];
+    const framework = await buildAside([], DEFAULTS, (text) => lines.push(text), "branch_score", (e) => got.push(e));
+    expect(framework).toEqual({ ok: true });
+    expect(got).toEqual([{ kind: "fallback-test" }]);
+    expect(lines).toEqual(["a line"]);
+  });
+
+  test("a branch-score build on the page's thread passes its steps to onStep", async () => {
+    /** @type {string[]} */
+    const kinds = [];
+    await buildAside(SYNTHETIC, DEFAULTS, () => {}, "branch_score", (e) => kinds.push(e.kind));
+    expect(new Set(kinds)).toEqual(new Set(["data", "tree", "pair", "triple", "chosen"]));
   });
 
   test("a branch-score build on the page's thread rejects with a NoUsableChartError", async () => {
