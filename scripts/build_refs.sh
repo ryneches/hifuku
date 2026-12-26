@@ -172,6 +172,10 @@ KEYS=(
   isserlis1918formula
   allman2010identifying
   pamilo1988relationships
+  garba2018probablistic
+  garba2021informtion
+  sayyari2016fast
+  kendall2016mapping
 )
 
 declare -A DOI=(
@@ -315,6 +319,10 @@ declare -A DOI=(
   [isserlis1918formula]="10.1093/biomet/12.1-2.134"
   [allman2010identifying]="10.1007/s00285-010-0355-7"
   [pamilo1988relationships]="10.1093/oxfordjournals.molbev.a040517"
+  [garba2018probablistic]="10.1093/sysbio/syx080"
+  [garba2021informtion]="10.1007/s00285-021-01553-x"
+  [sayyari2016fast]="10.1093/molbev/msw079"
+  [kendall2016mapping]="10.1093/molbev/msw124"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
