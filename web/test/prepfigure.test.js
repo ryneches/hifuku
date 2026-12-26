@@ -4,8 +4,8 @@
 // drawing itself needs a 2D context, which happy-dom does not give; the
 // tests read the layout and the state that the drawing reads.
 import { describe, expect, test } from "vitest";
-import { BOTH_EDGES_MAX_GENES, createPrepFigure, layoutOf, MATRIX_CELLS_MAX, PLACEMENT_GLYPHS_MAX,
-  TOP_EDGE_MAX_GENES, tierOf } from "../../docs/app/prepfigure.js";
+import { createPrepFigure, LABELED_MAX_GENES, layoutOf, MATRIX_CELLS_MAX, PLACEMENT_GLYPHS_MAX,
+  tierOf } from "../../docs/app/prepfigure.js";
 
 /**
  * The bound on the figure's height, in CSS pixels, for a canvas of the
@@ -48,36 +48,43 @@ function filled(n, width) {
 
 describe("the legibility tiers of the figure", () => {
   test("the figure takes the tier for 8, 20 and 40 genes, and for a narrow canvas", () => {
-    expect(BOTH_EDGES_MAX_GENES).toBe(12);
-    expect(TOP_EDGE_MAX_GENES).toBe(30);
-    expect(filled(8, 480).tier).toBe("both");
-    expect(filled(20, 480).tier).toBe("top");
+    expect(LABELED_MAX_GENES).toBe(30);
+    expect(filled(8, 480).tier).toBe("labeled");
+    expect(filled(20, 480).tier).toBe("labeled");
     expect(filled(40, 480).tier).toBe("plain");
-    // Too narrow for the tree labels that 8 genes would have.
-    expect(filled(8, 150).tier).toBe("plain");
+    // Too narrow for the tree labels that 20 genes would have.
+    expect(filled(20, 150).tier).toBe("plain");
     // The tier follows the canvas when it resizes.
-    expect([tierOf(12, 480), tierOf(13, 480), tierOf(30, 480), tierOf(31, 2000)]).toEqual(["both", "top", "top",
-      "plain"]);
+    expect([tierOf(30, 480), tierOf(31, 2000), tierOf(8, 90)]).toEqual(["labeled", "plain", "plain"]);
   });
 
-  test("the trees label both edges, the top edge, or show as a strip", () => {
-    const both = filled(8, 480).layout;
-    expect(both.left).toBeGreaterThan(0);
-    expect(both.top).toBeGreaterThan(0);
-    expect(both.strip).toBe(0);
-    const top = filled(20, 480).layout;
-    expect(top.left).toBe(0);
-    expect(top.top).toBeGreaterThan(0);
-    expect(top.cell).toBeLessThan(both.cell);
+  test("the trees stand below the diagonal, or show as a strip above the triangle", () => {
+    const labeled = filled(8, 480).layout;
+    expect(labeled.label).toBe(labeled.cell);
+    expect(labeled.strip).toBe(0);
     const plain = filled(40, 480).layout;
-    expect(plain.left).toBe(0);
-    expect(plain.top).toBe(0);
+    expect(plain.label).toBe(0);
     expect(plain.strip).toBeGreaterThan(0);
-    // The matrix and the strips fit the canvas.
-    for (const layout of [both, top, plain]) {
-      expect(layout.left + layout.cell * layout.n).toBeLessThanOrEqual(480);
+    expect(plain.matrixY).toBeGreaterThan(plain.strip);
+    // The diagonal and the strips fit the canvas.
+    for (const layout of [labeled, filled(20, 480).layout, plain]) {
+      expect(layout.x0 + layout.cell * layout.cells).toBeLessThanOrEqual(480);
       expect(layout.perRow * layout.glyph).toBeLessThanOrEqual(480);
     }
+  });
+
+  test("the matrix turned 45 degrees is half as tall as it is wide", () => {
+    // Without the diagonal, n genes make n - 1 rows of cells, each half a
+    // cell above the last, and the top cell's upper corner half a cell more.
+    for (const n of [8, 20]) {
+      const layout = filled(n, 480).layout;
+      expect(layout.diagonal).toBe(1);
+      expect(layout.base - layout.matrixY).toBe((n * layout.cell) / 2);
+    }
+    // With blocks, the diagonal cells are drawn, and they add half a cell.
+    const blocked = layoutOf(200, 0, 480);
+    expect(blocked.diagonal).toBe(0);
+    expect(blocked.base - blocked.matrixY).toBeCloseTo(((blocked.cells + 1) * blocked.cell) / 2);
   });
 });
 

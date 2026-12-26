@@ -229,7 +229,7 @@ try {
   await popup.getByRole("button", { name: "Keep", exact: true }).click();
   const keptKeys = await storedKeys();
   check(doneOrder.join(",") === "data,trees,pairs,placement,probe" && stepLines.length === 5
-    && stepLines.every((l) => / done: \S/.test(l)) && figure.tier === "both" && figure.height > 0
+    && stepLines.every((l) => / done: \S/.test(l)) && figure.tier === "labeled" && figure.height > 0
     && figure.pixels > 0,
   "a data load opens the preparation popup, whose five steps end done in their order, with the figure drawn");
   check(unwritten.length === 0 && await popup.isHidden() && keptKeys.includes("hifuku.consent")

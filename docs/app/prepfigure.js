@@ -1,22 +1,23 @@
-// The schematic figure of the preparation popup (prepare.js): the anchor
-// tree of each gene, drawn small as it is built, as the row and column
-// labels of the matrix of anchor pairs; a dot in each cell of the upper
-// triangle as its pair is measured, colored by the pair's quality; and a
-// strip of triangle glyphs, one for each candidate triple of anchors,
-// colored by its triangle quality Q as its genes are measured, with the
-// chosen charts outlined at the end.  The figure is a schematic for a
-// reader, not a readout: it has no axes and no numbers, and the popup's step
-// lines carry the numbers.
+// The schematic figure of the preparation popup (prepare.js): the matrix of
+// anchor pairs, turned 45 degrees so that its diagonal lies along the bottom
+// and its upper triangle rises above it, with the anchor tree of each gene,
+// drawn small as it is built, below its place on the diagonal; a dot in each
+// cell of the triangle as its pair is measured, colored by the pair's
+// quality; and a strip of triangle glyphs, one for each candidate triple of
+// anchors, colored by its triangle quality Q as its genes are measured, with
+// the chosen charts outlined at the end.  The cell of the pair (i, j) lies
+// above the point midway between genes i and j, at a height that grows with
+// j - i.  The figure is a schematic for a reader, not a readout: it has no
+// axes and no numbers, and the popup's step lines carry the numbers.
 //
-// The figure is legible in three tiers, by the count of genes and the width
+// The figure is legible in two tiers, by the count of genes and the width
 // of the canvas:
 //
-// - both: up to BOTH_EDGES_MAX_GENES genes, the trees label both edges;
-// - top: up to TOP_EDGE_MAX_GENES genes, the trees label the top edge only,
-//   smaller, and the dots shrink with the cell;
-// - plain: more genes, or a canvas too narrow for the labels of its tier:
-//   the trees show as a strip that fills during the tree step, and the
-//   matrix is a plain grid of colored cells.
+// - labeled: up to LABELED_MAX_GENES genes, when each gene has at least
+//   LABEL_CELL_MIN_PX along the diagonal, the trees stand below the diagonal;
+// - plain: more genes, or a canvas too narrow for the labels: the trees show
+//   as a strip that fills during the tree step, and the triangle is a plain
+//   grid of colored cells.
 //
 // The figure has a bounded size and draws a bounded count of shapes in a
 // frame, whatever the count of genes.  Above MATRIX_CELLS_MAX genes, each
@@ -27,24 +28,20 @@
 // outlined when the group holds a chosen chart.
 import { equalAngleLayout } from "./widgets/tree/tree.js";
 
-/** The most genes whose trees label both edges of the matrix. */
-export const BOTH_EDGES_MAX_GENES = 12;
-/** The most genes whose trees label the top edge of the matrix. */
-export const TOP_EDGE_MAX_GENES = 30;
-/** The least side of a cell, in CSS pixels, at which a tree labels a row and a column. */
-export const BOTH_EDGES_CELL_MIN_PX = 24;
-/** The least width of a cell, in CSS pixels, at which a tree labels a column. */
-export const TOP_EDGE_CELL_MIN_PX = 12;
+/** The most genes whose trees stand below the diagonal of the matrix. */
+export const LABELED_MAX_GENES = 30;
+/** The least width of a gene along the diagonal, in CSS pixels, at which its tree stands below it. */
+export const LABEL_CELL_MIN_PX = 12;
 /** The most cells on a side of the matrix; above it, a cell stands for a block of genes. */
 export const MATRIX_CELLS_MAX = 120;
 /** The most glyphs in the strip of triples; above it, a glyph stands for a group of triples. */
 export const PLACEMENT_GLYPHS_MAX = 2048;
-/** The largest side of a cell, in CSS pixels. */
+/** The largest width of a gene along the diagonal, in CSS pixels. */
 const CELL_MAX_PX = 44;
-/** The largest side of the matrix with its labels, in CSS pixels. */
-const MATRIX_MAX_PX = 360;
-/** The radius of a dot, as a fraction of the cell's side. */
-const DOT_RADIUS = 0.34;
+/** The largest width of the diagonal, in CSS pixels. */
+const MATRIX_MAX_PX = 432;
+/** The radius of a dot, as a fraction of the width of a cell (a square turned 45 degrees, measured corner to corner). */
+const DOT_RADIUS = 0.24;
 /** The height that the strip of trees of the plain tier aims at, and the least and largest side of a tree in it, in CSS pixels. */
 const STRIP_HEIGHT_PX = 72, STRIP_TREE_MIN_PX = 8, STRIP_TREE_MAX_PX = 28;
 /** The height that the strip of triples aims at, and the least and largest side of a glyph, in CSS pixels. */
@@ -57,22 +54,25 @@ const FALLBACK_WIDTH_PX = 320;
 const FAINT = 0.08, NEUTRAL = 0.35;
 
 /** @typedef {import("./charts.js").StepEvent} StepEvent */
-/** @typedef {"both"|"top"|"plain"} Tier */
+/** @typedef {"labeled"|"plain"} Tier */
 /**
  * The places of the figure's parts, in CSS pixels.  n is the count of genes
  * of the matrix.  strip is the height of the strip of trees (plain tier),
  * stripTree the side of a tree in it and stripPerRow the trees in a row.
- * left and top are the widths of the bands of tree labels at the left of
- * the matrix and above it.  x0 is the left edge of the figure's block.
- * block is the count of genes on each side of a cell, cells the count of
- * cells on a side of the matrix, and cell the side of a cell.  triples is
- * the count of triples, group the count of triples of a glyph, glyphs the
- * count of glyphs, glyph the side of a glyph and perRow the glyphs in a
- * row.  height is the height of the whole figure.
+ * x0 is the left end of the diagonal.  block is the count of genes on each
+ * side of a cell, cells the count of cells on a side of the matrix, and cell
+ * the width of a cell along the diagonal, corner to corner.  diagonal is 1
+ * when the cells of the diagonal are left out (each cell stands for one
+ * gene) and 0 when they are drawn.  matrixY is the top of the triangle,
+ * base the line of the diagonal, and label the height of the band of trees
+ * below it (labeled tier).  triples is the count of triples, group the count
+ * of triples of a glyph, glyphs the count of glyphs, glyph the side of a
+ * glyph and perRow the glyphs in a row.  height is the height of the whole
+ * figure.
  * @typedef {{tier: Tier, n: number, width: number, x0: number, strip: number, stripTree: number,
- *   stripPerRow: number, left: number, top: number, block: number, cells: number, cell: number,
- *   matrixY: number, triples: number, group: number, glyphs: number, glyph: number, perRow: number,
- *   placementY: number, height: number}} FigureLayout
+ *   stripPerRow: number, block: number, cells: number, cell: number, diagonal: number, matrixY: number,
+ *   base: number, label: number, triples: number, group: number, glyphs: number, glyph: number,
+ *   perRow: number, placementY: number, height: number}} FigureLayout
  */
 
 /**
@@ -81,10 +81,8 @@ const FAINT = 0.08, NEUTRAL = 0.35;
  * @returns {Tier}
  */
 export function tierOf(n, width) {
-  if (n > TOP_EDGE_MAX_GENES) return "plain";
-  const side = Math.min(width, MATRIX_MAX_PX);
-  if (n <= BOTH_EDGES_MAX_GENES) return side / (n + 1) >= BOTH_EDGES_CELL_MIN_PX ? "both" : "plain";
-  return side / n >= TOP_EDGE_CELL_MIN_PX ? "top" : "plain";
+  if (n > LABELED_MAX_GENES) return "plain";
+  return Math.min(width, MATRIX_MAX_PX) / Math.max(n, 1) >= LABEL_CELL_MIN_PX ? "labeled" : "plain";
 }
 
 /** The count of triples a < b < c of n anchors. @param {number} n */
@@ -125,31 +123,32 @@ const sideOf = (count, width, height, least, most) =>
 export function layoutOf(n, triples, width) {
   const tier = tierOf(n, width);
   const side = Math.min(width, MATRIX_MAX_PX);
-  // The tiers with tree labels have at most TOP_EDGE_MAX_GENES genes, thus
-  // one gene on each side of a cell.
+  // The labeled tier has at most LABELED_MAX_GENES genes, thus one gene on
+  // each side of a cell.
   const { block, cells } = blocksOf(Math.max(n, 1));
-  let cell, left = 0, top = 0, strip = 0, stripTree = 0, stripPerRow = 0;
-  if (tier === "both") {
-    cell = Math.min(CELL_MAX_PX, Math.floor(side / (cells + 1)));
-    left = top = cell;
-  } else if (tier === "top") {
+  const diagonal = block > 1 ? 0 : 1;
+  let cell, label = 0, strip = 0, stripTree = 0, stripPerRow = 0;
+  if (tier === "labeled") {
     cell = Math.min(CELL_MAX_PX, Math.floor(side / cells));
-    top = cell;
+    label = cell;
   } else {
     cell = Math.min(CELL_MAX_PX, side / cells);
     stripTree = sideOf(Math.max(n, 1), width, STRIP_HEIGHT_PX, STRIP_TREE_MIN_PX, STRIP_TREE_MAX_PX);
     stripPerRow = Math.max(1, Math.floor(width / stripTree));
     strip = n === 0 ? 0 : Math.ceil(n / stripPerRow) * stripTree;
   }
-  const x0 = Math.max(0, Math.floor((width - (left + cell * cells)) / 2));
+  const x0 = Math.max(0, Math.floor((width - cell * cells) / 2));
   const matrixY = strip + (strip > 0 ? GAP_PX : 0);
+  // The triangle's height: half a cell for each row of cells, and half a
+  // cell for the top corner of the highest.
+  const base = matrixY + ((cells - diagonal + 1) * cell) / 2;
   const { group, glyphs } = groupsOf(triples);
   const glyph = sideOf(glyphs, width, PLACEMENT_HEIGHT_PX, GLYPH_MIN_PX, GLYPH_MAX_PX);
   const perRow = Math.max(1, Math.floor(width / glyph));
-  const placementY = matrixY + top + cell * cells + GAP_PX;
+  const placementY = Math.ceil(base + label + GAP_PX);
   const height = Math.ceil(placementY + (glyphs === 0 ? 0 : Math.ceil(glyphs / perRow) * glyph));
-  return { tier, n, width, x0, strip, stripTree, stripPerRow, left, top, block, cells, cell, matrixY, triples,
-    group, glyphs, glyph, perRow, placementY, height };
+  return { tier, n, width, x0, strip, stripTree, stripPerRow, block, cells, cell, diagonal, matrixY, base, label,
+    triples, group, glyphs, glyph, perRow, placementY, height };
 }
 
 /**
@@ -278,7 +277,7 @@ export function createPrepFigure(canvas, { palette }) {
       }
       ctx.stroke();
     };
-    const { x0, left, top, cell, matrixY, stripTree, stripPerRow } = layout;
+    const { x0, cell, base, stripTree, stripPerRow, cells, diagonal } = layout;
     ctx.strokeStyle = ink;
     ctx.lineWidth = 1;
     ctx.globalAlpha = 0.85;
@@ -288,37 +287,43 @@ export function createPrepFigure(canvas, { palette }) {
       names.forEach((label, i) => tree(label, sx + (i % stripPerRow) * stripTree,
         Math.floor(i / stripPerRow) * stripTree, stripTree));
     } else {
-      // The tree of each gene above its column, and beside its row when the
-      // tier labels both edges.
-      names.slice(0, n).forEach((label, i) => {
-        tree(label, x0 + left + i * cell, matrixY, cell);
-        if (left > 0) tree(label, x0, matrixY + top + i * cell, cell);
-      });
+      // The tree of each gene below its place on the diagonal.
+      names.slice(0, n).forEach((label, i) => tree(label, x0 + i * cell, base, cell));
     }
     // The matrix: the cells of the upper triangle, faint, then the pairs
     // measured.  A cell on the diagonal holds pairs when it stands for a
-    // block of more than one gene.
-    const mx = x0 + left, my = matrixY + top;
-    const { cells } = layout;
-    const diagonal = layout.block > 1 ? 0 : 1;
+    // block of more than one gene.  The cell of (i, j) is a square turned 45
+    // degrees, centered above the point midway between i and j.
+    /** Trace the outline of the cell centered at (cx, cy), r from its center to a corner. @param {number} cx @param {number} cy @param {number} r */
+    const diamond = (cx, cy, r) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r, cy);
+      ctx.lineTo(cx, cy + r);
+      ctx.lineTo(cx - r, cy);
+      ctx.closePath();
+    };
+    const half = cell / 2;
     for (let i = 0; i < cells; i++) {
       for (let j = i + diagonal; j < cells; j++) {
-        const x = mx + j * cell, y = my + i * cell;
+        const cx = x0 + (i + j + 1) * half, cy = base - (j - i + 1 - diagonal) * half;
         const set = cellSet[i * cells + j] === 1;
         const color = set ? colorOf(cellBest[i * cells + j]) : null;
         if (layout.tier === "plain") {
           ctx.globalAlpha = set ? (color ? 1 : NEUTRAL) : FAINT;
           ctx.fillStyle = color ?? ink;
-          ctx.fillRect(x, y, Math.max(cell, 1), Math.max(cell, 1));
+          diamond(cx, cy, Math.max(half, 0.5));
+          ctx.fill();
         } else {
           ctx.globalAlpha = FAINT;
           ctx.fillStyle = ink;
-          ctx.fillRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
+          diamond(cx, cy, half - 0.7);
+          ctx.fill();
           if (!set) continue;
           ctx.globalAlpha = color ? 1 : NEUTRAL;
           ctx.fillStyle = color ?? ink;
           ctx.beginPath();
-          ctx.arc(x + cell / 2, y + cell / 2, Math.max(1.5, DOT_RADIUS * cell), 0, 2 * Math.PI);
+          ctx.arc(cx, cy, Math.max(1.5, DOT_RADIUS * cell), 0, 2 * Math.PI);
           ctx.fill();
         }
       }

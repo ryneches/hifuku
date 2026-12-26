@@ -196,10 +196,12 @@ build or a show that failed, with the reason that `BUILD_FAILED` or
 `SHOW_FAILED` carries), or no preparation at all (a go that ran no chart
 search), which closes the popup. `prepfigure.js` draws the figure on a
 canvas: the tree of each gene, the matrix of anchor pairs and the triples
-of the placement. It chooses a tier by the count of genes and the width of
-the canvas: labels on both edges, labels on the top edge, or a plain
-colored grid. The figure has a bounded size: above `MATRIX_CELLS_MAX`
-genes a cell stands for a block of genes, and above `PLACEMENT_GLYPHS_MAX`
+of the placement. The matrix is turned 45 degrees: its diagonal lies along
+the bottom, and its upper triangle rises above it. It chooses a tier by
+the count of genes and the width of the canvas: a tree below each gene on
+the diagonal, or a plain colored grid with the trees in a strip above it.
+The figure has a bounded size: above `MATRIX_CELLS_MAX` genes a cell
+stands for a block of genes, and above `PLACEMENT_GLYPHS_MAX`
 triples a glyph stands for a group of triples, each with the best quality
 of its pairs or triples. Both modules read the state and send no event
 that changes the survey. The popup closes by itself when the reader agreed
