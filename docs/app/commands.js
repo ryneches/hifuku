@@ -71,13 +71,14 @@ export function createCommands(deps) {
   metric.value = DEFAULT_METRIC;
   const gene = /** @type {HTMLSelectElement} */ (el("select"));
   /** The charts for the gene, best first (build.js, chartChoices). */
-  const chart = /** @type {HTMLSelectElement} */ (el("select"));
+  const chart = /** @type {HTMLSelectElement} */ (el("select", { class: "chart-select" }));
   const go = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button md-button--primary", type: "button" }, ["Illuminate"]));
   const restart = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
-    { class: "md-button", type: "button", disabled: "" }, ["Download JSON"]));
+    { class: "md-button", type: "button", disabled: "", "aria-label": "Download JSON",
+      title: "Download the survey as JSON" }, ["Download"]));
   // The ▾ of the download split button opens the menu of every survey that
   // the store keeps, each with its JSON and its elites' trees.
   const downloads = createDownloadsMenu({ view: () => downloadsView(store),

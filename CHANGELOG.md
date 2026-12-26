@@ -360,6 +360,13 @@ describe only what is current.
     surveys at the Full budget was not measured.
 
 ### Changed
+- The commands of the browser page stay in one row. When the Metric, Gene
+  and Chart selects do not fit one row with the buttons, they fold into one
+  button that opens them. Before, a window of 960 to 1280 px wrapped the
+  commands into two rows. The Chart select has a maximum width, and its
+  tooltip gives the full name of the chart. The button "Download JSON" is
+  now "Download". The picker button names the gene and the chart first,
+  and the metric last.
 - The quartet metric is the default tree metric. The `--metric` option of
   `hifuku charts` and `hifuku run` is `quartet` unless you give
   `--metric branch_score`. A new `FrameworkSpec` has `metric="quartet"`. A framework

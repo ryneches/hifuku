@@ -639,13 +639,13 @@ try {
     (o) => [o.value, o.textContent ?? ""]));
   const geneBefore = await page.locator(GENE).inputValue();
   await chartList.selectOption(charts[1][0]);
-  await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.endsWith(label),
+  await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.includes(` · ${label} · `),
     charts[1][0], { timeout: 60000 });
   check(/\(recommended\)$/.test(charts[0][1]) && !/recommended/.test(charts[1][1]) && charts.length > 2
     && await page.locator(GENE).inputValue() === geneBefore && await primary.isEnabled(),
     "the Chart list starts with the gene's recommended chart, and another chart can be chosen for the gene");
   await chartList.selectOption(charts[0][0]);
-  await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.endsWith(label),
+  await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.includes(` · ${label} · `),
     charts[0][0], { timeout: 60000 });
   await primary.click();
   await reached(3);
@@ -1145,7 +1145,7 @@ try {
     import.meta.url), "utf8")).chart;
   if (await page.locator(GENE).inputValue() !== exportedChart.genes[0]) {
     await page.selectOption(GENE, exportedChart.genes[0]);
-    await page.waitForFunction((g) => document.querySelector(".hifuku-app .picker-label")?.textContent?.includes(` · ${g} · `),
+    await page.waitForFunction((g) => document.querySelector(".hifuku-app .picker-label")?.textContent?.startsWith(`${g} · `),
       exportedChart.genes[0], { timeout: 60000 });
   }
   const quartetShown = await page.evaluate(() => {

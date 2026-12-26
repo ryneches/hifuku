@@ -82,7 +82,7 @@ hide:
 
     Press **Illuminate**. The chart fills as the survey finds trees. The
     same button stops the survey at its next checkpoint, and resumes it.
-    **Restart** begins it again. **Download JSON** saves the survey, with
+    **Restart** begins it again. **Download** saves the survey as JSON, with
     its tree metric and the identity of its data set. The **▾** of the
     download button opens a menu of every survey that the page holds, each
     with **JSON** and **Trees (Newick)**. The file names give the data set,

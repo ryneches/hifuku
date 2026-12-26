@@ -158,10 +158,12 @@ export function createLayout(root, tools, models, parts) {
   const nicheLabel = el("span", { class: "niche-label" });
   const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
     "aria-expanded": "false", "aria-controls": "hifuku-menu" }, ["⋮"]);
+  const actions = el("div", { class: "actions" },
+    [el("div", { class: "split" }, [parts.go, parts.runToggle]), parts.runPanel, restart,
+      el("div", { class: "split downloads" }, [save, downloads.toggle]), downloads.menu, more, menu]);
+  const controls = el("div", { class: "controls" }, [picker, pickers, actions]);
   root.append(
-    el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" },
-      [el("div", { class: "split" }, [parts.go, parts.runToggle]), parts.runPanel, restart,
-        el("div", { class: "split downloads" }, [save, downloads.toggle]), downloads.menu, more, menu])]),
+    controls,
     parts.progress,
     el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
     el("div", { class: "statusbar" }, [nicheLabel, readout, parts.status]),
@@ -311,6 +313,42 @@ export function createLayout(root, tools, models, parts) {
   helpButton.hidden = !parts.help;
   menuSettings.addEventListener("click", () => { showMenu(false); setOverlay("settings"); });
   const statusbar = /** @type {HTMLElement} */ (root.querySelector(".statusbar"));
+  /**
+   * Fold the selects into the picker when they do not fit one row with the
+   * actions, and always in a compact window.  The test lays the selects out
+   * unfolded first, so that its answer does not depend on the state that it
+   * sets.  The row wraps when an item starts below the bottom of the first.
+   * The chart's select is narrower than its longest name, so its title holds
+   * the name chosen.
+   */
+  const fitControls = () => {
+    parts.chart.title = parts.chart.selectedOptions[0]?.textContent ?? "";
+    if (compact()) {
+      root.classList.add("folded");
+      return;
+    }
+    root.classList.remove("folded");
+    const boxes = [...Array.from(pickers.children), actions].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0);
+    const firstBottom = Math.min(...boxes.map((b) => b.bottom));
+    root.classList.toggle("folded", boxes.some((b) => b.top >= firstBottom - 1));
+  };
+  let fitPending = false;
+  /** Fit the commands in the next frame. */
+  const scheduleFit = () => {
+    if (fitPending) return;
+    fitPending = true;
+    requestAnimationFrame(() => {
+      fitPending = false;
+      fitControls();
+    });
+  };
+  // The row changes with the window's width, the selects' options (a new
+  // data set or gene), the buttons shown (Restart and Download after a run)
+  // and their labels.
+  if (typeof ResizeObserver === "function") new ResizeObserver(scheduleFit).observe(root);
+  new MutationObserver(scheduleFit).observe(controls,
+    { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+  parts.chart.addEventListener("change", scheduleFit);
   // The trace's deck, which the layout puts where it covers none of the
   // plot: in the trace's heading, or in the sheet's line.  It exists once
   // the trace widget is mounted, and the layout then moves it.
@@ -322,6 +360,7 @@ export function createLayout(root, tools, models, parts) {
     root.dataset.compact = String(compact());
     showPickers(false);
     showMenu(false);
+    fitControls();
     // The trace's deck: in the sheet's line in the sheet layout, else in the
     // trace's heading.
     const shownDeck = deck();

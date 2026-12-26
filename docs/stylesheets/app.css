@@ -158,9 +158,12 @@
 .hifuku-app select { font: inherit; padding: 0.2rem 0.4rem; border-radius: 0.2rem;
   border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
   color: var(--md-default-fg-color); min-width: 0; max-width: 100%; }
+/* A select is as wide as its longest option; the chart's names can be long,
+   so its select has a cap, and its title holds the whole name. */
+.hifuku-app .pickers .chart-select { max-width: 14rem; }
 .hifuku-app .controls .md-button { margin: 0; cursor: pointer; padding: 0.35em 1.2em; }
 .hifuku-app .controls .md-button[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
-/* The picker belongs to a compact window.  The menu button shows once data is
+/* The picker belongs to folded selects.  The menu button shows once data is
    loaded, in every layout; in a wide window its menu holds the data and the
    examples, and Restart and Download stay in the row of commands. */
 .hifuku-app .picker, .hifuku-app .menu { display: none; }
@@ -498,27 +501,32 @@
   touch-action: none; }
 .hifuku-app[data-layout="sheet"] .statusbar .status { display: none; }
 
-/* ---- A compact window, in either layout ---- */
-/* One row of commands: a picker button for the metric, the gene and the chart, the
-   primary button, and a menu for Restart and Download. */
-.hifuku-app[data-compact="true"] .controls { flex-wrap: nowrap; gap: 0.5rem; padding: 0.4rem 0.6rem; }
-.hifuku-app[data-compact="true"] .picker { display: flex; align-items: center; gap: 0.3rem; min-width: 0;
+/* ---- Folded selects, and a compact window, in either layout ---- */
+/* The selects fold into a picker button for the metric, the gene and the
+   chart when they do not fit one row with the actions (layout.js,
+   fitControls), and always in a compact window.  The picker opens them in
+   a panel below the row. */
+.hifuku-app.folded .picker { display: flex; align-items: center; gap: 0.3rem; min-width: 0;
   flex: 1 1 auto; max-width: 28rem; font: inherit; font-size: 0.75rem; padding: 0.3rem 0.5rem; border-radius: 0.2rem;
   cursor: pointer; border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
   color: var(--md-default-fg-color); }
-.hifuku-app[data-compact="true"] .picker::after { content: "▾"; color: var(--hf-muted); }
-.hifuku-app[data-compact="true"] .picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.hifuku-app.folded .picker::after { content: "▾"; color: var(--hf-muted); }
+.hifuku-app.folded .picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   min-width: 0; flex: 1 1 auto; text-align: left; }
-.hifuku-app[data-compact="true"] .pickers { display: none; }
-.hifuku-app[data-compact="true"].picking .pickers {
+.hifuku-app.folded .pickers { display: none; }
+.hifuku-app.folded.picking .pickers {
   display: grid; gap: 0.6rem; position: absolute; top: 100%; left: 0.6rem; width: min(24rem, calc(100% - 1.2rem));
   z-index: 5; padding: 0.7rem; background: var(--md-default-bg-color); border-radius: 0.3rem;
   box-shadow: var(--md-shadow-z2); }
-.hifuku-app[data-compact="true"].picking .pickers label { display: grid; gap: 0.2rem; }
+.hifuku-app.folded.picking .pickers label { display: grid; gap: 0.2rem; }
+.hifuku-app.folded.picking .pickers select { max-width: 100%; }
 /* With no data the picker button names nothing, so the Metric shows in the
    row in its place. */
-.hifuku-app.empty[data-compact="true"] .picker { display: none; }
-.hifuku-app.empty[data-compact="true"] .pickers { display: flex; flex: 1 1 auto; }
+.hifuku-app.empty.folded .picker { display: none; }
+.hifuku-app.empty.folded .pickers { display: flex; flex: 1 1 auto; }
+/* A compact window: one row of commands, the picker, the primary button,
+   and a menu for Restart and Download. */
+.hifuku-app[data-compact="true"] .controls { flex-wrap: nowrap; gap: 0.5rem; padding: 0.4rem 0.6rem; }
 .hifuku-app[data-compact="true"] .controls .actions { margin-left: auto; flex: none; gap: 0.2rem; }
 .hifuku-app[data-compact="true"] .controls .md-button { padding: 0.3em 0.9em; font-size: 0.75rem; }
 .hifuku-app[data-compact="true"] .actions > .md-button:not(.md-button--primary),

@@ -181,7 +181,9 @@ export function createSurveyView(deps) {
     // the gene, the chart and the niche.
     const shown = deps.nav().shown;
     if (shown) treeModel.set("download", downloadStem(commands.nameParts(shown)));
-    deps.pickerLabel.textContent = `${shown ? METRIC_LABELS[shown.metric] : ""} · ${task.gene} · ${framework.chart.label}`;
+    // The gene and the chart first, which change most and which a narrow
+    // picker cuts last; the metric after them.
+    deps.pickerLabel.textContent = `${task.gene} · ${framework.chart.label} · ${shown ? METRIC_LABELS[shown.metric] : ""}`;
     // A new address or run starts a new survey: nothing of the last survey's
     // traces, trees or download may be shown or saved as this one's.  The
     // last survey's session stays with its entry in the store.  The page

@@ -295,7 +295,7 @@ async function main() {
     },
     elites: (at) => view.elites(at),
     lost: (message) => {
-      readout.textContent = `${message}. The survey is kept, and Download JSON saves it. ` +
+      readout.textContent = `${message}. The survey is kept, and Download saves it as JSON. ` +
         "Reload the page to start again.";
       announce.urgent(readout.textContent);
     },
