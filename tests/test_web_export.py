@@ -95,7 +95,7 @@ def synthetic_task():
     from hifuku.survey_io import SurveyRun
     from hifuku.wgsl.arithmetic import ARITHMETICS
     web = _exporter()
-    framework, _spec, batch = web.framework_for("synthetic_2d")
+    framework, _spec, batch = web.framework_for("synthetic_2d", "branch_score")
     batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
     batch.params = {**batch.params, "seed": web.SEED}
     run = SurveyRun.prepare(batch, framework, device="wgsl")
@@ -166,7 +166,7 @@ def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
     from hifuku.survey_io import SurveyRun
     from hifuku.wgsl.arithmetic import ARITHMETICS
     web = _exporter()
-    framework, _spec, batch = web.framework_for("synthetic_2d")
+    framework, _spec, batch = web.framework_for("synthetic_2d", "branch_score")
     batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
     run = SurveyRun.prepare(batch, framework, device="wgsl")
     task = [t for t in run.tasks if t.chart == 0][0]
@@ -201,7 +201,7 @@ def test_every_task_and_run_gives_one_template_of_each_kernel():
                              ("synthetic_2d", {"p_move_spr": 0.3, "p_move_nni": 0.3,
                                                "p_move_slide": 0.3, "p_move_scale": 0.1,
                                                "scale_width": 3.0, "sigma_slide": 0.05})):
-        framework, _spec, batch = web.framework_for(dataset)
+        framework, _spec, batch = web.framework_for(dataset, "branch_score")
         batch.work = [WorkSpec(chart=0, genes=list(framework.labels)[:2])]
         run = SurveyRun.prepare(batch, framework, device="wgsl")
         run.params = dataclasses.replace(run.params, **changes)
@@ -220,7 +220,7 @@ def _quartet_task():
     from hifuku.survey_io import SurveyRun
     from hifuku.wgsl.arithmetic import ARITHMETICS
     web = _exporter()
-    dataset = web.QUARTET_EXAMPLES["ncldv_markers_quartet"]
+    dataset = web.QUARTET_FRAMEWORKS["ncldv_markers_quartet"]
     framework, _spec, batch = web.framework_for(dataset, "quartet")
     batch.work = [WorkSpec(chart=0, genes=[web.QUARTET_GENE])]
     batch.params = {**batch.params, "seed": web.SEED}
@@ -475,13 +475,39 @@ def test_kernels_of_another_metric_join_the_kernel_files():
                                         "sources": {"c": "other"}}}, "q")
 
 
+def test_the_export_writes_each_example_as_its_alignment_files(tmp_path):
+    """The manifest names each example and lists its files, and each file is
+    a copy of the study's alignment file, byte for byte.  A file that an
+    earlier export left in the folder of the examples is removed."""
+    web = _exporter()
+    stale = tmp_path / "examples" / "synthetic_2d" / "framework.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("{}")
+    web.write_examples(tmp_path)
+    manifest = json.loads((tmp_path / "examples" / "index.json").read_text())
+    assert manifest["schema"] == 1
+    assert set(manifest["examples"]) == set(web.DATASETS) == set(web.EXAMPLE_NAMES)
+    for key, example in manifest["examples"].items():
+        folder, pattern, _model = web.DATASETS[key]
+        study = {p.name: p for p in folder.glob(pattern)}
+        assert example["name"] == web.EXAMPLE_NAMES[key]
+        assert example["files"] == sorted(study, key=lambda n: (Path(n).stem, n))
+        written = {p.name for p in (tmp_path / "examples" / key).iterdir()}
+        assert written == set(study), key
+        for name, path in study.items():
+            assert (tmp_path / "examples" / key / name).read_bytes() == path.read_bytes(), name
+    assert not list((tmp_path / "examples").rglob("framework.json"))
+
+
 #: The files that the application page and its tests read.  The export is
 #: not in the repository: CI writes it before it builds the site and before
 #: it runs the JavaScript tests, so it is always made from the code at hand.
-_PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
-               "examples/ncldv_markers/framework.json",
-               "examples/ncldv_markers_quartet/framework.json", "kernels-fast-fma.json",
-               "kernels-fast-split.json", "kernels-int-split.json", "defaults.json"}
+_PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/index.json",
+               "kernels-fast-fma.json", "kernels-fast-split.json", "kernels-int-split.json",
+               "defaults.json"}
+#: The frameworks that Python builds from the example alignments, which the
+#: JavaScript tests read.
+_FRAMEWORK_FIXTURES = {"synthetic_2d.json", "ncldv_markers.json", "ncldv_markers_quartet.json"}
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
              "params.json", "host_math.json", "archives.json", "quartet.json",
@@ -588,7 +614,7 @@ def test_the_quartet_build_of_the_example_is_the_exported_framework():
     This test is in the group export_full.  The build logic is checked on 40
     synthetic taxa by test_the_quartet_build_record_holds_the_build_and_its_bounds."""
     web = _exporter()
-    dataset = web.QUARTET_EXAMPLES["ncldv_markers_quartet"]
+    dataset = web.QUARTET_FRAMEWORKS["ncldv_markers_quartet"]
     record = web.quartet_build_fixture(dataset)
     framework, spec, batch = web.framework_for(dataset, "quartet")
     assert [tuple(a) for a in record["triples"]["anchors"]] == [tuple(c) for c in spec.charts]
@@ -633,6 +659,7 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     # included.
     assert not [n for n in written if n.startswith("examples/") and "kernels-" in n]
     assert {p.name for p in fixtures.glob("*.json")} == _FIXTURES
+    assert {p.name for p in (fixtures / "frameworks").glob("*.json")} == _FRAMEWORK_FIXTURES
     # Each kernel source matches the digest it is stored under; the page
     # refuses a source that does not.
     for path in app.rglob("kernels-*.json"):
@@ -643,11 +670,12 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         # The page makes each kernel from its template, so only templates
         # are exported.
         assert set(data) == {"schema", "variant", "templates", "sources"}, path.name
-    # The page makes every task from the FASTA texts and the run's parameters
-    # (inputs.js, makeTask): the export carries the texts, the parameters and
-    # none of what Python built from them.  Python's tasks, setups and seeds
-    # are fixtures of the page's tests only.
-    for path in app.rglob("framework.json"):
+    # The page makes every framework and task from the alignment files of an
+    # example, as from a reader's files: the page data holds no framework.
+    # The frameworks that Python built from the same files, with their
+    # tasks, setups and seeds, are fixtures of the page's tests only.
+    assert not list(app.rglob("framework.json"))
+    for path in (fixtures / "frameworks").glob("*.json"):
         framework = json.loads(path.read_text())
         assert "tasks" not in framework, path
         assert not {"anchors", "anchor_trees", "taxa"} & set(framework), path
@@ -660,9 +688,9 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         for gene, made in genes.items():
             assert made["task"]["gene"] == gene, (dataset, gene)
             assert not {"M", "params", "per_checkpoint", "n_checkpoints", "grid"} & set(made["task"])
-    # The quartet example names its metric, holds N_g of every gene, and
+    # The quartet framework names its metric, holds N_g of every gene, and
     # its fixture holds the setup and the triangle of every gene.
-    example = json.loads((app / "examples" / "ncldv_markers_quartet" / "framework.json").read_text())
+    example = json.loads((fixtures / "frameworks" / "ncldv_markers_quartet.json").read_text())
     quartet = json.loads((fixtures / "quartet.json").read_text())
     assert example["metric"] == "quartet"
     assert set(example["quartet_n"]) == set(example["alignments"])
@@ -725,8 +753,8 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         lam1, lam2, z = locate_tree(tree, framework.taxon_table, placed)
         assert case["lam"] == pytest.approx([lam1, lam2], abs=1e-9)
         assert case["z"] == pytest.approx(z, abs=1e-9)
-    # The branch-score examples do not name a metric, as before the quartet
+    # The branch-score frameworks do not name a metric, as before the quartet
     # metric.
     for dataset in ("synthetic_2d", "ncldv_markers"):
         assert "metric" not in json.loads(
-            (app / "examples" / dataset / "framework.json").read_text())
+            (fixtures / "frameworks" / f"{dataset}.json").read_text())

@@ -31,6 +31,9 @@ pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
 
 _ALNS = [str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")]
 
+#: The metric flag of the tests that do not test the default.
+_PIN = ("--metric", "branch_score")
+
 
 def _sub(name):
     parser = build_parser()
@@ -75,7 +78,7 @@ def _batch_beside(framework_path):
 
 def test_charts_writes_a_framework_that_loads(tmp_path):
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69", *_PIN])
     spec = FrameworkSpec.from_toml(out)       # validates its own labels
     assert spec.charts
     assert set(spec.alignments) == {"geneA", "geneB", "geneC"}
@@ -83,7 +86,7 @@ def test_charts_writes_a_framework_that_loads(tmp_path):
 
 def test_charts_writes_a_batch_beside_it(tmp_path):
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69", *_PIN])
     batch = Batch.from_toml(_batch_beside(out))
     assert batch.work
     # The batch names its framework by path, so a second batch can be written
@@ -95,7 +98,7 @@ def test_charts_writes_a_batch_beside_it(tmp_path):
 def test_the_written_files_need_no_edits(tmp_path):
     """The point of the loop: charts emits what survey consumes."""
     fpath = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(fpath), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(fpath), "--model", "jc69", *_PIN])
     out = tmp_path / "s.h5"
     main(["survey", str(_batch_beside(fpath)), str(out), "--device", "cpu",
           "--n-iters", "1500", "--cell", "0.2", "--no-halt"])
@@ -104,7 +107,7 @@ def test_the_written_files_need_no_edits(tmp_path):
 
 def test_every_gene_reaches_a_chart(tmp_path):
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69", *_PIN])
     spec = FrameworkSpec.from_toml(out)
     batch = Batch.from_toml(_batch_beside(out))
     placed = {g for unit in batch.work for g in unit.genes}
@@ -113,7 +116,7 @@ def test_every_gene_reaches_a_chart(tmp_path):
 
 def test_charts_reports_what_it_chose(tmp_path, capsys):
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69", *_PIN])
     printed = capsys.readouterr().out
     assert "chart" in printed.lower()
     assert str(out) in printed
@@ -126,6 +129,18 @@ def test_a_pool_of_two_alignments_exits(tmp_path, capsys):
     assert "three" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["charts", "run"])
+def test_no_usable_quartet_chart_points_to_the_branch_score(
+        tmp_path, capsys, command):
+    """The three synthetic genes share too few taxa for a quartet chart."""
+    out = ["--out", str(tmp_path / "p.toml")] if command == "charts" \
+        else [str(tmp_path / "s.h5")]
+    with pytest.raises(SystemExit) as raised:
+        main([command, *_ALNS, *out])
+    assert raised.value.code == 1
+    assert "--metric branch_score" in capsys.readouterr().err
+
+
 # ---- run collapses the two steps -------------------------------------------
 
 def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
@@ -133,7 +148,7 @@ def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
     first = tmp_path / "a.h5"
     plan_path = tmp_path / "plan.toml"
     main(["run", *_ALNS, str(first), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-halt",
+          *_PIN, "--n-iters", "1500", "--cell", "0.2", "--no-halt",
           "--save-plan", str(plan_path)])
     second = tmp_path / "b.h5"
     main(["survey", str(_batch_beside(plan_path)), str(second),
@@ -155,12 +170,12 @@ def _placed(survey):
 def test_run_equals_the_two_step_path(tmp_path):
     """With one seed, one command and two commands give the same archives."""
     one = tmp_path / "one.h5"
-    main(["run", *_ALNS, str(one), "--device", "cpu", "--model", "jc69",
+    main(["run", *_ALNS, str(one), "--device", "cpu", "--model", "jc69", *_PIN,
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
           "--no-halt"])
 
     plan_path = tmp_path / "plan.toml"
-    main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69", *_PIN])
     two = tmp_path / "two.h5"
     main(["survey", str(_batch_beside(plan_path)), str(two), "--device", "cpu",
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
@@ -182,7 +197,7 @@ def test_run_equals_the_two_step_path(tmp_path):
 
 def test_run_accepts_a_selection_threshold(tmp_path):
     out = tmp_path / "s.h5"
-    main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69",
+    main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69", *_PIN,
           "--n-iters", "1500", "--cell", "0.2", "--no-halt",
           "--tol", "0.5"])
     assert Survey.load(out).charts
@@ -202,7 +217,8 @@ def test_the_written_framework_survives_being_built(tmp_path):
     duplicate = tmp_path / "geneD.fasta"
     duplicate.write_bytes(Path(_ALNS[0]).read_bytes())   # a copy of geneA
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, str(duplicate), "--out", str(out), "--model", "jc69"])
+    main(["charts", *_ALNS, str(duplicate), "--out", str(out),
+          "--model", "jc69", *_PIN])
     framework = Framework.build(FrameworkSpec.from_toml(out))   # must not raise
     SurveyRun.prepare(Batch.from_toml(_batch_beside(out)), framework,
                       device="cpu")                             # nor this
@@ -239,7 +255,7 @@ def test_selection_measures_the_trees_the_framework_builds(tmp_path,
     monkeypatch.setattr(hifuku.charts, "chart_table", recording_chart_table)
     out = tmp_path / "f.toml"
     main(["charts", *_ALNS, str(sparse), "--out", str(out), "--model", "jc69",
-          "--min-occupancy", "0.5"])
+          *_PIN, "--min-occupancy", "0.5"])
     framework = Framework.build(FrameworkSpec.from_toml(out))
 
     built = {info.label: set(info.nj_tree.leaf_labels)
@@ -266,7 +282,7 @@ def test_the_charts_do_not_depend_on_the_order_of_the_files(tmp_path, order):
     for name, given in (("a", paths), ("b", other)):
         out = tmp_path / name / "f.toml"
         out.parent.mkdir()
-        main(["charts", *given, "--out", str(out), "--model", "lg"])
+        main(["charts", *given, "--out", str(out), "--model", "lg", *_PIN])
         texts.append((out.read_text(), _batch_beside(out).read_text()))
     assert texts[0] == texts[1]
 
@@ -312,7 +328,7 @@ def test_charts_with_an_anchor_count_searches_and_writes_the_table(tmp_path):
 
     out = tmp_path / "f.toml"
     main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
-          "--draws", "3", "--seed", "2"])
+          "--draws", "3", "--seed", "2", *_PIN])
     raw = tomllib.loads(out.read_text())
     assert len(raw["charts"]) >= 1
     assert raw["search"]["draws"] == 3
@@ -325,7 +341,7 @@ def test_charts_with_an_anchor_count_searches_and_writes_the_table(tmp_path):
 def test_a_searched_framework_charts_every_gene(tmp_path):
     out = tmp_path / "f.toml"
     main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
-          "--draws", "3", "--seed", "2"])
+          "--draws", "3", "--seed", "2", *_PIN])
     batch = Batch.from_toml(_batch_beside(out))
     placed = sorted(g for unit in batch.work for g in unit.genes)
     assert placed == sorted(Path(p).stem for p in _ncldv())
@@ -337,7 +353,7 @@ def test_the_anchors_are_as_many_as_were_asked_for(tmp_path):
 
     out = tmp_path / "f.toml"
     main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
-          "--draws", "3", "--seed", "2"])
+          "--draws", "3", "--seed", "2", *_PIN])
     raw = tomllib.loads(out.read_text())
     named = {a for chart in raw["charts"] for a in chart["anchors"]}
     assert len(named) <= 4
@@ -348,7 +364,7 @@ def test_charts_without_an_anchor_count_is_unchanged(tmp_path):
     import tomllib
 
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69", *_PIN])
     assert "search" not in tomllib.loads(out.read_text())
 
 
@@ -368,7 +384,7 @@ def test_a_searched_framework_is_built_and_surveyed(tmp_path):
     import tomllib
 
     out = tmp_path / "f.toml"
-    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69",
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69", *_PIN,
           "--anchors", "3"])
     raw = tomllib.loads(out.read_text())
     assert raw["search"]["exhaustive"] is True
@@ -384,7 +400,7 @@ def test_an_anchor_count_of_zero_is_refused(tmp_path):
     """Zero anchors must not fall through to charting on every alignment."""
     with pytest.raises(SystemExit):
         main(["charts", *_ALNS, "--out", str(tmp_path / "f.toml"),
-              "--model", "jc69", "--anchors", "0"])
+              "--model", "jc69", *_PIN, "--anchors", "0"])
 
 
 @_NCLDV_ABSENT
@@ -396,7 +412,7 @@ def test_the_output_states_rank_rather_than_quality(capsys, tmp_path):
     95% that the default draw count would earn must not appear.
     """
     main(["charts", *_ncldv(), "--out", str(tmp_path / "f.toml"),
-          "--anchors", "4", "--draws", "3", "--seed", "2"])
+          "--anchors", "4", "--draws", "3", "--seed", "2", *_PIN])
     said = capsys.readouterr().out
     assert "best 5%" in said
     assert "14%" in said
@@ -411,7 +427,7 @@ def test_a_searched_framework_repeats_from_its_seed(tmp_path):
     first, second = tmp_path / "a.toml", tmp_path / "b.toml"
     for out in (first, second):
         main(["charts", *_ncldv(), "--out", str(out), "--anchors", "4",
-              "--draws", "3", "--seed", "5"])
+              "--draws", "3", "--seed", "5", *_PIN])
     a, b = (tomllib.loads(p.read_text()) for p in (first, second))
     assert a["charts"] == b["charts"]
     assert a["search"]["score"] == pytest.approx(b["search"]["score"])
@@ -420,4 +436,4 @@ def test_a_searched_framework_repeats_from_its_seed(tmp_path):
 def test_an_anchor_count_larger_than_the_gene_set_is_refused(tmp_path):
     with pytest.raises(SystemExit):
         main(["charts", *_ALNS, "--out", str(tmp_path / "f.toml"),
-              "--model", "jc69", "--anchors", "9"])
+              "--model", "jc69", *_PIN, "--anchors", "9"])

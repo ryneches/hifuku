@@ -24,7 +24,7 @@ const INPUTS = new Set(["walk_peel_inputs", "walk_place_data", "walk_model"]);
 
 /** The framework, gene B's task, a new device, and the inputs of Backend.open on it. */
 async function setup() {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));

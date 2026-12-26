@@ -19,7 +19,7 @@ const sha = (a) => createHash("sha256").update(new Uint8Array(a.buffer, a.byteOf
 
 const F = read("../fixtures/quartet_pairs.json");
 /** @type {any} */
-const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+const fw = read("../fixtures/frameworks/ncldv_markers_quartet.json");
 const Q = fw.quartet;
 const { globalIndex } = prepareFramework(fw);
 const trees = F.newick.map((/** @type {string} */ t) => readNewick(t).tree);

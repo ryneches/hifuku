@@ -22,11 +22,11 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 /** @param {string} text */
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 
-const EXAMPLE = "ncldv_markers_quartet";
+const FIXTURE = "ncldv_markers_quartet";
 const F = read("../fixtures/quartet.json");
-const RECORDED = F.setup[EXAMPLE];
+const RECORDED = F.setup[FIXTURE];
 /** @type {any} */
-const fw = read(`../../docs/app/data/examples/${EXAMPLE}/framework.json`);
+const fw = read(`../fixtures/frameworks/${FIXTURE}.json`);
 const VARIANTS = ["fast-fma", "fast-split", "int-split"];
 /** The role whose constants follow the anchor distances on the placement taxa. */
 const TRIANGLE_ROLE = "stage.quartet_placement";
@@ -47,7 +47,7 @@ function recordedForm(op) {
   return op;
 }
 
-test("the example holds the quartet metric's constants and the sample size of each gene", () => {
+test("the quartet framework holds the quartet metric's constants and the sample size of each gene", () => {
   expect(fw.metric).toBe("quartet");
   expect(typeof fw.quartet.salt).toBe("string");
   expect(BigInt(fw.quartet.salt)).toBeGreaterThan(BigInt(Number.MAX_SAFE_INTEGER));
@@ -66,7 +66,7 @@ test("the chart's anchor distances are within the bound of two float64 readings 
 });
 
 describe("dropped trees on a quartet chart and on a branch-score chart", () => {
-  const branch = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  const branch = read("../fixtures/frameworks/ncldv_markers.json");
   const anchorText = (/** @type {any} */ framework) => writeNewick(prepareFramework(framework).anchors[0]);
 
   test("a dropped tree is placed with the placement of the gene shown, and a branch-score chart has none", () => {

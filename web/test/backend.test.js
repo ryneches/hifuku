@@ -19,7 +19,7 @@ const SEED = read("../fixtures/setup.json").synthetic_2d.geneB.seed;
  * machine's speed, and the tests that use this are not about the probe.
  */
 async function opened(gene = "geneB") {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, gene);
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
@@ -28,7 +28,7 @@ async function opened(gene = "geneB") {
 }
 
 test("a setup whose buffers the device cannot make is refused with the reason", async () => {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = structuredClone(await makeTask(fw, "geneB"));
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
@@ -85,7 +85,7 @@ function tight(device, fail, { invalidToo = false } = {}) {
 
 /** The synthetic example's gene B, on a device of this machine. */
 async function geneB() {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));

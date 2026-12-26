@@ -29,7 +29,8 @@ import { createTree } from "./tree.js";
 import { createDiagnostics, createMemoryView, probeMessage } from "./diagnostics.js";
 import { createTools, ICONS } from "./tools.js";
 import { runSurvey } from "./driver.js";
-import { loadFramework } from "./format.js";
+import { createExampleReader, exampleList, fetchReader } from "./examples.js";
+import { fetchJson } from "./format.js";
 import { placementOfGene, prepareFramework } from "./inputs.js";
 import { pairSquaredDistances } from "./gpu/pairs.js";
 import { withChart } from "./build.js";
@@ -63,6 +64,14 @@ async function main() {
   const root = /** @type {HTMLElement} */ (document.getElementById("app"));
   const status = el("p", { class: "status" }, ["Looking for a WebGPU device..."]);
   root.append(status);
+  // The reader of the examples reads their manifest one time.  The read
+  // starts while the device opens, and the page does not wait for it.
+  // Without the manifest the page shows no examples.
+  const examples = createExampleReader(fetchReader(data("examples/")));
+  const exampleItems = examples.manifest().then(exampleList, (error) => {
+    console.warn("The page shows no examples, as it could not read their manifest:", error);
+    return [];
+  });
 
   /** @type {Awaited<ReturnType<typeof openDevice>>} */
   let opened;
@@ -149,7 +158,7 @@ async function main() {
   const store = new SurveyStore();
   /** defaults.json, read when the reader first gives alignments. @type {Promise<any>|null} */
   let defaults = null;
-  const defaultsFile = () => (defaults ??= loadFramework(data("defaults.json")));
+  const defaultsFile = () => (defaults ??= fetchJson(data("defaults.json")));
   // The run settings (runpanel.js).  A survey that opens, runs, saves, or
   // can go on shows its own settings.
   const runPanel = createRunPanel({ root, settings, seed: () => view.seed,
@@ -196,6 +205,9 @@ async function main() {
     runToggle: runPanel.toggle, runPanel: runPanel.element, restart: commands.restart, save: commands.save,
     downloads: commands.downloads, progress, readout, status, spoken, genePin, chartBox,
     canvas: [loading.emptyState, loading.fileInput], menuData: loading.menuItems, traceBox, help: dialogs.help });
+  // The example buttons show when the manifest arrives, in the menu that
+  // the layout made.
+  void exampleItems.then(loading.setExamples);
 
   await mount(simplex, chartBox, chartModel);
   layout.fitChart();
@@ -286,8 +298,8 @@ async function main() {
    */
   const nav = createNavigation({
     store, buildAside, withChart, defaults: defaultsFile,
-    example: (key) => loadFramework(data(`examples/${key}/framework.json`)),
-    takeFiles: (files) => loading.takeFiles(files), legs, page: () => page, headerHere,
+    example: examples.example,
+    takeFiles: (files, example) => loading.takeFiles(files, example), legs, page: () => page, headerHere,
     view: {
       fillSelectors: commands.fillSelectors, showFramework: view.showFramework, showKept: view.showKept,
       readout: (text, urgent = false) => {

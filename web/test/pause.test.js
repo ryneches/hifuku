@@ -18,7 +18,7 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 const M = 64;
 
 async function setup() {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));

@@ -542,6 +542,10 @@ METRIC_MIN_SHARED_TAXA: int = 35
 # Branch length alone makes some anchor triples near-collinear, and the
 # topology term separates them.
 METRIC_W: float = 0.5
+# The tree metric of a newly built framework, and the default of the --metric
+# flag of the command line.  A stored framework with no metric is a branch-score
+# framework whatever this is.
+DEFAULT_METRIC: str = "quartet"
 # The squared branch score is formed as A - 2B + C, a difference of three terms
 # near A, so a result far below their magnitude is rounding and not distance.
 # Below this fraction of (A + C) it reads as zero, which makes the distance from

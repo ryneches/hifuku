@@ -65,6 +65,12 @@ export function liveEntry(effect, kept, start) {
 
 /** @type {Record<Metric, string>} */
 export const METRIC_LABELS = { branch_score: "Branch score", quartet: "Quartet" };
+/**
+ * The metric that the Metric selector shows when the page opens.  The
+ * command line has the same default (hifuku.constants.DEFAULT_METRIC).
+ * @type {Metric}
+ */
+export const DEFAULT_METRIC = "quartet";
 
 /**
  * The key of a data set in the names of downloads: the key of an example,

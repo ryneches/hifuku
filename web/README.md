@@ -25,13 +25,33 @@ export and the copies before it tests.
 
 ## What Python writes
 
-Python prepares every survey the page runs, and the page replays it.
+Python writes the example alignments, the shader sources and the reference
+values. The page builds its own frameworks and runs its own surveys.
 `make export` runs `scripts/web_export.py` when a file under `src/hifuku`,
 the script or an exported study's alignments is newer than its last run. It
-writes `docs/app/data/` (the example datasets, their frameworks and
-prepared surveys, and the WGSL sources stored by SHA-256) and `web/fixtures/`
-(the values the JavaScript tests compare with). It needs a WebGPU device:
-a GPU, or Mesa's llvmpipe on Linux.
+writes `docs/app/data/` (the files that the page reads, listed below) and
+`web/fixtures/` (the values that the JavaScript tests compare with, and the
+frameworks that Python builds in `web/fixtures/frameworks/`). It needs a
+WebGPU device: a GPU, or Mesa's llvmpipe on Linux.
+
+The data files of the page, in `docs/app/data/`:
+
+| File | Content |
+|---|---|
+| `examples/index.json` | The manifest of the examples: for each example, its name and the list of its files |
+| `examples/<key>/` | The alignment files of one example, as they are, with their own names |
+| `defaults.json` | The defaults that the page uses to build a framework from alignments |
+| `kernels-<arithmetic>.json` | The WGSL kernel sources of one arithmetic variant, stored by SHA-256 |
+| `probe.json` | The result of the probe kernels that the page uses to choose an arithmetic |
+| `profile.json` | The probe kernels of the device profile of the browser benchmark |
+| `bench.json` | The kernels of the calibration workloads of the browser benchmark |
+
+The page opens an example as it opens files that a reader drops: it reads
+the manifest, fetches the files of the example, and gives them to the same
+intake. It makes the trees, the charts and the tasks from the alignments, as
+it does for any files. An example is one whole data set, so its files do not
+join the genes of the data set that the page shows. The page shows the
+Examples button when it has read the manifest.
 
 The export is not in the repository. It holds floating-point results that
 differ in their last bits from one CPU to another, and a committed copy
@@ -44,9 +64,10 @@ Three fixtures, `pass.json`, `newick.json` and `survey.json`, hold what a GPU
 computed, so the JavaScript tests compare with them within tolerances.
 
 The export also writes one framework of the quartet metric,
-`examples/ncldv_markers_quartet/`, from the NCLDV alignments. Its file holds
-the constants of the metric and the sample size N_g of each gene, which the
-page reads and does not compute. The fixture `quartet.json` holds its tasks,
+`frameworks/ncldv_markers_quartet.json`, from the NCLDV alignments. Its file
+holds the constants of the metric and the sample size N_g of each gene.
+The tests compare the quartet build of the page with it. The fixture
+`quartet.json` holds its tasks,
 setups and the anchor distances on the placement taxa of each gene, the
 anchor distances of its chart search, and one pass of the
 gene primase on the device. The fixture `quartet_pairs.json` holds the
@@ -54,10 +75,7 @@ elites of a short survey of one gene: their quartet columns on the cloud
 sample, the numba squared distance of each pair with its float32 bound, and
 the float64 minimum spanning tree with its extension factor.
 `quartet_layers.json` holds the places that Python's `locate_tree` gives a
-few trees on that gene's placement. The page lists the quartet example
-among its examples and opens its framework file as it is, without a
-build, because the page builds frameworks with the branch score only.
-Every tool of the page works on it.
+few trees on that gene's placement.
 
 ## The widgets
 
@@ -130,6 +148,15 @@ gives the address that the page goes to. The statechart takes the Stop of
 the spanning tree in each state. A drop of Newick files alone adds layers
 and does not go to the statechart, so the page takes it in each state.
 
+**The branch-score fallback.** A build that fails sends `BUILD_FAILED`.
+Its field `noChart` is true when no triple makes a usable chart. The build
+worker posts this flag, and `buildAside` gives a `NoUsableChartError`
+(charts.js). When the quartet chart search has no usable chart for a data
+set that the page does not show, the statechart goes to that data set
+under the branch score. The readout then tells the reader why. On the
+data set shown, the page shows the address shown again, and the readout
+says that the page stays on the branch score.
+
 **The leg rule.** Each open of a backend, and each Continue, starts a new
 leg, with a new id. A Resume goes on in the same leg. Every
 event of a leg carries its id. The statechart drops an event whose id is
@@ -165,6 +192,7 @@ The modules of the page lifecycle, and the one task of each:
 | `layout.js` | The wide and the sheet layouts, the menus, the dialogs and the chart's view |
 | `runpanel.js` | The run settings behind the ▾ of the split button |
 | `loading.js` | The intake of files and examples, and the layers that Newick files add |
+| `examples.js` | The manifest of the examples, their order in the lists, and the fetch of the files of one example |
 | `commands.js` | The Metric, Gene and Chart selectors, the primary button, Restart and the downloads |
 | `surveyview.js` | The view of the survey shown: its chart, session, progress and readout |
 | `selection.js` | The selection of a niche or a pin, and the trees that the tree widget asks for |
@@ -197,8 +225,8 @@ with what Python computes:
 | `walkstate.js`, `landscape.js` | Newick and landscape rows | bit for bit |
 | `halt.js` | the QD-score rule | decisions equal; the growth exponent within 4 ulp |
 | `gpu/walk.js`, `gpu/archive.js` | one pass of 512 walkers | 99% of niches equal; fitness within 1e-4 |
-| `chart.js`, `inputs.js` on the quartet example | the chart's and each gene's anchor distances | within the bound of two float64 readings (`precision.quartet_distance_error`) |
-| `gpu/walk.js` on the quartet example | one pass of the walkers of primase | flags equal; each place within the bound of two float32 readings (`precision.quartet_lambda_error`) |
+| `chart.js`, `inputs.js` on the quartet framework fixture (`frameworks/ncldv_markers_quartet.json`) | the chart's and each gene's anchor distances | within the bound of two float64 readings (`precision.quartet_distance_error`) |
+| `gpu/walk.js` on the quartet framework fixture | one pass of the walkers of primase | flags equal; each place within the bound of two float32 readings (`precision.quartet_lambda_error`) |
 | `driver.js` | a whole survey of the synthetic gene B | elite count within 10%, best within 1e-3 |
 | `backend.js` save and restore | the survey that never stopped, on the same device | bit for bit |
 

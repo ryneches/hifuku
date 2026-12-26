@@ -10,7 +10,7 @@ import { restrictTree } from "@hifuku/phylo/tree.js";
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 /** @type {any} */
-const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+const fw = read("../fixtures/frameworks/synthetic_2d.json");
 
 /** The Newick text of a tree, with its branch lengths. @param {any} t */
 function newickOf(t) {
@@ -75,7 +75,7 @@ test("a file whose trees start with a rooting comment is Newick, and each tree i
 // gives it in Python (the fixture quartet_layers.json).
 describe("a chart of the quartet metric places a dropped tree with the placement of the shown gene", () => {
   /** @type {any} */
-  const quartetFw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+  const quartetFw = read("../fixtures/frameworks/ncldv_markers_quartet.json");
   /** @type {any} */
   const L = read("../fixtures/quartet_layers.json");
   const base = prepareFramework(quartetFw);

@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from hifuku.constants import MIN_TAXON_OCCUPANCY
+from hifuku.constants import DEFAULT_METRIC, MIN_TAXON_OCCUPANCY
 
 #: Shared by the three commands that build a plan.  The flag exists because a
 #: run that warns about capped distances usually wants it raised, and the
@@ -42,7 +42,9 @@ _OCCUPANCY_HELP = (
 _METRIC_HELP = (
     "the tree metric of the charts (default %(default)s). 'quartet' is the "
     "quartet Jensen-Shannon distance, whose scale constant comes from the tree "
-    "of every gene; --w applies to 'branch_score' only")
+    "of every gene. 'branch_score' is the normalized branch score, which takes "
+    "seconds where the quartet metric takes minutes on a large data set. --w "
+    "applies to 'branch_score' only")
 
 _FIDELITY_HELP = (
     "do not measure how faithfully each chart shows its elites. By default the "
@@ -247,7 +249,8 @@ def _spec_and_batch_from_flags(args):
 
     spec = FrameworkSpec(
         alignments=pool, charts=anchor_sets, model=args.model, w=args.w,
-        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY))
+        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY),
+        metric=getattr(args, "metric", DEFAULT_METRIC))
     batch = Batch(
         framework=spec, label=getattr(args, "label", None) or "",
         work=[WorkSpec(chart=i, genes=genes)
@@ -365,13 +368,13 @@ def _select_charts(args, paths, labels):
     occupancy = getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY)
     _tt, trees, _model_label = _load_pool(paths, labels, args.model,
                                           min_occupancy=occupancy)
-    metric_name = getattr(args, "metric", "branch_score")
+    metric_name = getattr(args, "metric", DEFAULT_METRIC)
     if metric_name == "quartet":
         metric = QuartetMetric.from_anchors(trees, labels=labels)
         quartet = dict(metric="quartet", quartet_k=metric.k)
     else:
         metric = BranchScoreMetric(w=args.w)
-        quartet = {}
+        quartet = dict(metric="branch_score")
     selection = _selection_params_cls().resolve(
         _param_overrides(args, _selection_params_cls()))
 
@@ -433,7 +436,8 @@ def _cmd_framework_write(args):
         spec = FrameworkSpec(
             alignments=dict(zip(labels, (str(p) for p in paths))),
             charts=anchor_sets, chart_labels=list(args.chart_label),
-            model=args.model, w=args.w, min_occupancy=args.min_occupancy)
+            model=args.model, w=args.w, min_occupancy=args.min_occupancy,
+            metric=args.metric)
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -775,6 +779,21 @@ def _add_parameter_flags(parser, classes=None) -> None:
                     help=f"default {getattr(cls(), f.name)}")
 
 
+def _exit_with_error(exc, args):
+    """Print an error and exit with status 1.
+
+    When the quartet metric finds no usable chart, the message also says that
+    the branch score can chart the data.
+    """
+    from hifuku.charts import NoUsableChartError
+    print(f"error: {exc}", file=sys.stderr)
+    if isinstance(exc, NoUsableChartError) and args.metric == "quartet":
+        print("The quartet metric needs genes that share more taxa. "
+              "Use --metric branch_score to chart these genes.",
+              file=sys.stderr)
+    sys.exit(1)
+
+
 def _cmd_charts(args):
     """Execute the charts command: choose charts and write the two files.
 
@@ -788,8 +807,7 @@ def _cmd_charts(args):
         choice = _select_charts(args, paths, labels)
         spec, batch, result = choice.spec, choice.batch, choice.search
     except (ValueError, KeyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        _exit_with_error(exc, args)
 
     out = Path(args.out)
     batch_path = Path(args.batch) if getattr(args, "batch", None) \
@@ -835,8 +853,7 @@ def _cmd_run(args):
         framework = Framework.build(spec)
         run = SurveyRun.prepare(batch, framework, device=device)
     except (ValueError, KeyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        _exit_with_error(exc, args)
 
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
@@ -941,6 +958,8 @@ def build_parser() -> argparse.ArgumentParser:
                    choices=["auto", "cpu", "cuda", "wgsl"], help=_DEVICE_HELP)
     p.add_argument("--w", type=float, default=METRIC_W,
                    help="topology weight of the tree metric, in [0, 1]")
+    p.add_argument("--metric", default=DEFAULT_METRIC,
+                   choices=["branch_score", "quartet"], help=_METRIC_HELP)
     p.add_argument("--min-occupancy", type=float, default=MIN_TAXON_OCCUPANCY,
                    metavar="FRAC", help=_OCCUPANCY_HELP)
     p.add_argument("--chart", action="append", default=[], metavar="A,B,C",
@@ -981,7 +1000,7 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
     pc.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
-    pc.add_argument("--metric", default="branch_score",
+    pc.add_argument("--metric", default=DEFAULT_METRIC,
                     choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pc.add_argument("--min-occupancy", type=float,
                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
@@ -1003,7 +1022,7 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "cpu", "cuda", "wgsl"], help=_DEVICE_HELP)
     pr.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
-    pr.add_argument("--metric", default="branch_score",
+    pr.add_argument("--metric", default=DEFAULT_METRIC,
                     choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pr.add_argument("--min-occupancy", type=float,
                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
@@ -1054,6 +1073,8 @@ def build_parser() -> argparse.ArgumentParser:
                      choices=["auto", "jc69", "lg", "wag", "jtt"])
     pfw.add_argument("--w", type=float, default=METRIC_W,
                      help="topology weight of the tree metric, in [0, 1]")
+    pfw.add_argument("--metric", default=DEFAULT_METRIC,
+                     choices=["branch_score", "quartet"], help=_METRIC_HELP)
     pfw.add_argument("--min-occupancy", type=float,
                      default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
                      help=_OCCUPANCY_HELP)

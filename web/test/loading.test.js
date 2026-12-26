@@ -39,4 +39,26 @@ describe("the file intake", () => {
       .toEqual([["OPEN_DATA", ["g1.fasta", "trees.nwk"]]]);
     expect(model.layers).toEqual([]);
   });
+
+  test("the Examples button shows when the examples arrive, and each example button loads its example", () => {
+    const { loading, events } = setup();
+    const menu = document.createElement("div");
+    menu.append(...loading.menuItems);
+    const examplesMenu = /** @type {HTMLElement} */ (loading.emptyState.querySelector(".empty-menu"));
+    expect(examplesMenu.hidden).toBe(true);
+    loading.setExamples([]);
+    expect(examplesMenu.hidden).toBe(true);
+    const list = [{ key: "synthetic_2d", name: "Synthetic" }, { key: "ncldv_markers", name: "NCLDV" }];
+    loading.setExamples(list);
+    expect(examplesMenu.hidden).toBe(false);
+    const names = (/** @type {Element} */ box) => Array.from(box.querySelectorAll("button"), (b) => b.textContent);
+    expect(names(/** @type {Element} */ (loading.emptyState.querySelector(".empty-examples"))))
+      .toEqual(["Synthetic", "NCLDV"]);
+    expect(names(menu)).toEqual(["Open alignments…", "Synthetic", "NCLDV"]);
+    // The examples given again take the place of the buttons, not join them.
+    loading.setExamples(list);
+    expect(names(menu)).toEqual(["Open alignments…", "Synthetic", "NCLDV"]);
+    /** @type {HTMLButtonElement} */ (menu.querySelector('[data-example="ncldv_markers"]')).click();
+    expect(events).toEqual([{ type: "OPEN_DATA", files: [], key: "ncldv_markers" }]);
+  });
 });

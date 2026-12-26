@@ -3075,6 +3075,13 @@ function independentEdgeCount(W) {
   }
   return count;
 }
+var NoUsableChartError = class extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = "NoUsableChartError";
+  }
+};
 function selectCharts(table2, options) {
   const { tol, qMin, bFracMin } = options;
   const { B, floor } = table2;
@@ -3082,7 +3089,7 @@ function selectCharts(table2, options) {
   const usable = table2.triples.flatMap(([a, b, c], r) => Number.isFinite(table2.Q[r]) && table2.Q[r] >= qMin && passes(a, b) && passes(a, c) && passes(b, c) ? [r] : []);
   if (usable.length === 0) {
     const gate = floor === null ? `every pair overlapping at least ${bFracMin}` : "every pair above its quality floor";
-    throw new Error(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} with ${gate}`);
+    throw new NoUsableChartError(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} with ${gate}`);
   }
   const chosen = [];
   const uncovered = new Set(table2.labels.map((_, i) => i));
@@ -3498,6 +3505,9 @@ scope.onmessage = async (event) => {
     });
     scope.postMessage({ framework });
   } catch (error) {
-    scope.postMessage({ error: error instanceof Error ? error.message : String(error) });
+    scope.postMessage({
+      error: error instanceof Error ? error.message : String(error),
+      noChart: error instanceof NoUsableChartError
+    });
   }
 };

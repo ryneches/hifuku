@@ -17,7 +17,7 @@ def test_the_spec_round_trips_through_toml(tmp_path):
     spec = FrameworkSpec(
         alignments={"gA": "a.faa", "gB": "b.faa", "gC": "c.faa"},
         charts=[("gA", "gB", "gC")],
-        model="lg", w=0.5, min_occupancy=0.0)
+        model="lg", w=0.5, min_occupancy=0.0, metric="branch_score")
     path = tmp_path / "framework.toml"
     spec.to_toml(path)
     back = FrameworkSpec.from_toml(path)
@@ -150,7 +150,7 @@ def test_the_namespace_order_survives_the_file(tmp_path):
         paths[label] = str(p)
     fw = Framework.build(FrameworkSpec(
         alignments=paths, charts=[("gA", "gB", "gC")], model="lg", w=0.5,
-        min_occupancy=0.0))
+        min_occupancy=0.0, metric="branch_score"))
     assert fw.taxon_table.labels != sorted(fw.taxon_table.labels)
 
     path = tmp_path / "f.h5"
@@ -312,7 +312,8 @@ def _spec_with(result, tmp_path):
     spec = FrameworkSpec(
         alignments={"gA": "a.faa", "gB": "b.faa", "gC": "c.faa",
                     "gD": "d.faa"},
-        charts=[("gA", "gB", "gC")], model="lg", w=0.5, min_occupancy=0.0)
+        charts=[("gA", "gB", "gC")], model="lg", w=0.5, min_occupancy=0.0,
+        metric="branch_score")
     path = tmp_path / "f.toml"
     path.write_text("\n".join(spec.as_toml_lines()
                               + search_toml_lines(result)) + "\n")

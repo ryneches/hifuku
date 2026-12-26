@@ -31,7 +31,8 @@ pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
 def _spec():
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
     return FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
-                         model="jc69", w=0.5, min_occupancy=0.0)
+                         model="jc69", w=0.5, min_occupancy=0.0,
+                         metric="branch_score")
 
 
 def _batch(genes=("A", "B"), spec=None):
@@ -256,7 +257,7 @@ def test_the_cloud_grows_when_a_chart_is_added():
     spec = FrameworkSpec(
         alignments={g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")},
         charts=[("A", "B", "C"), ("B", "C", "A")],
-        model="jc69", w=0.5, min_occupancy=0.0)
+        model="jc69", w=0.5, min_occupancy=0.0, metric="branch_score")
     batch = Batch(framework=spec, label="two",
                   work=[WorkSpec(chart=0, genes=["A", "B"]),
                         WorkSpec(chart=1, genes=["C"])],

@@ -624,7 +624,7 @@ def test_a_quartet_spec_round_trips_through_toml(tmp_path):
 
 def test_a_branch_score_spec_writes_no_metric_line():
     spec = FrameworkSpec(alignments={"a": "a.fa", "b": "b.fa", "c": "c.fa"},
-                         charts=[("a", "b", "c")])
+                         charts=[("a", "b", "c")], metric="branch_score")
     lines = spec.as_toml_lines()
     assert not any(line.startswith(("metric", "quartet")) for line in lines)
 

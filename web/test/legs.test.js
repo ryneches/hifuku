@@ -58,7 +58,7 @@ test("a finished survey is carried on: its rows go on on one axis, in a new leg"
 });
 
 test("on the device, a carried-on survey goes on from its pool as an unbroken one", { timeout: 600000 }, async () => {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const task = await makeTask(fw, "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));

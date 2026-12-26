@@ -148,6 +148,7 @@ echo
     hifuku framework write "$WORK"/*.faa \
         --out "$FRAMEWORK" \
         --model "$MODEL" \
+        --metric branch_score \
         --chart "$anchors_csv" \
         --chart-label rnapol-core
 

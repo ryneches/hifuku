@@ -12,7 +12,7 @@ const RECORDED = read("../fixtures/setup.json");
 
 for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
   /** @type {any} */
-  const framework = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const framework = read(`../fixtures/frameworks/${dataset}.json`);
   describe(`${dataset}: the page makes each task as Python made it`, () => {
     test("a task for every gene, in the order of the alignments", async () => {
       const tasks = await makeTasks(framework);
@@ -31,6 +31,6 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
 }
 
 test("a gene the framework does not have is refused", () => {
-  const framework = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const framework = read("../fixtures/frameworks/synthetic_2d.json");
   expect(() => makeTask(framework, "geneZ")).toThrow(/no gene geneZ/);
 });

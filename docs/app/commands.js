@@ -6,7 +6,7 @@
 import { controlsOf, runState } from "./lifecycle.js";
 import { chartChoices } from "./build.js";
 import { downloadName, elitesNewick } from "./format.js";
-import { addressKey, datasetKeyOf, METRIC_LABELS } from "./store.js";
+import { addressKey, datasetKeyOf, DEFAULT_METRIC, METRIC_LABELS } from "./store.js";
 import { createDownloadsMenu, downloadsView, isRefused } from "./surveys.js";
 
 /** @typedef {import("./store.js").Address} Address */
@@ -68,6 +68,7 @@ export function createCommands(deps) {
   /** The tree metric of the charts and the surveys, the first part of a survey's address. */
   const metric = /** @type {HTMLSelectElement} */ (el("select", {},
     Object.entries(METRIC_LABELS).map(([value, label]) => el("option", { value }, [label]))));
+  metric.value = DEFAULT_METRIC;
   const gene = /** @type {HTMLSelectElement} */ (el("select"));
   /** The charts for the gene, best first (build.js, chartChoices). */
   const chart = /** @type {HTMLSelectElement} */ (el("select"));

@@ -569,6 +569,19 @@ export function independentEdgeCount(W) {
 }
 
 /**
+ * The error of selectCharts when no triple makes a usable chart.  The
+ * build worker posts a flag for it beside the message, and the page makes
+ * this error again from the two (loading.js, buildAside).
+ */
+export class NoUsableChartError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = "NoUsableChartError";
+  }
+}
+
+/**
  * Choose a covering set of charts, then add while it pays, as
  * ChartTable.select: cover every anchor, taking the triple that covers the
  * most anchors not yet covered and, among those, the lowest reconstruction
@@ -592,8 +605,8 @@ export function selectCharts(table, options) {
      passes(a, b) && passes(a, c) && passes(b, c) ? [r] : []));
   if (usable.length === 0) {
     const gate = floor === null ? `every pair overlapping at least ${bFracMin}` : "every pair above its quality floor";
-    throw new Error(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} ` +
-                    `with ${gate}`);
+    throw new NoUsableChartError(`no triple of these anchors makes a usable chart: none has triangle quality at least ${qMin} ` +
+                                 `with ${gate}`);
   }
   /** @type {number[]} */
   const chosen = [];

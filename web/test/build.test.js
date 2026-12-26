@@ -35,7 +35,7 @@ function once(build) {
 
 for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
   const want = F.datasets[dataset].built;
-  const example = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const example = read(`../fixtures/frameworks/${dataset}.json`);
 
   describe(`${dataset}: the page builds the framework that hifuku charts and framework build make`,
     { timeout: 600000 }, () => {
@@ -112,13 +112,13 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
 
 // The quartet framework that the page builds from the ncldv_markers
 // alignments, against `hifuku charts --metric quartet` on the same files:
-// the exported framework ncldv_markers_quartet, and the chart search that
+// the framework fixture ncldv_markers_quartet, and the chart search that
 // the fixture quartet_build.json records with its bounds.
 describe("ncldv_markers: the page builds the quartet framework that hifuku charts --metric quartet makes",
   { timeout: 600000 }, () => {
     const Q = read("../fixtures/quartet_build.json");
-    const example = read("../../docs/app/data/examples/ncldv_markers/framework.json");
-    const exported = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+    const example = read("../fixtures/frameworks/ncldv_markers.json");
+    const exported = read("../fixtures/frameworks/ncldv_markers_quartet.json");
     /** @type {string[]} */
     const lines = [];
     const built = once(() => buildFramework(filesOf(example), DEFAULTS,
@@ -245,7 +245,7 @@ test("a file's stem is Python's Path.stem", () => {
 });
 
 test("too few usable files, or two files of one label, are refused with the reason", async () => {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
   const files = filesOf(fw);
   await expect(buildFramework(files.slice(0, 2), DEFAULTS)).rejects.toThrow(/at least 3/);
   await expect(buildFramework([...files, { ...files[0], name: `x/${files[0].name}` }], DEFAULTS))
@@ -255,7 +255,7 @@ test("too few usable files, or two files of one label, are refused with the reas
 });
 
 test("a file that cannot be used is left out with its reason, and the rest make the framework", async () => {
-  const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  const fw = read("../fixtures/frameworks/ncldv_markers.json");
   const files = filesOf(fw);
   const full = await buildFramework(files.filter((f) => f.name !== "tf2s.fasta"), DEFAULTS);
   const withBad = await buildFramework([...files.filter((f) => f.name !== "tf2s.fasta"),

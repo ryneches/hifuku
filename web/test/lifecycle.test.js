@@ -326,6 +326,32 @@ describe("the races of a leave", () => {
     expect(failed.state).toMatchObject({ target: null, data: "held", shown: A, survey: "keptPaused" });
   });
 
+  test("a quartet chart search with no usable chart opens the data set under the branch score", () => {
+    const Q = { ...C, metric: /** @type {const} */ ("quartet") };
+    const fallback = { ...C, metric: /** @type {const} */ ("branch_score") };
+    // A first load, with no address shown, and a load from another data set.
+    for (const before of [initialState(), at("keptPaused")]) {
+      const building = transition(before, { type: "SELECT", address: Q }).state;
+      const step = transition(building, { type: "BUILD_FAILED", noChart: true });
+      expect(step.effects).toEqual([{ kind: "build", address: fallback }]);
+      expect(step.state).toMatchObject({ data: "building", target: fallback, shown: before.shown });
+      const shown = play(step.state, [{ type: "BUILT", address: fallback },
+        { type: "SHOWN", address: { ...fallback, gene: "g1", chart: "a+b+c" }, phase: "none" }]).state;
+      expect(shown).toMatchObject({ data: "held", target: null, shown: { dataset: "d2", metric: "branch_score" } });
+    }
+    // Another failure of a quartet build, and a failure of a branch-score
+    // build, end the go.
+    const quartet = transition(initialState(), { type: "SELECT", address: Q }).state;
+    expect(transition(quartet, { type: "BUILD_FAILED" }).state).toMatchObject({ data: "empty", target: null });
+    const branch = transition(initialState(), { type: "SELECT", address: C }).state;
+    expect(transition(branch, { type: "BUILD_FAILED", noChart: true }).state)
+      .toMatchObject({ data: "empty", target: null });
+    // The quartet metric on the data set shown goes back to the address shown.
+    const here = transition(at("none"), { type: "SELECT", address: { ...A, metric: "quartet" } }).state;
+    expect(transition(here, { type: "BUILD_FAILED", noChart: true }).effects)
+      .toEqual([{ kind: "restore", address: A }]);
+  });
+
   test("a failed show during a go shows the old address again", () => {
     // The show of an address whose data the page holds.
     const held = play(at("keptPaused"), [SELECT_B, { type: "SHOW_FAILED" }]);

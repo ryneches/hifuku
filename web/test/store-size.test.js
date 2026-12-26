@@ -25,7 +25,7 @@ const PERSISTENT = ["pool", "pool_state", "slot_map", "stats", "walk_rng"];
 const mib = (n) => `${n} bytes (${(n / 2 ** 20).toFixed(2)} MiB)`;
 
 test.skipIf(!optional("bench"))("the host bytes of one saved NCLDV survey", { timeout: 1800000 }, async () => {
-  const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  const fw = read("../fixtures/frameworks/ncldv_markers.json");
   // The gene with the most taxa; of genes with as many, the one with the
   // most sites.
   const tasks = await makeTasks(fw);

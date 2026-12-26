@@ -18,7 +18,9 @@
 //
 // It needs Playwright's Chromium (npx playwright install chromium) and a GPU
 // that Chromium's WebGPU can reach.  Add --software to allow a software
-// adapter.
+// adapter.  It also reads the quartet framework of the NCLDV example from
+// web/fixtures/frameworks/, which the export writes and the site does not
+// hold.  Thus run the export (make export) before it.  make smoke does this.
 
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -35,6 +37,8 @@ const software = process.argv.includes("--software");
 const METRIC = ".hifuku-app select >> nth=0";
 const GENE = ".hifuku-app select >> nth=1";
 const CHART = ".hifuku-app select >> nth=2";
+/** The least time between two progress messages of the page's announcer (announce.js, gapMs). */
+const ANNOUNCE_GAP_MS = 10000;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json",
                 ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 
@@ -112,8 +116,8 @@ try {
     return m !== null && Number(m[1]) >= least;
   }, n, { timeout: 120000 });
   /** The examples' names, which begin the readout once one is loaded. @type {Record<string, string>} */
-  const EXAMPLE_NAMES = { synthetic_2d: "Three simulated genes (8 taxa)",
-    ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)" };
+  const EXAMPLE_NAMES = Object.fromEntries(Object.entries(JSON.parse(await readFile(
+    join(site, "app/data/examples/index.json"), "utf8")).examples).map(([key, e]) => [key, e.name]));
   /** The readout once data is loaded and shown on a chart. @param {string} name */
   const loaded = (name) => `${name}: chart selection chose`;
   /**
@@ -170,7 +174,13 @@ try {
       && getComputedStyle(/** @type {Element} */ (document.querySelector(".hifuku-app .more"))).visibility === "hidden";
   });
   check(emptyShown, "the page opens empty, with the caption, Open alignments and Examples, and Illuminate off");
+  check(await page.locator(METRIC).inputValue() === "quartet", "the page opens with the quartet metric selected");
+  // The surveys below are on the branch score.
+  await page.selectOption(METRIC, "branch_score");
   await openExample(page, "synthetic_2d");
+  // The intake announces the readout of the example at once, as for a drop,
+  // and the announcer then holds progress back for its interval.
+  const exampleAnnounced = Date.now();
   await page.selectOption(GENE, "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
 
@@ -209,6 +219,9 @@ try {
   const traceHeight = () => page.locator(".hifuku-app .tool-trace").evaluate((c) => c.getBoundingClientRect().height);
   const emptyFrame = await vertexAt();
   const emptyTrace = await traceHeight();
+  // The first checkpoint is announced only after the announcer's interval
+  // since the announcement of the example.
+  await page.waitForTimeout(Math.max(0, exampleAnnounced + ANNOUNCE_GAP_MS - Date.now()));
   await primary.click();
   await reached(1);
   const firstFrame = await vertexAt();
@@ -533,8 +546,8 @@ try {
   check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
   check(!(await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")), "a new gene clears the trace");
 
-  // While an example loads, a run cannot start.  The framework arrives late here.
-  await page.route("**/ncldv_markers/framework.json", async (route) => {
+  // While an example loads, a run cannot start.  Its files arrive late here.
+  await page.route("**/examples/ncldv_markers/**", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
@@ -542,7 +555,7 @@ try {
   await page.waitForTimeout(300);
   const duringLoad = await primary.isDisabled() && await page.locator(GENE).isDisabled();
   await readout.filter({ hasText: loaded(EXAMPLE_NAMES.ncldv_markers) }).waitFor({ timeout: 60000 });
-  await page.unroute("**/ncldv_markers/framework.json");
+  await page.unroute("**/examples/ncldv_markers/**");
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
   // The Chart list puts the gene's recommended chart first; another chart
@@ -714,7 +727,13 @@ try {
   await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
   const welcomedAgain = await welcome.isVisible();
   await welcome.getByRole("button", { name: "Start without saving" }).click();
+  // The quartet metric makes no usable chart of the three simulated genes,
+  // so the page opens them under the branch score and says why.
   await openExample(page, "synthetic_2d");
+  check(await page.locator(METRIC).inputValue() === "branch_score"
+    && /The quartet metric makes no usable chart of these alignments .*so the page shows them with the branch score\.$/
+      .test((await readout.textContent()) ?? ""),
+    "an example with no usable quartet chart opens under the branch score, and the readout says why");
   await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
   const unsaved = (await storedKeys()).length === 0;
   await page.reload();
@@ -722,6 +741,7 @@ try {
   check(welcomedAgain && unsaved && await welcome.isVisible(),
     "after clearing, the next visit shows the welcome, and without Save it shows again at the next");
   await welcome.getByRole("button", { name: "Start without saving" }).click();
+  await page.selectOption(METRIC, "branch_score");
   await openExample(page, "synthetic_2d");
 
   // Reduced motion: the running button does not move.
@@ -730,6 +750,7 @@ try {
   await still.goto(`${base}/app/${software ? "?software" : ""}`);
   await still.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
   await still.getByRole("button", { name: "Start without saving" }).click();
+  await still.selectOption(METRIC, "branch_score");
   await openExample(still, "synthetic_2d");
   await still.locator(".hifuku-app .md-button--primary").click();
   await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
@@ -769,6 +790,7 @@ try {
   check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest"
     && await phone.locator(METRIC).isVisible() && await phone.locator(METRIC).isEnabled(),
     "on a phone the application fits the screen, with the sheet at rest and the Metric to choose before data is loaded");
+  await phone.selectOption(METRIC, "branch_score");
   await openExample(phone, "synthetic_2d");
   // The gene and the chart are behind one picker.
   await phone.locator(".hifuku-app .picker").tap();
@@ -836,7 +858,7 @@ try {
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
   check(JSON.stringify(menuItems) === JSON.stringify(["Restart", "Download JSON", "Open alignments…",
-    ...Object.values(EXAMPLE_NAMES), "Surveys", "Diagnostics", "Help", "Settings"])
+    EXAMPLE_NAMES.synthetic_2d, EXAMPLE_NAMES.ncldv_markers, "Surveys", "Diagnostics", "Help", "Settings"])
     && (await phone.locator(".hifuku-app .md-button--primary").textContent()) === "Continue",
     "on a phone the menu holds Restart, Download, Open alignments, the examples, the surveys, the diagnostics, "
     + "the help and the settings, after a run whose primary button is Continue");
@@ -1017,8 +1039,8 @@ try {
   await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
   // The chart that Python chose first, in the quartet framework that the
   // export writes from the same alignments, for its first gene.
-  const exportedChart = JSON.parse(await readFile(join(site, "app/data/examples/ncldv_markers_quartet/framework.json"),
-    "utf8")).chart;
+  const exportedChart = JSON.parse(await readFile(new URL("./fixtures/frameworks/ncldv_markers_quartet.json",
+    import.meta.url), "utf8")).chart;
   if (await page.locator(GENE).inputValue() !== exportedChart.genes[0]) {
     await page.selectOption(GENE, exportedChart.genes[0]);
     await page.waitForFunction((g) => document.querySelector(".hifuku-app .picker-label")?.textContent?.includes(` · ${g} · `),

@@ -25,7 +25,7 @@ const SCHEMA_4_KEYS = [
 
 /** @param {string} example */
 async function setup(example) {
-  const fw = read(`../../docs/app/data/examples/${example}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${example}.json`);
   const first = await makeTask(fw, Object.keys(fw.alignments).sort()[0]);
   return { fw, task: sizedTask(buildSetup(fw, first, { M: 64, limits: fw.constants.export_limits })) };
 }

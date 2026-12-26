@@ -69,7 +69,7 @@ describe("the tree from the squared distances of the quartet pairs", () => {
     return out;
   };
   describe("the inputs of the device", () => {
-    const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+    const fw = read("../fixtures/frameworks/ncldv_markers_quartet.json");
     const { globalIndex } = prepareFramework(fw);
     /** The fixture's elites with trees, each at a place of its own. */
     const placed = () => keys.map((/** @type {string} */ key, /** @type {number} */ k) =>
@@ -154,7 +154,7 @@ describe("the tree from the squared distances of the quartet pairs", () => {
   });
 
   test("the device distances give a tree as long as the fixture's, within the bounds of its edges", async () => {
-    const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+    const fw = read("../fixtures/frameworks/ncldv_markers_quartet.json");
     const { globalIndex } = prepareFramework(fw);
     const trees = Q.newick.map((/** @type {string} */ t) => readNewick(t).tree);
     const { device } = await openDevice({ allowSoftware: true });

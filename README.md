@@ -235,12 +235,17 @@ of the study `studies/synthetic-2d/`.
 
 ```
 GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
-hifuku run $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
+hifuku run --metric branch_score \
+    $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
 hifuku inspect survey.h5
 hifuku verify survey.h5
 ```
 
 `hifuku run` names the engine it uses, and then the file it wrote.
+
+The tree metric of the charts is the quartet metric by default. These small
+genes share too few taxa for it, so the command above gives
+`--metric branch_score`. Leave the flag out for a data set of real genes.
 
 In Python:
 

@@ -105,7 +105,7 @@ describe("resident", () => {
   });
 
   test("a recorded setup replays: the seeded pool holds the seed", async () => {
-    const fw = data("examples/synthetic_2d/framework.json");
+    const fw = JSON.parse(readFileSync(new URL("../fixtures/frameworks/synthetic_2d.json", import.meta.url), "utf8"));
     const task = await makeTask(fw, "geneB");
     const made = JSON.parse(readFileSync(new URL("../fixtures/setup.json", import.meta.url), "utf8"))
       .synthetic_2d[task.gene];

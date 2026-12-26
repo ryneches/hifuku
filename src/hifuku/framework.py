@@ -35,8 +35,9 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from hifuku.constants import (DIGEST_SCHEME, MIN_TAXON_OCCUPANCY, QUARTET_N,
-                              QUARTET_RHO, QUARTET_SALT)
+from hifuku.constants import (DEFAULT_METRIC, DIGEST_SCHEME,
+                              MIN_TAXON_OCCUPANCY, QUARTET_N, QUARTET_RHO,
+                              QUARTET_SALT)
 from hifuku.digest import framework_digest
 from hifuku.precision.metric import QUARTET_X_STAR
 from hifuku.provenance import as_str as _s
@@ -404,7 +405,7 @@ class FrameworkSpec:
     w: float = 0.5
     min_occupancy: float = MIN_TAXON_OCCUPANCY
     chart_labels: list = field(default_factory=list)
-    metric: str = "branch_score"
+    metric: str = DEFAULT_METRIC
     quartet_rho: float = QUARTET_RHO
     quartet_n: int = QUARTET_N
     quartet_salt: int = QUARTET_SALT

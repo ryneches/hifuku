@@ -1,11 +1,11 @@
 // A framework built in the page from a reader's alignment files, as
-// `hifuku charts` and then `hifuku framework build` build one with their
-// default settings: each file's stem labels its alignment; the taxon table
-// follows the labels in sorted order; the model follows the sequence type of
-// the first alignment ("auto"); the charts are those chart selection
+// `hifuku charts` and then `hifuku framework build` build one with the
+// settings of the page: each file's stem labels its alignment; the taxon
+// table follows the labels in sorted order; the model follows the sequence
+// type of the first alignment ("auto"); the charts are those chart selection
 // chooses, in the order assign_genes gives them.  The result has the form of
-// an example's framework.json, with every chart in `charts` and the chart
-// shown in `chart`.
+// a file in web/fixtures/frameworks/, with every chart in `charts` and the
+// chart shown in `chart`.
 import { readAlignment } from "@hifuku/phylo/alignment.js";
 import { resolveModel } from "@hifuku/phylo/models.js";
 import { pyCompare } from "@hifuku/phylo/nj.js";

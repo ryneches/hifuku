@@ -17,7 +17,7 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
  * @param {number} [M]  a stated walker count, or the device's fit
  */
 async function setup(dataset, pick, M = undefined) {
-  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${dataset}.json`);
   const task = pick(await makeTasks(fw));
   const { device, adapterInfo } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
@@ -72,7 +72,7 @@ async function firstBatch(pick) {
 // starts from, before the limits of a device and the walker probe lower it.
 test("the NCLDV gene with the most work in a pass does not come near the browser's limit",
   { timeout: 600000 }, async () => {
-    const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+    const fw = read("../fixtures/frameworks/ncldv_markers.json");
     const limits = { storage: Infinity, workgroups: Infinity };
     const work = (/** @type {any} */ t) =>
       chooseWalkers(fw, t, limits) * t.inputs.sizes.n_patterns;
@@ -82,7 +82,7 @@ test("the NCLDV gene with the most work in a pass does not come near the browser
 
 test.skipIf(!optional("bench"))("no submission of any NCLDV gene comes near the browser's limit",
   { timeout: 600000 }, async () => {
-    const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+    const fw = read("../fixtures/frameworks/ncldv_markers.json");
     for (const gene of Object.keys(fw.alignments)) {
       await firstBatch((tasks) => tasks.find((x) => x.gene === gene));
     }

@@ -34,8 +34,8 @@ a map of the likelihood landscape rather than a point estimate.
     to see how its best log-likelihood rose and the tree of its elite. The
     survey runs on your machine, and nothing is sent anywhere.
 
-    The page is a demonstration for now. It runs two bundled examples, one gene
-    at a time on one chart, and does not yet read your own alignments. It needs
+    The page is a demonstration for now. It runs one gene at a time on one
+    chart. It opens two bundled examples and reads your own alignments. It needs
     a browser with WebGPU and a GPU that the browser can reach: Chrome or Edge,
     Firefox with `dom.webgpu.enabled` set to `true` in `about:config`, or
     Safari. For a study, install the Python package (see
@@ -92,9 +92,14 @@ are a run of the study [`synthetic-2d`](studies/synthetic-2d/README.md).
 
 ```
 GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
-hifuku run $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
+hifuku run --metric branch_score \
+    $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
 hifuku inspect survey.h5
 ```
+
+The tree metric of the charts is the quartet metric by default. These small
+genes share too few taxa for it, so the command above gives
+`--metric branch_score`. Leave the flag out for a data set of real genes.
 
 The Python API runs a survey and exposes the intermediate objects. This
 example surveys gene A on the chart of the three genes, with the CUDA engine:

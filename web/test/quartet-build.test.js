@@ -24,7 +24,7 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 
 const F = read("../fixtures/quartet_build.json");
 /** @type {any} */
-const fw = read("../../docs/app/data/examples/ncldv_markers_quartet/framework.json");
+const fw = read("../fixtures/frameworks/ncldv_markers_quartet.json");
 const Q = fw.quartet;
 const SALT = BigInt(Q.salt);
 const globalIndex = new Map(F.taxa.map((/** @type {string} */ t, /** @type {number} */ i) => [t, i]));

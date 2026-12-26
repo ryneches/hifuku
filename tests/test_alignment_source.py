@@ -200,7 +200,8 @@ def test_an_older_file_takes_the_path_the_batch_names(synthetic_spec, tmp_path):
         alignments={k: str(tmp_path / "elsewhere" / Path(v).name)
                     for k, v in synthetic_spec.alignments.items()},
         charts=synthetic_spec.charts, model=synthetic_spec.model,
-        w=synthetic_spec.w, min_occupancy=synthetic_spec.min_occupancy)
+        w=synthetic_spec.w, min_occupancy=synthetic_spec.min_occupancy,
+        metric=synthetic_spec.metric)
     record = _second_leg(moved, path)
     assert record.archive.n_filled > 0
 

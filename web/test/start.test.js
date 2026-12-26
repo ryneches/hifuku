@@ -34,7 +34,7 @@ function sameTree(a, b) {
 
 for (const [dataset, D] of Object.entries(F.datasets)) {
   /** @type {any} */
-  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const fw = read(`../fixtures/frameworks/${dataset}.json`);
 
   describe(`${dataset}: the page's parsed data is Python's, from the FASTA texts`, () => {
     test("the export carries no tree, pattern, model parameter, taxon order or vertex that Python built", () => {
