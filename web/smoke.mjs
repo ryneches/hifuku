@@ -128,6 +128,15 @@ try {
   const shownExample = (name) => new RegExp(`^${name.replace(/[()]/g, "\\$&")}: ` +
     "(chart selection chose|the page holds these alignments already)");
   /**
+   * Wait until the controls take the reader's actions again: after a chart
+   * search, the walker probe of the gene shown runs, and the readout shows
+   * its steps until it ends.
+   * @param {import("playwright-core").Page} p
+   */
+  const controlsFree = (p) => p.waitForFunction(() =>
+    !(/** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"))?.disabled ?? true),
+  null, { timeout: 300000 });
+  /**
    * Open an example: from the empty state's Examples list while no data is
    * loaded, and from the menu after; then, unless asked not to, wait until
    * it is shown.
@@ -145,6 +154,7 @@ try {
     if (wait) {
       await p.locator(".hifuku-app .readout").filter({ hasText: shownExample(EXAMPLE_NAMES[key]) })
         .waitFor({ timeout: 120000 });
+      await controlsFree(p);
     }
   };
   // The page opens empty: the caption and the two ways in, in the chart area.
@@ -555,6 +565,7 @@ try {
   await page.waitForTimeout(300);
   const duringLoad = await primary.isDisabled() && await page.locator(GENE).isDisabled();
   await readout.filter({ hasText: loaded(EXAMPLE_NAMES.ncldv_markers) }).waitFor({ timeout: 60000 });
+  await controlsFree(page);
   await page.unroute("**/examples/ncldv_markers/**");
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
@@ -609,6 +620,7 @@ try {
   const ncldvSearches = () => chartSearches.filter((l) => l.startsWith(`chart search: ${EXAMPLE_NAMES.ncldv_markers}, `));
   await page.selectOption(METRIC, "quartet");
   await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
+  await controlsFree(page);
   const building = await readouts();
   const quartetAddress = { keys: await filledKeys(), primary: await primary.textContent(), enabled: await primary.isEnabled() };
   console.log(`     quartet build: ${building.filter((t) => /^Measuring|^Computing|^Choosing/.test(t)).length} progress lines`);

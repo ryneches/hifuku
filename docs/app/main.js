@@ -13,7 +13,7 @@
 // and diagnostics.js.  web/README.md describes the regions of the page
 // state, the leg rule and the runner of each effect.
 
-import { adapterIdentity, Backend, SAVED_STATE_FORMAT, SAVED_STATE_VERSION } from "./backend.js";
+import { adapterIdentity, Backend, fitWalkerCount, SAVED_STATE_FORMAT, SAVED_STATE_VERSION } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { createCommands } from "./commands.js";
 import { runState } from "./lifecycle.js";
@@ -31,7 +31,7 @@ import { createTools, ICONS } from "./tools.js";
 import { runSurvey } from "./driver.js";
 import { createExampleReader, exampleList, fetchReader } from "./examples.js";
 import { fetchJson } from "./format.js";
-import { placementOfGene, prepareFramework } from "./inputs.js";
+import { completeTask, makeTask, placementOfGene, prepareFramework } from "./inputs.js";
 import { pairSquaredDistances } from "./gpu/pairs.js";
 import { withChart } from "./build.js";
 import { createSettings, createSettingsTool } from "./settings.js";
@@ -256,6 +256,7 @@ async function main() {
     },
     settings: runPanel.settings,
     lost: opened.lost,
+    probe: (address) => probeGene(address),
     onCheckpoint: (cp, leg) => view.drawCheckpoint(cp, leg),
     onResult: (result) => view.showLegResult(result),
   });
@@ -356,6 +357,7 @@ async function main() {
     },
     saveAndRelease: legs.saveAndRelease,
     release: legs.release,
+    probe: legs.probe,
     notice: (effect) => view.notice(effect),
   };
   const page = createPage(runners, (state) => {
@@ -390,6 +392,48 @@ async function main() {
         readout.textContent = message;
         diagnostics.setState(message);
       } });
+  }
+
+  /**
+   * The walker probe of the gene of an address, after its chart search: on
+   * the framework shown, for the task that Illuminate makes with the run
+   * settings (makeTask), so that the first Illuminate of the gene finds the
+   * result and probes no more.  The result goes through the settings store,
+   * which holds it for the visit and writes it to the browser's storage
+   * only with the reader's consent.  The readout gives the steps of the
+   * probe, and then its text from before the probe again.  After a failure,
+   * the readout also says that Illuminate measures again.
+   * @param {import("./store.js").Address} address
+   * @returns {Promise<{walkers: number, cached: boolean}>}
+   */
+  async function probeGene(address) {
+    const before = readout.textContent ?? "";
+    /** The last text that the probe wrote in the readout. */
+    let said = before;
+    /** @type {string|null} */
+    let failure = null;
+    try {
+      const framework = view.framework;
+      const kernels = view.kernels;
+      if (!framework || !kernels) throw new Error("the page shows no chart");
+      const task = completeTask(framework, await makeTask(framework, address.gene, runPanel.requestedNow()));
+      const { walkers, cached } = await fitWalkerCount(opened.device, kernels, arithmetic, framework, task,
+        { adapterInfo: opened.adapterInfo, storage: settings.storage, report: (event) => {
+          const message = probeMessage(event);
+          // A notice of the page in the readout stays.
+          if (message === null || readout.textContent !== said) return;
+          readout.textContent = said = message;
+        } });
+      return { walkers, cached };
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      if (readout.textContent === said) {
+        readout.textContent = failure === null ? before
+          : `${before} The GPU probe failed (${failure}); Illuminate measures the walker count again.`;
+      }
+    }
   }
 
   /**

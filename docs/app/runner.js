@@ -4,6 +4,8 @@
 // releases the backend.  It sends the result of each step to the page as an
 // event with the id of the leg of the effect that started the step.  The page
 // statechart (lifecycle.js) drops an event of a leg that is not the live leg.
+// It also runs the walker probe of the gene shown after a chart search: the
+// probe times survey passes on the device, as an open does.
 import { SavedStateRefused } from "./backend.js";
 import { createPause } from "./driver.js";
 
@@ -42,11 +44,14 @@ import { createPause } from "./driver.js";
  * at each checkpoint.  lost resolves when the device is lost.
  * onCheckpoint draws a checkpoint, and it gives true when the checkpoint
  * read the elites.  onResult gives a result to the view.  The runner calls
- * them only for the live leg.
+ * them only for the live leg.  probe measures the walker count of the gene
+ * of an address on the device (the walker probe), and tells whether a
+ * measurement that the page kept gave it.
  * @typedef {{open(task: any, saved: SavedState|null, leg: number): Promise<Backend>,
  *   runSurvey: typeof import("./driver.js").runSurvey, framework(): any,
  *   task(from: "seed"|"saved"): any, kept(): {result: SurveyResult, saved: SavedState}|null,
  *   settings?: import("./driver.js").RunSettings, lost?: Promise<string>,
+ *   probe?(address: import("./store.js").Address): Promise<{walkers: number, cached: boolean}>,
  *   onCheckpoint(cp: import("./driver.js").Checkpoint, leg: LegView): boolean|Promise<boolean>,
  *   onResult(result: LegResult): void}} RunnerDeps
  */
@@ -193,6 +198,26 @@ export function createRunner(deps) {
   }
 
   /**
+   * Run the walker probe of the gene of an address, after its chart
+   * search.  It sends PROBED, or PROBE_FAILED with the reason when the
+   * probe fails, throws, or does not settle before the device is lost.
+   * @param {Extract<Effect, {kind: "probe"}>} effect @param {Dispatch} dispatch
+   */
+  async function probe({ address }, dispatch) {
+    /** @type {PageEvent} */
+    let event = { type: "PROBE_FAILED", address, reason: "the walker probe did not end" };
+    try {
+      if (!deps.probe) throw new Error("the page has no walker probe");
+      const { walkers, cached } = await untilLost(deps.probe(address));
+      event = { type: "PROBED", address, walkers, cached };
+    } catch (error) {
+      event = { type: "PROBE_FAILED", address, reason: error instanceof Error ? error.message : String(error) };
+    } finally {
+      dispatch(event);
+    }
+  }
+
+  /**
    * Run a leg on the backend: a new survey from its seed, or the survey
    * carried on from the outcome of the last leg.  It sends CHECKPOINT at
    * each checkpoint that reads the elites, PAUSED at each pause, and then
@@ -333,7 +358,7 @@ export function createRunner(deps) {
   }
 
   return {
-    open, run, saveAndRelease, release,
+    open, run, saveAndRelease, release, probe,
     /** Ask the leg that runs for a pause at its next checkpoint. */
     askPause: () => { pause?.request(); },
     /** Resume the leg that waits at a pause. */

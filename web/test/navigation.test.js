@@ -104,7 +104,7 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
   const builds = [];
   let charts = 0;
   /** @type {Record<string, any[]>} */
-  const ran = { open: [], run: [], askTree: [], leave: [], saveAndRelease: [] };
+  const ran = { open: [], run: [], askTree: [], leave: [], saveAndRelease: [], probe: [] };
   const opens = { fail: false, hold: false };
   /** While hold is true, each chart waits in held until the test gives it its framework. */
   /** @type {{hold: boolean, held: ((framework: any) => void)[]}} */
@@ -190,6 +190,11 @@ function setup({ failQuartet = false, noQuartetChart = false, example = NO_EXAMP
       if (opens.hold) return;
       dispatch(opens.fail ? { type: "OPEN_FAILED", leg: effect.leg } : { type: "OPENED", leg: effect.leg });
     },
+    // The walker probe of the gene shown finds its measurement at once.
+    probe: (effect, dispatch) => {
+      ran.probe.push(effect);
+      dispatch({ type: "PROBED", address: effect.address, walkers: 64, cached: true });
+    },
     run: record("run"), askTree: record("askTree"), leave: record("leave"),
     saveAndRelease: record("saveAndRelease"),
     askPause: () => {}, resume: () => {}, release: () => {}, stopTree: () => {}, notice: () => {},
@@ -237,6 +242,34 @@ describe("the navigation runners", () => {
   // The chart search writes a line to the console for each build.
   beforeEach(() => { vi.spyOn(console, "log").mockImplementation(() => {}); });
   afterEach(() => { vi.restoreAllMocks(); });
+
+  test("the page start runs no walker probe and no chart search", async () => {
+    const { builds, ran, counts, page, nav, open } = setup();
+    // The page draws its first state, and nothing runs until data loads.
+    page.dispatch({ type: "STOP_TREE" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect({ builds: builds.length, charts: counts.charts, probes: ran.probe.length, opens: ran.open.length })
+      .toEqual({ builds: 0, charts: 0, probes: 0, opens: 0 });
+    await open(X);
+    expect(builds.length).toBe(1);
+    expect(ran.probe.length).toBe(1);
+    expect(ran.open).toEqual([]);
+    expect(nav.shown).not.toBeNull();
+  });
+
+  test("a fresh chart search ends with a walker probe for the gene shown, and a show of a held address runs none",
+    async () => {
+      const { ran, nav, page, open, go } = setup();
+      await open(X);
+      const A = /** @type {Address} */ (nav.shown);
+      expect(ran.probe).toEqual([{ kind: "probe", address: A }]);
+      expect(page.state.prep).toMatchObject({ probe: "done", walkers: 64, cached: true });
+      await go({ ...A, gene: "g2" });
+      expect(ran.probe.length).toBe(1);
+      await go({ ...A, metric: "quartet" });
+      expect(ran.probe).toEqual([{ kind: "probe", address: A }, { kind: "probe", address: nav.shown }]);
+      expect(nav.shown?.metric).toBe("quartet");
+    });
 
   test("a return to a kept survey builds nothing, opens nothing and asks for no tree", async () => {
     const { store, builds, counts, ran, view, nav, page, open, go } = setup();
@@ -598,6 +631,9 @@ describe("the navigation runners", () => {
     expect(s.page.state).toMatchObject({ data: "held", target: null, survey: "none",
       shown: { metric: "branch_score" } });
     expect(s.view.filled?.metric).toBe("branch_score");
+    // The walker probe runs once, after the chart search under the branch score.
+    expect(s.ran.probe).toEqual([{ kind: "probe", address: s.nav.shown }]);
+    expect(s.page.state.prep).toMatchObject({ fallback: true, probe: "done" });
     expect(s.view.said()).toMatch(new RegExp(`^${MANIFEST.examples.synthetic_2d.name.replace(/[()]/g, "\\$&")}: `
       + "chart selection chose .* The quartet metric makes no usable chart of these alignments \\(no triple of these "
       + "anchors makes a usable chart: .*\\), so the page shows them with the branch score\\.$"));

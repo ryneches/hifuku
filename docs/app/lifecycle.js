@@ -34,10 +34,33 @@ import { controlsFor } from "./controls.js";
  * seed on a kept entry goes on in that entry when its backend opens.
  * tree is asked after the page asks for a tree.  Then a request can be
  * under way, but the tree region (tree.js) makes no request in some cases,
- * for example when the survey has too few elites.
+ * for example when the survey has too few elites.  prep is the preparation
+ * of the last chart search (Prep), or null before the first.
  * @typedef {{device: "ok"|"lost", data: "empty"|"building"|"held", shown: Address|null,
  *   target: Address|null, survey: SurveyPhase, leg: number, tree: "none"|"asked"|"drawn"|"stopped",
- *   stop: "paused"|"finished"|null, entry: "none"|"live"|"kept"|"ended"}} PageState
+ *   stop: "paused"|"finished"|null, entry: "none"|"live"|"kept"|"ended", prep: Prep|null}} PageState
+ */
+/**
+ * A step of the preparation of a data set and metric: read the data files,
+ * make the anchor tree of each gene, measure the anchor pairs, place the
+ * genes on the candidate charts, and measure the walker count of the gene
+ * shown on this GPU (the walker probe).
+ * @typedef {"data"|"trees"|"pairs"|"placement"|"probe"} PrepStep
+ */
+/**
+ * The preparation of a chart search, which the view reads from the page
+ * state.  Each build of a base framework starts a new preparation.  steps
+ * are the steps that run, in their order.  fallback is true when the
+ * quartet chart search found no usable chart, and the steps run again under
+ * the branch score.  probe is the phase of the walker probe of the gene
+ * shown: waiting (the chart search is under way), running, done, failed, or
+ * skipped (the chart search or the show failed, so the probe does not run).
+ * walkers and cached are the result of a probe that is done: the walker
+ * count, and whether a measurement that the page kept gave it with no timed
+ * pass.  reason tells why a probe failed.  While the probe runs, the page
+ * takes no action of the reader.
+ * @typedef {{steps: PrepStep[], fallback: boolean, probe: "waiting"|"running"|"done"|"failed"|"skipped",
+ *   walkers: number|null, cached: boolean, reason: string|null}} Prep
  */
 /** @typedef {{name: string, bytes: Uint8Array}[]} DataFiles */
 /**
@@ -48,7 +71,10 @@ import { controlsFor } from "./controls.js";
  * load runner when the load ends, with the address of the data set that
  * the page goes to.  Its address is null when the page does not go to an
  * address, for example when the data set is open already.  BUILD_FAILED
- * has noChart true when the chart search found no usable chart.
+ * has noChart true when the chart search found no usable chart.  PROBED
+ * comes from the probe runner with the walker count of the address, and
+ * cached true when a measurement that the page kept gave it.  PROBE_FAILED
+ * comes when the probe fails, with the reason.
  * @typedef {{type: "PRIMARY"} | {type: "RESTART"} | {type: "SELECT", address: Address}
  *   | {type: "OPEN_DATA", files: DataFiles, key: string|null} | {type: "DATA_OPENED", address: Address|null}
  *   | {type: "STOP_TREE"} | {type: "OPENED", leg: number} | {type: "OPEN_FAILED", leg: number}
@@ -60,6 +86,8 @@ import { controlsFor } from "./controls.js";
  *   | {type: "SAVE_FAILED", leg: number} | {type: "BUILT", address: Address}
  *   | {type: "BUILD_FAILED", noChart?: boolean}
  *   | {type: "SHOWN", address: Address, phase: ShownPhase} | {type: "SHOW_FAILED"} | {type: "TREE", leg: number}
+ *   | {type: "PROBED", address: Address, walkers: number, cached: boolean}
+ *   | {type: "PROBE_FAILED", address: Address, reason: string}
  *   | {type: "DEVICE_LOST"}} PageEvent
  */
 /**
@@ -76,7 +104,10 @@ import { controlsFor } from "./controls.js";
  * the reason: a survey opens, a survey saves, a chart search or a go to an
  * address is under way, or the page reads data files.  askTree asks for the
  * spanning tree of the elites of the leg: at a checkpoint, or at a stop (a
- * pause or the end of the leg).
+ * pause or the end of the leg).  probe measures the walker count of the
+ * gene of the address on this GPU, after the chart search and the show of
+ * the address.  probing in the reason of a notice means that the walker
+ * probe runs.
  * @typedef {{kind: "open", leg: number, from: "seed"|"saved"} | {kind: "run", leg: number, from: "seed"|"carry"}
  *   | {kind: "askPause"} | {kind: "resume"} | {kind: "leave"} | {kind: "saveAndRelease", leg: number}
  *   | {kind: "release"} | {kind: "keep", address: Address, leg: number, phase: "keptPaused"|"keptFinished"|"ended"}
@@ -87,9 +118,10 @@ import { controlsFor } from "./controls.js";
  *   | {kind: "askTree", leg: number, at: "checkpoint"|"stop"} | {kind: "stopTree"}
  *   | {kind: "loadData", files: DataFiles, key: string|null}
  *   | {kind: "notice", event: "PRIMARY"|"RESTART"|"SELECT"|"OPEN_DATA", why: BusyReason}
+ *   | {kind: "probe", address: Address}
  * } Effect
  */
-/** @typedef {"opening"|"saving"|"searching"|"loading"} BusyReason */
+/** @typedef {"opening"|"saving"|"searching"|"loading"|"probing"} BusyReason */
 /** @typedef {{state: PageState, effects: Effect[]}} Step */
 /**
  * A move of a phase on one event type.  It gives null when a guard refuses
@@ -117,13 +149,25 @@ const RUN_STATE = { none: "ready", opening: "opening", running: "running", stopp
   readonly: "readonly", ended: "ended" };
 
 /**
+ * The steps of the preparation of a chart search, in their order.
+ * @type {readonly PrepStep[]}
+ */
+export const PREP_STEPS = Object.freeze(["data", "trees", "pairs", "placement", "probe"]);
+
+/**
  * The state of the page before it holds data.
  * @returns {PageState}
  */
 export function initialState() {
   return { device: "ok", data: "empty", shown: null, target: null, survey: "none", leg: 0, tree: "none", stop: null,
-    entry: "none" };
+    entry: "none", prep: null };
 }
+
+/**
+ * Whether the walker probe of a chart search runs.
+ * @param {PageState} state
+ */
+const probing = (state) => state.prep?.probe === "running";
 
 /**
  * Whether the survey shown has a backend, or opens one.
@@ -147,9 +191,10 @@ export function runState(state) {
 /**
  * The controls of the page state, as controlsFor gives them, with
  * restartEnabled.  restart tells if Restart shows, and restartEnabled tells
- * if it is enabled.  While the page loads or builds data or goes to an
- * address, the primary button, Restart, the download and the selectors are
- * disabled.  Restart still shows, so the other buttons do not move.  After
+ * if it is enabled.  While the page loads or builds data, goes to an
+ * address or runs the walker probe, the primary button, Restart, the
+ * download and the selectors are disabled.  Restart still shows, so the
+ * other buttons do not move.  After
  * a device loss, the primary button is disabled and Restart does not show.
  * Thus each control that is enabled has a move in the page state.
  * @param {PageState} state
@@ -157,7 +202,7 @@ export function runState(state) {
  */
 export function controlsOf(state) {
   const c = { ...controlsFor(runState(state)), restartEnabled: true };
-  if (state.data === "building" || state.target !== null) {
+  if (state.data === "building" || state.target !== null || probing(state)) {
     c.primary.enabled = false;
     c.restartEnabled = false;
     c.download = false;
@@ -174,8 +219,9 @@ export function controlsOf(state) {
 /**
  * The next page state and its effects, for an event.  An event of a leg
  * that is not the live leg changes nothing.  A transient state (opening,
- * leaving, saving, a load or a build of data, or a go to an address) drops the events of the
- * reader, but a leave takes a new address.  Each event that a transient
+ * leaving, saving, a load or a build of data, a go to an address, or the
+ * walker probe) drops the events of the reader, but a leave takes a new
+ * address.  Each event that a transient
  * state drops gives a notice for the reader.  A lost device drops a press
  * of the primary button and of Restart with no notice, because these
  * buttons are off.  An event that the state does not take gives the same
@@ -205,18 +251,20 @@ function dropped(state, event) {
   if (state.device === "lost" && (event.type === "PRIMARY" || event.type === "RESTART")) return true;
   if (state.survey === "leaving") return event.type !== "SELECT";
   return state.survey === "opening" || state.survey === "saving" || state.data === "building" ||
-    state.target !== null;
+    state.target !== null || probing(state);
 }
 
 /**
  * Why a transient state is busy.  An open or a save of the survey comes
- * first.  A load of data has no target, and a build or a go has one.
+ * first.  A load of data has no target, and a build or a go has one.  The
+ * walker probe runs after the go.
  * @param {PageState} state
  * @returns {BusyReason}
  */
 function busyReason(state) {
   if (state.survey === "opening") return "opening";
   if (state.survey === "leaving" || state.survey === "saving") return "saving";
+  if (probing(state)) return "probing";
   return state.data === "building" && state.target === null ? "loading" : "searching";
 }
 
@@ -241,8 +289,8 @@ const shownOf = (state) => /** @type {Address} */ (state.shown);
 /**
  * Go to an address from a state with no live leg.  An address with the
  * data set and the metric of the address shown is shown at once.
- * Another address first builds its data.  The effects come after the
- * effects already given.
+ * Another address first builds its data, which starts a new preparation.
+ * The effects come after the effects already given.
  * @param {PageState} state @param {Address} address @param {Effect[]} [before]
  * @returns {Step}
  */
@@ -252,8 +300,23 @@ function goTo(state, address, before = []) {
   const held = state.data === "held" && state.shown !== null && state.shown.dataset === address.dataset &&
     state.shown.metric === address.metric;
   if (held) return to(state, { target: address, tree }, [...effects, { kind: "show", address }]);
-  return to(state, { target: address, data: "building", tree }, [...effects, { kind: "build", address }]);
+  return to(state, { target: address, data: "building", tree, prep: newPrep() },
+    [...effects, { kind: "build", address }]);
 }
+
+/**
+ * The preparation of a chart search that starts.
+ * @returns {Prep}
+ */
+const newPrep = () => ({ steps: [...PREP_STEPS], fallback: false, probe: "waiting", walkers: null, cached: false,
+  reason: null });
+
+/**
+ * Whether two addresses are the same.
+ * @param {Address|null} a @param {Address} b
+ */
+const same = (a, b) => a !== null && a.dataset === b.dataset && a.metric === b.metric && a.gene === b.gene &&
+  a.chart === b.chart;
 
 /**
  * A move on a selection of an address.
@@ -428,19 +491,23 @@ const dataOpened = (state, event) => {
  * The end of a go that failed in its build or its show.  The data region
  * goes back to its state before the go, and the address shown before
  * shows again.  The page shows its survey again from the store, so an
- * ended entry is then a kept entry that the page shows.
+ * ended entry is then a kept entry that the page shows.  The walker probe
+ * of a failed chart search does not run.
  * @param {PageState} state
  * @returns {Step}
  */
 const goBack = (state) => to(state, { data: state.shown === null ? "empty" : "held", target: null,
-  entry: state.entry === "ended" ? "kept" : state.entry },
+  entry: state.entry === "ended" ? "kept" : state.entry,
+  prep: state.prep?.probe === "waiting" ? { ...state.prep, probe: "skipped" } : state.prep },
 state.shown === null ? [] : [{ kind: "restore", address: state.shown }]);
 
 /**
  * The end of a build that failed.  When the quartet chart search finds no
  * usable chart for a data set that the page does not show, the page goes
  * to the data set under the branch score in its place.  Thus an example
- * that the quartet metric cannot chart still opens.  Another failed build
+ * that the quartet metric cannot chart still opens.  The preparation then
+ * marks that its steps run again, and its walker probe waits for the
+ * chart search under the branch score.  Another failed build
  * ends the go (goBack).  On the data set shown, goBack shows the address
  * shown again, which is under the branch score.
  * @type {Move<"BUILD_FAILED">}
@@ -451,10 +518,35 @@ const buildFailed = (state, event) => {
   if (event.noChart && target.metric === "quartet" && state.shown?.dataset !== target.dataset) {
     /** @type {Address} */
     const address = { dataset: target.dataset, metric: "branch_score", gene: "", chart: "" };
-    return to(state, { target: address }, [{ kind: "build", address }]);
+    return to(state, { target: address, prep: { ...newPrep(), fallback: true } }, [{ kind: "build", address }]);
   }
   return goBack(state);
 };
+
+/**
+ * The show of an address at the end of a go.  After a chart search, the
+ * show starts the walker probe of the gene shown.
+ * @type {Move<"SHOWN">}
+ */
+const shown = (state, event) => {
+  if (state.target === null || state.data !== "held" || LIVE.has(state.survey) ||
+    event.address.dataset !== state.target.dataset || event.address.metric !== state.target.metric) return null;
+  /** @type {Partial<PageState>} */
+  const change = { shown: event.address, target: null, survey: event.phase, stop: STOP_OF[event.phase],
+    tree: "none", entry: event.phase === "none" ? "none" : "kept" };
+  if (state.prep?.probe !== "waiting") return to(state, change);
+  return to(state, { ...change, prep: { ...state.prep, probe: "running" } },
+    [{ kind: "probe", address: event.address }]);
+};
+
+/**
+ * The end of the walker probe of the address shown.  A result of another
+ * address, or with no probe under way, changes nothing.
+ * @param {PageState} state @param {Address} address @param {Partial<Prep>} result
+ * @returns {Step|null}
+ */
+const probed = (state, address, result) => (state.prep?.probe !== "running" || !same(state.shown, address) ? null
+  : to(state, { prep: { ...state.prep, ...result } }));
 
 /** @type {Record<ShownPhase, PageState["stop"]>} */
 const STOP_OF = { none: null, keptPaused: "paused", keptFinished: "finished", readonly: null, ended: null };
@@ -473,10 +565,10 @@ const ANY = {
   // The address of a show can differ from the target in its gene and
   // chart, because the page makes the target whole, but not in its data set
   // or metric.
-  SHOWN: (state, event) => (state.target === null || state.data !== "held" || LIVE.has(state.survey) ||
-    event.address.dataset !== state.target.dataset || event.address.metric !== state.target.metric ? null
-    : to(state, { shown: event.address, target: null, survey: event.phase, stop: STOP_OF[event.phase],
-      tree: "none", entry: event.phase === "none" ? "none" : "kept" })),
+  SHOWN: shown,
+  PROBED: (state, event) => probed(state, event.address,
+    { probe: "done", walkers: event.walkers, cached: event.cached }),
+  PROBE_FAILED: (state, event) => probed(state, event.address, { probe: "failed", reason: event.reason }),
   SHOW_FAILED: (state) => (state.target === null || state.data !== "held" || LIVE.has(state.survey) ? null
     : goBack(state)),
   // The tree worker answers in the order of the requests, so each reply of

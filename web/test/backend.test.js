@@ -2,10 +2,11 @@ import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
-import { Backend } from "../../docs/app/backend.js";
+import { Backend, fitWalkerCount } from "../../docs/app/backend.js";
 import { buildSetup, chooseWalkers } from "../../docs/app/gpu/setup.js";
-import { makeTask } from "../../docs/app/inputs.js";
-import { candidates, knee } from "../../docs/app/gpu/probe.js";
+import { completeTask, makeTask } from "../../docs/app/inputs.js";
+import { candidates, knee, STORAGE_KEY } from "../../docs/app/gpu/probe.js";
+import { createSettings } from "../../docs/app/settings.js";
 import { fakeClock } from "./fake-clock.js";
 
 /** @param {string} p */
@@ -143,6 +144,40 @@ test("the throughput probe keeps the knee of the rates it is given, within the b
   expect(b.fit?.probeSeconds).toBe(0);
   expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
   b.release();
+  device.destroy();
+});
+
+test("a cached measurement gives cached true and runs no passes, and the first open finds it", async () => {
+  const { fw, task: exported, device, arithmetic, kernels } = await geneB();
+  const task = completeTask(fw, exported);
+  /** The browser's storage, in memory: the settings store writes to it only with consent. */
+  const items = new Map();
+  const browser = /** @type {Storage} */ (/** @type {unknown} */ ({
+    getItem: (/** @type {string} */ k) => items.get(k) ?? null,
+    setItem: (/** @type {string} */ k, /** @type {string} */ v) => { items.set(k, String(v)); },
+    removeItem: (/** @type {string} */ k) => { items.delete(k); },
+  }));
+  const settings = createSettings(browser);
+  const asked = /** @type {number[]} */ ([]);
+  const rate = async (/** @type {number} */ m) => { asked.push(m); return 1000 * Math.min(m, 128); };
+  const options = { storage: settings.storage, clock: fakeClock(), rate };
+  const measured = await fitWalkerCount(device, kernels, arithmetic, fw, task, options);
+  expect(asked.length).toBeGreaterThan(1);
+  expect(measured.cached).toBe(false);
+  // Before consent, the result stays in memory for the visit.
+  expect(items.size).toBe(0);
+  asked.length = 0;
+  const again = await fitWalkerCount(device, kernels, arithmetic, fw, task, options);
+  expect(asked).toEqual([]);
+  expect(again).toMatchObject({ walkers: measured.walkers, cached: true });
+  // The first open of a survey of the gene probes no more.
+  const b = await Backend.open(device, kernels, arithmetic, fw, exported, options);
+  expect(asked).toEqual([]);
+  expect(b.fit?.source).toBe("cache");
+  expect(b.task.M).toBe(measured.walkers);
+  b.release();
+  settings.grant();
+  expect(items.has(STORAGE_KEY)).toBe(true);
   device.destroy();
 });
 
