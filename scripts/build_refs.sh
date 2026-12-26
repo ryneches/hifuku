@@ -171,9 +171,9 @@ KEYS=(
   hubert1976quadratic
   isserlis1918formula
   allman2010identifying
-  pamilo1988relationships
-  garba2018probablistic
-  garba2021informtion
+  #pamilo1988relationships
+  garba2018probabalistic
+  garba2021information
   sayyari2016fast
   kendall2016mapping
 )
@@ -318,9 +318,9 @@ declare -A DOI=(
   [hubert1976quadratic]="10.1111/j.2044-8317.1976.tb00714.x"
   [isserlis1918formula]="10.1093/biomet/12.1-2.134"
   [allman2010identifying]="10.1007/s00285-010-0355-7"
-  [pamilo1988relationships]="10.1093/oxfordjournals.molbev.a040517"
-  [garba2018probablistic]="10.1093/sysbio/syx080"
-  [garba2021informtion]="10.1007/s00285-021-01553-x"
+  #[pamilo1988relationships]="10.1093/oxfordjournals.molbev.a040517"
+  [garba2018probabalistic]="10.1093/sysbio/syx080"
+  [garba2021information]="10.1007/s00285-021-01553-x"
   [sayyari2016fast]="10.1093/molbev/msw079"
   [kendall2016mapping]="10.1093/molbev/msw124"
 )
@@ -628,6 +628,16 @@ cat >> "$OUT" <<'EOF'
   pages   = {361--374},
   year    = {1960},
   url     = {https://real.mtak.hu/200979/1/cut_MATKUTINT_5_3_1960_pp361_-_374.pdf}
+}
+
+@article{pamilo1988relationships,
+  title={Relationships between gene trees and species trees.},
+  author={Pamilo, Pekka and Nei, Masatoshi},
+  journal={Molecular biology and evolution},
+  volume={5},
+  number={5},
+  pages={568--583},
+  year={1988}
 }
 EOF
 
