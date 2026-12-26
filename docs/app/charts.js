@@ -61,6 +61,24 @@ import { anchorDistances, barycentricFromSquared, chartConstants, embedTriangle,
  *   the constants' jacobi_max_sweeps, smacof_iters and smacof_tol
  */
 
+/**
+ * @typedef {{kind: "data", genes: number, files: number}
+ *   | {kind: "tree", index: number, label: string, newick: string}
+ *   | {kind: "pool", labels: string[], taxa: number}
+ *   | {kind: "pair", i: number, j: number, quality: number}
+ *   | {kind: "triple", column: number, anchors: [number, number, number], quality: number}
+ *   | {kind: "chosen", columns: number[]}} StepEvent
+ *   A structured report of one step of the framework build: the data read
+ *   (genes is the count of candidate genes, files that decoded as text), a
+ *   gene's tree (index is its position among the trees built), the pool of
+ *   a chart search, an anchor pair measured, a triple of anchors measured,
+ *   and the charts chosen.  The pool event lists the labels of the genes
+ *   that the search measures, and its order is the indexing of every pair
+ *   and triple event that follows, until the next pool event (a search is
+ *   repeated when genes that no chart places are left out).  A view
+ *   matches trees to the pool by label.
+ */
+
 /** The Euclidean distances between the rows of X. @param {number[][]} X */
 function pairwise(X) {
   const n = X.length;
@@ -311,8 +329,9 @@ function misfit(s, P, tri, anisotropy) {
  * progress is given a line after each pair.
  * @param {Tree[]} trees @param {QuartetSearchMetric} metric
  * @param {(text: string) => void} progress
+ * @param {(event: StepEvent) => void} onStep
  */
-function quartetAssessments(trees, metric, progress) {
+function quartetAssessments(trees, metric, progress, onStep) {
   const n = trees.length;
   const D = Array.from({ length: n }, () => new Array(n).fill(0));
   const B = Array.from({ length: n }, () => new Array(n).fill(1));
@@ -328,6 +347,7 @@ function quartetAssessments(trees, metric, progress) {
       B[i][j] = B[j][i] = pair.qual;
       floor[i][j] = floor[j][i] = pair.floor;
       progress(`Measuring the anchor pairs (${++done} of ${pairs})...`);
+      onStep({ kind: "pair", i, j, quality: pair.qual });
     }
   }
   return { D, B, floor };
@@ -387,31 +407,35 @@ function quartetChartMisfits(anchors, genes, metric, maxSweeps) {
  * has no floor.  For a metric of kind "quartet", the pairs have the distance,
  * quality and floor of QuartetMetric.assess, and each gene is measured on
  * its placement sample, and progress is given a line after each pair and
- * after each triple.
+ * after each triple.  onStep is given a pair event as each pair is measured
+ * (its quality is B_frac under the branch score) and a triple event as each
+ * triple is measured, with Q, NaN for a triple that makes no usable chart.
  * @param {Tree[]} trees @param {string[]} labels
  * @param {MetricOptions|QuartetSearchMetric} metric @param {Numerics} numerics
- * @param {{progress?: (text: string) => void}} [options]
+ * @param {{progress?: (text: string) => void, onStep?: (event: StepEvent) => void}} [options]
  * @returns {ChartTable}
  */
-export function chartTable(trees, labels, metric, numerics, { progress = () => {} } = {}) {
+export function chartTable(trees, labels, metric, numerics, { progress = () => {}, onStep = () => {} } = {}) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
   if ("kind" in metric && metric.kind === "quartet") {
-    return quartetChartTable(trees, labels, metric, numerics, progress);
+    return quartetChartTable(trees, labels, metric, numerics, progress, onStep);
   }
-  return branchScoreChartTable(trees, labels, /** @type {MetricOptions} */ (metric), numerics);
+  return branchScoreChartTable(trees, labels, /** @type {MetricOptions} */ (metric), numerics, onStep);
 }
 
 /**
  * chartTable under the branch score.
  * @param {Tree[]} trees @param {string[]} labels @param {MetricOptions} metric @param {Numerics} numerics
+ * @param {(event: StepEvent) => void} onStep
  * @returns {ChartTable}
  */
-function branchScoreChartTable(trees, labels, metric, numerics) {
+function branchScoreChartTable(trees, labels, metric, numerics, onStep) {
   if (metric.quartet) {
     throw new Error("a quartet chart table needs a metric of kind \"quartet\" with the constants of the " +
                     "quality floor and the floor of placement taxa");
   }
-  const { dist: D, qual: B } = anchorDistances(trees, metric);
+  const { dist: D, qual: B } = anchorDistances(trees, metric,
+    (i, j, quality) => onStep({ kind: "pair", i, j, quality }));
   const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const n = trees.length;
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
@@ -425,14 +449,16 @@ function branchScoreChartTable(trees, labels, metric, numerics) {
     return s;
   };
   triples.forEach(([a, b, c], column) => {
-    if (!Number.isFinite(Q[column])) return;
-    const P = embedTriangle(D[a][b], D[a][c], D[b][c]);
-    const tri = chartConstants(P);
-    const { lmin, lmax } = triangleQuality(P, numerics.maxSweeps);
-    const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
-    trees.forEach((_tree, g) => {
-      fit[g][column] = misfit([distance(g, a), distance(g, b), distance(g, c)], P, tri, anisotropy);
-    });
+    if (Number.isFinite(Q[column])) {
+      const P = embedTriangle(D[a][b], D[a][c], D[b][c]);
+      const tri = chartConstants(P);
+      const { lmin, lmax } = triangleQuality(P, numerics.maxSweeps);
+      const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
+      trees.forEach((_tree, g) => {
+        fit[g][column] = misfit([distance(g, a), distance(g, b), distance(g, c)], P, tri, anisotropy);
+      });
+    }
+    onStep({ kind: "triple", column, anchors: [a, b, c], quality: Q[column] });
   });
   return { labels, D, B, floor: null, triples, Q, genes: labels.slice(), fit };
 }
@@ -454,10 +480,11 @@ function triplesOf(D, maxSweeps) {
  * chartTable under the quartet metric.
  * @param {Tree[]} trees @param {string[]} labels @param {QuartetSearchMetric} metric @param {Numerics} numerics
  * @param {(text: string) => void} progress
+ * @param {(event: StepEvent) => void} onStep
  * @returns {ChartTable}
  */
-function quartetChartTable(trees, labels, metric, numerics, progress) {
-  const { D, B, floor } = quartetAssessments(trees, metric, progress);
+function quartetChartTable(trees, labels, metric, numerics, progress, onStep) {
+  const { D, B, floor } = quartetAssessments(trees, metric, progress, onStep);
   const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
   triples.forEach(([a, b, c], column) => {
@@ -466,6 +493,7 @@ function quartetChartTable(trees, labels, metric, numerics, progress) {
         .forEach((value, g) => { fit[g][column] = value; });
     }
     progress(`Measuring the genes on the charts (${column + 1} of ${triples.length})...`);
+    onStep({ kind: "triple", column, anchors: [a, b, c], quality: Q[column] });
   });
   return { labels, D, B, floor, triples, Q, genes: labels.slice(), fit };
 }
@@ -655,7 +683,8 @@ export function selectCharts(table, options) {
  * charts.assign_genes: the least misfit, the first on a tie; a chart no gene
  * chose is left out.
  * @param {ChartTable} table @param {number[]} rows
- * @returns {{anchors: string[][], genes: string[][]}}
+ * @returns {{anchors: string[][], genes: string[][], columns: number[]}}
+ *   columns holds the table column of each chart kept
  */
 export function assignGenes(table, rows) {
   if (!rows.length) throw new Error("no charts were given to assign genes to");
@@ -672,5 +701,5 @@ export function assignGenes(table, rows) {
   });
   const chosen = [...placed].filter(([, names]) => names.length);
   return { anchors: chosen.map(([r]) => table.triples[r].map((i) => table.labels[i])),
-           genes: chosen.map(([, names]) => names) };
+           genes: chosen.map(([, names]) => names), columns: chosen.map(([r]) => r) };
 }

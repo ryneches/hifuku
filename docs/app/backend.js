@@ -240,6 +240,88 @@ async function passRate(device, kernels, arithmetic, framework, task, walkers) {
   }
 }
 
+/**
+ * The size limits of a buffer of the device.  A buffer larger than either
+ * limit cannot be made, as in WgslArchive._check_sizes.
+ * @param {GPUDevice} device
+ */
+function bufferLimits(device) {
+  return { storage: Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize),
+           workgroups: device.limits.maxComputeWorkgroupsPerDimension };
+}
+
+/**
+ * How a walker count was chosen: stated, the device's bound, a probe, or
+ * the probe's cache (a sweep of this size, or interpolated or scaled from
+ * the sweeps of others, listed in from), with the bound, the rates of the
+ * probe and the probe's time in seconds.
+ * @typedef {{source: string, bound: number|null, rates: Record<string, number>,
+ *   from: {size: number, walkers: number}[], probeSeconds: number}} WalkerFit
+ */
+
+/**
+ * The walker count of a survey of a task on this device, as Backend.open
+ * chooses it (WgslBackend.fit).  A stated walker count, M or the task's
+ * requested count, is kept.  Otherwise the bound is the largest count the
+ * device's limits hold, halved on each out-of-memory error while the
+ * walkers' largest buffers are tried, and the walker probe (probeWalkers)
+ * times passes at counts up to the bound and keeps the smallest count near
+ * the best throughput.  The probe reads its earlier results from storage,
+ * and writes its new result there; without storage, it uses the browser's
+ * localStorage.  probe false keeps the bound.  report hears the bound and
+ * each step of the probe.  rate, when given, gives the variations per second
+ * at a walker count in place of timed passes; clock times the probe.  cached
+ * is true when earlier results gave the count with no timed pass.
+ * @param {GPUDevice} device
+ * @param {import("./gpu/kernels.js").Kernels} kernels
+ * @param {{name: string, needsRuntime: boolean, runtimeGroup: number}} arithmetic
+ * @param {any} framework
+ * @param {any} task  a task that completeTask has completed
+ * @param {{M?: number, probe?: boolean, adapterInfo?: any, storage?: Storage|null,
+ *   report?: (event: import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}) => void,
+ *   rate?: (walkers: number) => Promise<number>, clock?: import("./clock.js").Clock}} [options]
+ * @returns {Promise<{walkers: number, fit: WalkerFit, cached: boolean}>}
+ */
+export async function fitWalkerCount(device, kernels, arithmetic, framework, task,
+                                     { M, probe = true, adapterInfo, storage, report = () => {}, rate,
+                                       clock = SYSTEM_CLOCK } = {}) {
+  const stated = M ?? (task.inputs.requested.n_walkers === "auto" ? undefined : task.inputs.requested.n_walkers);
+  /** @type {WalkerFit} */
+  const fit = { source: stated === undefined ? "bound" : "stated", bound: null, rates: {}, from: [],
+    probeSeconds: 0 };
+  // A stated walker count is not measured (WgslBackend.fit).
+  if (stated !== undefined) return { walkers: stated, fit, cached: false };
+  let walkers = await fitWalkers(device, task, chooseWalkers(framework, task, bufferLimits(device)));
+  fit.bound = walkers;
+  report({ kind: "bound", walkers });
+  if (!probe) return { walkers, fit, cached: false };
+  const started = clock.now();
+  fit.source = "probe";
+  const C = framework.constants;
+  const sizes = task.inputs.sizes;
+  let cached = false;
+  walkers = await probeWalkers(walkers,
+    { fraction: C.walker_probe_fraction, smallest: C.walker_probe_smallest,
+      octaves: C.walker_probe_bucket_octaves, exponent: C.walker_probe_knee_exponent },
+    probeKey(device, adapterInfo, framework, task),
+    walkerSize({ taxa: sizes.n_leaves, patterns: sizes.n_patterns, states: sizes.n_states }),
+    rate ?? ((m) => passRate(device, kernels, arithmetic, framework, task, m)),
+    storage,
+    (event) => {
+      if (event.kind === "cached") {
+        cached = true;
+        fit.source = event.how === "measured" ? "cache" : event.how;
+        fit.from = event.from.map((p) => ({ size: p.size, walkers: p.walkers }));
+        fit.rates = event.how === "measured" ? event.from[0].rates ?? {} : {};
+      } else if (event.kind === "rate") {
+        fit.rates[event.walkers] = event.rate;
+      }
+      report(event);
+    });
+  fit.probeSeconds = (clock.now() - started) / 1000;
+  return { walkers, fit, cached };
+}
+
 export class Backend {
   /**
    * @param {Resident} resident
@@ -322,48 +404,9 @@ export class Backend {
     // The device inputs, computed once from the task's parsed data, for every
     // setup the loop below tries, and for every count the walker probe times.
     const task = completeTask(framework, exported);
-    // A buffer larger than either limit cannot be made, as in
-    // WgslArchive._check_sizes.
-    const limits = { storage: Math.min(device.limits.maxStorageBufferBindingSize,
-                                       device.limits.maxBufferSize),
-                     workgroups: device.limits.maxComputeWorkgroupsPerDimension };
-    const stated = M ?? (task.inputs.requested.n_walkers === "auto"
-      ? undefined : task.inputs.requested.n_walkers);
-    // A stated walker count is not measured (WgslBackend.fit).
-    let walkers = stated;
-    /** How the walker count was chosen, for the page's diagnostics. */
-    const fit = { source: stated === undefined ? "bound" : "stated",
-      bound: /** @type {number|null} */ (null), rates: /** @type {Record<string, number>} */ ({}),
-      from: /** @type {{size: number, walkers: number}[]} */ ([]), probeSeconds: 0 };
-    if (walkers === undefined) {
-      walkers = await fitWalkers(device, task, chooseWalkers(framework, task, limits));
-      fit.bound = walkers;
-      report({ kind: "bound", walkers });
-      if (probe) {
-        const started = clock.now();
-        fit.source = "probe";
-        const C = framework.constants;
-        const sizes = task.inputs.sizes;
-        walkers = await probeWalkers(walkers,
-          { fraction: C.walker_probe_fraction, smallest: C.walker_probe_smallest,
-            octaves: C.walker_probe_bucket_octaves, exponent: C.walker_probe_knee_exponent },
-          probeKey(device, adapterInfo, framework, task),
-          walkerSize({ taxa: sizes.n_leaves, patterns: sizes.n_patterns, states: sizes.n_states }),
-          rate ?? ((m) => passRate(device, kernels, arithmetic, framework, task, m)),
-          storage,
-          (event) => {
-            if (event.kind === "cached") {
-              fit.source = event.how === "measured" ? "cache" : event.how;
-              fit.from = event.from.map((p) => ({ size: p.size, walkers: p.walkers }));
-              fit.rates = event.how === "measured" ? event.from[0].rates ?? {} : {};
-            } else if (event.kind === "rate") {
-              fit.rates[event.walkers] = event.rate;
-            }
-            report(event);
-          });
-        fit.probeSeconds = (clock.now() - started) / 1000;
-      }
-    }
+    const limits = bufferLimits(device);
+    const { walkers, fit } = await fitWalkerCount(device, kernels, arithmetic, framework, task,
+      { M, probe, adapterInfo, storage, report, rate, clock });
     /** @type {number|undefined} */
     let capacity = asked;
     for (;;) {

@@ -11,7 +11,7 @@ const A = { dataset: "d1", metric: "branch_score", gene: "g1", chart: "a+b+c" };
 
 /** The kinds of effect, each with a runner in the page. @type {Effect["kind"][]} */
 const KINDS = ["open", "run", "askPause", "resume", "leave", "saveAndRelease", "release", "keep", "keepFailed",
-  "keepReadonly", "goLive", "build", "show", "restore", "askTree", "stopTree", "loadData", "notice"];
+  "keepReadonly", "goLive", "build", "show", "restore", "askTree", "stopTree", "loadData", "notice", "probe"];
 
 /**
  * Runners that write each effect that they get in a log, with the survey
@@ -32,15 +32,16 @@ function recorder(stateOf, overrides = {}) {
 }
 
 /**
- * Send the events that take a new page to address A, with its data held
- * and no survey.
+ * Send the events that take a new page to address A, with its data held,
+ * the walker probe of the chart search done, and no survey.
  * @param {{dispatch(e: PageEvent): void}} page
  */
 function showA(page) {
   page.dispatch({ type: "OPEN_DATA", files: [], key: null });
   page.dispatch({ type: "DATA_OPENED", address: A });
-  page.dispatch({ type: "BUILT", address: A });
+  page.dispatch({ type: "BUILT", address: A, searched: true });
   page.dispatch({ type: "SHOWN", address: A, phase: "none" });
+  page.dispatch({ type: "PROBED", address: A, walkers: 64, cached: true });
 }
 
 afterEach(() => { vi.restoreAllMocks(); });

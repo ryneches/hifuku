@@ -45,16 +45,24 @@ import { addressLabel } from "./surveys.js";
  * tells that the page holds a data set.  keepOutput makes the download of a
  * survey in its session.  survey gives the survey shown.  freshSurvey makes
  * the view of a new survey.  copySession puts a copy of the session shown in
- * its place.
+ * its place.  prep, when given, is the preparation popup: open tells it
+ * that a chart search starts, with the note of a quartet chart search that
+ * found no usable chart or null; and step gives it each step of the
+ * search.  The popup gets the end of the search from the page state.
  * @typedef {{fillSelectors(base: any, address: Address): void, showFramework(framework: any): Promise<void>,
  *   showKept(entry: SurveyEntry, kind: KeptKind): Promise<void>, readout(text: string, urgent?: boolean): void,
  *   said(): string, metric(value?: Metric): Metric, memory(): void, opened(): void,
  *   keepOutput(task: any, result: import("./driver.js").SurveyResult): void, survey(): ShownSurvey,
- *   freshSurvey(): void, copySession(): void}} NavigationView
+ *   freshSurvey(): void, copySession(): void, prep?: PrepView}} NavigationView
+ */
+/**
+ * The preparation popup, as the navigation tells it of a chart search.
+ * @typedef {{open(note: string|null): void, step(event: import("./charts.js").StepEvent): void}} PrepView
  */
 /**
  * What the navigation uses.  buildAside builds the base framework of data
- * files for a metric.  withChart makes the chart framework of a base and its
+ * files for a metric, and gives each structured step of the search to
+ * onStep.  withChart makes the chart framework of a base and its
  * anchors.  defaults gives defaults.json.  example gives the name and the
  * files of an example by its key (examples.js).  takeFiles takes the data
  * files of a reader, or of an example with its key and name, and calls
@@ -63,7 +71,8 @@ import { addressLabel } from "./surveys.js";
  * its dispatch.  headerHere gives the header of a saved state that this
  * device makes for a kept survey.
  * @typedef {{store: import("./store.js").SurveyStore,
- *   buildAside(files: NamedBytes[], defaults: any, progress: (text: string) => void, metric: Metric): Promise<any>,
+ *   buildAside(files: NamedBytes[], defaults: any, progress: (text: string) => void, metric: Metric,
+ *     onStep?: (event: import("./charts.js").StepEvent) => void): Promise<any>,
  *   withChart(base: any, anchors: string[]): Promise<any>, defaults(): Promise<any>,
  *   example(key: string): Promise<import("./examples.js").Example>,
  *   takeFiles(files: NamedBytes[], example?: {key: string, name: string}|null): Promise<void>,
@@ -199,6 +208,7 @@ export function createNavigation(deps) {
     // dispatch runs that runner before it returns.  goFailed always runs
     // after an await of a go, thus never inside another dispatch, where the
     // runner would wait in the queue.
+    const text = readout?.text ?? null;
     failure = readout;
     const page = deps.page();
     const noChart = readout?.noChart ?? null;
@@ -206,8 +216,11 @@ export function createNavigation(deps) {
     fallback = noChart === null ? null : `The quartet metric makes no usable chart of these alignments (${noChart}), ` +
       "so the page shows them with the branch score.";
     const target = page.state.target;
-    page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED", noChart: noChart !== null }
-      : { type: "SHOW_FAILED" });
+    // The failure event carries the readout's text, which the preparation
+    // of the page state keeps for the popup.
+    const reason = text === null ? {} : { reason: text };
+    page.dispatch(page.state.data === "building" ? { type: "BUILD_FAILED", noChart: noChart !== null, ...reason }
+      : { type: "SHOW_FAILED", ...reason });
     if (fallback !== null && page.state.target !== null && page.state.target !== target) {
       failure = null;
       return;
@@ -272,10 +285,15 @@ export function createNavigation(deps) {
     await restoring;
     const target = /** @type {Dataset} */ (store.dataset(address.dataset));
     const metric = address.metric;
+    /** Whether a chart search ran for this go: the store runs build only when it holds no base framework. */
+    let searched = false;
     const build = async () => {
+      searched = true;
       console.log(`chart search: ${target.name}, ${metric}`);
       view.readout(`Choosing the charts of ${target.name} with ${METRIC_PHRASES[metric]}...`);
-      return deps.buildAside(target.files, await deps.defaults(), (text) => view.readout(text), metric);
+      view.prep?.open(fallback);
+      return deps.buildAside(target.files, await deps.defaults(), (text) => view.readout(text), metric,
+        (event) => view.prep?.step(event));
     };
     /**
      * The readout of a failure.  When the reader left a survey for this go,
@@ -298,7 +316,7 @@ export function createNavigation(deps) {
       return { ...failed("The chart search failed", error, stay), noChart: error.message };
     }
     // The page state takes BUILT only while it builds the data of the address.
-    page.dispatch({ type: "BUILT", address });
+    page.dispatch({ type: "BUILT", address, searched });
     /** @type {ReturnType<typeof wholeAddress>} */
     let whole;
     /** @type {Awaited<ReturnType<import("./store.js").SurveyStore["visit"]>>} */

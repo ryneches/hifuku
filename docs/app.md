@@ -19,6 +19,9 @@ hide:
 
 !!! note hifuku-help "Help"
 
+    Hifuku searches for trees with high likelihood for a multiple sequence
+    alignment, and maps where it finds them in a 2D chart.
+
     ### Open your alignments
 
     Drop FASTA alignments anywhere on the page, or a ZIP or TAR archive of
@@ -33,6 +36,23 @@ hide:
     and the new files, and keeps the earlier data set.
     If you open the same files again, the page goes to the data set that it
     holds, with no new chart search.
+
+    Opening the page uses almost no CPU, GPU or storage. The work starts
+    when you open data. While the page prepares a chart search, a window
+    shows five steps: the read of the files, the tree of each gene, the
+    distances of the anchor pairs, the placement of the genes on the charts,
+    and the measurement of the walker count on your GPU. A figure shows
+    the trees, the pairs and the charts as they come. The page does not take
+    new actions until the last step ends. If a step fails, the window shows
+    the reason and a **Close** button. **Esc** hides the window, and the
+    work goes on.
+
+    At the end, the window asks whether to keep the GPU measurements and
+    the settings in this browser. **Keep** saves them, and **Don't keep**
+    does not. If you pressed **Keep** on an earlier visit, or **Don't
+    keep** earlier in this visit, the window closes by itself. **Don't
+    keep** lasts only for this visit; the next visit asks again. Nothing is
+    saved before you press **Keep**.
 
     ### Choose a metric, a gene and a chart
 
@@ -249,8 +269,10 @@ hide:
     chart view, the open tools, the tree's labels and transition speed, and
     the walker counts it measured on this GPU, so that it does not measure
     them again. It saves nothing until you agree; until then, settings last
-    for the visit. **Settings** shows each setting and lets you change or
-    clear it. **Clear all saved data** returns the page to its first state.
+    for the visit. The window of the chart search asks you to agree (the
+    **Keep** button), and **Settings** has the same choice. **Settings**
+    also shows each setting and lets you change or clear it. **Clear all
+    saved data** returns the page to its first state.
 
     ### What the page needs
 

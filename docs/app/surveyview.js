@@ -64,6 +64,7 @@ const BUSY_REASONS = {
   saving: "when the survey is saved",
   searching: "when the chart search ends",
   loading: "when the files are read",
+  probing: "when the GPU probe ends",
 };
 
 /**

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { RUN_MOVES } from "../../docs/app/controls.js";
-import { controlsOf, initialState, runState, transition } from "../../docs/app/lifecycle.js";
+import { controlsOf, initialState, PREP_STEPS, PROBE_ADDRESS_CHANGED, runState, transition }
+  from "../../docs/app/lifecycle.js";
 
 /** @typedef {import("../../docs/app/lifecycle.js").PageState} PageState */
 /** @typedef {import("../../docs/app/lifecycle.js").PageEvent} PageEvent */
@@ -32,8 +33,17 @@ const STOP = { paused: "paused", keptPaused: "paused", finished: "finished", kep
 function at(survey, rest = {}) {
   const entry = survey === "none" ? "none" : LIVE.includes(survey) ? "live" : "kept";
   return { device: "ok", data: "held", shown: A, target: survey === "leaving" || survey === "saving" ? B : null,
-    survey, leg: LEG, tree: "none", stop: STOP[survey] ?? null, entry, ...rest };
+    survey, leg: LEG, tree: "none", stop: STOP[survey] ?? null, entry, prep: null, ...rest };
 }
+
+/**
+ * The preparation of a chart search with the walker probe in a phase.
+ * @param {import("../../docs/app/lifecycle.js").Prep["probe"]} probe
+ * @param {Partial<import("../../docs/app/lifecycle.js").Prep>} [rest]
+ * @returns {import("../../docs/app/lifecycle.js").Prep}
+ */
+const prepAt = (probe, rest = {}) => ({ steps: [...PREP_STEPS], fallback: false, probe, walkers: null,
+  cached: false, stated: false, reason: null, ...rest });
 
 /**
  * Send the events in order, and give the last state and all the effects.
@@ -179,9 +189,10 @@ describe("events of the reader", () => {
     { type: "STOP_TREE" }];
   /**
    * Each transient state, with the reason that its notice gives.
-   * @type {[string, PageState, "opening"|"saving"|"searching"|"loading"][]}
+   * @type {[string, PageState, import("../../docs/app/lifecycle.js").BusyReason][]}
    */
   const transient = [
+    ["probing", at("none", { tree: "asked", prep: prepAt("running") }), "probing"],
     ["opening", at("opening", { tree: "asked" }), "opening"],
     ["leaving", at("leaving", { tree: "asked" }), "saving"],
     ["saving", at("saving", { tree: "asked" }), "saving"],
@@ -262,13 +273,14 @@ describe("events of the reader", () => {
 describe("the races of a leave", () => {
   test("a Stop and then a leave during the finish of a leg saves the survey", () => {
     const { state, effects } = play(initialState(), [
-      { type: "OPEN_DATA", files: [], key: null }, { type: "DATA_OPENED", address: A }, { type: "BUILT", address: A },
-      { type: "SHOWN", address: A, phase: "none" },
+      { type: "OPEN_DATA", files: [], key: null }, { type: "DATA_OPENED", address: A }, { type: "BUILT", address: A, searched: true },
+      { type: "SHOWN", address: A, phase: "none" }, { type: "PROBED", address: A, walkers: 64, cached: false },
       PRIMARY, { type: "OPENED", leg: 1 }, PRIMARY, SELECT_B,
       { type: "LEG_ENDED", leg: 1, carried: true, resumable: true, why: "budget" }]);
     expect(state.survey).toBe("saving");
     expect(effects).toEqual([{ kind: "loadData", files: [], key: null }, { kind: "build", address: A },
-      { kind: "show", address: A }, { kind: "goLive", address: A, leg: 1, restart: true, onKept: false },
+      { kind: "show", address: A }, { kind: "probe", address: A },
+      { kind: "goLive", address: A, leg: 1, restart: true, onKept: false },
       { kind: "open", leg: 1, from: "seed" }, { kind: "run", leg: 1, from: "seed" }, { kind: "askPause" },
       { kind: "leave" }, { kind: "saveAndRelease", leg: 1 }]);
     expect(runState(state)).toBe("saving");
@@ -335,7 +347,7 @@ describe("the races of a leave", () => {
       const step = transition(building, { type: "BUILD_FAILED", noChart: true });
       expect(step.effects).toEqual([{ kind: "build", address: fallback }]);
       expect(step.state).toMatchObject({ data: "building", target: fallback, shown: before.shown });
-      const shown = play(step.state, [{ type: "BUILT", address: fallback },
+      const shown = play(step.state, [{ type: "BUILT", address: fallback, searched: true },
         { type: "SHOWN", address: { ...fallback, gene: "g1", chart: "a+b+c" }, phase: "none" }]).state;
       expect(shown).toMatchObject({ data: "held", target: null, shown: { dataset: "d2", metric: "branch_score" } });
     }
@@ -358,11 +370,12 @@ describe("the races of a leave", () => {
     expect(held.effects).toEqual([{ kind: "show", address: B }, { kind: "restore", address: A }]);
     expect(held.state).toEqual(at("keptPaused"));
     // The show that follows a build.
-    const built = play(at("keptPaused"), [{ type: "SELECT", address: C }, { type: "BUILT", address: C },
+    const built = play(at("keptPaused"), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
       { type: "SHOW_FAILED" }]);
     expect(built.effects).toEqual([{ kind: "build", address: C }, { kind: "show", address: C },
       { kind: "restore", address: A }]);
-    expect(built.state).toEqual(at("keptPaused"));
+    // The walker probe of the build does not run.
+    expect(built.state).toEqual(at("keptPaused", { prep: prepAt("skipped") }));
   });
 
   test("a device lost during a save ends the survey", () => {
@@ -488,6 +501,118 @@ describe("the ends of a leg", () => {
     const left = play(at("leaving"), [LEFT]);
     expect(left.state).toMatchObject({ survey: "saving", tree: "none", stop: "paused" });
     expect(left.effects).toEqual([{ kind: "saveAndRelease", leg: LEG }]);
+  });
+});
+
+describe("the preparation of a chart search", () => {
+  /** The address that the chart search of data set C makes whole. */
+  const WHOLE = { ...C, gene: "g1", chart: "a+b+c" };
+
+  test("a fresh chart search ends with a walker probe for the gene shown", () => {
+    const built = play(initialState(), [{ type: "OPEN_DATA", files: [], key: null },
+      { type: "DATA_OPENED", address: C }, { type: "BUILT", address: C, searched: true }]);
+    // The chart search marks its steps, and the probe waits for the show.
+    expect(built.state.prep).toEqual(prepAt("waiting"));
+    expect(built.effects.map((e) => e.kind)).toEqual(["loadData", "build", "show"]);
+    const shown = transition(built.state, { type: "SHOWN", address: WHOLE, phase: "none" });
+    expect(shown.effects).toEqual([{ kind: "probe", address: WHOLE }]);
+    expect(shown.state).toMatchObject({ data: "held", target: null, shown: WHOLE, prep: prepAt("running") });
+    // The page takes no action of the reader while the probe runs.
+    expect(controlsOf(shown.state).primary.enabled).toBe(false);
+    expect(controlsOf(shown.state).selectors).toBe(false);
+    expect(transition(shown.state, PRIMARY).effects).toEqual([{ kind: "notice", event: "PRIMARY", why: "probing" }]);
+    const probed = transition(shown.state, { type: "PROBED", address: WHOLE, walkers: 256, cached: true });
+    expect(probed.effects).toEqual([]);
+    expect(probed.state.prep).toEqual(prepAt("done", { walkers: 256, cached: true }));
+    expect(controlsOf(probed.state).primary.enabled).toBe(true);
+    expect(transition(probed.state, PRIMARY).effects.map((e) => e.kind)).toEqual(["goLive", "open"]);
+  });
+
+  test("a go to a data set whose framework the store holds starts no preparation and no walker probe", () => {
+    const built = play(at("none"), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: false }]);
+    expect(built.effects).toEqual([{ kind: "build", address: C }, { kind: "show", address: C }]);
+    expect(built.state.prep).toBeNull();
+    const shown = transition(built.state, { type: "SHOWN", address: WHOLE, phase: "none" });
+    expect(shown.effects).toEqual([]);
+    expect(shown.state).toMatchObject({ data: "held", target: null, shown: WHOLE, prep: null });
+    expect(controlsOf(shown.state).primary.enabled).toBe(true);
+  });
+
+  test("a stated walker count is kept as stated in the preparation", () => {
+    const shown = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
+      { type: "SHOWN", address: WHOLE, phase: "none" }]).state;
+    const probed = transition(shown, { type: "PROBED", address: WHOLE, walkers: 32, cached: false, stated: true });
+    expect(probed.state.prep).toEqual(prepAt("done", { walkers: 32, stated: true }));
+  });
+
+  test("a show of an address whose data the page holds runs no walker probe", () => {
+    const { state, effects } = play(at("none"), [SELECT_B, SHOWN_NONE]);
+    expect(effects).toEqual([{ kind: "show", address: B }]);
+    expect(state.prep).toBeNull();
+  });
+
+  test("the quartet fallback marks that the steps run again, and the probe runs once, after it", () => {
+    const Q = { ...C, metric: /** @type {const} */ ("quartet") };
+    const fallback = { ...WHOLE, metric: /** @type {const} */ ("branch_score") };
+    const searching = transition(initialState(), { type: "SELECT", address: Q }).state;
+    const again = transition(searching, { type: "BUILD_FAILED", noChart: true });
+    expect(again.state.prep).toEqual(prepAt("waiting", { fallback: true }));
+    const { state, effects } = play(again.state, [{ type: "BUILT", address: { ...C, metric: "branch_score" }, searched: true },
+      { type: "SHOWN", address: fallback, phase: "none" }]);
+    expect(effects.filter((e) => e.kind === "probe")).toEqual([{ kind: "probe", address: fallback }]);
+    expect(state.prep).toEqual(prepAt("running", { fallback: true }));
+  });
+
+  test("a probe failure ends in PROBE_FAILED and leaves the page usable", () => {
+    const shown = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
+      { type: "SHOWN", address: WHOLE, phase: "none" }]).state;
+    const failed = transition(shown, { type: "PROBE_FAILED", address: WHOLE, reason: "the GPU was lost" });
+    expect(failed.state.prep).toEqual(prepAt("failed", { reason: "the GPU was lost" }));
+    expect(failed.state).toMatchObject({ data: "held", target: null });
+    expect(controlsOf(failed.state).primary.enabled).toBe(true);
+    // Illuminate measures the walker count when its backend opens.
+    expect(transition(failed.state, PRIMARY).effects.map((e) => e.kind)).toEqual(["goLive", "open"]);
+    const other = { ...WHOLE, gene: "g2" };
+    expect(transition(failed.state, { type: "SELECT", address: other }).effects)
+      .toEqual([{ kind: "show", address: other }]);
+  });
+
+  test("a failed chart search skips the walker probe, and nothing stays in building", () => {
+    const failed = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILD_FAILED" }]).state;
+    expect(failed).toMatchObject({ data: "empty", target: null, prep: prepAt("skipped") });
+    const back = play(at("none"), [{ type: "SELECT", address: C }, { type: "BUILD_FAILED" }]).state;
+    expect(back).toMatchObject({ data: "held", target: null, prep: prepAt("skipped") });
+    expect(controlsOf(back).primary.enabled).toBe(true);
+  });
+
+  test("the reason of a failed build or show goes into the skipped preparation", () => {
+    const failed = play(initialState(), [{ type: "SELECT", address: C },
+      { type: "BUILD_FAILED", reason: "The chart search failed: no genes" }]).state;
+    expect(failed.prep).toEqual(prepAt("skipped", { reason: "The chart search failed: no genes" }));
+    const unshown = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
+      { type: "SHOW_FAILED", reason: "The page could not show the chart" }]).state;
+    expect(unshown.prep).toEqual(prepAt("skipped", { reason: "The page could not show the chart" }));
+  });
+
+  test("a probe result with no probe under way changes nothing", () => {
+    /** @type {Extract<PageEvent, {type: "PROBED"|"PROBE_FAILED"}>[]} */
+    const results = [{ type: "PROBED", address: A, walkers: 4, cached: false },
+      { type: "PROBE_FAILED", address: A, reason: "late" }];
+    for (const event of results) expect(transition(at("none"), event).state.prep).toBeNull();
+  });
+
+  test("a probe result for another address ends the probe as failed, so the page is not left busy", () => {
+    const shown = play(initialState(), [{ type: "SELECT", address: C }, { type: "BUILT", address: C, searched: true },
+      { type: "SHOWN", address: WHOLE, phase: "none" }]).state;
+    /** @type {Extract<PageEvent, {type: "PROBED"|"PROBE_FAILED"}>[]} */
+    const results = [{ type: "PROBED", address: B, walkers: 4, cached: false },
+      { type: "PROBE_FAILED", address: B, reason: "late" }];
+    for (const event of results) {
+      const { state, effects } = transition(shown, event);
+      expect(effects).toEqual([]);
+      expect(state.prep).toEqual(prepAt("failed", { reason: PROBE_ADDRESS_CHANGED }));
+      expect(controlsOf(state).primary.enabled).toBe(true);
+    }
   });
 });
 

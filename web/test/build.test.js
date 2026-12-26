@@ -5,6 +5,7 @@
 // file named by its label.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { readNewick } from "@hifuku/phylo/newick.js";
 import { sampleRows } from "@hifuku/phylo/quartet.js";
 import { buildFramework, chartChoices, formatG4, stemOf, withChart } from "../../docs/app/build.js";
 import { frameworkTaxa, genePlacement, geneTree, makeTask } from "../../docs/app/inputs.js";
@@ -264,4 +265,82 @@ test("a file that cannot be used is left out with its reason, and the rest make 
   expect(withBad.pool.failed[0].reason).toMatch(/at least 3|taxa/);
   expect(Object.keys(withBad.alignments)).not.toContain("tf2s");
   expect(withBad.framework_digest).toBe(full.framework_digest);
+});
+
+test("the build reports each tree, each pair, each triple and the chosen charts", async () => {
+  const fw = read("../fixtures/frameworks/synthetic_2d.json");
+  const files = filesOf(fw);
+  /** @type {any[]} */
+  const events = [];
+  /** @type {string[]} */
+  const lines = [];
+  const built = await buildFramework(files, DEFAULTS, { progress: (text) => lines.push(text), onStep: (e) => events.push(e) });
+  const n = built.pool.labels.length;
+
+  // The data event comes first, and the pool event before any pair.
+  expect(events[0]).toEqual({ kind: "data", genes: n, files: files.length });
+  expect(events.filter((e) => e.kind === "data").length).toBe(1);
+  const pool = events.filter((e) => e.kind === "pool");
+  expect(pool).toEqual([{ kind: "pool", labels: built.pool.labels, taxa: built.pool.taxa.length }]);
+  expect(events.indexOf(pool[0])).toBeLessThan(events.findIndex((e) => e.kind === "pair"));
+
+  const trees = events.filter((e) => e.kind === "tree");
+  expect(trees.map((e) => e.label)).toEqual(built.pool.labels);
+  expect(trees.map((e) => e.index)).toEqual(built.pool.labels.map((/** @type {string} */ _l, /** @type {number} */ k) => k));
+  for (const e of trees) expect(readNewick(e.newick).tree.nLeaves).toBeGreaterThan(2);
+
+  const pairs = events.filter((e) => e.kind === "pair");
+  expect(pairs.length).toBe((n * (n - 1)) / 2);
+  for (const e of pairs) {
+    expect(e.i).toBeGreaterThanOrEqual(0);
+    expect(e.i).toBeLessThan(e.j);
+    expect(e.j).toBeLessThan(n);
+    expect(typeof e.quality).toBe("number");
+    expect(e.quality).toBeCloseTo(built.pool.table.B[e.i][e.j], 12);
+  }
+
+  const triples = events.filter((e) => e.kind === "triple");
+  expect(triples.map((e) => e.anchors)).toEqual(built.pool.table.triples);
+  expect(triples.map((e) => e.column)).toEqual(built.pool.table.triples.map((/** @type {number[]} */ _t, /** @type {number} */ k) => k));
+  triples.forEach((e) => expect(Object.is(e.quality, built.pool.table.Q[e.column])).toBe(true));
+
+  const chosen = events.filter((e) => e.kind === "chosen");
+  expect(chosen.length).toBe(1);
+  for (const c of chosen[0].columns) {
+    expect(Number.isInteger(c)).toBe(true);
+    expect(c).toBeGreaterThanOrEqual(0);
+    expect(c).toBeLessThan(built.pool.table.triples.length);
+  }
+  expect(chosen[0].columns.map((/** @type {number} */ c) => built.pool.table.triples[c].map((/** @type {number} */ i) => built.pool.labels[i])))
+    .toEqual(built.charts.map((/** @type {any} */ c) => c.anchors));
+  expect(events.at(-1)).toBe(chosen[0]);
+
+  // The text lines are the ones the build gave before, step events or not.
+  /** @type {string[]} */
+  const plain = [];
+  await buildFramework(files, DEFAULTS, { progress: (text) => plain.push(text) });
+  expect(lines).toEqual(plain);
+});
+
+test("a gene that fails to build leaves the tree and pair indices in agreement on labels", async () => {
+  const files = [{ name: "aaa.fasta", bytes: UTF8.encode(">a\nAC\n>b\nAC\n") },
+                 ...filesOf(read("../fixtures/frameworks/synthetic_2d.json"))];
+  /** @type {any[]} */
+  const events = [];
+  const built = await buildFramework(files, DEFAULTS, { onStep: (e) => events.push(e) });
+  expect(built.pool.failed.map((/** @type {any} */ f) => f.label)).toEqual(["aaa"]);
+  // The failed gene sorts first and counts as a candidate gene.
+  expect(events[0]).toEqual({ kind: "data", genes: files.length, files: files.length });
+  const trees = events.filter((e) => e.kind === "tree");
+  const pool = events.find((e) => e.kind === "pool");
+  expect(trees.map((e) => e.index)).toEqual(trees.map((_e, k) => k));
+  expect(pool.labels).toEqual(trees.map((e) => e.label));
+  expect(pool.labels).not.toContain("aaa");
+  const pairs = events.filter((e) => e.kind === "pair");
+  expect(pairs.length).toBe((pool.labels.length * (pool.labels.length - 1)) / 2);
+  for (const e of pairs) {
+    expect(e.j).toBeLessThan(pool.labels.length);
+    expect(e.quality).toBeCloseTo(built.pool.table.B[e.i][e.j], 12);
+    expect(trees.find((t) => t.index === e.i).label).toBe(built.pool.labels[e.i]);
+  }
 });

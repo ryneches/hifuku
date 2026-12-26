@@ -2511,7 +2511,7 @@ function treeDistance(t1, t2, options) {
   if (q) return [quartetDistance(t1, t2, { ...q, globalIndex: options.globalIndex }), NaN];
   return branchScore(t1, t2, options);
 }
-function anchorDistances2(trees, options) {
+function anchorDistances2(trees, options, onPair) {
   const n = trees.length;
   const dist = Array.from({ length: n }, () => new Array(n).fill(0));
   const qual = Array.from({ length: n }, () => new Array(n).fill(1));
@@ -2520,6 +2520,7 @@ function anchorDistances2(trees, options) {
       const [s, q] = treeDistance(trees[i], trees[j], options);
       dist[i][j] = dist[j][i] = s;
       qual[i][j] = qual[j][i] = q;
+      onPair?.(i, j, q);
     }
   }
   return { dist, qual };
@@ -2888,7 +2889,7 @@ function misfit(s, P, tri, anisotropy) {
   if (place === null) return NaN;
   return Math.hypot(Math.abs(place.z), anisotropy);
 }
-function quartetAssessments(trees, metric, progress) {
+function quartetAssessments(trees, metric, progress, onStep) {
   const n = trees.length;
   const D = Array.from({ length: n }, () => new Array(n).fill(0));
   const B = Array.from({ length: n }, () => new Array(n).fill(1));
@@ -2904,6 +2905,7 @@ function quartetAssessments(trees, metric, progress) {
       B[i][j] = B[j][i] = pair.qual;
       floor[i][j] = floor[j][i] = pair.floor;
       progress(`Measuring the anchor pairs (${++done} of ${pairs})...`);
+      onStep({ kind: "pair", i, j, quality: pair.qual });
     }
   }
   return { D, B, floor };
@@ -2937,24 +2939,30 @@ function quartetChartMisfits(anchors, genes, metric, maxSweeps) {
   });
 }
 function chartTable(trees, labels, metric, numerics, { progress = () => {
+}, onStep = () => {
 } } = {}) {
   if (trees.length < 3) throw new Error(`a chart needs three anchors, and the pool holds ${trees.length}`);
   if ("kind" in metric && metric.kind === "quartet") {
-    return quartetChartTable(trees, labels, metric, numerics, progress);
+    return quartetChartTable(trees, labels, metric, numerics, progress, onStep);
   }
   return branchScoreChartTable(
     trees,
     labels,
     /** @type {MetricOptions} */
     metric,
-    numerics
+    numerics,
+    onStep
   );
 }
-function branchScoreChartTable(trees, labels, metric, numerics) {
+function branchScoreChartTable(trees, labels, metric, numerics, onStep) {
   if (metric.quartet) {
     throw new Error('a quartet chart table needs a metric of kind "quartet" with the constants of the quality floor and the floor of placement taxa');
   }
-  const { dist: D, qual: B } = anchorDistances2(trees, metric);
+  const { dist: D, qual: B } = anchorDistances2(
+    trees,
+    metric,
+    (i, j, quality) => onStep({ kind: "pair", i, j, quality })
+  );
   const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const n = trees.length;
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
@@ -2965,14 +2973,16 @@ function branchScoreChartTable(trees, labels, metric, numerics) {
     return s;
   };
   triples.forEach(([a, b, c], column) => {
-    if (!Number.isFinite(Q[column])) return;
-    const P = embedTriangle(D[a][b], D[a][c], D[b][c]);
-    const tri = chartConstants(P);
-    const { lmin, lmax } = triangleQuality(P, numerics.maxSweeps);
-    const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
-    trees.forEach((_tree, g) => {
-      fit[g][column] = misfit([distance(g, a), distance(g, b), distance(g, c)], P, tri, anisotropy);
-    });
+    if (Number.isFinite(Q[column])) {
+      const P = embedTriangle(D[a][b], D[a][c], D[b][c]);
+      const tri = chartConstants(P);
+      const { lmin, lmax } = triangleQuality(P, numerics.maxSweeps);
+      const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
+      trees.forEach((_tree, g) => {
+        fit[g][column] = misfit([distance(g, a), distance(g, b), distance(g, c)], P, tri, anisotropy);
+      });
+    }
+    onStep({ kind: "triple", column, anchors: [a, b, c], quality: Q[column] });
   });
   return { labels, D, B, floor: null, triples, Q, genes: labels.slice(), fit };
 }
@@ -2982,8 +2992,8 @@ function triplesOf(D, maxSweeps) {
   for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) triples.push([a, b, c]);
   return { triples, Q: triples.map(([a, b, c]) => tripleQuality(D, a, b, c, maxSweeps)) };
 }
-function quartetChartTable(trees, labels, metric, numerics, progress) {
-  const { D, B, floor } = quartetAssessments(trees, metric, progress);
+function quartetChartTable(trees, labels, metric, numerics, progress, onStep) {
+  const { D, B, floor } = quartetAssessments(trees, metric, progress, onStep);
   const { triples, Q } = triplesOf(D, numerics.maxSweeps);
   const fit = trees.map(() => new Array(triples.length).fill(NaN));
   triples.forEach(([a, b, c], column) => {
@@ -2993,6 +3003,7 @@ function quartetChartTable(trees, labels, metric, numerics, progress) {
       });
     }
     progress(`Measuring the genes on the charts (${column + 1} of ${triples.length})...`);
+    onStep({ kind: "triple", column, anchors: [a, b, c], quality: Q[column] });
   });
   return { labels, D, B, floor, triples, Q, genes: labels.slice(), fit };
 }
@@ -3146,7 +3157,8 @@ function assignGenes(table2, rows) {
   const chosen = [...placed].filter(([, names]) => names.length);
   return {
     anchors: chosen.map(([r]) => table2.triples[r].map((i) => table2.labels[i])),
-    genes: chosen.map(([, names]) => names)
+    genes: chosen.map(([, names]) => names),
+    columns: chosen.map(([r]) => r)
   };
 }
 
@@ -3277,6 +3289,7 @@ function formatG4(x) {
 }
 var UNPLACED = "it does not fit any of the chosen charts";
 async function buildFramework(files, defaults, { progress = () => {
+}, onStep = () => {
 }, metric = "branch_score" } = {}) {
   if (metric !== "branch_score" && metric !== "quartet") throw new Error(`unknown tree metric ${metric}`);
   const bytes = /* @__PURE__ */ new Map();
@@ -3301,12 +3314,16 @@ async function buildFramework(files, defaults, { progress = () => {
   const trees = /* @__PURE__ */ new Map();
   let seqType = null;
   const labelsRead = Object.keys(texts);
+  onStep({ kind: "data", genes: labelsRead.length, files: files.length });
   for (const [k, label] of labelsRead.entries()) {
     progress(`Building the tree of ${label} (${k + 1} of ${labelsRead.length})...`);
     await breath();
     try {
       seqType ??= readAlignment(texts[label]).seqType;
-      trees.set(label, geneTree({ alignments: texts, constants }, label));
+      const tree = geneTree({ alignments: texts, constants }, label);
+      const index = trees.size;
+      trees.set(label, tree);
+      onStep({ kind: "tree", index, label, newick: writeNewick(tree) });
     } catch (error) {
       failed.push({ label, reason: reasonOf(error) });
     }
@@ -3338,6 +3355,7 @@ async function buildFramework(files, defaults, { progress = () => {
     progress("Choosing the charts...");
     await breath();
     const taxa = frameworkTaxa(framework);
+    onStep({ kind: "pool", labels, taxa: taxa.length });
     const globalIndex = new Map(taxa.map((t, i) => [t, i]));
     const pool = labels.map((label) => (
       /** @type {Tree} */
@@ -3365,10 +3383,10 @@ async function buildFramework(files, defaults, { progress = () => {
           minTaxa: c.quartet_min_taxa
         }
       };
-      table2 = chartTable(pool, labels, search, numerics, { progress });
+      table2 = chartTable(pool, labels, search, numerics, { progress, onStep });
       fields = { metric: "quartet", quartet };
     } else {
-      table2 = chartTable(pool, labels, branchScore2, numerics);
+      table2 = chartTable(pool, labels, branchScore2, numerics, { onStep });
     }
     const { rows } = selectCharts(table2, {
       tol: c.selection_tol,
@@ -3384,8 +3402,9 @@ async function buildFramework(files, defaults, { progress = () => {
       }
       continue;
     }
-    const { anchors, genes } = assignGenes(table2, rows);
+    const { anchors, genes, columns } = assignGenes(table2, rows);
     const chosen = anchors.map((a, i) => ({ index: i, anchors: a, label: a.join("+"), genes: genes[i] }));
+    onStep({ kind: "chosen", columns });
     const check = { ...metricOptions, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min, maxSweeps: c.jacobi_max_sweeps };
     const warnings = metric === "quartet" ? sampleSizeWarnings(chosen, trees, fields.quartet, c, globalIndex) : [];
     progress("Taking the digests...");
@@ -3501,7 +3520,8 @@ scope.onmessage = async (event) => {
   try {
     const framework = await buildFramework(files, defaults, {
       metric,
-      progress: (text) => scope.postMessage({ progress: text })
+      progress: (text) => scope.postMessage({ progress: text }),
+      onStep: (step) => scope.postMessage({ step })
     });
     scope.postMessage({ framework });
   } catch (error) {

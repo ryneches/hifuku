@@ -43,11 +43,16 @@ async function until(check) {
  * resolves when the device is lost.  The view throws after it records a
  * result whose kind is in throwOn.
  * With a store, the runners of goLive and keepFailed change its entries as
- * the page does, and each new entry has a framework of its own.
+ * the page does, and each new entry has a framework of its own.  With
+ * probe, the walker probe of the address shown, the probe effect goes to
+ * the runner; without it, the probe effect does nothing, and showA sends
+ * the probe's result.
  * @param {{onCheckpoint?: (cp: any, page: Page) => void, failCarry?: boolean, failRun?: boolean,
- *   kept?: any, lost?: Promise<string>, store?: SurveyStore, throwOn?: string[]}} [options]
+ *   kept?: any, lost?: Promise<string>, store?: SurveyStore, throwOn?: string[],
+ *   probe?: import("../../docs/app/runner.js").RunnerDeps["probe"]}} [options]
  */
-function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, lost, store, throwOn = [] } = {}) {
+function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, lost, store, throwOn = [],
+  probe } = {}) {
   const opener = stubOpener();
   /** @type {any[]} */
   const events = [];
@@ -62,6 +67,7 @@ function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, 
     task: () => FAKE_TASK,
     kept: () => kept,
     lost,
+    probe,
     onCheckpoint: (cp) => {
       onCheckpoint?.(cp, page);
       return true;
@@ -96,6 +102,7 @@ function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, 
     ...entries,
     ...Object.fromEntries(["open", "run", "askPause", "resume", "leave", "saveAndRelease", "release"].map((kind) =>
       [kind, recorded(/** @type {any} */ (legs)[kind])])),
+    probe: probe ? recorded(legs.probe) : () => {},
   });
   /** @type {Page} */
   const page = createPage(runners, () => {});
@@ -103,15 +110,25 @@ function setup({ onCheckpoint, failCarry = false, failRun = false, kept = null, 
 }
 
 /**
+ * Send the events of a load of data that shows address A with its data
+ * held, and a survey in a phase.  The walker probe of the load then runs.
+ * @param {Page} page @param {ShownPhase} [phase]
+ */
+function loadA(page, phase = "none") {
+  page.dispatch({ type: "OPEN_DATA", files: [], key: null });
+  page.dispatch({ type: "DATA_OPENED", address: A });
+  page.dispatch({ type: "BUILT", address: A, searched: true });
+  page.dispatch({ type: "SHOWN", address: A, phase });
+}
+
+/**
  * Send the events that show address A with its data held, and a survey in
- * a phase.
+ * a phase, with the result of the walker probe of the load.
  * @param {Page} page @param {ShownPhase} [phase]
  */
 function showA(page, phase = "none") {
-  page.dispatch({ type: "OPEN_DATA", files: [], key: null });
-  page.dispatch({ type: "DATA_OPENED", address: A });
-  page.dispatch({ type: "BUILT", address: A });
-  page.dispatch({ type: "SHOWN", address: A, phase });
+  loadA(page, phase);
+  page.dispatch({ type: "PROBED", address: A, walkers: 64, cached: false });
 }
 
 /** Each event as its type and its leg. @param {any[]} events */
@@ -368,5 +385,48 @@ describe("the leg runner", () => {
     opener.held[0].fail(new Error("the open failed"));
     await until(() => page.state.survey === "ended");
     expect(store.get(A)).toMatchObject({ frameworkDigest: "f2", state: "ended" });
+  });
+});
+
+describe("the walker probe runner", () => {
+  test("a probe of the gene shown gives PROBED with its walker count and whether it was cached", async () => {
+    /** @type {import("../../docs/app/store.js").Address[]} */
+    const probed = [];
+    const { events, page } = setup({ probe: async (address) => {
+      probed.push(address);
+      return { walkers: 128, cached: true };
+    } });
+    loadA(page);
+    await until(() => page.state.prep?.probe === "done");
+    expect(probed).toEqual([A]);
+    expect(events).toEqual([{ type: "PROBED", address: A, walkers: 128, cached: true, stated: false }]);
+    expect(page.state.prep).toMatchObject({ walkers: 128, cached: true });
+  });
+
+  test("a probe failure gives PROBE_FAILED with the reason and leaves the page usable", async () => {
+    for (const probe of [async () => { throw new Error("no buffers"); }, () => { throw new Error("no buffers"); }]) {
+      const { events, page } = setup({ probe: /** @type {any} */ (probe) });
+      loadA(page);
+      await until(() => page.state.prep?.probe === "failed");
+      expect(events).toEqual([{ type: "PROBE_FAILED", address: A, reason: "no buffers" }]);
+      page.dispatch({ type: "PRIMARY" });
+      await until(() => page.state.survey === "running" || page.state.survey === "finished");
+    }
+  });
+
+  test("the probe runner sends its result event after a device loss", async () => {
+    /** @type {(message: string) => void} */
+    let lose = () => {};
+    let started = false;
+    const { events, page } = setup({ lost: new Promise((resolve) => { lose = resolve; }),
+      probe: () => {
+        started = true;
+        return new Promise(() => {});
+      } });
+    loadA(page);
+    await until(() => started);
+    lose("destroyed");
+    await until(() => page.state.prep?.probe === "failed");
+    expect(events).toEqual([{ type: "PROBE_FAILED", address: A, reason: "the GPU was lost (destroyed)" }]);
   });
 });

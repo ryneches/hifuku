@@ -5,8 +5,12 @@ import { describe, expect, test } from "vitest";
 import { createLoading } from "../../docs/app/loading.js";
 import { SurveyStore } from "../../docs/app/store.js";
 
-/** A page intake whose page records each event that it gets. */
-function setup() {
+/**
+ * A page intake whose page records each event that it gets.  welcome is the
+ * page's welcome note, when it has one.
+ * @param {{title: string, body: HTMLElement}|null} [welcome]
+ */
+function setup(welcome = null) {
   /** @type {any[]} */
   const events = [];
   /** @type {Record<string, any>} */
@@ -19,6 +23,7 @@ function setup() {
     readout, announce: { urgent: () => {} },
     chart: { get: (name) => model[name], set: (name, value) => { model[name] = value; }, on: () => {} },
     framework: () => null, gene: document.createElement("select"), showMenu: () => {}, store: new SurveyStore(),
+    welcome,
   });
   return { loading, events, model, readout };
 }
@@ -30,6 +35,17 @@ describe("the file intake", () => {
     expect(events).toEqual([]);
     expect(model.layers.map((/** @type {any} */ l) => l.label)).toEqual(["trees.nwk"]);
     expect(readout.textContent).toMatch(/^trees\.nwk: 2 trees/);
+  });
+
+  test("the empty state shows the welcome's title and steps above its caption, and no welcome without a note", () => {
+    const body = document.createElement("div");
+    body.innerHTML = "<ol><li>Open your alignments.</li><li>Press Illuminate.</li></ol>";
+    const { loading } = setup({ title: "Welcome to Hifuku", body });
+    expect(Array.from(loading.emptyState.children, (c) => c.className)).toEqual(["empty-title", "empty-welcome",
+      "empty-caption", "empty-actions"]);
+    expect(loading.emptyState.querySelector(".empty-title")?.textContent).toBe("Welcome to Hifuku");
+    expect(loading.emptyState.querySelectorAll(".empty-welcome li").length).toBe(2);
+    expect(setup().loading.emptyState.querySelector(".empty-title")).toBeNull();
   });
 
   test("a drop that holds data files is a load of data", async () => {

@@ -25,8 +25,10 @@ import { writeNewick } from "@hifuku/phylo/newick.js";
  * and loads data files.  readout and announce tell the reader the result.
  * chart is the model of the chart widget, which shows the layers.
  * framework gives the framework shown.  gene is the Gene list.  showMenu
- * shows or hides the page's menu.  store holds the kept surveys.
- * @typedef {{root: HTMLElement,
+ * shows or hides the page's menu.  store holds the kept surveys.  welcome,
+ * when given, is the title and the text of the page's welcome note, which
+ * the empty state shows above its caption.
+ * @typedef {{root: HTMLElement, welcome?: {title: string, body: HTMLElement}|null,
  *   page(): {dispatch(event: import("./lifecycle.js").PageEvent): void},
  *   nav(): {readonly dataset: import("./store.js").Dataset|null,
  *     loadFiles(files: NamedBytes[], key: string|null, name?: string): Promise<void>},
@@ -70,11 +72,13 @@ function el(tag, attrs = {}, children = []) {
  * @param {NamedBytes[]} files @param {any} defaults
  * @param {(text: string) => void} progress
  * @param {Metric} metric
+ * @param {(event: import("./charts.js").StepEvent) => void} [onStep]  given each structured
+ *   step of the build, from the worker or from this thread
  * @returns {Promise<any>}
  */
-export function buildAside(files, defaults, progress, metric) {
+export function buildAside(files, defaults, progress, metric, onStep = () => {}) {
   const here = () => (metric === "quartet" ? Promise.reject(new Error(QUARTET_NEEDS_WORKER))
-    : buildFramework(files, defaults, { progress, metric }));
+    : buildFramework(files, defaults, { progress, metric, onStep }));
   /** @type {Worker} */
   let worker;
   try {
@@ -86,6 +90,10 @@ export function buildAside(files, defaults, progress, metric) {
     worker.onmessage = ({ data }) => {
       if (data.progress !== undefined) {
         progress(data.progress);
+        return;
+      }
+      if (data.step !== undefined) {
+        onStep(data.step);
         return;
       }
       worker.terminate();
@@ -106,7 +114,7 @@ export function buildAside(files, defaults, progress, metric) {
 }
 
 /**
- * Make the file intake: the empty state with its Open button and examples,
+ * Make the file intake: the empty state with the welcome, its Open button and examples,
  * the menu's items that open data, the hidden file field, and the drop on
  * the page.  It also holds the layers of trees that files add.
  * @param {LoadingDeps} deps
@@ -124,8 +132,13 @@ export function createLoading(deps) {
     "aria-expanded": "false", "aria-controls": "hifuku-empty-examples" }, ["Examples ▾"]);
   // The Examples button shows when the page has the examples (setExamples).
   const emptyMenu = el("div", { class: "empty-menu", hidden: "" }, [emptyExamples, emptyExamplesList]);
+  // The welcome's title and its few steps, as the first thing a reader sees.
+  const welcome = deps.welcome
+    ? [el("p", { class: "empty-title" }, [deps.welcome.title]), el("div", { class: "empty-welcome" }, [deps.welcome.body])]
+    : [];
   /** What the chart area shows while no data is loaded. */
   const emptyState = el("div", { class: "empty-state" }, [
+    ...welcome,
     el("p", { class: "empty-caption" }, ["Drop FASTA alignments, or a ZIP or TAR archive of them, anywhere on the page"]),
     el("div", { class: "empty-actions" }, [emptyOpen, emptyMenu]),
   ]);

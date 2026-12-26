@@ -128,9 +128,34 @@ try {
   const shownExample = (name) => new RegExp(`^${name.replace(/[()]/g, "\\$&")}: ` +
     "(chart selection chose|the page holds these alignments already)");
   /**
+   * Wait until the controls take the reader's actions again: after a chart
+   * search, the walker probe of the gene shown runs, and the readout shows
+   * its steps until it ends.
+   * @param {import("playwright-core").Page} p
+   */
+  const controlsFree = (p) => p.waitForFunction(() =>
+    !(/** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"))?.disabled ?? true),
+  null, { timeout: 300000 });
+  /**
+   * Wait until the preparation popup of a chart search ends, when it shows:
+   * it closes by itself when the reader answered the keep choice earlier,
+   * and else it asks the keep choice, which the answer given answers.
+   * @param {import("playwright-core").Page} p @param {string} [answer]
+   */
+  const settlePopup = async (p, answer = "Don't keep") => {
+    await p.waitForFunction(() => {
+      const d = /** @type {HTMLDialogElement|null} */ (document.querySelector(".hifuku-app dialog.prep"));
+      return !d?.open || !(/** @type {HTMLElement} */ (d.querySelector(".prep-keep")).hidden)
+        || d.querySelector('.prep-step[data-status="failed"]') !== null;
+    }, null, { timeout: 300000 });
+    const popup = p.locator(".hifuku-app dialog.prep");
+    if (await popup.locator(".prep-keep").isVisible()) await popup.getByRole("button", { name: answer, exact: true }).click();
+    await popup.waitFor({ state: "hidden", timeout: 10000 });
+  };
+  /**
    * Open an example: from the empty state's Examples list while no data is
    * loaded, and from the menu after; then, unless asked not to, wait until
-   * it is shown.
+   * it is shown and its preparation popup has ended.
    * @param {import("playwright-core").Page} p @param {string} key @param {boolean} [wait]
    */
   const openExample = async (p, key, wait = true) => {
@@ -145,27 +170,74 @@ try {
     if (wait) {
       await p.locator(".hifuku-app .readout").filter({ hasText: shownExample(EXAMPLE_NAMES[key]) })
         .waitFor({ timeout: 120000 });
+      await controlsFree(p);
+      await settlePopup(p);
     }
   };
+  /** Whether a dialog of the page is open. @param {import("playwright-core").Page} p */
+  const dialogOpen = (p) => p.evaluate(() => document.querySelector(".hifuku-app dialog[open]") !== null);
   // The page opens empty: the caption and the two ways in, in the chart area.
   await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 60000 });
 
-  // The first visit opens with the welcome, over the page: a few steps and
-  // the request to save.  Nothing is saved before the reader agrees, and
-  // once the reader agrees the welcome does not show again.
+  // The page start opens no dialog and runs no chart search.  The empty
+  // state shows the welcome's steps.
   /** The page's items in the browser's storage. */
   const storedKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("hifuku.")).sort());
-  const welcome = page.locator(".hifuku-app dialog.welcome");
-  const welcomed = await welcome.isVisible() && (await welcome.locator("ol li").count()) === 3
-    && /Welcome/.test((await welcome.locator("h2").textContent()) ?? "");
+  const welcomeSteps = await page.locator(".hifuku-app .empty-welcome ol li").count();
+  check(!(await dialogOpen(page)) && chartSearches.length === 0 && welcomeSteps === 3
+    && /Welcome/.test((await page.locator(".hifuku-app .empty-title").textContent()) ?? ""),
+    "the page start opens no dialog and runs no chart search, and the empty state shows the welcome's steps");
+  // A data load opens the preparation popup.  Its steps end in their order,
+  // the figure draws, and the popup then asks to keep the results.  Nothing
+  // is saved before the reader agrees, and Keep saves the consent and the
+  // walker count that the popup's probe measured.
+  const popup = page.locator(".hifuku-app dialog.prep");
+  await page.evaluate(() => {
+    /** @type {string[]} */
+    const order = [];
+    /** @type {any} */ (window).hifukuStepsDone = order;
+    const box = /** @type {Element} */ (document.querySelector(".hifuku-app dialog.prep"));
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const li = /** @type {HTMLElement} */ (r.target);
+        if (r.attributeName === "data-status" && li.dataset.status === "done" && !order.includes(li.dataset.step ?? "")) {
+          order.push(li.dataset.step ?? "");
+        }
+      }
+    }).observe(box, { subtree: true, attributes: true, attributeFilter: ["data-status"] });
+  });
+  await page.selectOption(METRIC, "branch_score");
+  const examplePressed = Date.now();
+  await openExample(page, "synthetic_2d", false);
+  await popup.waitFor({ timeout: 60000 });
+  await popup.locator(".prep-keep").waitFor({ timeout: 300000 });
+  console.log(`     preparation popup: ${((Date.now() - examplePressed) / 1000).toFixed(1)} s to the keep choice`);
+  const stepLines = await popup.locator(".prep-step").evaluateAll((lis) => lis.map((li) =>
+    `${/** @type {HTMLElement} */ (li).dataset.step} ${/** @type {HTMLElement} */ (li).dataset.status}: `
+    + (li.querySelector(".prep-result")?.textContent ?? "")));
+  const doneOrder = await page.evaluate(() => /** @type {string[]} */ (/** @type {any} */ (window).hifukuStepsDone));
+  const figure = await popup.locator("canvas.prep-figure").evaluate((c) => {
+    const canvas = /** @type {HTMLCanvasElement} */ (c);
+    const box = canvas.getBoundingClientRect();
+    return { tier: canvas.dataset.tier, width: Math.round(box.width), height: Math.round(box.height),
+      pixels: canvas.width * canvas.height };
+  });
+  console.log(`     steps: ${stepLines.join(" | ")}`);
+  console.log(`     steps done in order: ${doneOrder.join(", ")}`);
+  console.log(`     figure: tier ${figure.tier}, ${figure.width} x ${figure.height} CSS px`);
   const unwritten = await storedKeys();
-  await welcome.getByRole("button", { name: "Save settings and start" }).click();
-  check(welcomed && unwritten.length === 0 && await welcome.isHidden()
-    && JSON.stringify(await storedKeys()) === JSON.stringify(["hifuku.consent"]),
-    "the first visit opens with the welcome, nothing is saved before the reader agrees, and Save writes the consent");
+  await popup.getByRole("button", { name: "Keep", exact: true }).click();
+  const keptKeys = await storedKeys();
+  check(doneOrder.join(",") === "data,trees,pairs,placement,probe" && stepLines.length === 5
+    && stepLines.every((l) => / done: \S/.test(l)) && figure.tier === "both" && figure.height > 0
+    && figure.pixels > 0,
+  "a data load opens the preparation popup, whose five steps end done in their order, with the figure drawn");
+  check(unwritten.length === 0 && await popup.isHidden() && keptKeys.includes("hifuku.consent")
+    && keptKeys.includes("hifuku.walkerProbe"),
+  "nothing is saved before the reader answers the popup's keep choice, and Keep saves the consent and the walker count");
   await page.reload();
   await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 60000 });
-  check(await welcome.isHidden(), "once the reader agrees to save, the welcome does not show again");
+  check(!(await dialogOpen(page)), "once the reader agrees to keep, the page start still opens no dialog");
   const emptyShown = await page.evaluate(() => {
     const app = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app"));
     const b = /** @type {HTMLButtonElement} */ (document.querySelector(".hifuku-app .md-button--primary"));
@@ -555,6 +627,8 @@ try {
   await page.waitForTimeout(300);
   const duringLoad = await primary.isDisabled() && await page.locator(GENE).isDisabled();
   await readout.filter({ hasText: loaded(EXAMPLE_NAMES.ncldv_markers) }).waitFor({ timeout: 60000 });
+  await controlsFree(page);
+  await settlePopup(page);
   await page.unroute("**/examples/ncldv_markers/**");
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
@@ -609,6 +683,8 @@ try {
   const ncldvSearches = () => chartSearches.filter((l) => l.startsWith(`chart search: ${EXAMPLE_NAMES.ncldv_markers}, `));
   await page.selectOption(METRIC, "quartet");
   await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
+  await controlsFree(page);
+  await settlePopup(page);
   const building = await readouts();
   const quartetAddress = { keys: await filledKeys(), primary: await primary.textContent(), enabled: await primary.isEnabled() };
   console.log(`     quartet build: ${building.filter((t) => /^Measuring|^Computing|^Choosing/.test(t)).length} progress lines`);
@@ -713,43 +789,54 @@ try {
   await page.waitForFunction(() => ["Resume", "Continue"].includes(
     document.querySelector(".hifuku-app .md-button--primary")?.textContent ?? ""), null, { timeout: 120000 });
   // Clear all saved data removes every item, and nothing is saved for the
-  // rest of the visit.  The next visit is the first state again: the
-  // welcome shows, and without Save it shows at each visit.  (Last, as the
-  // runs above share the walker count it removes.)
+  // rest of the visit.  The next visit is the first state again: its first
+  // chart search asks the keep choice, and without Keep the next visit asks
+  // again.  (Last, as the runs above share the walker count it removes.)
   await page.locator(".hifuku-app .rail-button[aria-controls=panel-settings]").click();
   await settingsTool.getByRole("button", { name: "Clear all saved data" }).click();
   const cleared = await storedKeys();
   await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
-  check(cleared.length === 0 && (await storedKeys()).length === 0 && await welcome.isHidden()
+  check(cleared.length === 0 && (await storedKeys()).length === 0 && !(await dialogOpen(page))
     && /last for this visit/.test((await settingsTool.locator(".settings-status").textContent()) ?? ""),
     "clearing all saved data removes every item, and nothing more is saved in the visit");
   await page.reload();
   await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
-  const welcomedAgain = await welcome.isVisible();
-  await welcome.getByRole("button", { name: "Start without saving" }).click();
+  const quietAgain = !(await dialogOpen(page));
   // The quartet metric makes no usable chart of the three simulated genes,
-  // so the page opens them under the branch score and says why.
-  await openExample(page, "synthetic_2d");
+  // so the page opens them under the branch score and says why.  The
+  // popup's anchor-pairs step gives the note, and the steps run again for
+  // the branch score in the same dialog.
+  await openExample(page, "synthetic_2d", false);
+  await popup.locator(".prep-keep").waitFor({ timeout: 300000 });
+  const fallbackNote = (await popup.locator('[data-step="pairs"] .prep-note').textContent()) ?? "";
+  const dialogCount = await page.locator(".hifuku-app dialog").count();
+  console.log(`     fallback note: ${fallbackNote}`);
+  await popup.getByRole("button", { name: "Don't keep", exact: true }).click();
+  await controlsFree(page);
   check(await page.locator(METRIC).inputValue() === "branch_score"
     && /The quartet metric makes no usable chart of these alignments .*so the page shows them with the branch score\.$/
-      .test((await readout.textContent()) ?? ""),
-    "an example with no usable quartet chart opens under the branch score, and the readout says why");
+      .test((await readout.textContent()) ?? "")
+    && /^The quartet metric makes no usable chart of these alignments/.test(fallbackNote) && dialogCount === 2,
+    "an example with no usable quartet chart opens under the branch score, the readout says why, and the popup's "
+    + "anchor-pairs step gives the note in the one popup");
   await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
   const unsaved = (await storedKeys()).length === 0;
   await page.reload();
   await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
-  check(welcomedAgain && unsaved && await welcome.isVisible(),
-    "after clearing, the next visit shows the welcome, and without Save it shows again at the next");
-  await welcome.getByRole("button", { name: "Start without saving" }).click();
   await page.selectOption(METRIC, "branch_score");
-  await openExample(page, "synthetic_2d");
+  await openExample(page, "synthetic_2d", false);
+  await popup.locator(".prep-keep").waitFor({ timeout: 300000 });
+  await popup.getByRole("button", { name: "Don't keep", exact: true }).click();
+  await controlsFree(page);
+  check(quietAgain && unsaved && (await storedKeys()).length === 0,
+    "after clearing, the next visit opens no dialog at its start, its chart search asks the keep choice, and "
+    + "without Keep the next visit asks again");
 
   // Reduced motion: the running button does not move.
   const still = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1280, height: 1100 } });
   still.on("pageerror", (e) => errors.push(e.message));
   await still.goto(`${base}/app/${software ? "?software" : ""}`);
   await still.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
-  await still.getByRole("button", { name: "Start without saving" }).click();
   await still.selectOption(METRIC, "branch_score");
   await openExample(still, "synthetic_2d");
   await still.locator(".hifuku-app .md-button--primary").click();
@@ -777,13 +864,6 @@ try {
   await phone.goto(`${base}/app/${software ? "?software" : ""}`);
   const phoneReadout = phone.locator(".hifuku-app .readout");
   await phone.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
-  // The welcome fits the phone's screen.
-  const welcomeFits = await phone.locator(".hifuku-app dialog.welcome").evaluate((d) => {
-    const b = d.getBoundingClientRect();
-    return b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight;
-  });
-  check(welcomeFits, "on a phone the welcome fits the screen");
-  await phone.getByRole("button", { name: "Start without saving" }).click();
   const app = phone.locator(".hifuku-app");
   const sheetHeight = () => app.evaluate((a) => /** @type {HTMLElement} */ (a).dataset.sheet);
   const phoneFits = await phone.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
@@ -791,7 +871,25 @@ try {
     && await phone.locator(METRIC).isVisible() && await phone.locator(METRIC).isEnabled(),
     "on a phone the application fits the screen, with the sheet at rest and the Metric to choose before data is loaded");
   await phone.selectOption(METRIC, "branch_score");
-  await openExample(phone, "synthetic_2d");
+  // The preparation popup fits the phone's screen, with the figure above
+  // the steps at the full width of the popup's body.
+  await openExample(phone, "synthetic_2d", false);
+  const phonePopup = phone.locator(".hifuku-app dialog.prep");
+  await phonePopup.locator(".prep-keep").waitFor({ timeout: 300000 });
+  const popupFit = await phonePopup.evaluate((d) => {
+    const b = d.getBoundingClientRect();
+    const figure = /** @type {Element} */ (d.querySelector("canvas.prep-figure")).getBoundingClientRect();
+    const steps = /** @type {Element} */ (d.querySelector(".prep-steps")).getBoundingClientRect();
+    const body = /** @type {Element} */ (d.querySelector(".prep-body")).getBoundingClientRect();
+    return { fits: b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight,
+      above: figure.bottom <= steps.top, full: Math.abs(figure.width - body.width) <= 1,
+      size: `${Math.round(b.width)} x ${Math.round(b.height)}`, figure: `${Math.round(figure.width)} x ${Math.round(figure.height)}` };
+  });
+  console.log(`     phone popup: ${popupFit.size} CSS px, figure ${popupFit.figure}`);
+  await phonePopup.getByRole("button", { name: "Don't keep", exact: true }).click();
+  await controlsFree(phone);
+  check(popupFit.fits && popupFit.above && popupFit.full,
+    "on a phone the preparation popup fits the screen, with the figure above the steps at the full width");
   // The gene and the chart are behind one picker.
   await phone.locator(".hifuku-app .picker").tap();
   const pickerOpen = await phone.locator(".hifuku-app .pickers select").first().isVisible();
@@ -950,6 +1048,8 @@ try {
       mimeType: "text/plain", buffer: Buffer.from(/** @type {string} */ (text)) })),
     { name: "geneD.fasta", mimeType: "text/plain", buffer: Buffer.from(">T01\nAC\n>T02\nAC\n") }]);
   await readout.filter({ hasText: loaded("Your alignments (3 genes, 8 taxa)") }).waitFor({ timeout: 120000 });
+  await controlsFree(page);
+  await settlePopup(page);
   const opened = await page.locator(GENE).evaluate((s) =>
     Array.from(/** @type {HTMLSelectElement} */ (s).options, (o) => [o.textContent, o.disabled]));
   check(opened.length === 4 && opened[3][1] === true && /^geneD \(not usable: /.test(String(opened[3][0]))
@@ -1037,6 +1137,8 @@ try {
   await openExample(page, "ncldv_markers");
   await page.selectOption(METRIC, "quartet");
   await readout.filter({ hasText: /chart selection chose .* with the quartet metric/ }).waitFor({ timeout: 600000 });
+  await controlsFree(page);
+  await settlePopup(page);
   // The chart that Python chose first, in the quartet framework that the
   // export writes from the same alignments, for its first gene.
   const exportedChart = JSON.parse(await readFile(new URL("./fixtures/frameworks/ncldv_markers_quartet.json",

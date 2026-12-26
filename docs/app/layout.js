@@ -58,8 +58,8 @@ function el(tag, attrs = {}, children = []) {
 
 /**
  * The text and the title of one of the page's notes (the welcome, or the
- * help), taken out of the note for a dialog; the note itself is removed.
- * Null when the page has none.
+ * help), taken out of the note; the note itself is removed.  Null when the
+ * page has none.
  * @param {string} selector
  * @returns {{title: string, body: HTMLElement}|null}
  */
@@ -85,7 +85,7 @@ function takeNote(selector) {
  * @param {Node[]} body
  * @param {Node[]} actions
  */
-function dialog(root, cls, title, body, actions) {
+export function dialog(root, cls, title, body, actions) {
   const id = `hifuku-${cls}-title`;
   const box = /** @type {HTMLDialogElement} */ (el("dialog", { class: `hifuku-dialog ${cls}`, "aria-labelledby": id }, [
     el("h2", { id }, [title]), el("div", { class: "dialog-body" }, body), el("div", { class: "dialog-actions" }, actions)]));
@@ -94,39 +94,22 @@ function dialog(root, cls, title, body, actions) {
 }
 
 /**
- * Make the page's dialogs from its notes: the welcome, with the request to
- * save settings, and the help.  The help is null when the page has no help
- * note.  showWelcome shows the welcome at each visit until the reader
- * agrees to save settings.
+ * Make the page's help dialog from its help note, and take the text of its
+ * welcome note.  help is null when the page has no help note.  welcome is
+ * the welcome's title and text, which the empty state shows, or null when
+ * the page has no welcome note.  Nothing opens at load: the page asks to
+ * keep results in the preparation popup (prepare.js).
  * @param {HTMLElement} root
- * @param {{grant(): void, decline(): void, consent(): string}} settings
  */
-export function createDialogs(root, settings) {
-  // The welcome: a few steps, and the request to save settings.  Not
-  // md-button--primary, which marks the page's one primary button.
-  const welcomeNote = takeNote(".hifuku-welcome");
-  const welcomeSave = el("button", { type: "button", class: "md-button dialog-primary" }, ["Save settings and start"]);
-  const welcomeStart = el("button", { type: "button", class: "md-button" }, ["Start without saving"]);
-  const welcome = dialog(root, "welcome", welcomeNote?.title ?? "Welcome to Hifuku", [
-    ...(welcomeNote ? [welcomeNote.body] : []),
-    el("p", { class: "dialog-note" }, ["The page can save its settings and this GPU's measurements in this "
-      + "browser, so that they are here next time. It saves nothing unless you agree."])],
-  [welcomeSave, welcomeStart]);
-  welcomeSave.addEventListener("click", () => { settings.grant(); welcome.close(); });
-  welcomeStart.addEventListener("click", () => welcome.close());
-  // Escape, or the dialog closed any other way without Save, starts without
-  // saving.
-  welcome.addEventListener("close", () => { if (settings.consent() !== "granted") settings.decline(); });
+export function createDialogs(root) {
+  const welcome = takeNote(".hifuku-welcome");
   // The help: the page's help note, in sections, opened from the rail or the
   // menu.
   const helpNote = takeNote(".hifuku-help");
   const helpClose = el("button", { type: "button", class: "md-button" }, ["Close"]);
   const helpDialog = dialog(root, "help", helpNote?.title ?? "Help", helpNote ? [helpNote.body] : [], [helpClose]);
   helpClose.addEventListener("click", () => helpDialog.close());
-  return {
-    help: helpNote ? helpDialog : null,
-    showWelcome() { if (settings.consent() !== "granted") welcome.showModal(); },
-  };
+  return { help: helpNote ? helpDialog : null, welcome };
 }
 
 /**
