@@ -178,6 +178,8 @@ export function createPrepare(root, deps) {
       items.replaceChildren(...deps.keptItems().map((item) => el("li", {}, [item])));
       keepArea.hidden = false;
       keep.hidden = dontKeep.hidden = false;
+      // On a short screen the body scrolls: show the question with its buttons.
+      keepArea.scrollIntoView?.({ block: "nearest" });
       return;
     }
     timer = setTimeout(close, PREP_CLOSE_MS);

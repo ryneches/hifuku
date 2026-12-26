@@ -71,7 +71,10 @@
 .hifuku-app .hifuku-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .md-typeset .hifuku-app .hifuku-dialog h2 { margin: 0; padding: 1rem 1.2rem 0.4rem; font-size: 1rem;
   font-weight: 700; color: var(--md-default-fg-color); }
-.md-typeset .hifuku-app .dialog-body { padding: 0 1.2rem; overflow: auto; font-size: 0.75rem; }
+/* min-height 0 lets the body shrink below its content in the dialog's
+   column, so that it scrolls and the buttons stay in the dialog. */
+.md-typeset .hifuku-app .dialog-body { flex: 1 1 auto; min-height: 0; padding: 0 1.2rem; overflow: auto;
+  font-size: 0.75rem; }
 .md-typeset .hifuku-app .dialog-body h3 { margin: 1rem 0 0.3rem; font-size: 0.8rem; font-weight: 700; }
 .md-typeset .hifuku-app .dialog-body h3:first-child { margin-top: 0.2rem; }
 .md-typeset .hifuku-app .dialog-body p, .md-typeset .hifuku-app .dialog-body ol { margin: 0 0 0.6em; }
