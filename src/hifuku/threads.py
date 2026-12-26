@@ -13,13 +13,20 @@ variable ``HIFUKU_THREADS`` sets the limit when hifuku is imported, and the
 option ``--threads`` of each ``hifuku`` command sets it for that command.
 Without a limit, hifuku does not change the thread counts of the libraries.
 Both libraries then use each CPU that the process can run on.
+
+The NumPy and SciPy wheels for Apple silicon use Apple Accelerate as BLAS.
+threadpoolctl cannot change the thread count of Accelerate, which reads it
+from ``VECLIB_MAXIMUM_THREADS`` when it loads.  The import of hifuku gives
+the count of ``HIFUKU_THREADS`` to that variable before NumPy loads.  On
+such a system, :func:`set_threads` and ``--threads`` limit Numba only.
 """
 from __future__ import annotations
 
 import os
+import sys
 import warnings
 
-from hifuku.constants import THREADS_VARIABLE
+from hifuku.constants import ACCELERATE_THREADS_VARIABLE, THREADS_VARIABLE
 
 __all__ = ["available_cpus", "get_threads", "set_threads"]
 
@@ -113,8 +120,8 @@ def get_threads() -> int:
     return numba.get_num_threads()
 
 
-def apply_environment() -> None:
-    """Set the thread limit from ``HIFUKU_THREADS``, if it is set.
+def _environment_threads() -> int | None:
+    """Return the thread count of ``HIFUKU_THREADS``, or None if it is not set.
 
     An empty value is the same as no value.
 
@@ -125,7 +132,7 @@ def apply_environment() -> None:
     """
     value = os.environ.get(THREADS_VARIABLE, "").strip()
     if not value:
-        return
+        return None
     try:
         n = int(value)
     except ValueError:
@@ -133,4 +140,41 @@ def apply_environment() -> None:
                          f"threads, not {value!r}") from None
     if n < 1:
         raise ValueError(f"{THREADS_VARIABLE} must be at least 1, not {n}")
-    set_threads(n)
+    return n
+
+
+def limit_accelerate_from_environment() -> None:
+    """Give the count of ``HIFUKU_THREADS`` to Apple Accelerate.
+
+    Accelerate is the BLAS of the NumPy and SciPy wheels for Apple silicon.
+    It reads ``VECLIB_MAXIMUM_THREADS`` once, when NumPy loads it, and
+    threadpoolctl cannot change its count.  The function sets that variable
+    to the count of ``HIFUKU_THREADS``, so call it before NumPy loads.
+
+    The function does nothing when ``HIFUKU_THREADS`` is not set or is not
+    a valid count (:func:`apply_environment` refuses such a value), when
+    ``VECLIB_MAXIMUM_THREADS`` is already set, or when NumPy is already
+    loaded.  Other BLAS libraries do not read the variable.
+    """
+    try:
+        n = _environment_threads()
+    except ValueError:
+        return
+    if n is None or ACCELERATE_THREADS_VARIABLE in os.environ or "numpy" in sys.modules:
+        return
+    os.environ[ACCELERATE_THREADS_VARIABLE] = str(n)
+
+
+def apply_environment() -> None:
+    """Set the thread limit from ``HIFUKU_THREADS``, if it is set.
+
+    An empty value is the same as no value.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a whole number, or is less than 1.
+    """
+    n = _environment_threads()
+    if n is not None:
+        set_threads(n)

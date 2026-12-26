@@ -43,6 +43,12 @@ describe only what is current.
   - A count less than 1 gives a `ValueError`. A count larger than the
     Numba thread pool gives a `UserWarning`, and hifuku uses the size of
     the pool.
+  - The NumPy and SciPy wheels for Apple silicon use Apple Accelerate as
+    BLAS. threadpoolctl cannot change its thread count, and Accelerate
+    reads the count from `VECLIB_MAXIMUM_THREADS` when it loads. The import
+    of hifuku sets this variable to the count of `HIFUKU_THREADS` before
+    NumPy loads, unless the variable has a value. On such a system,
+    `set_threads(n)` and `--threads N` limit Numba only.
   - New core dependency: `threadpoolctl>=3`.
   - In one measurement, four copies of a short quartet survey ran together
     on the same 4 CPUs. Each copy took more than 5 minutes without a limit,

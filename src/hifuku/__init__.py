@@ -9,6 +9,10 @@ from hifuku._numba_cache_lock import install as _install_numba_cache_lock
 from hifuku._version import __version__
 from hifuku.threads import apply_environment as _apply_thread_environment
 from hifuku.threads import get_threads, set_threads
+from hifuku.threads import limit_accelerate_from_environment as _limit_accelerate
+
+# Before NumPy loads: Apple Accelerate reads its thread count only then.
+_limit_accelerate()
 
 # Before any cached function compiles, so that one process at a time fills
 # Numba's on-disk cache.

@@ -47,6 +47,17 @@ def _blas_threads() -> set[int]:
             if lib["user_api"] == "blas"}
 
 
+def _blas_limited_to(n: int) -> set[int]:
+    """The BLAS thread counts that a limit of ``n`` gives.
+
+    threadpoolctl controls OpenBLAS, MKL and BLIS.  It has no controller for
+    Apple Accelerate, which the NumPy and SciPy wheels for Apple silicon
+    use, and it then reports no BLAS library.  hifuku cannot limit such a
+    BLAS, and the set is empty.
+    """
+    return {n} if _blas_threads() else set()
+
+
 @pytest.fixture
 def restore_threads():
     """Put back the thread count that was in force before the test."""
@@ -74,7 +85,7 @@ def test_set_threads_limits_numba_and_blas(restore_threads):
     assert hifuku.set_threads(2) == 2
     assert hifuku.get_threads() == 2
     assert numba.get_num_threads() == 2
-    assert _blas_threads() == {2}
+    assert _blas_threads() == _blas_limited_to(2)
 
 
 @needs_two
@@ -93,7 +104,27 @@ def test_the_environment_variable_applies_at_import():
                 if l["user_api"] == "blas"}
         print(hifuku.get_threads(), numba.get_num_threads(), sorted(blas))
     """, **{THREADS_VARIABLE: "1"})
-    assert got == "1 1 [1]"
+    assert got == f"1 1 {sorted(_blas_limited_to(1))}"
+
+
+def test_the_environment_variable_reaches_accelerate():
+    """Apple Accelerate reads VECLIB_MAXIMUM_THREADS once, when NumPy loads
+    it.  The import of hifuku sets that variable before NumPy loads."""
+    got = _python("""
+        import os
+        import hifuku
+        print(os.environ.get("VECLIB_MAXIMUM_THREADS"))
+    """, **{THREADS_VARIABLE: "3"})
+    assert got == "3"
+
+
+def test_a_given_accelerate_count_is_kept():
+    got = _python("""
+        import os
+        import hifuku
+        print(os.environ["VECLIB_MAXIMUM_THREADS"])
+    """, **{THREADS_VARIABLE: "3", "VECLIB_MAXIMUM_THREADS": "2"})
+    assert got == "2"
 
 
 @needs_two
@@ -141,7 +172,8 @@ def test_a_new_thread_starts_with_the_full_numba_pool(restore_threads):
     worker = threading.Thread(target=report)
     worker.start()
     worker.join()
-    assert seen == {"numba": numba.config.NUMBA_NUM_THREADS, "blas": {1}}
+    assert seen == {"numba": numba.config.NUMBA_NUM_THREADS,
+                    "blas": _blas_limited_to(1)}
 
 
 _WORKER_TEST = """

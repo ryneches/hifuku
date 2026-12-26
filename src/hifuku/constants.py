@@ -849,3 +849,7 @@ DIGEST_SCHEME: str = "hifuku-digest-4"
 # value is a whole number of threads, at least 1.  hifuku.set_threads and the
 # --threads option of the command line set the same limit.
 THREADS_VARIABLE: str = "HIFUKU_THREADS"
+# The environment variable that limits the threads of Apple Accelerate, the
+# BLAS of the NumPy and SciPy wheels for Apple silicon.  Accelerate reads it
+# once, when it loads, and threadpoolctl cannot change the count after that.
+ACCELERATE_THREADS_VARIABLE: str = "VECLIB_MAXIMUM_THREADS"
