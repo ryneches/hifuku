@@ -170,6 +170,8 @@ KEYS=(
   hoeffding1951combinatorial
   hubert1976quadratic
   isserlis1918formula
+  allman2010identifying
+  pamilo1988relationships
 )
 
 declare -A DOI=(
@@ -311,6 +313,8 @@ declare -A DOI=(
   [hoeffding1951combinatorial]="10.1214/aoms/1177729545"
   [hubert1976quadratic]="10.1111/j.2044-8317.1976.tb00714.x"
   [isserlis1918formula]="10.1093/biomet/12.1-2.134"
+  [allman2010identifying]="10.1007/s00285-010-0355-7"
+  [pamilo1988relationships]="10.1093/oxfordjournals.molbev.a040517"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
