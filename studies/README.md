@@ -151,6 +151,7 @@ quality_floors.py                            shipped
 floor_binning.py                             shipped
 device_columns.py                            shipped
 end_to_end.py                                shipped
+draw_concept.py                              shipped
 measure_survey.py                            shipped
 results_survey/<time>                        generated: python studies/quartet-metric/end_to_end.py survey --device cuda
 results_measure/<time>                       generated: python studies/quartet-metric/end_to_end.py measure --survey <time> --branch-score <survey file>
