@@ -1,0 +1,79 @@
+% Manuscript for Systematic Biology.
+%
+% Class: sysbio.cls, version 1.1 (October 2024), from the journal's
+% "LaTeX files for authors" package; see template/ and GUIDELINES.md.
+% The journal asks for one .tex file: do not split it with \input.
+%
+% Build: make (see Makefile).  The bibliography is refs.bib, a link to
+% references/refs.bib, which only scripts/build_refs.sh writes.
+
+\documentclass{sysbio}% Regular article
+%\documentclass[POV]{sysbio}% Points of View
+%\documentclass[SSE]{sysbio}% Software for Systematics and Evolution
+\usepackage[colorlinks=true,urlcolor=blue,linkcolor=blue,citecolor=blue]{hyperref}
+
+% Figures live in figures/ while drafting.  The submission system needs them
+% beside the .tex file, so the submission bundle flattens this folder.
+\graphicspath{{figures/}}
+
+\raggedbottom
+
+\begin{document}
+
+% Capitalize each important word.
+\title{[Title]}
+
+% The corresponding author carries \ast.
+\author[1,\ast]{[Author]}
+
+\address[1]{[Department, Institution, City, Post Code, Country]}
+
+\corresp[*]{[Name, address, telephone, and] Email: \email{[address]}}
+
+% First field: short list of authors.  Second field: running head, at most
+% 50 characters, in capitals in the journal.
+\markboth{[Authors]}{[Running head]}
+
+% Concise; the most interesting findings; no abbreviations or citations if
+% possible.  No word limit is stated for a regular article.
+\abstract{[Abstract]}
+
+% Four to eight keywords.
+\keywords{[keyword 1, keyword 2, keyword 3, keyword 4]}
+
+\maketitle
+
+% The introduction has no heading.
+
+% ---------------------------------------------------------------------------
+\section{Materials and Methods}\label{sec:methods}
+
+% ---------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+% ---------------------------------------------------------------------------
+\section{Discussion}\label{sec:discussion}
+
+% ---------------------------------------------------------------------------
+% Back matter, in the order of the journal's General Instructions.
+
+\section{Funding}
+% Begins "This work was supported by ..."; full agency names; grant numbers
+% in parentheses; "to [initials]" where a grant is personal.
+
+\section{Acknowledgments}
+% Includes the disclosure of AI use required by the OUP policy (see
+% GUIDELINES.md); the cover letter repeats it.
+
+\section{Data Availability}
+% One or two sentences with an active link: data in Dryad, code in Zenodo.
+% During review, the Dryad reviewer URL; at acceptance, the DOI.
+
+\bibliographystyle{sysbio}
+\bibliography{refs}
+
+% Print appendices follow the references.
+%\appendix
+%\section{[Appendix title]}\label{app:first}
+
+\end{document}
