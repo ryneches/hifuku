@@ -56,6 +56,11 @@ plugins:
             show_signature_annotations: true
             unwrap_annotated: true
 
+# The manuscript in preparation, its review notes and the journal's template
+# are not part of the documentation site.
+exclude_docs: |
+  sysbio/
+
 nav:
   - Home: index.md
   - Try It in Your Browser: app.md
