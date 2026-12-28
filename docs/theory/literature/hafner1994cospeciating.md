@@ -38,10 +38,10 @@ generation. Congruent topology and disparate branch length coexist.
 
 The finding that motivates Hifuku is that two lineages can share a branching
 history yet evolve at very different rates, so their trees agree in topology while
-disagreeing in branch length. Hifuku's tree metric is built to see exactly this
+disagreeing in branch length. Hifuku's branch-score metric is built to see exactly this
 split: the Robinson-Foulds term measures topological agreement and the
 normalized branch score measures branch-length agreement, and the weight \( w \) tunes
-between them ([Section 3](../index.md#3-the-distance-between-trees)). Surveying several genes
+between them ([The Branch-Score Metric](../branch-score-metric.md)). Surveying several genes
 on one shared chart lets a reader see where gene maps coincide in topology but
 separate in branch length, the sequence-level analogue of the host-parasite
 comparison here. See

@@ -59,18 +59,25 @@ barycentric coordinates (lambda1, lambda2, lambda3), computed from its distances
 to the three anchors. Two coordinates resolve saddles and mixed topologies that a
 single distance from one reference tree collapses onto the same value.
 
-**Normalized branch-score metric.**
-The distance is defined as
+**Two distances between trees.**
+The distance places each tree on the chart, and so decides which trees compete
+for a niche. Hifuku offers two, and both are Euclidean on one comparison set,
+so the chart is an orthogonal projection.
 
-$$ d^2 = (1-w) \left(1 - \frac{B}{\sqrt{A\,C}}\right)
-           + w \frac{\mathrm{RF}}{2m - 6} $$
+- *The quartet metric* (the default). For each set of four taxa, a tree gives a
+  probability distribution over the three unrooted topologies of those taxa,
+  from its own topology and edge lengths. The squared distance between two
+  trees is the Jensen-Shannon divergence (lin1991divergence) between their
+  distributions, averaged over a sample of quartets. It extends the quartet
+  distance (estabrook1985comparison) to trees with branch lengths. The square
+  root of the divergence is a metric (endres2003metric). See
+  [The Quartet Metric](theory/quartet-metric.md).
+- *The branch-score metric*. A normalized branch score (kuhner1994branch)
+  combined with the Robinson-Foulds count (robinson1981rf) under a weight `w`
+  in [0, 1], from pure branch length to pure topology. See
+  [The Branch-Score Metric](theory/branch-score-metric.md).
 
-over the \( m \) taxa two trees share. This is a normalized branch score
-(kuhner1994branch) combined with the Robinson-Foulds count (robinson1981rf),
-weighted by `w` in [0, 1] from pure branch length to pure topology. `A` and `C`
-are the squared lengths of the two split-length vectors and `B` is their inner
-product. Each term is normalized for the pair and lies in [0, 1], so `w` means
-the same on every data set.
+`--metric quartet` or `--metric branch_score` selects the distance.
 
 **Height from the log-likelihood.**
 The height of the map is the alignment log-likelihood, evaluated at each tree by
@@ -180,6 +187,9 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 - **billera2001bhv**: Billera, L.J., Holmes, S.P., & Vogtmann, K. (2001). Geometry of the Space of Phylogenetic Trees. *Adv. Appl. Math.*, 27(4), 733–767. <https://doi.org/10.1006/aama.2001.0759>
 - **robinson1981rf**: Robinson, D.F. & Foulds, L.R. (1981). Comparison of phylogenetic trees. *Math. Biosci.*, 53(1–2), 131–147. <https://doi.org/10.1016/0025-5564(81)90043-2>
 - **kuhner1994branch**: Kuhner, M.K. & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates. *Mol. Biol. Evol.*, 11(3), 459–468. <https://doi.org/10.1093/oxfordjournals.molbev.a040126>
+- **estabrook1985comparison**: Estabrook, G.F., McMorris, F.R., & Meacham, C.A. (1985). Comparison of Undirected Phylogenetic Trees Based on Subtrees of Four Evolutionary Units. *Syst. Zool.*, 34(2), 193. <https://doi.org/10.2307/2413326>
+- **lin1991divergence**: Lin, J. (1991). Divergence measures based on the Shannon entropy. *IEEE Trans. Inf. Theory*, 37(1), 145–151. <https://doi.org/10.1109/18.61115>
+- **endres2003metric**: Endres, D.M. & Schindelin, J.E. (2003). A new metric for probability distributions. *IEEE Trans. Inf. Theory*, 49(7), 1858–1860. <https://doi.org/10.1109/tit.2003.813506>
 - **kalyaanamoorthy2017modelfinder**: Kalyaanamoorthy, S. et al. (2017). ModelFinder. *Nat. Methods*, 14(6), 587–589. <https://doi.org/10.1038/nmeth.4285>
 - **lytrong2022alisim**: Ly-Trong, N. et al. (2022). AliSim. *Mol. Biol. Evol.*, 39(5). <https://doi.org/10.1093/molbev/msac092>
 - **jukes1969**: Jukes, T.H. & Cantor, C.R. (1969). Evolution of Protein Molecules. In H.N. Munro (Ed.), *Mammalian Protein Metabolism*, Vol. 3, pp. 21–132. Academic Press. <https://doi.org/10.1016/B978-1-4832-3211-9.50009-7>

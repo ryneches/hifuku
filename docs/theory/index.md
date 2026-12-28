@@ -344,67 +344,51 @@ step; the rest of the computation is unchanged.
 
 ## 3. The distance between trees
 
-Hifuku places trees on a chart by their distances to other trees. It uses a
-normalized branch-score metric that combines branch-length difference with
-topological difference under one weight. Two trees are compared on the
-\( m \) taxa they share:
+Hifuku places trees on a chart by their distances to the chart's anchor trees,
+so the distance decides which trees compete for a niche. Hifuku offers two
+distances, each described on its own page:
 
-$$d^2 = (1 - w)\left(1 - \frac{B}{\sqrt{A\,C}}\right)
-      + w\,\frac{\mathrm{RF}}{2m - 6}$$
+- **The quartet metric**, the default
+  ([The Quartet Metric](quartet-metric.md)). For each set of four taxa, each
+  tree gives a probability distribution over the three unrooted topologies of
+  those taxa, from its own topology and edge lengths. The squared distance
+  between two trees is the Jensen-Shannon divergence between their
+  distributions, averaged over a sample of quartets.
+- **The branch-score metric**
+  ([The Branch-Score Metric](branch-score-metric.md)). It combines a
+  normalized branch score (Kuhner and Felsenstein 1994) with the
+  Robinson-Foulds count (Robinson and Foulds 1981) under one weight \( w \).
 
-The length term derives from the branch score of Kuhner and Felsenstein (1994):
-the sum, over splits, of the squared differences of the lengths of each split,
-which is the squared Euclidean distance between the two trees' split-length
-vectors. Later work uses its square root as a distance between trees, the branch
-score distance, which the phangorn package computes as `KF.dist`, the
-Kuhner-Felsenstein (KF) distance.
-Hifuku's length term is a normalized branch score, defined below. Trees are
-unrooted, so a branch is a split of the taxa. Each
-tree is a vector of split lengths over the splits that appear in either tree,
-restricted to the shared taxa, with an absent split counting as zero length.
-\( A \) and \( C \) are the squared lengths of the two vectors and \( B \) is
-their inner product. The term \( 1 - B/\sqrt{AC} \) is half the squared distance
-between the two vectors scaled to unit length: it compares how the two trees
-distribute length over their splits, and it does not change when the branch
-lengths of either tree are scaled. The **Robinson-Foulds** count (RF) is the
-number of splits present in one tree but not the other, the purely topological
-distance. For two binary trees on \( m \) taxa it is at most \( 2(m - 3) \), so
-the topology term is the fraction of the largest possible disagreement. The
-weight \( w \in [0, 1] \) sets topology against branch length: at \( w = 0 \)
-the metric is the length term alone, at \( w = 1 \) it is the topology term
-alone.
+A framework names its metric, and `hifuku charts` and `hifuku run` take
+`--metric quartet` or `--metric branch_score`. A stored file that names no
+metric is a branch-score file.
 
-Both terms lie in \( [0, 1] \) for every pair of trees, whatever the taxon
-count, so \( w \) means the same thing on every data set and no two trees are
-further apart than 1.
+The rest of this overview relies only on three properties that both metrics
+have:
 
-On one taxon set, \( d^2 \) is the squared distance between two concatenated
-vectors: the unit-length split-length vector scaled by \( \sqrt{(1 - w)/2} \),
-and the split-indicator vector scaled by \( \sqrt{w/(2m - 6)} \). So on any set
-of trees over one taxon set \( d \) is a Euclidean distance, and by Gower's
-condition the double-centered matrix of \( -d^2/2 \) is positive semi-definite.
-Trees on different taxon sets, compared pair by pair on the taxa each pair
-shares, are not covered: pairwise restriction can break the identity of
-indiscernibles and the triangle inequality.
+- **Euclidean geometry on one comparison set.** Trees compared on one taxon
+  set (branch score) or on one sample of quartets (quartet metric) are points
+  of a Euclidean space, and the distance is the distance between the points.
+  The chart is then an orthogonal projection (Section 4.1), and ordination is
+  exact (Section 8.3).
+- **Pairwise restriction.** Trees with different taxa are compared on the taxa
+  each pair shares. Distances measured pair by pair in this way need not be
+  Euclidean, so for such trees the chart is an approximation (Section 4.1).
+- **A quality for each pair.** With each distance the metric returns a quality
+  in \( [0, 1] \): 1 for identical trees, near 0 when the metric is saturated
+  and can no longer tell the pair from two unrelated trees. For the branch
+  score this is \( B_\mathrm{frac} \), and for the quartet metric the squared
+  distance relative to that of unrelated trees. Chart selection rejects anchor
+  pairs below a floor on this quality (Section 8.2). Metric saturation is a
+  property of a pair of trees under a metric, distinct from substitution
+  saturation, which is a property of the sequence model.
 
-Alongside each distance the metric returns a **saturation score**
-\( B_\mathrm{frac} \in [0, 1] \): 1 for identical trees, near 0 when the two
-trees share so few splits that their branch-score distance has lost resolution.
-This is *metric saturation*, a property of the tree pair under the branch-score
-metric, and is distinct from substitution saturation, which is a property of the
-sequence model. The chart rejects anchor pairs whose \( B_\mathrm{frac} \) falls
-below a threshold before any sampling starts (Section 4).
+The two metrics differ in how a survey sets its default cell side
+(Section 5.1).
 
 !!! info "Sources"
-    - Kuhner, M. K., & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms. *Molecular Biology and Evolution*, **11**(3), 459-468. (branch-score distance)
-    - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040126)
-    - Robinson, D. F., & Foulds, L. R. (1981). Comparison of phylogenetic trees. *Mathematical Biosciences*, **53**(1-2), 131-147. (topological distance)
-    - [:material-lock: DOI](https://doi.org/10.1016/0025-5564(81)90043-2)
-    - Gower, J. C. (1966). Some distance properties of latent root and vector methods used in multivariate analysis. *Biometrika*, **53**(3-4), 325-338. (necessary and sufficient condition for a distance matrix to embed in real Euclidean space)
-    - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
-    - [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md) · [:material-note-text-outline: Robinson & Foulds 1981](literature/robinson1981.md) · [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md)
-    - The form of the metric, its geometry on one taxon set, its `w`-limits, its invariance under branch rescaling and the bound `d <= 1` are verified in `docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py`.  The RF shared-split identity and the range of the topology term are verified in `docs/theory/algebra/robinson1981rf-shared-count.py`, and the failure of pairwise restriction across taxon sets in `docs/theory/algebra/kuhner1994-robinson1981-leaf-set-restriction.py`.
-    - [:material-code-tags: `BranchScoreMetric`][hifuku.metric.BranchScoreMetric]
+    - [:material-file-document-outline: The Quartet Metric](quartet-metric.md) · [:material-file-document-outline: The Branch-Score Metric](branch-score-metric.md)
+    - [:material-code-tags: `TreeMetric`][hifuku.metric.TreeMetric] · [:material-code-tags: `QuartetMetric`][hifuku.metric.QuartetMetric] · [:material-code-tags: `BranchScoreMetric`][hifuku.metric.BranchScoreMetric]
 
 ---
 
@@ -424,15 +408,16 @@ the plane by the law of cosines (classical multidimensional scaling for three
 points), placing the anchors at \( P_1, P_2, P_3 \) with
 \( |P_i - P_j| = d_{ij} \). The embedding exists only when the three distances
 satisfy the triangle inequality, which for three points is the Schoenberg
-condition for Euclidean embeddability. On one taxon set \( d \) is a Euclidean
-distance (Section 3): every tree is a point in a real vector space, and \( d \)
+condition for Euclidean embeddability. On one comparison set, a taxon set for
+the branch score or a sample of quartets for the quartet metric, \( d \) is a
+Euclidean distance (Section 3): every tree is a point in a real vector space, and \( d \)
 is the distance between points. The three anchors span a plane in that
 space, and the chart is the orthogonal projection onto it. A tree's position on
 the chart is the foot of its perpendicular to the plane, and its out-of-plane
 residual (Section 4.4) is the length of that perpendicular. The projection keeps
 the anchors exactly and drops only the components orthogonal to the plane. A
 gene tree whose taxa differ from an anchor's is compared on the taxa the two
-share, and pairwise restriction does not keep the distances Euclidean
+share, and pairwise restriction need not keep the distances Euclidean
 (Section 3); for such trees the projection is approximate.
 
 ### 4.2 Quality of an anchor triangle
@@ -528,41 +513,25 @@ bound: every point of the chart, inside the triangle or outside it, lies in a
 niche. Many trees share a niche, and the survey keeps one of them.
 
 The cell side belongs to the survey, not to the chart, so two surveys with
-different cell sides divide one chart and stay comparable. By default the side
-is the step that one nearest-neighbor interchange makes across the chart. A
-cell wider than that step is a cell that an interchange cannot leave, and the
-step falls as one over the taxon count, so no fixed width serves trees of
-every size. A prune-and-regraft can cross many cells at once, so no width
-resolves both topological moves. The default resolves the interchange.
+different cell sides divide one chart and stay comparable. The default side
+depends on the metric.
 
-A niche therefore spans about one topology move, and the trees it holds can
-differ in topology. Measured as a tree distance, that span is wide by design.
-Each split that a move replaces adds \( w / (m - 3) \) to \( d^2 \), so two
-trees with equal branch lengths that differ by one interchange are
-\( \sqrt{w / (m - 3)} \) apart: 0.104 for 49 taxa at \( w = 0.5 \). The
-default cell side also takes the whole of a displacement as charted, and the
-chart records only a share of it, so one cell side spans an interchange or
-more. Both points are derived in
-`docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`, steps 4, 5
-and 8.
+- **Branch-score metric.** The default is the resonant cell, the side that
+  one nearest-neighbor interchange crosses
+  ([The Branch-Score Metric, Section 4](branch-score-metric.md#4-the-resonant-cell)).
+- **Quartet metric.** The distance changes continuously through an
+  interchange, so no single move sets the side. The default is a fixed side
+  (`ARCHIVE_CELL`), and each gene's sample of quartets is sized so that its
+  position error matches that side
+  ([The Quartet Metric, Section 7.4](quartet-metric.md#74-the-cell)).
 
-In a survey of the ten *Nucleocytoviricota* core genes (LG model, 600,000
-variations per gene, CUDA on the NVIDIA GB10, December 2026), the median tree
-distance between elites within one cell side of each other on the chart was
-41% to 56% of the median distance between all elites of the gene. An archive
-holds one elite per niche, so these are elites of neighboring niches. Their
-distance is topological. The median Robinson-Foulds count was 2 to 10, that
-is, one to five interchanges. The length term held 4% to 13% of the squared
-distance, and 6% to 36% of the pairs had one topology. For every gene, the
-median distance was less than 9% above the distance that the topology term
-alone gives at the median count. One
-interchange alone was 24% to 40% of the median distance of the gene. Within
-an eighth of a cell side, 70% to 100% of the pairs had one topology, and the
-ratio was 0.03 or less. This is a different effect from the trees that share
-one place on the chart exactly
-([`EliteArchive`][hifuku.archive.EliteArchive]). A survey measures the ratio
-at one cell side for each of its archives, prints it, and stores it in the
-survey file
+The trees of one niche can differ in topology with either metric. The span of
+a niche, measured as a tree distance, is a different effect from the trees
+that share one place on the chart exactly
+([`EliteArchive`][hifuku.archive.EliteArchive]). For each of its archives a
+survey measures the median tree distance between elites within one cell side
+of each other, over the median distance between all elites, prints this
+ratio, and stores it in the survey file
 ([`ChartFidelity.cell_ratio`][hifuku.fidelity.ChartFidelity.cell_ratio]).
 
 ### 5.2 Elites: the most likely tree found in each niche
@@ -669,7 +638,6 @@ same scale.
     - Steel, M. A. (1994). The maximum likelihood point for a phylogenetic tree is not unique. *Systematic Biology*, **43**(4), 560-564.
     - [:material-lock: DOI](https://doi.org/10.1093/sysbio/43.4.560)
     - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: St. John 2017](literature/stjohn2017shape.md)
-    - The step of each move across the chart, its fall with the taxon count, and the cell side at which one interchange crosses one cell are derived in `docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`.
     - The square-root scaling of the margin, and the per-site standard deviation at which a margin \( c\sqrt{n} \) equals the 95% half-width of the source's equation 13, are derived in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
     - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
     - [:material-code-tags: `nni_move`][hifuku.moves.nni_move] · [:material-code-tags: `spr_move`][hifuku.moves.spr_move] · [:material-code-tags: `branch_slide_move`][hifuku.moves.branch_slide_move] · [:material-code-tags: `branch_scale_move`][hifuku.moves.branch_scale_move]
@@ -1105,7 +1073,9 @@ those trees the chart is an approximation and not an exact projection
 
 A **framework** is the coordinate system a study runs inside: the taxon table,
 each alignment with its neighbor-joining tree, one or more charts with their
-anchors and geometry, the substitution model and the metric weight \( w \). Two
+anchors and geometry, the substitution model, and the tree metric with its
+constants (for the quartet metric its scale constant \( k_F \), rate weight,
+sample size and sample seed; for the branch score the weight \( w \)). Two
 surveys built on one framework place their trees in one coordinate system, and
 the framework's digest, computed over all of these, makes that claim checkable.
 The niche size belongs to a survey, not to the framework, so surveys at
@@ -1117,7 +1087,8 @@ tree offline (see [Survey IO](../api/survey_io.md)).
 
 The charts of a framework are chosen from the pool of neighbor-joining trees.
 Chart selection measures every anchor triple the pool admits and keeps those
-above the floors on triangle quality and on \( B_\mathrm{frac} \). A candidate
+above the floors on triangle quality and on the quality of each anchor pair
+(Section 3). A candidate
 set of triangles is scored by its reconstruction error. The anchors are embedded
 in the plane by weighted multidimensional scaling (de Leeuw and Mair 2009) from
 the pairs the set covers, each uncovered pair carrying weight zero, and the
