@@ -46,6 +46,30 @@ The script also shows that a reversible model whose states leave at different
 rates resolves at most as strongly as Jukes-Cantor for the same mean count, so
 f is the most resolving member of the family that the idealization allows.
 
+Section 5 places the distributions on the sphere.  The map p -> sqrt(p) sends
+every distribution over the three types to the positive octant of the unit
+sphere in R^3, with the certain distribution of type t at the unit vector e_t,
+so the three types are orthogonal.  On the sphere, the Fisher information
+metric of the distributions is 4 times the round metric, so the Fisher-Rao
+distance is twice the angle between two points.  The distributions that f
+gives lie on three great-circle arcs, one from the uniform point
+u = (1, 1, 1)/sqrt(3) to each corner.  A quartet at scaled length x sits at
+the angle theta(x) from u, with
+
+    cos theta(x) = (sqrt(f) + sqrt(2 (1 - f))) / sqrt(3),
+
+which rises from 0 at x = 0 to arccos(1/sqrt(3)) as x grows.  The Fisher
+information with respect to ln x is 4 (d theta / d ln x)^2: it is the squared
+speed of the point along its arc, per unit relative change of x, so x* of
+endres2003metric-tavare1986-quartet-scale-and-rate.py is the scaled length
+at which the point moves fastest.  For two nearby distributions, the
+Jensen-Shannon divergence in nats is half the squared angle between their
+points.
+
+Ref: wootters1981statistical (Eq. 10: the statistical distance between two
+     distributions is the angle between the unit vectors sqrt(p) on the
+     sphere).
+
 Ref: tavare1986 (continuous-time Markov chain on states, Eq. 2.7-2.8; the
      Jukes-Cantor model, Example 2.1).
 Ref: estabrook1985comparison (the three branching types and the unresolved
@@ -125,3 +149,66 @@ second = sp.diff(sp.exp(-sp.Symbol("r") * t), sp.Symbol("r"), 2)
 assert sp.simplify(second - t ** 2 * sp.exp(-sp.Symbol("r") * t)) == 0
 print("4. unequal exit rates: no-event probability sum(pi_i exp(-r_i t)) >= "
       "exp(-t) by convexity; equal rates give equality  [OK]")
+
+# ---------------------------------------------------------------------------
+# 5. The distributions on the sphere.
+#
+# sqrt(p) has unit length because the entries of p sum to 1, and the certain
+# distributions of the three types go to the orthogonal unit vectors e_t.  The
+# Fisher information metric sum(dp_t^2 / p_t) equals 4 sum(d sqrt(p_t))^2, four
+# times the round metric of the sphere.
+
+s1, s2 = sp.symbols("s1 s2", positive=True)
+s3 = sp.sqrt(1 - s1 ** 2 - s2 ** 2)
+ds1, ds2 = sp.symbols("ds1 ds2", real=True)
+ds3 = sp.diff(s3, s1) * ds1 + sp.diff(s3, s2) * ds2
+sq = [s1, s2, s3]
+dsq = [ds1, ds2, ds3]
+fisher_metric = sum((2 * sq[i] * dsq[i]) ** 2 / sq[i] ** 2 for i in range(3))
+round_metric = sum(dsq[i] ** 2 for i in range(3))
+assert sp.simplify(fisher_metric - 4 * round_metric) == 0
+
+# The distribution of type 0 maps to v = (sqrt(f), b, b) with b = sqrt((1-f)/2).
+# v is orthogonal to (0, 1, -1), so it lies in the plane of e_0 and (0, 1, 1),
+# which holds u and passes through the origin: a great circle through u and e_0.
+v = sp.Matrix([sp.sqrt(dist[0]), sp.sqrt(dist[1]), sp.sqrt(dist[2])])
+assert sp.simplify(v.dot(v) - 1) == 0
+assert sp.simplify(v.dot(sp.Matrix([0, 1, -1]))) == 0
+u = sp.Matrix([1, 1, 1]) / sp.sqrt(3)
+cos_theta = sp.simplify(v.dot(u))
+assert sp.simplify(cos_theta - (sp.sqrt(f) + sp.sqrt(2 * (1 - f))) / sp.sqrt(3)) == 0
+assert sp.simplify(cos_theta.subs(x, 0) - 1) == 0               # at u
+assert sp.simplify(sp.limit(cos_theta, x, sp.oo) - 1 / sp.sqrt(3)) == 0  # at e_0
+
+# The speed along the arc.  With w = exp(-x), the Fisher information of the
+# family with respect to x is sum((dp_t/dx)^2 / p_t), and with respect to ln x
+# it is x^2 times that.  The angular speed follows from
+# (d theta/dx)^2 = (d cos theta/dx)^2 / (1 - cos^2 theta).
+w = sp.Symbol("w", positive=True)
+info_x = sum(sp.diff(p_t, x) ** 2 / p_t for p_t in dist)
+speed_sq = sp.diff(cos_theta, x) ** 2 / (1 - cos_theta ** 2)
+gap = (info_x - 4 * speed_sq).subs(sp.exp(-x), w)
+gap = sp.simplify(sp.radsimp(sp.together(gap)))
+assert gap == 0
+
+# The divergence of two nearby distributions.  For p and p + eps*d, with the
+# entries of d summing to 0, the Jensen-Shannon divergence in nats is, to
+# second order in eps, one eighth of the Fisher metric, so one half of the
+# squared distance between the two points sqrt(p) on the sphere, which to that
+# order is the squared angle between them.
+q1, q2, e1, e2, eps = sp.symbols("q1 q2 e1 e2 eps", positive=True)
+P = [q1, q2, 1 - q1 - q2]
+D = [e1, e2, -e1 - e2]
+R = [P[i] + eps * D[i] for i in range(3)]
+M = [(P[i] + R[i]) / 2 for i in range(3)]
+jsd_nats = sum(P[i] * sp.log(P[i] / M[i]) + R[i] * sp.log(R[i] / M[i])
+               for i in range(3)) / 2
+leading = sp.series(jsd_nats, eps, 0, 3).removeO()
+chord_sq = sum((sp.diff(sp.sqrt(P[i] + eps * D[i]), eps).subs(eps, 0)) ** 2
+               for i in range(3)) * eps ** 2
+assert sp.simplify(leading - chord_sq / 2) == 0
+print("5. sqrt(p) lies on the unit sphere with the types at orthogonal e_t; "
+      "Fisher metric = 4 x round metric; each type's distributions lie on the "
+      "great circle through u and e_t; cos theta = (sqrt f + sqrt(2(1-f)))/sqrt 3; "
+      "I(ln x) = 4 (d theta / d ln x)^2; for nearby distributions JSD = (angle)^2 / 2 "
+      "nats  [OK]")
