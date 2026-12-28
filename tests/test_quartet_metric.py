@@ -358,6 +358,36 @@ def test_rescaling_by_two_and_a_half_is_within_the_rounding_bound():
     assert d * d <= quartet_squared_distance_error(n, "float64", 0.0, k_e)
 
 
+#: Six taxa: the sample of the shared taxa holds all 15 quartets, so each leaf
+#: is in 10 of them and the mean total quartet length depends on the leaf
+#: edges only through their sum.
+SIX_TAXA = "((A:{a},B:{b}):0.20,((C:0.15,D:0.25):0.05,(E:0.12,F:0.40):0.18):0.10);"
+
+
+def test_moving_length_between_leaf_edges_gives_distance_zero():
+    """docs/theory/algebra/
+    estabrook1985comparison-endres2003metric-quartet-zero-distance.py,
+    section 1: the shape term does not separate two trees whose leaf edges
+    differ with the same total, and the rate term does not either."""
+    table = TaxonTable()
+    t1 = read_tree(SIX_TAXA.format(a=0.30, b=0.10), table, from_string=True)
+    t2 = read_tree(SIX_TAXA.format(a=0.23, b=0.17), table, from_string=True)
+    assert not np.array_equal(t1.edge_len, t2.edge_len)
+    n, k_e = 15, t1.n_nodes - 1
+    d, _ = QuartetMetric(k=K, rho=0.5)(t1, t2)
+    assert d * d <= quartet_squared_distance_error(n, "float64", 0.0, k_e, 0.5)
+
+
+def test_rate_term_separates_a_global_rescaling():
+    """Section 3 of the same derivation: H^2 = 1 - 2 sqrt(2) / 3 for a ratio
+    of 2, and the shape term is zero."""
+    tree = read_tree(SIX_TAXA.format(a=0.30, b=0.10), TaxonTable(),
+                     from_string=True)
+    d, _ = QuartetMetric(k=K, rho=0.5)(tree, scaled(tree, 2.0))
+    assert d == pytest.approx(math.sqrt(0.5 * (1.0 - 2.0 * math.sqrt(2.0) / 3.0)),
+                              rel=1e-12)
+
+
 def test_distance_is_symmetric_bit_for_bit():
     rng = np.random.default_rng(12)
     table = TaxonTable()
