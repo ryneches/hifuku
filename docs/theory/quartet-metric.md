@@ -7,8 +7,7 @@ archive the walker competes for. The distance therefore decides which trees
 compete with each other. After a survey, the distances between stored trees
 feed ordination and the measures of a mapping. Hifuku offers two distances.
 The quartet Jensen-Shannon metric, described here, is the default, and the
-branch-score metric ([Section 3](index.md#3-the-distance-between-trees) of the
-theory overview) is the other.
+[branch-score metric](branch-score-metric.md) is the other.
 
 For each set of four taxa, the quartet metric gives each tree a probability
 distribution over the three unrooted topologies of those taxa. The tree's own
@@ -27,6 +26,74 @@ implementation. Each relation on this page is derived in a SymPy script in
 `docs/theory/algebra/`, listed at the end. The measurements behind the design
 choices, and a survey of the *Nucleocytoviricota* core genes with each metric,
 are in the study [`quartet-metric`](../studies/quartet-metric/README.md).
+
+## Computing the distance
+
+### Assembled from published distances
+
+Start from the quartet distance of Estabrook, McMorris and Meacham (1985),
+taken as a fraction of a sample of quartets: each quartet adds one when the
+two trees resolve it differently and zero when they agree. Make two
+replacements. First, replace each tree's resolution of a quartet by a
+distribution over the three types: the distribution that the multispecies
+coalescent gives an unrooted quartet (Allman, Degnan and Rhodes 2010),
+evaluated at the quartet's central length taken as a fraction of the tree's
+mean total quartet length and multiplied by the scale constant of the
+framework. That scaled length is read as if it were a length in coalescent
+units, which it is not (Section 4). Second, replace the one-or-zero of each
+quartet by the Jensen-Shannon divergence in bits (Lin 1991) between the two
+trees' distributions, which is one or zero when both trees are certain. The
+mean over the sample is the squared shape distance. To count a difference of
+rate, mix in the squared Hellinger distance between two exponential
+distributions whose means are the two trees' mean total quartet lengths,
+with the rate weight.
+
+### Computed from the trees
+
+**Inputs.** Two unrooted trees with branch lengths; the scale constant of the
+framework, which every gene of the framework shares; the rate weight, between
+0 and 1 and 0 by default; and a sample of quartets, each a set of four taxa
+that both trees hold. On a chart the sample is fixed for the gene. Otherwise
+it is drawn from the taxa that the two trees share: the first `QUARTET_N`
+quartets of a random order that depends only on that taxon set, or every
+quartet when there are fewer.
+
+**Construction.**
+
+1. In each tree, for each quartet of the sample, find the subtree that joins
+   its four taxa. The subtree has one central path, which separates the four
+   taxa into two pairs, and that pairing is the type of the quartet in the
+   tree. The total branch length on the central path is the central length of
+   the quartet, and the total on the four paths from the central path to the
+   taxa is its pendant length.
+2. For each tree, compute its mean total quartet length: the central length
+   plus the pendant length, averaged over the quartets of the sample.
+3. For each quartet, compute its scaled length: its central length as a
+   fraction of the mean total quartet length of its tree, times the scale
+   constant. The scaled length reads the central length in units of the
+   tree's own size.
+4. Give each quartet a distribution over its three types. The type that the
+   tree has gets a probability of one third when the scaled length is zero,
+   rising toward one as the scaled length grows; its shortfall from one
+   shrinks exponentially with the scaled length (Section 2.3 gives the exact
+   form). The other two types share the rest equally.
+5. For each quartet, compare the distributions of the two trees with the
+   Jensen-Shannon divergence in bits: average the two distributions, and take
+   the mean, over the two trees, of the Kullback-Leibler divergence of each
+   tree's distribution from that average.
+6. Average the divergences over the sample. The mean is the squared shape
+   distance.
+7. Compute the rate term from the mean total quartet lengths of the two trees:
+   one minus the ratio of their geometric mean to their arithmetic mean.
+8. Add the squared shape distance, weighted by one minus the rate weight, to
+   the rate term, weighted by the rate weight. The sum is the squared
+   distance.
+
+**Result.** The distance, which is the square root of the squared distance.
+With it the metric returns the quality of the pair: one minus the squared
+shape distance divided by its expected value for two trees of unrelated
+topology, kept between 0 and 1 (Section 7.1). An empty sample gives no
+distance.
 
 ## 1. From quartet counts to quartet distributions
 

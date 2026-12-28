@@ -78,7 +78,7 @@ regions of tree space that the chosen methods visited.
 Hifuku shares treespace's stance, that incongruence is the object of study and a
 metric embedding is the way to see it, and shares two of its metrics, the branch
 score (Ref: kuhner1994branch) and RF (Ref: robinson1981rf), which Hifuku merges
-into one normalized [distance](../index.md#3-the-distance-between-trees). The difference is
+into one normalized distance, its [branch-score metric](../branch-score-metric.md). The difference is
 in what is placed on the map. treespace projects a fixed set of already-inferred
 or already-sampled trees and reads off clusters. Hifuku instead
 [illuminates the landscape](../index.md#quality-diversity-search) with a

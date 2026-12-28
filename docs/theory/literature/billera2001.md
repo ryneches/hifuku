@@ -43,7 +43,7 @@ The paper does not give an algorithm that computes a geodesic in polynomial time
 ## Relevance to Hifuku
 
 Hifuku does not use BHV distance, and its chart is not a chart of BHV space. Its
-tree metric (theory overview, [Section 3](../index.md#3-the-distance-between-trees)) combines
+branch-score metric ([The Branch-Score Metric](../branch-score-metric.md)) combines
 a normalized branch score with the Robinson-Foulds count. On one taxon set that
 metric is exactly a Euclidean distance (its square is a squared Euclidean
 distance): each tree is a point in a real

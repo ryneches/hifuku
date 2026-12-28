@@ -49,10 +49,10 @@ namespace and one set of neighbor-joining anchors, so each gene's trees land in
 the same coordinate system. The question Hafner and Nadler ask of a host tree and
 a parasite tree, whether two independently inferred phylogenies agree in
 topology and in branch length, is the question a reader asks of two gene maps on
-Hifuku's shared chart. The tree metric answers it in the same two parts: the
+Hifuku's shared chart. The branch-score metric answers it in the same two parts: the
 Robinson-Foulds term measures topological agreement and the normalized branch score
 measures branch-length agreement, mixed under the weight \( w \)
-([Section 3](../index.md#3-the-distance-between-trees)). See also
+([The Branch-Score Metric](../branch-score-metric.md)). See also
 [Hafner et al. 1994](hafner1994cospeciating.md) and
 [Demastes et al. 2012](demastes2012cophylogeny.md) for the same system at finer
 resolution.

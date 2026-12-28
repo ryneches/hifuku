@@ -92,7 +92,7 @@ keeping the best tree in each region rather than plotting a sample that another
 program produced. It fixes
 a shared [three-anchor chart](../index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees), so many
 genes land in one common frame and the space does not redefine each time a tree is
-added. Its [metric](../index.md#3-the-distance-between-trees) combines the branch score
+added. Its [branch-score metric](../branch-score-metric.md) combines the branch score
 (Ref: kuhner1994branch) with RF (Ref: robinson1981rf) in a form that is
 squared-Euclidean by construction, so the only obstruction to a flat map is
 dimensional, never curvature. And rather than ask the reader to check the distance
