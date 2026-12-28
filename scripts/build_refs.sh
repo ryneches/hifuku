@@ -176,6 +176,7 @@ KEYS=(
   garba2021information
   sayyari2016fast
   kendall2016mapping
+  wootters1981statistical
 )
 
 declare -A DOI=(
@@ -323,6 +324,7 @@ declare -A DOI=(
   [garba2021information]="10.1007/s00285-021-01553-x"
   [sayyari2016fast]="10.1093/molbev/msw079"
   [kendall2016mapping]="10.1093/molbev/msw124"
+  [wootters1981statistical]="10.1103/PhysRevD.23.357"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
