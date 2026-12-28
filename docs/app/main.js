@@ -381,8 +381,9 @@ async function main() {
    * device state of the kept survey shown, so that Resume or Continue
    * carries it on.  A backend that opens with another walker count or pool
    * capacity, as when the pool is halved for lack of memory, refuses the
-   * saved state (SavedStateRefused).  The probe of a new backend gives its
-   * steps in the readout while its leg is the leg of the page state.
+   * saved state (SavedStateRefused).  A probe of a new backend that times
+   * walker counts gives its steps in the readout while its leg is the leg
+   * of the page state; a result from the cache gives none.
    * @param {any} task @param {import("./backend.js").SavedState|null} saved
    * @param {number} leg  the leg of the open
    * @returns {Promise<Backend>}
@@ -397,6 +398,11 @@ async function main() {
     }
     return Backend.open(opened.device, kernels, arithmetic, view.framework, task,
       { ...options, report: (event) => {
+        // The preparation popup reports the walker probe.  An open finds its
+        // result in the cache and says nothing of it; it reports only a
+        // probe that times walker counts, as for a gene whose size no
+        // measurement covers.
+        if (event.kind !== "timing") return;
         const message = probeMessage(event);
         if (message === null || page.state.leg !== leg) return;
         readout.textContent = message;
