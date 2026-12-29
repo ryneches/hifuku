@@ -147,7 +147,8 @@ def _object_exists(dotted: str) -> bool:
 def test_a_readme_links_to_the_site_and_the_repository_resolve(readme):
     """A README links to the site and to GitHub by absolute URL, so that a
     link works both on GitHub and on the site.  Each such link names a page,
-    a heading, an API object or a path that exists."""
+    a heading, an API object or a path that exists.  A GitHub link shows a
+    folder (tree), shows a file (blob), or downloads a file (raw)."""
     site, repo = _config_url("site_url"), _config_url("repo_url")
     text = (STUDIES / readme).read_text(encoding="utf-8")
     for url in re.findall(r"\]\((https?://[^)\s]+)\)", text):
@@ -163,7 +164,7 @@ def test_a_readme_links_to_the_site_and_the_repository_resolve(readme):
                 assert anchor in {_slug(h) for h in headings}, f"{readme}: no heading {url}"
         elif url.startswith(repo):
             kind, _, path = url[len(repo):].partition("/main/")
-            assert kind in ("tree", "blob"), f"{readme}: {url}"
+            assert kind in ("tree", "blob", "raw"), f"{readme}: {url}"
             assert (ROOT / path).exists(), f"{readme}: {path} does not exist"
 
 

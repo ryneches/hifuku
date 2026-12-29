@@ -203,13 +203,15 @@ results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rna
 
 The 351 per-gene protein alignments over 104 eukaryotes of the
 Hemimastigophora phylogenomic data set, downloaded, screened for errors and
-trimmed, with tables of the taxon codes, of the genes and of the errata.
+trimmed, with tables of the taxon codes, of the genes and of the errata,
+and archives of 15 groups of genes to drop on the browser page.
 [README](hemimastigophora/README.md).
 
 ```inventory title="hemimastigophora"
 build.py                             shipped
 taxa.tsv                             shipped
 errata.tsv                           shipped
+groups.tsv                           shipped
 results_alignments/<time>            generated: python studies/hemimastigophora/build.py alignments
 results_screen/20261229T080240Z      shipped
 results_screen/<time>                generated: python studies/hemimastigophora/build.py screen --alignments <time>
@@ -219,6 +221,8 @@ results_genes/20261229T080355Z       shipped
 results_genes/<time>                 generated: python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
 results_species/20261229T080357Z     shipped
 results_species/<time>               generated: python studies/hemimastigophora/build.py species
+results_groups/20261229T084047Z      shipped
+results_groups/<time>                generated: python studies/hemimastigophora/build.py groups --trimmed <time>
 ```
 
 ### `benchmark-classes`

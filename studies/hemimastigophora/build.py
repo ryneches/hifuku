@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 """Download the per-gene protein alignments of the Hemimastigophora data set,
-screen them for errors, trim them, and annotate the genes.
+screen them for errors, trim them, annotate the genes, and put groups of
+genes in archives.
 
-The study has four steps:
+The study has six steps:
 
   alignments  the 351 per-gene protein alignments over 104 eukaryotes that
               the authors deposited with their phylogenomic analysis.  The
@@ -47,6 +48,12 @@ The study has four steps:
               in the trimmed alignments, and the source of its data.  The
               step copies each cell as the table prints it, with runs of
               white space made one space.
+  groups      one ZIP archive for each group of genes in groups.tsv, with
+              the alignments of its genes from a named trimmed run.  The
+              groups are a selection of this study.  The step copies each
+              alignment without a change.  It writes summary.tsv, which
+              gives the taxa of each group and the number of its pairs of
+              genes that share fewer taxa than the floor of each metric.
 
 Usage:
 
@@ -55,6 +62,7 @@ Usage:
     python studies/hemimastigophora/build.py trimmed --alignments <time>
     python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
     python studies/hemimastigophora/build.py species
+    python studies/hemimastigophora/build.py groups --trimmed <time>
 
 The trimmed step needs BMGE on the PATH as the command bmge.  The genes step
 and the species step need openpyxl.
@@ -137,6 +145,16 @@ SIMILAR_ALPHA = 1e-8
 #: The screen for shared sequences compares sequences of at least this many
 #: residues.
 SHARED_MIN_RESIDUES = 50
+#: The gene groups that the groups step puts in archives, one row for each
+#: gene.  The groups are a selection of this study, not of the paper.
+GROUPS = STUDY / "groups.tsv"
+GROUPS_HEADER = ["group", "gene"]
+#: The start of the name of each archive and of its folder, so that the name
+#: of a downloaded archive tells its data set.
+GROUP_PREFIX = "hemimastigophora-"
+#: The time of each entry of an archive.  A fixed time makes an archive the
+#: same at each run.  1980-01-01 is the earliest time that ZIP can hold.
+GROUP_ENTRY_TIME = (1980, 1, 1, 0, 0, 0)
 
 
 def alignments() -> str:
@@ -457,17 +475,81 @@ def species() -> str:
     return run.finish()
 
 
+def read_groups(genes: list[str]) -> dict[str, list[str]]:
+    """The genes of each group of groups.tsv, in the order of the table."""
+    with GROUPS.open(newline="") as table:
+        reader = csv.DictReader(table, delimiter="\t")
+        if reader.fieldnames != GROUPS_HEADER:
+            fail(f"{GROUPS.name} must have the columns {GROUPS_HEADER}")
+        rows = list(reader)
+    members: dict[str, list[str]] = {}
+    group_of: dict[str, str] = {}
+    for row in rows:
+        group, gene = row["group"], row["gene"]
+        if gene not in genes:
+            fail(f"{GROUPS.name}: the trimmed run has no alignment {gene} (group {group})")
+        if gene in group_of:
+            fail(f"{GROUPS.name}: {gene} is in the group {group_of[gene]} and in the group {group}")
+        group_of[gene] = group
+        members.setdefault(group, []).append(gene)
+    return members
+
+
+def groups(trimmed_run: str) -> str:
+    """Write one ZIP archive for each group of groups.tsv, with the trimmed
+    alignments of its genes from a named trimmed run."""
+    from hifuku.constants import METRIC_MIN_SHARED_TAXA, QUARTET_MIN_TAXA
+
+    source = named_run(STUDY, "trimmed", trimmed_run)
+    members = read_groups(sorted(p.stem for p in source.glob("*.faa")))
+    run = Run(STUDY, "groups", {"trimmed": trimmed_run, "groups": len(members),
+                                "genes": sum(len(names) for names in members.values()),
+                                "quartet_min_taxa": QUARTET_MIN_TAXA,
+                                "metric_min_shared_taxa": METRIC_MIN_SHARED_TAXA})
+    shutil.copy(source / "source.txt", run.path / "source.txt")
+    shutil.copy(GROUPS, run.path / GROUPS.name)
+    lines = []
+    for group, names in members.items():
+        stem = GROUP_PREFIX + group
+        with zipfile.ZipFile(run.path / f"{stem}.zip", "w") as archive:
+            for gene in names:
+                entry = zipfile.ZipInfo(f"{stem}/{gene}.faa", date_time=GROUP_ENTRY_TIME)
+                entry.external_attr = 0o644 << 16
+                archive.writestr(entry, (source / f"{gene}.faa").read_bytes(),
+                                 compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        alignments = [read_fasta(source / f"{gene}.faa") for gene in names]
+        taxa = [set(sequences) for sequences in alignments]
+        shared = [len(a & b) for a, b in itertools.combinations(taxa, 2)]
+        lines.append("\t".join(str(x) for x in (
+            group, f"{stem}.zip", len(names), len(set.union(*taxa)), len(set.intersection(*taxa)),
+            f"{statistics.median(len(t) for t in taxa):g}",
+            f"{statistics.median(len(next(iter(s.values()))) for s in alignments):g}",
+            sum(n < QUARTET_MIN_TAXA for n in shared),
+            sum(n < METRIC_MIN_SHARED_TAXA for n in shared))) + "\n")
+        run.log.write(f"{stem}.zip: {len(names)} alignments, "
+                      f"{(run.path / f'{stem}.zip').stat().st_size} bytes\n")
+    (run.path / "summary.tsv").write_text(
+        "group\tarchive\tgenes\ttaxa\tcore\tmedian_taxa\tmedian_columns\tpairs_below_quartet_floor\t"
+        "pairs_below_branch_score_floor\n" + "".join(lines))
+    return run.finish()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("alignments", "screen", "trimmed", "genes", "species"))
+    ap.add_argument("step", choices=("alignments", "screen", "trimmed", "genes", "species", "groups"))
     ap.add_argument("--alignments",
                     help="the run of results_alignments/ that screen or trimmed reads, by name")
+    ap.add_argument("--trimmed", help="the run of results_trimmed/ that groups reads, by name")
     ap.add_argument("--supplement", type=Path,
                     help="the supplementary archive of the gene set's paper, evy014_supp.zip")
     args = ap.parse_args()
     if args.step == "alignments":
         alignments()
+    elif args.step == "groups":
+        if not args.trimmed:
+            fail("the groups step needs --trimmed <run>")
+        groups(args.trimmed)
     elif args.step in ("screen", "trimmed"):
         if not args.alignments:
             fail(f"the {args.step} step needs --alignments <run>")
