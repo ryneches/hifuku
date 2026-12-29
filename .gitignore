@@ -53,6 +53,10 @@ studies/*/results_*/*
 !studies/schematic-toy/results_alignments/20261211T082214Z/
 !studies/schematic-toy/results_survey/20261217T065127Z/
 !studies/schematic-toy/results_figure/20261217T065137Z/
+!studies/hemimastigophora/results_screen/20261229T080240Z/
+!studies/hemimastigophora/results_trimmed/20261229T080246Z/
+!studies/hemimastigophora/results_genes/20261229T080355Z/
+!studies/hemimastigophora/results_species/20261229T080357Z/
 
 # generated knowledge graph (graphify output)
 graphify-out/

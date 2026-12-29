@@ -1,0 +1,352 @@
+gene	orthomcl	swissprot	description	query
+AAP	OG5_128020	DNPEP	Probable aspartyl aminopeptidase	Arabidopsis_thaliana_NP_200824_OG5_128020
+ABHD13	OG5_128284	ABHDD	Abhydrolase domain-containing protein 13	Homo_sapiens_49355781
+Actin	OG5_126595	ACT11	Actin-11	Arabidopsis_thaliana_15229955
+ADK2	OG5_128398	ADK2	Adenosine kinase 2	Arabidopsis_thaliana_NP_195950_OG5_128398
+AGB1	OG5_127973	GBB	Guanine nucleotide-binding protein subunit beta	Arabidopsis_thaliana_NP_195172_OG5_127973
+AGX	OG5_127359	UAP1	UDP-N-acetylhexosamine pyrophosphorylase	Homo_sapiens_156627575
+AKT	OG5_126635	AKT1	RAC-alpha serine/threonine-protein kinase	Homo_sapiens_62241013
+AKTIP	OG5_130909	AKTIP	AKT-interacting protein	Homo_sapiens_61743933
+ALAT1	OG5_127112	ALAT1	Alanine aminotransferase 1, mitochondrial	Arabidopsis_thaliana_NP_173173_OG5_127112
+ALDR	OG5_126583	ALDR	Aldose reductase	Arabidopsis_thaliana_NP_195787_OG5_126583
+ALG11	OG5_128507	ALG11	GDP-Man:Man(3)GlcNAc(2)-PP-Dol alpha-1,2-mannosyltransferase	Homo_sapiens_304434672
+ALIS1	OG5_127172	ALIS1	ALA-interacting subunit 1	Arabidopsis_thaliana_NP_566435_OG5_127172
+AMP2B	OG5_127231	AMP2B	Methionine aminopeptidase 2B	Arabidopsis_thaliana_NP_567089_OG5_127231
+AOAH	OG5_135196	AOAH	Acyloxyacyl hydrolase	hsap_ENSP00000405683_OG5_135196
+AP1S2	OG5_127391	AP1S2	AP-1 complex subunit sigma-2	Homo_sapiens_22027655
+AP3M1	OG5_129247	AP3M1	AP-3 complex subunit mu-1	Arabidopsis_thaliana_NP_176052_OG5_129247
+AP3S1	OG5_128281	AP3S1	AP-3 complex subunit sigma-1	Homo_sapiens_4502861
+AP4M	OG5_130982	AP4M	AP-4 complex subunit mu	Arabidopsis_thaliana_NP_194186_OG5_130982
+AP4S1	OG5_130491	AP4S1	AP-4 complex subunit sigma-1	Homo_sapiens_189409104
+APBLC	OG5_127081	APBLC	Beta-adaptin-like protein C	Arabidopsis_thaliana_NP_194077_OG5_127081
+ar21	OG5_128778	ARPC3	Actin-related protein 2/3 complex subunit 3	Oryza_sativa_Japonica_Group_50251225
+arf3	OG5_126696	ARF1	ADP-ribosylation factor 1	Arabidopsis_thaliana_15228723
+ARL6	OG5_131434	ARL6	ADP-ribosylation factor-like protein 6	Homo_sapiens_14149815
+ARP2	OG5_128705	ARP2	Actin-related protein 2	Homo_sapiens_53692187
+ARP3	OG5_128269	ARP3	Actin-related protein 3	Arabidopsis_thaliana_NP_172777_OG5_128269
+arpc1	OG5_127474	AP1M	AP-1 complex subunit mu-1-I	Arabidopsis_thaliana_15219810
+ARPC4	OG5_128630	ARPC4	Actin-related protein 2/3 complex subunit 4	Arabidopsis_thaliana_NP_001031632_OG5_128630
+ATEHD2	OG5_127350	EHD1	EH domain-containing protein 1	Arabidopsis_thaliana_NP_567299_OG5_127350
+ATG2	OG5_128136	PA2G4	Proliferation-associated protein 2G4	Arabidopsis_thaliana_NP_190748_OG5_128136
+atp6	OG5_126803	VATL2	V-type proton ATPase 16 kDa proteolipid subunit c2	Arabidopsis_thaliana_30686594
+ATP6V0A1	OG5_126705	VPP1	V-type proton ATPase 116 kDa subunit a isoform 1	Homo_sapiens_19913418
+ATP6V0D1	OG5_127683	VA0D1	V-type proton ATPase subunit d1	Arabidopsis_thaliana_NP_189512_OG5_127683
+ATPDIL14	OG5_126843	PDI14	Protein disulfide isomerase-like 1-4	Arabidopsis_thaliana_NP_851234_OG5_126843
+ATSAR2	OG5_127331	SAR1A	GTP-binding protein SAR1A	Arabidopsis_thaliana_NP_192117_OG5_127331
+Atub	OG5_126605	TBA6	Tubulin alpha-6 chain	Brassica_napus_34733239
+BAT1	OG5_127438	RH56	DEAD-box ATP-dependent RNA helicase 56	Arabidopsis_thaliana_NP_568244_OG5_127438
+Btub	OG5_126611	TBB6	Tubulin beta-6 chain	Arabidopsis_thaliana_15239914
+C16orf80	OG5_129395	CP080	UPF0468 protein C16orf80	Homo_sapiens_8392875
+C22orf28	OG5_127467	RTCB	tRNA-splicing ligase RtcB homolog	Homo_sapiens_7657015
+C3H4	OG5_128702	C3H4	Zinc finger CCCH domain-containing protein 4	Arabidopsis_thaliana_NP_563788_OG5_128702
+calr	OG5_129181	CALR1	Calreticulin-1	Arabidopsis_thaliana_79320099
+capz	OG5_128870	CAPZB	Probable F-actin-capping protein subunit beta	Arabidopsis_thaliana_30698814
+CATB	OG5_127800	CATB	Cathepsin B	Arabidopsis_thaliana_NP_567215_OG5_127800
+CC1	OG5_128006	CY11	Cytochrome c1-1, heme protein, mitochondrial	Arabidopsis_thaliana_NP_198897_OG5_128006
+CCDC113	OG5_131396	CC113	Coiled-coil domain-containing protein 113	Homo_sapiens_19923432
+CCDC37	OG5_130953	CCD37	Coiled-coil domain-containing protein 37	Homo_sapiens_217272874
+CCDC40	OG5_130687	CCD40	Coiled-coil domain-containing protein 40	Homo_sapiens_148664197
+CCDC65	OG5_129935	CCD65	Coiled-coil domain-containing protein 65	Homo_sapiens_224586875
+cct-A	OG5_127998	TCPA	T-complex protein 1 subunit alpha	Arabidopsis_thaliana_15231024
+cct-B	OG5_127730	TCPB	T-complex protein 1 subunit beta	Arabidopsis_thaliana_15242093
+cct-D	OG5_127832	TCPD	T-complex protein 1 subunit delta	Arabidopsis_thaliana_15229595
+cct-E	OG5_127343	TCPE	T-complex protein 1 subunit epsilon	Arabidopsis_thaliana_15221770
+cct-G	OG5_127483	TCPG	T-complex protein 1 subunit gamma	Arabidopsis_thaliana_3319355
+cct-N	OG5_127782	TCPH	T-complex protein 1 subunit eta	Arabidopsis_thaliana_15229866
+cct-T	OG5_127923	TCPQ	T-complex protein 1 subunit theta	Arabidopsis_thaliana_18396719
+cct-Z	OG5_127428	TCPZ	T-complex protein 1 subunit zeta	Arabidopsis_thaliana_30685661
+CDK5	OG5_126807	CDKAL	Threonylcarbamoyladenosine tRNA methylthiotransferase	Homo_sapiens_93277076
+CLAT	OG5_127480	CLAH1	Clathrin heavy chain 1	Arabidopsis_thaliana_NP_187724_OG5_127480
+COP-beta	OG5_127760	COPB2	Coatomer subunit beta'	Homo_sapiens_4758032
+COPE	OG5_129348	COPE	Coatomer subunit epsilon	Homo_sapiens_31542319
+COPG2	OG5_127608	COPG2	Coatomer subunit gamma-2	Homo_sapiens_109134349
+COPS2	OG5_128688	CSN2	COP9 signalosome complex subunit 2	Homo_sapiens_4759264
+COPS6	OG5_130197	CSN6	COP9 signalosome complex subunit 6	Homo_sapiens_34147637
+COQ4-mito	OG5_128661	COQ4	Ubiquinone biosynthesis protein COQ4 homolog, mitochondrial	Homo_sapiens_166795285
+CORO1C	OG5_126943	COR1C	Coronin-1C	Homo_sapiens_7656991
+cpn60	OG5_126788	CH60C	Chaperonin CPN60-like 2, mitochondrial	Oryza_sativa_Japonica_Group_115465163
+crfg	OG5_127411	NOG1	Nucleolar GTP-binding protein 1	Arabidopsis_thaliana_15223676
+CRNL1	OG5_128090	CRNL1	Crooked neck-like protein 1	Arabidopsis_thaliana_NP_198992_OG5_128090
+CS	OG5_127570	CISY	Citrate synthase, mitochondrial	Homo_sapiens_38327625
+CTP	OG5_126851	PYRG	CTP synthase	Arabidopsis_thaliana_NP_192121_OG5_126851
+D2HGDH-mito	OG5_128784	D2HDH	D-2-hydroxyglutarate dehydrogenase, mitochondrial	Homo_sapiens_119964728
+DCAF13	OG5_127890	DCA13	DDB1- and CUL4-associated factor 13	Homo_sapiens_229892270
+DHSA1	OG5_126927	DHSA1	Succinate dehydrogenase [ubiquinone] flavoprotein subunit 1, mitochondrial	Arabidopsis_thaliana_NP_201477_OG5_126927
+DHSB3	OG5_126893	DHSB3	Succinate dehydrogenase [ubiquinone] iron-sulfur subunit 3, mitochondrial	Arabidopsis_thaliana_NP_680465_OG5_126893
+DHYS	OG5_127351	DHYS	Deoxyhypusine synthase	Arabidopsis_thaliana_NP_196211_OG5_127351
+DIMT1L	OG5_126745	DIM1	Probable dimethyladenosine transferase	Homo_sapiens_7657198
+DNAI2	OG5_130116	DNAI2	Dynein intermediate chain 2, axonemal	Homo_sapiens_289802997
+DNAJ	OG5_128294	DNJC2	DnaJ homolog subfamily C member 2	Arabidopsis_thaliana_NP_196229_OG5_128294
+DNAL1	OG5_129790	DNAL1	Dynein light chain 1, axonemal	Homo_sapiens_164607156
+DNM	OG5_126660	DYN1	Dynamin-1	Homo_sapiens_59853099
+DPH5	OG5_127443	DPH5	Probable diphthine synthase	Arabidopsis_thaliana_NP_194907_OG5_127443
+DPP3	OG5_129646	DPP3	Dipeptidyl peptidase 3	Homo_sapiens_18491024
+DRG2	OG5_128226	DRG2	Developmentally-regulated GTP-binding protein 2	Homo_sapiens_4557537
+ECHM	OG5_128562	ECHM	Enoyl-CoA hydratase, mitochondrial	hsap_ENSP00000357535_OG5_128562
+ef1alpha	OG5_126631	EF1A1	Elongation factor 1-alpha 1	Arabidopsis_thaliana_15239308
+EF2	OG5_126923	EF2	Elongation factor 2	Arabidopsis_thaliana_30696056
+EFG-mito	OG5_126692	EFGM	Elongation factor G, mitochondrial	Homo_sapiens_18390331
+EFTUD1	OG5_128278	ETUD1	Elongation factor Tu GTP-binding domain-containing protein 1	Homo_sapiens_94966754
+EIF3B	OG5_128215	EIF3B	Eukaryotic translation initiation factor 3 subunit B	Arabidopsis_thaliana_NP_568498_OG5_128215
+EIF3C	OG5_127970	EIF3C	Eukaryotic translation initiation factor 3 subunit C	Arabidopsis_thaliana_NP_191174_OG5_127970
+EIF3I	OG5_127718	EIF3I	Eukaryotic translation initiation factor 3 subunit I	Homo_sapiens_4503513
+EIF4A3	OG5_127927	IF4A3	Eukaryotic initiation factor 4A-III	Homo_sapiens_7661920
+EIF4E	OG5_127278	IF4E	Eukaryotic translation initiation factor 4E	Homo_sapiens_194578907
+ERLIN1	OG5_131208	ERLN1	Erlin-1	Homo_sapiens_154800487
+ETFA	OG5_127844	ETFA	Electron transfer flavoprotein subunit alpha, mitochondrial	Arabidopsis_thaliana_NP_175507_OG5_127844
+FA2H	OG5_129723	FA2H	Fatty acid 2-hydroxylase	Homo_sapiens_205360949
+FAH	OG5_130701	FAAA	Fumarylacetoacetase	Arabidopsis_thaliana_NP_172669_OG5_130701
+FAM	OG5_131704	FA49B	Protein FAM49B	Homo_sapiens_NP_057707_OG5_131704
+FAM18B	OG5_127609	F18B1	Protein FAM18B1	Homo_sapiens_205277364
+FAM96B	OG5_127914	MIP18	Mitotic spindle-associated MMXD complex subunit MIP18	Homo_sapiens_7706343
+fh	OG5_127258	FUM1	Fumarate hydratase 1, mitochondrial	Arabidopsis_thaliana_1769568
+fibri	OG5_127191,OG5_135032	FBRL2	rRNA 2'-O-methyltransferase fibrillarin 2	Arabidopsis_thaliana_18416588
+FOLD	OG5_126671	FOLD	Bifunctional protein FolD	Arabidopsis_thaliana_NP_191971_OG5_126671
+fpps	OG5_127590	FPPS2	Farnesyl pyrophosphate synthase 2	Arabidopsis_thaliana_15236002
+FTSJ1	OG5_127766	RRMJ1	Putative ribosomal RNA methyltransferase 1	Homo_sapiens_7110661
+G6PD6	OG5_127121	G6PD6	Glucose-6-phosphate 1-dehydrogenase, cytoplasmic isoform 2	Arabidopsis_thaliana_NP_198892_OG5_127121
+GAS8	OG5_129322	GAS8	Growth arrest-specific protein 8	Homo_sapiens_4503917
+GCST	OG5_127412	GCST	Aminomethyltransferase, mitochondrial	Arabidopsis_thaliana_NP_172650_OG5_127412
+GDI	OG5_128391	GDIR	Rho GDP-dissociation inhibitor 1	Arabidopsis_thaliana_NP_187445_OG5_128391
+gdi2	OG5_127353	GDIB	Rab GDP dissociation inhibitor beta	Arabidopsis_thaliana_145357818
+glcn	OG5_127672	GPT	UDP-N-acetylglucosamine--dolichyl-phosphate N-acetylglucosaminephosphotransferase	Arabidopsis_thaliana_18405716
+GLGB2	OG5_127579	GLGB2	1,4-alpha-glucan-branching enzyme 2-2, chloroplastic/amyloplastic	Arabidopsis_thaliana_NP_195985_OG5_127579
+GMPP3	OG5_127109	GMPP3	Probable mannose-1-phosphate guanylyltransferase 3	Arabidopsis_thaliana_NP_194786_OG5_127109
+gnb2l	OG5_127516	GBLPA	Guanine nucleotide-binding protein subunit beta-like protein A	Arabidopsis_thaliana_15220941
+gnbpa	OG5_126802,OG5_130780	GPA1	Guanine nucleotide-binding protein alpha-1 subunit	Arabidopsis_thaliana_15225278
+GNL2	OG5_127573	NOG2	Nucleolar GTP-binding protein 2	Arabidopsis_thaliana_NP_175706_OG5_127573
+GPD1L	OG5_126704	GPD1L	Glycerol-3-phosphate dehydrogenase 1-like protein	Homo_sapiens_24307999
+grc5	OG5_126951	RL102	60S ribosomal protein L10-2	Arabidopsis_thaliana_15223382
+GRWD1	OG5_128348	GRWD1	Glutamate-rich WD repeat-containing protein 1	Homo_sapiens_237820620
+GSS	OG5_128131	GSHB	Glutathione synthetase	Homo_sapiens_4504169
+Gtub	OG5_127652	TBG2	Tubulin gamma-2 chain	Arabidopsis_thaliana_15239181
+H2A	OG5_126570	H2AX	Histone H2A.x	Homo_sapiens_4504253
+H2B	OG5_126572	H2B1L	Histone H2B type 1-L	Homo_sapiens_4504259
+h3	OG5_126569	H33	Histone H3.3	Vitis_vinifera_147826736
+h4	OG5_126573	H4	Histone H4	Zea_mays_195617694
+HDDC2	OG5_127807	HDDC2	HD domain-containing protein 2	Homo_sapiens_116875826
+HGO	OG5_129902	HGD	Homogentisate 1,2-dioxygenase	Arabidopsis_thaliana_NP_851187_OG5_129902
+HM13	OG5_128374	HM13	Minor histocompatibility antigen H13	Arabidopsis_thaliana_NP_565294_OG5_128374
+hmt1	OG5_127422	ANM11	Protein arginine N-methyltransferase 1.1	Arabidopsis_thaliana_15233606
+HSP70C	OG5_126588	HSP7B	Heat shock 70 kDa protein 2	Arabidopsis_thaliana_15241847
+hsp70mt	OG5_126744	HSP7M	Heat shock 70 kDa protein, mitochondrial	Oryza_sativa_Japonica_Group_115448989
+HSP90	OG5_126623	HS903	Heat shock protein 90-3	Arabidopsis_thaliana_15241113
+HYOU1	OG5_128359	HYOU1	Hypoxia up-regulated protein 1	Homo_sapiens_5453832
+if2b	OG5_127339	IF2B	Eukaryotic translation initiation factor 2 subunit beta	Arabidopsis_thaliana_15241094
+if2g	OG5_127447	IF2G	Eukaryotic translation initiation factor 2 subunit 3	Arabidopsis_thaliana_15219669
+if2p	OG5_127312	IF2P	Eukaryotic translation initiation factor 5B	Oryza_sativa_Japonica_Group_48475233
+if6	OG5_127488	IF61	Eukaryotic translation initiation factor 6-1	Arabidopsis_thaliana_15225573
+IFT46	OG5_130568	IFT46	Intraflagellar transport protein 46 homolog	Homo_sapiens_281182834
+IFT57	OG5_130686	IFT57	Intraflagellar transport protein 57 homolog	Homo_sapiens_8922256
+IFT88	OG5_129672	IFT88	Intraflagellar transport protein 88 homolog	Homo_sapiens_28329439
+IMB1	OG5_127843	IMB1	Importin subunit beta-1	Arabidopsis_thaliana_NP_200160_OG5_127843
+IMP4	OG5_127912	IMP4	U3 small nucleolar ribonucleoprotein protein IMP4	Homo_sapiens_15529982
+ino1	OG5_128316	INO1	Inositol-3-phosphate synthase 1	Homo_sapiens_283135176
+IP5PD	OG5_127907	IP5PD	Type I inositol 1,4,5-trisphosphate 5-phosphatase 13	Arabidopsis_thaliana_NP_001030976_OG5_127907
+IPO4	OG5_129093	IPO4	Importin-4	Homo_sapiens_62460637
+IPO5	OG5_127537	IPO5	Importin-5	Arabidopsis_thaliana_NP_197483_OG5_127537
+ITIH4	OG5_131651	Y103	Uncharacterized protein sll0103	Arabidopsis_thaliana_NP_200879_OG5_131651
+KARS	OG5_126972	SYK	Lysine--tRNA ligase	Homo_sapiens_5031815
+KDELR2	OG5_127279	ERD22	ER lumen protein retaining receptor 2	Homo_sapiens_5803050
+l10a	OG5_127114	R10A1	60S ribosomal protein L10a-1	Oryza_sativa_Japonica_Group_215768564
+l12e-D	OG5_126938	RL7A2	60S ribosomal protein L7a-2	Arabidopsis_thaliana_15229338
+LRRC48	OG5_130416	LRC48	Leucine-rich repeat-containing protein 48	Homo_sapiens_194272222
+LTA4H	OG5_129538	LKHA4	Leukotriene A-4 hydrolase	Homo_sapiens_4505029
+mat	OG5_126734	METK1	S-adenosylmethionine synthase 1	Arabidopsis_thaliana_15217781
+mcm-A	OG5_127979	MCM5A	DNA replication licensing factor mcm5-A	Arabidopsis_thaliana_15226146
+mcm-B	OG5_127764	MCM2	DNA replication licensing factor mcm2	Arabidopsis_thaliana_145336465
+mcm-C	OG5_128134	MCM3	DNA replication licensing factor MCM3 homolog	Arabidopsis_thaliana_3036819
+mcm-D	OG5_128241	PROL	Protein PROLIFERA	Arabidopsis_thaliana_675491
+mcm-E	OG5_127631	MCM4	DNA replication licensing factor mcm4	Arabidopsis_thaliana_4544386
+metap2	OG5_127231	AMP2B	Methionine aminopeptidase 2B	Arabidopsis_thaliana_18411408
+METTL1	OG5_127179	TRMB	tRNA (guanine-N(7)-)-methyltransferase	Homo_sapiens_167004078
+MLST8	OG5_129075	LST8	Target of rapamycin complex subunit LST8	Homo_sapiens_84626578
+MMAA-mito	OG5_131892	MMAA	Methylmalonic aciduria type A protein, mitochondrial	Homo_sapiens_26892295
+MOCS3	OG5_126966	MOCS3	Adenylyltransferase and sulfurtransferase MOCS3	Arabidopsis_thaliana_NP_200324_OG5_126966
+mra1	OG5_127748	NEP1	Ribosomal RNA small subunit methyltransferase NEP1	Arabidopsis_thaliana_15230180
+MTHFR	OG5_128744	MTHR	Methylenetetrahydrofolate reductase	Homo_sapiens_87240000
+MTLPD2	OG5_126968	DLDH2	Dihydrolipoyl dehydrogenase 2, mitochondrial	Arabidopsis_thaliana_NP_851005_OG5_126968
+MYG1	OG5_127677	U160	UPF0160 protein	Arabidopsis_thaliana_NP_199012_OG5_127677
+NAA15	OG5_127529	NAA15	N-alpha-acetyltransferase 15, NatA auxiliary subunit	Homo_sapiens_17149828
+NAE1	OG5_128412	ULA1	NEDD8-activating enzyme E1 regulatory subunit	Homo_sapiens_4502169
+NAPA	OG5_127387	SNAA	Alpha-soluble NSF attachment protein	Homo_sapiens_47933379
+ndf1	OG5_127601	NDUV1	NADH dehydrogenase [ubiquinone] flavoprotein 1, mitochondrial	Arabidopsis_thaliana_15242306
+NDPK2	OG5_126708	NDK2	Nucleoside diphosphate kinase II, chloroplastic	Arabidopsis_thaliana_NP_568970_OG5_126708
+NDUFV2-mito	OG5_127830	NDUV2	NADH dehydrogenase [ubiquinone] flavoprotein 2, mitochondrial	Homo_sapiens_222080062
+NFS1-mito	OG5_126959	NFS1	Cysteine desulfurase, mitochondrial	Homo_sapiens_32307132
+NLN-mito	OG5_127067	NEUL	Neurolysin, mitochondrial	Homo_sapiens_14149738
+NMD3	OG5_127754	NMD3	60S ribosomal export protein NMD3	Arabidopsis_thaliana_NP_178476_OG5_127754
+NMT1	OG5_127597	NMT1	Glycylpeptide N-tetradecanoyltransferase 1	Arabidopsis_thaliana_NP_568846_OG5_127597
+NOP5A	OG5_127592	NOP5A	Probable nucleolar protein 5-1	Arabidopsis_thaliana_NP_198064_OG5_127592
+NSA2	OG5_128061	NSA2	Ribosome biogenesis protein NSA2 homolog	Homo_sapiens_7662677
+nsf1-C	OG5_127508	VPS4B	Vacuolar protein sorting-associated protein 4B	Arabidopsis_thaliana_15226199
+nsf1-E	OG5_126616	YME1	Mitochondrial inner membrane i-AAA protease supercomplex subunit YME1	Neurospora_crassa_12082995
+nsf1-G	OG5_127606	PRS8A	26S protease regulatory subunit 8 homolog A	Picea_sitchensis_148909913
+nsf1-H	OG5_128977	ATAD1	ATPase family AAA domain-containing protein 1	Oryza_sativa_Japonica_Group_115469952
+nsf1-I	OG5_128056	PRS7A	26S protease regulatory subunit 7 homolog A	Arabidopsis_thaliana_15220930
+nsf1-J	OG5_127828	PS10B	26S protease regulatory subunit S10B homolog B	Arabidopsis_thaliana_15219503
+nsf1-K	OG5_127786	PRS6A	26S protease regulatory subunit 6A homolog	Brassica_rapa_3024434
+nsf1-L	OG5_127831	PRS6B	26S protease regulatory subunit 6B homolog	Arabidopsis_thaliana_15237159
+nsf1-M	OG5_127456	PRS4B	26S proteasome regulatory subunit 4 homolog B	Arabidopsis_lyrata_subsp._lyrata_297836234
+nsf2-A	OG5_126926	CD48E	Cell division control protein 48 homolog E	Arabidopsis_thaliana_18414193
+nsf2-F	OG5_127665	NSF	Vesicle-fusing ATPase	Arabidopsis_lyrata_subsp._lyrata_297813871
+ODB2	OG5_128117	ODB2	Lipoamide acyltransferase component of branched-chain alpha-keto acid dehydrogenase complex, mitochondrial	Arabidopsis_thaliana_NP_187341_OG5_128117
+ODBA	OG5_128261	ODBA	2-oxoisovalerate dehydrogenase subunit alpha, mitochondrial	Arabidopsis_thaliana_NP_568209_OG5_128261
+ODBB	OG5_128323	ODBB	2-oxoisovalerate dehydrogenase subunit beta, mitochondrial	Arabidopsis_thaliana_NP_187954_OG5_128323
+ODO2A	OG5_127362	ODO2A	Dihydrolipoyllysine-residue succinyltransferase component of 2-oxoglutarate dehydrogenase complex 1, mitochondrial	Arabidopsis_thaliana_NP_200318_OG5_127362
+ODPA2	OG5_127216	ODPA2	Pyruvate dehydrogenase E1 component subunit alpha-2, mitochondrial	Arabidopsis_thaliana_NP_173828_OG5_127216
+ODPB	OG5_127524	ODPB	Pyruvate dehydrogenase E1 component subunit beta, mitochondrial	Arabidopsis_thaliana_NP_199898_OG5_127524
+oplah	OG5_128108	OPLA	5-oxoprolinase	Arabidopsis_thaliana_15240349
+orf2	OG5_127464	PNO1	RNA-binding protein pno1	Arabidopsis_thaliana_18399930
+osgep	OG5_126710	OSGEP	Probable tRNA threonylcarbamoyladenosine biosynthesis protein osgep	Arabidopsis_thaliana_15235778
+PABPC4	OG5_126795	PABP4	Polyadenylate-binding protein 4	Homo_sapiens_208431836
+pace2-A	OG5_127563	GPN1	GPN-loop GTPase 1 homolog	Arabidopsis_thaliana_15234595
+pace2B	OG5_128188	GPN2	GPN-loop GTPase 2	Arabidopsis_thaliana_145358303
+Pace2C	OG5_128003	GPN3	GPN-loop GTPase 3 homolog KLLA0D18557g	Arabidopsis_thaliana_18413871
+pace5	OG5_127367	SBDS	Ribosome maturation protein SBDS	Arabidopsis_thaliana_18401084
+PACRG	OG5_129548	PACRG	Parkin coregulated gene protein	Homo_sapiens_122939202
+PCY2	OG5_127671	PCY2	Ethanolamine-phosphate cytidylyltransferase	Arabidopsis_thaliana_NP_181401_OG5_127671
+PELO	OG5_127513	PELO	Protein pelota	Arabidopsis_thaliana_NP_194495_OG5_127513
+PGM2	OG5_127613	PGM2	Phosphoglucomutase-2	hsap_ENSP00000371393_OG5_127613
+PGMP	OG5_127226	PGMP	Phosphoglucomutase, chloroplastic	Arabidopsis_thaliana_NP_199995_OG5_127226
+PIK3C3	OG5_128181	PK3C3	Phosphatidylinositol 3-kinase catalytic subunit type 3	Homo_sapiens_34761064
+PLS3	OG5_127614	PLST	Plastin-3	Homo_sapiens_288915539
+PMM2	OG5_127648	PMM2	Phosphomannomutase 2	Homo_sapiens_4557839
+PMPCB	OG5_127023	MPPB	Probable mitochondrial-processing peptidase subunit beta	Arabidopsis_thaliana_NP_850500_OG5_127023
+pp2A-b	OG5_127141	PP2A2	Serine/threonine-protein phosphatase PP2A-2 catalytic subunit	Arabidopsis_thaliana_15218524
+PP2BC	OG5_127131	PP2BC	Serine/threonine-protein phosphatase 2B catalytic subunit gamma isoform	hsap_ENSP00000380878_OG5_127131
+PPP2R3	OG5_127605	P2R3A	Serine/threonine-protein phosphatase 2A regulatory subunit B'' subunit alpha	Homo_sapiens_299115261
+PPP2R5C	OG5_126813	2A5G	Serine/threonine-protein phosphatase 2A 56 kDa regulatory subunit gamma isoform	Homo_sapiens_240849359
+PPX2	OG5_127639	PPX2	Serine/threonine-protein phosphatase PP-X isozyme 2	Arabidopsis_thaliana_NP_200337_OG5_127639
+PR19A	OG5_128187	PR19A	Pre-mRNA-processing factor 19 homolog 1	Arabidopsis_thaliana_NP_563708_OG5_128187
+PROSC	OG5_127174	PROSC	Proline synthase co-transcribed bacterial homolog protein	Homo_sapiens_6005842
+PSD11	OG5_127922	PSD11	26S proteasome non-ATPase regulatory subunit 11	Arabidopsis_thaliana_NP_174210_OG5_127922
+PSD7	OG5_127933	PSD7	Probable 26S proteasome non-ATPase regulatory subunit 7	Arabidopsis_thaliana_NP_196197_OG5_127933
+psma-A	OG5_127593	PSA5B	Proteasome subunit alpha type-5-B	Arabidopsis_thaliana_15231824
+psma-B	OG5_127424	PSA7A	Proteasome subunit alpha type-7-A	Arabidopsis_thaliana_15230435
+psma-C	OG5_127759	PSA4	Proteasome subunit alpha type-4	Arabidopsis_thaliana_15233268
+psma-E	OG5_127884	PSA1A	Proteasome subunit alpha type-1-A	Arabidopsis_lyrata_subsp._lyrata_297791703
+psma-F	OG5_127755	PSA3	Proteasome subunit alpha type-3	Arabidopsis_thaliana_15225839
+psma-G	OG5_127623	PSA6A	Proteasome subunit alpha type-6-A	Arabidopsis_thaliana_15238554
+psma-H	OG5_127700	PSB2A	Proteasome subunit beta type-2-A	Arabidopsis_thaliana_15228805
+psma-J	OG5_127834	PSB1	Proteasome subunit beta type-1	Arabidopsis_thaliana_600387
+psmb-K	OG5_127705	PSB7B	Proteasome subunit beta type-7-B	Arabidopsis_thaliana_15237451
+psmb-L	OG5_127762	PSB6	Proteasome subunit beta type-6	Arabidopsis_thaliana_15235889
+psmb-M	OG5_127100	PSB5B	Proteasome subunit beta type-5-B	Arabidopsis_thaliana_15231544
+psmb-N	OG5_127562	PSB4	Proteasome subunit beta type-4	Arabidopsis_thaliana_3421123
+psmd	OG5_127757	PSDE	26S proteasome non-ATPase regulatory subunit 14	Arabidopsis_thaliana_15237785
+PSMD12	OG5_127889	PSD12	26S proteasome non-ATPase regulatory subunit 12	Homo_sapiens_4506221
+PSMD6	OG5_127957	PSMD6	Probable 26S proteasome non-ATPase regulatory subunit 6	Arabidopsis_thaliana_NP_567709_OG5_127957
+PTPL	OG5_127323	HACD2	3-hydroxyacyl-CoA dehydratase 2	Arabidopsis_thaliana_NP_200785_OG5_127323
+PURA	OG5_127011	PURA	Adenylosuccinate synthetase, chloroplastic	Arabidopsis_thaliana_NP_191320_OG5_127011
+PYGB	OG5_126999	PYGM	Glycogen phosphorylase, muscle form	Homo_sapiens_5032009
+rac	OG5_126995	RAC3	Rac-like GTP-binding protein ARAC3	Arabidopsis_thaliana_1732519
+rad23	OG5_127320	RD23D	Putative DNA repair protein RAD23-4	Populus_trichocarpa_224101717
+Rad51A	OG5_126834	RAD51	DNA repair protein RAD51 homolog 1	Arabidopsis_thaliana_18420327
+ran	OG5_127514	RAN3	GTP-binding nuclear protein Ran-3	Arabidopsis_thaliana_15240474
+RBX1	OG5_127986	RBX1	E3 ubiquitin-protein ligase RBX1	Homo_sapiens_7657508
+rf1	OG5_127250	ERF1Y	Eukaryotic peptide chain release factor subunit 1-2	Arabidopsis_thaliana_15222115
+RHEB	OG5_129742	RHEB	GTP-binding protein Rheb	Homo_sapiens_5032041
+RICTOR	OG5_130440	RICTR	Rapamycin-insensitive companion of mTOR	Homo_sapiens_59891448
+rla2a	OG5_126845	RLA21	60S acidic ribosomal protein P2-1	Arabidopsis_thaliana_15226231
+rla2b	OG5_126872	RLA12	60S acidic ribosomal protein P1-2	Arabidopsis_thaliana_18411448
+RPAC1	OG5_127819	RPAC1	DNA-directed RNA polymerases I and III subunit rpac1	Arabidopsis_thaliana_NP_176261_OG5_127819
+RPF1	OG5_128253	RPF1	Ribosome production factor 1	Homo_sapiens_145275210
+rpl11	OG5_126688	RL111	60S ribosomal protein L11-1	Arabidopsis_thaliana_79595462
+rpl12	OG5_127022	RL121	60S ribosomal protein L12-1	Arabidopsis_lyrata_subsp._lyrata_297827223
+Rpl13A	OG5_126957	R13A2	60S ribosomal protein L13a-2	Arabidopsis_thaliana_15230197
+Rpl13e	OG5_127128	RL131	60S ribosomal protein L13-1	Arabidopsis_thaliana_15229064
+Rpl14e	OG5_127132	RL141	60S ribosomal protein L14-1	Arabidopsis_thaliana_15225356
+Rpl15	OG5_127033	RL152	60S ribosomal protein L15-2	Arabidopsis_thaliana_15236049
+rpl17	OG5_126900,OG5_128724	RL172	60S ribosomal protein L17-2	Arabidopsis_thaliana_15220431
+Rpl18	OG5_127236	RL183	60S ribosomal protein L18-3	Arabidopsis_thaliana_15241061
+rpl19	OG5_126940	RL192	60S ribosomal protein L19-2	Arabidopsis_thaliana_15228314
+Rpl2	OG5_126641	RL82	60S ribosomal protein L8-2	Arabidopsis_thaliana_6562271
+rpl20	OG5_127130	R18A2	60S ribosomal protein L18a-2	Arabidopsis_thaliana_15226755
+rpl21	OG5_126766	RL211	60S ribosomal protein L21-1	Arabidopsis_thaliana_18391042
+Rpl24A	OG5_127273	RL241	60S ribosomal protein L24-1	Arabidopsis_thaliana_18404176
+rpl26	OG5_126931	RL262	60S ribosomal protein L26-2	Arabidopsis_thaliana_15240766
+rpl27	OG5_127016,OG5_127071	R27A3	60S ribosomal protein L27a-3	Arabidopsis_thaliana_15223190
+Rpl3	OG5_126874	RL32	60S ribosomal protein L3-2	Arabidopsis_thaliana_15220533
+rpl30	OG5_127005	RL301	Putative 60S ribosomal protein L30-1	Arabidopsis_lyrata_subsp._lyrata_297830530
+rpl31	OG5_126907	RL311	60S ribosomal protein L31-1	Arabidopsis_thaliana_15224836
+rpl32	OG5_126965	RL322	60S ribosomal protein L32-2	Arabidopsis_thaliana_15237436
+rpl33	OG5_127072	R35A3	60S ribosomal protein L35a-3	Arabidopsis_thaliana_15221191
+rpl35	OG5_127176	RL353	60S ribosomal protein L35-3	Arabidopsis_thaliana_15233198
+rpl43	OG5_127166	R37A1	Putative 60S ribosomal protein L37a-1	Arabidopsis_thaliana_15228411
+rpl44	OG5_126988	RL36A	60S ribosomal protein L36a	Arabidopsis_thaliana_15229438
+Rpl4b	OG5_127050	RL4B	60S ribosomal protein L4-2	Arabidopsis_thaliana_15242558
+Rpl5	OG5_127090	RL52	60S ribosomal protein L5-2	Arabidopsis_thaliana_15242467
+rpl6	OG5_127206	RL61	60S ribosomal protein L6-1	Arabidopsis_thaliana_15221798
+Rpl7a	OG5_126953	RL73	60S ribosomal protein L7-3	Arabidopsis_thaliana_30689623
+rpl9	OG5_126993	RL91	60S ribosomal protein L9-1	Arabidopsis_thaliana_18398753
+RPN1B	OG5_127950	RPN1B	26S proteasome non-ATPase regulatory subunit 2 1B	Arabidopsis_thaliana_NP_194576_OG5_127950
+rpo-A	OG5_127924	RPA1	DNA-directed RNA polymerase I subunit rpa1	Arabidopsis_thaliana_15230368
+rpo-B	OG5_126637	RPB1	DNA-directed RNA polymerase II subunit RPB1	Arabidopsis_thaliana_4883421
+rpo-C	OG5_126637	RPC1	DNA-directed RNA polymerase III subunit RPC1	Arabidopsis_thaliana_8777343
+RPPK	OG5_126730	KPRS5	Ribose-phosphate pyrophosphokinase 5, chloroplastic	Arabidopsis_thaliana_NP_181981_OG5_126730
+rppO	OG5_127051	RLA03	60S acidic ribosomal protein P0-3	Arabidopsis_thaliana_15229706
+rps10	OG5_127137	RS103	40S ribosomal protein S10-3	Arabidopsis_thaliana_8953720
+rps11	OG5_126986	RS113	40S ribosomal protein S11-3	Arabidopsis_thaliana_15237819
+rps12	OG5_127261	RS12	40S ribosomal protein S12	Drosophila_melanogaster_902622
+rps14	OG5_126681	RS143	40S ribosomal protein S14-3	Arabidopsis_thaliana_15231260
+rps15	OG5_126687	RS153	40S ribosomal protein S15-3	Arabidopsis_thaliana_15242434
+rps16	OG5_126930	RS162	40S ribosomal protein S16-2	Arabidopsis_thaliana_15229252
+rps17	OG5_126867	RS173	40S ribosomal protein S17-3	Arabidopsis_thaliana_15228335
+rps18	OG5_126668	RS18	40S ribosomal protein S18	Arabidopsis_thaliana_15219950
+rps2	OG5_126722,OG5_126840	RS21	40S ribosomal protein S2-1	Arabidopsis_thaliana_15217951
+rps20	OG5_126760	RS201	40S ribosomal protein S20-1	Arabidopsis_thaliana_15241768
+rps23	OG5_127029	RS232	40S ribosomal protein S23-2	Arabidopsis_thaliana_15242574
+rps26	OG5_127138	RS263	40S ribosomal protein S26-3	Arabidopsis_thaliana_15228895
+rps27	OG5_127008	RS272	40S ribosomal protein S27-2	Arabidopsis_thaliana_15233044
+rps3	OG5_126820,OG5_128748	RS31	40S ribosomal protein S3-1	Arabidopsis_thaliana_15225107
+rps4	OG5_126890	RS42	40S ribosomal protein S4-2	Arabidopsis_thaliana_18415395
+rps5	OG5_127064	RS51	40S ribosomal protein S5-1	Arabidopsis_thaliana_15228111
+rps6	OG5_126964	RS61	40S ribosomal protein S6-1	Arabidopsis_thaliana_2662469
+rps8	OG5_127039	RS81	40S ribosomal protein S8-1	Arabidopsis_thaliana_15241316
+RPTOR	OG5_128380	RPTOR	Regulatory-associated protein of mTOR	Homo_sapiens_22094987
+RRAGD	OG5_128325	RRAGD	Ras-related GTP-binding protein D	hsap_ENSP00000358423_OG5_128325
+RRM1	OG5_126839	RIR1	Ribonucleoside-diphosphate reductase large subunit	Homo_sapiens_4506749
+s15a	OG5_126878	RS15A	40S ribosomal protein S15Aa	Porphyra_haitanensis_369793852
+s15p	OG5_127089	RS132	40S ribosomal protein S13-2	Oryza_sativa_Japonica_Group_115474529
+sap40	OG5_127014	RSSA1	40S ribosomal protein Sa-1	Arabidopsis_thaliana_16380
+SCO1-mito	OG5_127363	SCO1	Protein SCO1 homolog, mitochondrial	Homo_sapiens_4759068
+SCSB	OG5_126862	SUCB	Succinyl-CoA ligase [ADP-forming] subunit beta, mitochondrial	Arabidopsis_thaliana_NP_179632_OG5_126862
+SEC23	OG5_127203	SEC23	Protein transport protein SEC23	Arabidopsis_thaliana_NP_568626_OG5_127203
+SF3B2	OG5_128039	SF3B2	Splicing factor 3B subunit 2	Arabidopsis_thaliana_NP_193897_OG5_128039
+SND1	OG5_128197	SND1	Staphylococcal nuclease domain-containing protein 1	Homo_sapiens_77404397
+SPTC2	OG5_127265	SPTC2	Serine palmitoyltransferase 2	Arabidopsis_thaliana_NP_197756_OG5_127265
+SPTLC1	OG5_128841	SPTC1	Serine palmitoyltransferase 1	Homo_sapiens_5454084
+sra	OG5_126932	SRPR	Signal recognition particle receptor subunit alpha	Arabidopsis_thaliana_15234792
+srp54	OG5_126863	SR543	Signal recognition particle 54 kDa protein 3	Arabidopsis_thaliana_515681
+STXBP1	OG5_127453	STXB1	Syntaxin-binding protein 1	Homo_sapiens_6981602
+suca	OG5_127106	SUCA2	Succinyl-CoA ligase [ADP-forming] subunit alpha-2, mitochondrial	GDP-forming_15237260
+SYGM1	OG5_127272	SYGM1	Glycine--tRNA ligase 1, mitochondrial	Arabidopsis_thaliana_NP_564337_OG5_127272
+SYNJ	OG5_128608	SYNJ1	Synaptojanin-1	Homo_sapiens_44921606
+TAL	OG5_127238	TAL	Transaldolase	Arabidopsis_thaliana_NP_563900_OG5_127238
+tfiid	OG5_126912	TBP1	TATA-box-binding protein 1	Arabidopsis_thaliana_15231241
+TM9SF1	OG5_131495	TM9S1	Transmembrane 9 superfamily member 1	Homo_sapiens_21361315
+TMS	OG5_127560	SERIC	Probable serine incorporator	Arabidopsis_thaliana_NP_187268_OG5_127560
+topo1	OG5_127702	TOP1	DNA topoisomerase 1	Arabidopsis_thaliana_15240492
+trs	OG5_126764	SYTM	Threonine--tRNA ligase, mitochondrial	Arabidopsis_thaliana_3617770
+UBA3	OG5_128095	UBA3	NEDD8-activating enzyme E1 catalytic subunit	Homo_sapiens_38045942
+ubc	OG5_126877	UBC9	SUMO-conjugating enzyme UBC9	Arabidopsis_thaliana_18417097
+UBE12	OG5_127070	UBE12	Ubiquitin-activating enzyme E1 2	Arabidopsis_thaliana_NP_568168_OG5_127070
+UBE2J2	OG5_128268	UB2J2	Ubiquitin-conjugating enzyme E2 J2	Homo_sapiens_37577124
+Ubq	OG5_126703,OG5_128257,OG5_127221	RL40	Ubiquitin-60S ribosomal protein L40	Albugo_laibachii_Nc14_325191951
+VAPA	OG5_127299	VAPA	Vesicle-associated membrane protein-associated protein A	Homo_sapiens_94721250
+VARS	OG5_126723	SYVC	Valine--tRNA ligase	Homo_sapiens_5454158
+vata	OG5_127237	VATA	V-type proton ATPase catalytic subunit A	Arabidopsis_thaliana_15219234
+vatb	OG5_127061	VATB2	V-type proton ATPase subunit B2	Arabidopsis_thaliana_334187279
+vatc	OG5_127946,OG5_129666	VATC	V-type proton ATPase subunit C	Arabidopsis_thaliana_18391442
+vate	OG5_127015	VATE3	V-type proton ATPase subunit E3	Arabidopsis_thaliana_15222641
+VBP1	OG5_128207	PFD3	Prefoldin subunit 3	Homo_sapiens_4507873
+VPS18	OG5_128477	VPS18	Vacuolar protein sorting-associated protein 18 homolog	Homo_sapiens_17978485
+VPS26B	OG5_127354	VP26B	Vacuolar protein sorting-associated protein 26B	Homo_sapiens_16418381
+WBSCR22	OG5_128094	WBS22	Uncharacterized methyltransferase WBSCR22	Homo_sapiens_23199995
+wd	OG5_128185	WIPI3	WD repeat domain phosphoinositide-interacting protein 3	Arabidopsis_thaliana_240255690
+WD66	OG5_129205	WD66	66 kDa stress protein	Arabidopsis_thaliana_NP_188434_OG5_129205
+wrs	OG5_127096	SYWC	Tryptophan--tRNA ligase, cytoplasmic	Arabidopsis_thaliana_15229319
+xpb	OG5_199243,OG5_127208	XPB1	DNA repair helicase XPB1	Arabidopsis_thaliana_18422091
+XRP2	OG5_132672	XRP2	Protein XRP2	Homo_sapiens_170016081
+YKT6	OG5_127692	YKT6	Synaptobrevin homolog YKT6	Homo_sapiens_5730120

@@ -7,10 +7,10 @@ The 351 per-gene protein alignments over 104 eukaryotes from the
 phylogenomic analysis that placed Hemimastigophora among the eukaryotes,
 screened for errors and trimmed, with the authors' key to the taxon codes
 and a table that annotates each gene. Four runs are shipped: the screen
-(`results_screen/20261229T072049Z`), the trimmed alignments
-(`results_trimmed/20261229T072350Z`), the gene table
-(`results_genes/20261229T070422Z`) and the key to the taxon codes
-(`results_species/20261229T074111Z`). `build.py` makes each of them again
+(`results_screen/20261229T080240Z`), the trimmed alignments
+(`results_trimmed/20261229T080246Z`), the gene table
+(`results_genes/20261229T080355Z`) and the key to the taxon codes
+(`results_species/20261229T080357Z`). `build.py` makes each of them again
 from its sources.
 
 ## Source
@@ -106,7 +106,7 @@ of its 349 pairs fall short, and under the branch score all 349 do.
 
 ## Genes
 
-`results_genes/20261229T070422Z/genes.tsv` gives, for each gene, the columns
+`results_genes/20261229T080355Z/genes.tsv` gives, for each gene, the columns
 of Table S2 of Brown et al. (2018), sheet "Reference Ortholog Queries":
 
 - `gene`: the gene name, as the alignment files use it.
@@ -125,7 +125,7 @@ an AP-1 complex subunit, and `ar21` is the Arp2/3 complex subunit. The
 The alignments label each taxon with a short code, such as `AcanGEN` or
 `Ampqueen`. The deposit gives no key to the codes, but Supplementary Table 2
 of Lax et al. (2018) does. The species step copies it to
-`results_species/20261229T074111Z/species.tsv`, with the columns:
+`results_species/20261229T080357Z/species.tsv`, with the columns:
 
 - `code`: the label in the alignments.
 - `name`: the name of the tip in the trees of the paper.
@@ -185,7 +185,7 @@ the entry gives the correction.
 ### The screens
 
 Two screens of the screen step find the candidates, in
-`results_screen/20261229T072049Z`:
+`results_screen/20261229T080240Z`:
 
 - **Similar sequences** (`similar.tsv`). For two sequences of a gene, the
   screen counts the columns where both have a residue, and the columns of
@@ -422,9 +422,9 @@ The alignments step does not extract the macOS metadata of the archive
 (`__MACOSX/`, `.DS_Store`). Three descriptions in Table S2 end in a second
 record after ` >gi|`, which the genes step removes.
 
-The shipped runs `results_screen/20261229T072049Z` and
-`results_trimmed/20261229T072350Z` read the alignments run
-`20261229T062249Z`, which is not shipped. A new alignments run extracts the
+The shipped runs `results_screen/20261229T080240Z` and
+`results_trimmed/20261229T080246Z` read the alignments run
+`20261229T080233Z`, which is not shipped. A new alignments run extracts the
 same files, because the step checks the archive against its MD5.
 
 <div class="admonition info" markdown>

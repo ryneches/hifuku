@@ -1,0 +1,1443 @@
+$ bmge -i ../../results_alignments/20261229T080233Z/AAP.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AAP.faa
+   Amino acid sequence alignment AAP.faa
+   before : 84 sequences / 707 characters
+ 0.00%  14.14%  28.29%  42.43%  56.58%  70.72%  84.87%  99.01%                                                                                                        after :  84 sequences / 364 characters                                             after :  84 sequences / 364 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ABHD13.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ABHD13.faa
+   Amino acid sequence alignment ABHD13.faa
+   before : 79 sequences / 969 characters
+ 0.00%  10.32%  20.64%  30.96%  41.28%  51.60%  61.92%  72.24%  82.56%  92.88%                                                                                                        after :  79 sequences / 141 characters                                             after :  79 sequences / 141 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ADK2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ADK2.faa
+   Amino acid sequence alignment ADK2.faa
+   before : 83 sequences / 468 characters
+ 0.00%  21.37%  42.74%  64.10%  85.47%                                                                                                        after :  83 sequences / 280 characters                                             after :  83 sequences / 280 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AGB1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AGB1.faa
+   Amino acid sequence alignment AGB1.faa
+   before : 57 sequences / 480 characters
+ 0.00%  20.83%  41.67%  62.50%  83.33%                                                                                                        after :  57 sequences / 283 characters                                             after :  57 sequences / 283 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AGX.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AGX.faa
+   Amino acid sequence alignment AGX.faa
+   before : 74 sequences / 1235 characters
+ 0.00%  8.10%  16.19%  24.29%  32.39%  40.49%  48.58%  56.68%  64.78%  72.87%  80.97%  89.07%  97.17%                                                                                                        after :  74 sequences / 288 characters                                             after :  74 sequences / 288 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AKT.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AKT.faa
+   Amino acid sequence alignment AKT.faa
+   before : 75 sequences / 983 characters
+ 0.00%  10.17%  20.35%  30.52%  40.69%  50.86%  61.04%  71.21%  81.38%  91.56%                                                                                                        after :  75 sequences / 275 characters                                             after :  75 sequences / 275 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AKTIP.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AKTIP.faa
+   Amino acid sequence alignment AKTIP.faa
+   before : 45 sequences / 637 characters
+ 0.00%  15.70%  31.40%  47.10%  62.79%  78.49%  94.19%                                                                                                        after :  45 sequences / 107 characters                                             after :  45 sequences / 107 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ALAT1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ALAT1.faa
+   Amino acid sequence alignment ALAT1.faa
+   before : 86 sequences / 1016 characters
+ 0.00%  9.84%  19.69%  29.53%  39.37%  49.21%  59.06%  68.90%  78.74%  88.58%  98.43%                                                                                                        after :  86 sequences / 417 characters                                             after :  86 sequences / 417 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ALDR.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ALDR.faa
+   Amino acid sequence alignment ALDR.faa
+   before : 74 sequences / 563 characters
+ 0.00%  17.76%  35.52%  53.29%  71.05%  88.81%                                                                                                        after :  74 sequences / 204 characters                                             after :  74 sequences / 204 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ALG11.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ALG11.faa
+   Amino acid sequence alignment ALG11.faa
+   before : 74 sequences / 913 characters
+ 0.00%  10.95%  21.91%  32.86%  43.81%  54.76%  65.72%  76.67%  87.62%  98.58%                                                                                                        after :  74 sequences / 270 characters                                             after :  74 sequences / 270 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ALIS1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ALIS1.faa
+   Amino acid sequence alignment ALIS1.faa
+   before : 71 sequences / 877 characters
+ 0.00%  11.40%  22.81%  34.21%  45.61%  57.01%  68.42%  79.82%  91.22%                                                                                                        after :  71 sequences / 181 characters                                             after :  71 sequences / 181 characters
+AMP2B: alignment set aside
+$ bmge -i ../../results_alignments/20261229T080233Z/AOAH.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AOAH.faa
+   Amino acid sequence alignment AOAH.faa
+   before : 38 sequences / 915 characters
+ 0.00%  10.93%  21.86%  32.79%  43.72%  54.64%  65.57%  76.50%  87.43%  98.36%                                                                                                        after :  38 sequences / 322 characters                                             after :  38 sequences / 322 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AP1S2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AP1S2.faa
+   Amino acid sequence alignment AP1S2.faa
+   before : 73 sequences / 252 characters
+ 0.00%  39.68%  79.37%                                                                                                        after :  73 sequences / 136 characters                                             after :  73 sequences / 136 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AP3M1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AP3M1.faa
+   Amino acid sequence alignment AP3M1.faa
+   before : 70 sequences / 703 characters
+ 0.00%  14.22%  28.45%  42.67%  56.90%  71.12%  85.35%  99.57%                                                                                                        after :  70 sequences / 322 characters                                             after :  70 sequences / 322 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AP3S1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AP3S1.faa
+   Amino acid sequence alignment AP3S1.faa
+   before : 80 sequences / 413 characters
+ 0.00%  24.21%  48.43%  72.64%  96.85%                                                                                                        after :  80 sequences / 131 characters                                             after :  80 sequences / 131 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AP4M.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AP4M.faa
+   Amino acid sequence alignment AP4M.faa
+   before : 69 sequences / 809 characters
+ 0.00%  12.36%  24.72%  37.08%  49.44%  61.80%  74.17%  86.53%  98.89%                                                                                                        after :  69 sequences / 352 characters                                             after :  69 sequences / 352 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/AP4S1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of AP4S1.faa
+   Amino acid sequence alignment AP4S1.faa
+   before : 66 sequences / 203 characters
+ 0.00%  49.26%  98.52%                                                                                                        after :  66 sequences / 134 characters                                             after :  66 sequences / 134 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/APBLC.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of APBLC.faa
+   Amino acid sequence alignment APBLC.faa
+   before : 86 sequences / 1622 characters
+ 0.00%  6.17%  12.33%  18.50%  24.66%  30.83%  36.99%  43.16%  49.32%  55.49%  61.65%  67.82%  73.98%  80.15%  86.31%  92.48%  98.64%  0.00%  6.17%  12.33%  18.50%  24.66%  30.83%  36.99%  43.16%  49.32%  55.49%  61.65%  67.82%  73.98%  80.15%  86.31%  92.48%  98.64%                                                                                                        after :  84 sequences / 513 characters                                             after :  84 sequences / 513 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ARL6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ARL6.faa
+   Amino acid sequence alignment ARL6.faa
+   before : 52 sequences / 227 characters
+ 0.00%  44.05%  88.11%                                                                                                        after :  52 sequences / 153 characters                                             after :  52 sequences / 153 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ARP2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ARP2.faa
+   Amino acid sequence alignment ARP2.faa
+   before : 70 sequences / 462 characters
+ 0.00%  21.65%  43.29%  64.94%  86.58%                                                                                                        after :  70 sequences / 355 characters                                             after :  70 sequences / 355 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ARP3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ARP3.faa
+   Amino acid sequence alignment ARP3.faa
+   before : 77 sequences / 498 characters
+ 0.00%  20.08%  40.16%  60.24%  80.32%                                                                                                        after :  77 sequences / 369 characters                                             after :  77 sequences / 369 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ARPC4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ARPC4.faa
+   Amino acid sequence alignment ARPC4.faa
+   before : 73 sequences / 675 characters
+ 0.00%  14.81%  29.63%  44.44%  59.26%  74.07%  88.89%                                                                                                        after :  73 sequences / 160 characters                                             after :  73 sequences / 160 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ATEHD2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ATEHD2.faa
+   Amino acid sequence alignment ATEHD2.faa
+   before : 53 sequences / 917 characters
+ 0.00%  10.91%  21.81%  32.72%  43.62%  54.53%  65.43%  76.34%  87.24%  98.15%                                                                                                        after :  53 sequences / 370 characters                                             after :  53 sequences / 370 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ATG2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ATG2.faa
+   Amino acid sequence alignment ATG2.faa
+   before : 88 sequences / 579 characters
+ 0.00%  17.27%  34.54%  51.81%  69.08%  86.36%                                                                                                        after :  88 sequences / 307 characters                                             after :  88 sequences / 307 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ATP6V0A1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ATP6V0A1.faa
+   Amino acid sequence alignment ATP6V0A1.faa
+   before : 95 sequences / 1651 characters
+ 0.00%  6.06%  12.11%  18.17%  24.23%  30.28%  36.34%  42.40%  48.46%  54.51%  60.57%  66.63%  72.68%  78.74%  84.80%  90.85%  96.91%                                                                                                        after :  95 sequences / 534 characters                                             after :  95 sequences / 534 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ATP6V0D1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ATP6V0D1.faa
+   Amino acid sequence alignment ATP6V0D1.faa
+   before : 91 sequences / 595 characters
+ 0.00%  16.81%  33.61%  50.42%  67.23%  84.03%                                                                                                        after :  91 sequences / 276 characters                                             after :  91 sequences / 276 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ATPDIL14.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ATPDIL14.faa
+   Amino acid sequence alignment ATPDIL14.faa
+   before : 89 sequences / 835 characters
+ 0.00%  11.98%  23.95%  35.93%  47.90%  59.88%  71.86%  83.83%  95.81%                                                                                                        after :  89 sequences / 293 characters                                             after :  89 sequences / 293 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ATSAR2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ATSAR2.faa
+   Amino acid sequence alignment ATSAR2.faa
+   before : 87 sequences / 256 characters
+ 0.00%  39.06%  78.12%                                                                                                        after :  87 sequences / 169 characters                                             after :  87 sequences / 169 characters
+Actin: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/Actin.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Actin.faa
+   Amino acid sequence alignment Actin.faa
+   before : 91 sequences / 435 characters
+ 0.00%  22.99%  45.98%  68.97%  91.95%                                                                                                        after :  91 sequences / 369 characters                                             after :  91 sequences / 369 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Atub.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Atub.faa
+   Amino acid sequence alignment Atub.faa
+   before : 89 sequences / 548 characters
+ 0.00%  18.25%  36.50%  54.74%  72.99%  91.24%                                                                                                        after :  89 sequences / 438 characters                                             after :  89 sequences / 438 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/BAT1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of BAT1.faa
+   Amino acid sequence alignment BAT1.faa
+   before : 80 sequences / 631 characters
+ 0.00%  15.85%  31.70%  47.54%  63.39%  79.24%  95.09%                                                                                                        after :  80 sequences / 357 characters                                             after :  80 sequences / 357 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Btub.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Btub.faa
+   Amino acid sequence alignment Btub.faa
+   before : 99 sequences / 545 characters
+ 0.00%  18.35%  36.70%  55.05%  73.39%  91.74%                                                                                                        after :  99 sequences / 428 characters                                             after :  99 sequences / 428 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/C16orf80.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of C16orf80.faa
+   Amino acid sequence alignment C16orf80.faa
+   before : 67 sequences / 345 characters
+ 0.00%  28.99%  57.97%  86.96%                                                                                                        after :  67 sequences / 188 characters                                             after :  67 sequences / 188 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/C22orf28.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of C22orf28.faa
+   Amino acid sequence alignment C22orf28.faa
+   before : 55 sequences / 608 characters
+ 0.00%  16.45%  32.89%  49.34%  65.79%  82.24%  98.68%                                                                                                        after :  55 sequences / 467 characters                                             after :  55 sequences / 467 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/C3H4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of C3H4.faa
+   Amino acid sequence alignment C3H4.faa
+   before : 79 sequences / 937 characters
+ 0.00%  10.67%  21.34%  32.02%  42.69%  53.36%  64.03%  74.71%  85.38%  96.05%                                                                                                        after :  79 sequences / 197 characters                                             after :  79 sequences / 197 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CATB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CATB.faa
+   Amino acid sequence alignment CATB.faa
+   before : 59 sequences / 498 characters
+ 0.00%  20.08%  40.16%  60.24%  80.32%                                                                                                        after :  59 sequences / 218 characters                                             after :  59 sequences / 218 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CC1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CC1.faa
+   Amino acid sequence alignment CC1.faa
+   before : 83 sequences / 456 characters
+ 0.00%  21.93%  43.86%  65.79%  87.72%                                                                                                        after :  83 sequences / 228 characters                                             after :  83 sequences / 228 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CCDC113.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CCDC113.faa
+   Amino acid sequence alignment CCDC113.faa
+   before : 60 sequences / 723 characters
+ 0.00%  13.83%  27.66%  41.49%  55.33%  69.16%  82.99%  96.82%                                                                                                        after :  60 sequences / 233 characters                                             after :  60 sequences / 233 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CCDC37.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CCDC37.faa
+   Amino acid sequence alignment CCDC37.faa
+   before : 60 sequences / 1228 characters
+ 0.00%  8.14%  16.29%  24.43%  32.57%  40.72%  48.86%  57.00%  65.15%  73.29%  81.43%  89.58%  97.72%                                                                                                        after :  60 sequences / 289 characters                                             after :  60 sequences / 289 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CCDC40.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CCDC40.faa
+   Amino acid sequence alignment CCDC40.faa
+   before : 55 sequences / 1273 characters
+ 0.00%  7.86%  15.71%  23.57%  31.42%  39.28%  47.13%  54.99%  62.84%  70.70%  78.55%  86.41%  94.27%                                                                                                        after :  55 sequences / 566 characters                                             after :  55 sequences / 566 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CCDC65.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CCDC65.faa
+   Amino acid sequence alignment CCDC65.faa
+   before : 56 sequences / 1187 characters
+ 0.00%  8.42%  16.85%  25.27%  33.70%  42.12%  50.55%  58.97%  67.40%  75.82%  84.25%  92.67%                                                                                                        after :  56 sequences / 359 characters                                             after :  56 sequences / 359 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CDK5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CDK5.faa
+   Amino acid sequence alignment CDK5.faa
+   before : 50 sequences / 1302 characters
+ 0.00%  7.68%  15.36%  23.04%  30.72%  38.40%  46.08%  53.76%  61.44%  69.12%  76.80%  84.49%  92.17%  99.85%                                                                                                        after :  50 sequences / 375 characters                                             after :  50 sequences / 375 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CLAT.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CLAT.faa
+   Amino acid sequence alignment CLAT.faa
+   before : 93 sequences / 2810 characters
+ 0.00%  3.56%  7.12%  10.68%  14.23%  17.79%  21.35%  24.91%  28.47%  32.03%  35.59%  39.15%  42.70%  46.26%  49.82%  53.38%  56.94%  60.50%  64.06%  67.62%  71.17%  74.73%  78.29%  81.85%  85.41%  88.97%  92.53%  96.09%  99.64%                                                                                                        after :  93 sequences / 1232 characters                                             after :  93 sequences / 1232 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/COP-beta.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of COP-beta.faa
+   Amino acid sequence alignment COP-beta.faa
+   before : 89 sequences / 1826 characters
+ 0.00%  5.48%  10.95%  16.43%  21.91%  27.38%  32.86%  38.34%  43.81%  49.29%  54.76%  60.24%  65.72%  71.19%  76.67%  82.15%  87.62%  93.10%  98.58%                                                                                                        after :  89 sequences / 723 characters                                             after :  89 sequences / 723 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/COPE.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of COPE.faa
+   Amino acid sequence alignment COPE.faa
+   before : 82 sequences / 484 characters
+ 0.00%  20.66%  41.32%  61.98%  82.64%                                                                                                        after :  82 sequences / 182 characters                                             after :  82 sequences / 182 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/COPG2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of COPG2.faa
+   Amino acid sequence alignment COPG2.faa
+   before : 88 sequences / 1599 characters
+ 0.00%  6.25%  12.51%  18.76%  25.02%  31.27%  37.52%  43.78%  50.03%  56.29%  62.54%  68.79%  75.05%  81.30%  87.55%  93.81%                                                                                                        after :  88 sequences / 638 characters                                             after :  88 sequences / 638 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/COPS2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of COPS2.faa
+   Amino acid sequence alignment COPS2.faa
+   before : 86 sequences / 824 characters
+ 0.00%  12.14%  24.27%  36.41%  48.54%  60.68%  72.82%  84.95%  97.09%                                                                                                        after :  86 sequences / 333 characters                                             after :  86 sequences / 333 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/COPS6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of COPS6.faa
+   Amino acid sequence alignment COPS6.faa
+   before : 72 sequences / 517 characters
+ 0.00%  19.34%  38.68%  58.03%  77.37%  96.71%                                                                                                        after :  72 sequences / 196 characters                                             after :  72 sequences / 196 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/COQ4-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of COQ4-mito.faa
+   Amino acid sequence alignment COQ4-mito.faa
+   before : 59 sequences / 606 characters
+ 0.00%  16.50%  33.00%  49.50%  66.01%  82.51%  99.01%                                                                                                        after :  59 sequences / 168 characters                                             after :  59 sequences / 168 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CORO1C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CORO1C.faa
+   Amino acid sequence alignment CORO1C.faa
+   before : 68 sequences / 885 characters
+ 0.00%  11.30%  22.60%  33.90%  45.20%  56.50%  67.80%  79.10%  90.40%                                                                                                        after :  68 sequences / 315 characters                                             after :  68 sequences / 315 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CRNL1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CRNL1.faa
+   Amino acid sequence alignment CRNL1.faa
+   before : 79 sequences / 1408 characters
+ 0.00%  7.10%  14.20%  21.31%  28.41%  35.51%  42.61%  49.72%  56.82%  63.92%  71.02%  78.12%  85.23%  92.33%  99.43%                                                                                                        after :  79 sequences / 503 characters                                             after :  79 sequences / 503 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CS.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CS.faa
+   Amino acid sequence alignment CS.faa
+   before : 82 sequences / 661 characters
+ 0.00%  15.13%  30.26%  45.39%  60.51%  75.64%  90.77%                                                                                                        after :  82 sequences / 400 characters                                             after :  82 sequences / 400 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/CTP.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of CTP.faa
+   Amino acid sequence alignment CTP.faa
+   before : 74 sequences / 1235 characters
+ 0.00%  8.10%  16.19%  24.29%  32.39%  40.49%  48.58%  56.68%  64.78%  72.87%  80.97%  89.07%  97.17%                                                                                                        after :  74 sequences / 475 characters                                             after :  74 sequences / 475 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/D2HGDH-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of D2HGDH-mito.faa
+   Amino acid sequence alignment D2HGDH-mito.faa
+   before : 72 sequences / 855 characters
+ 0.00%  11.70%  23.39%  35.09%  46.78%  58.48%  70.18%  81.87%  93.57%                                                                                                        after :  72 sequences / 320 characters                                             after :  72 sequences / 320 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DCAF13.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DCAF13.faa
+   Amino acid sequence alignment DCAF13.faa
+   before : 84 sequences / 801 characters
+ 0.00%  12.48%  24.97%  37.45%  49.94%  62.42%  74.91%  87.39%  99.88%                                                                                                        after :  84 sequences / 339 characters                                             after :  84 sequences / 339 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DHSA1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DHSA1.faa
+   Amino acid sequence alignment DHSA1.faa
+   before : 88 sequences / 813 characters
+ 0.00%  12.30%  24.60%  36.90%  49.20%  61.50%  73.80%  86.10%  98.40%                                                                                                        after :  88 sequences / 560 characters                                             after :  88 sequences / 560 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DHSB3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DHSB3.faa
+   Amino acid sequence alignment DHSB3.faa
+   before : 74 sequences / 426 characters
+ 0.00%  23.47%  46.95%  70.42%  93.90%                                                                                                        after :  74 sequences / 208 characters                                             after :  74 sequences / 208 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DHYS.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DHYS.faa
+   Amino acid sequence alignment DHYS.faa
+   before : 81 sequences / 710 characters
+ 0.00%  14.08%  28.17%  42.25%  56.34%  70.42%  84.51%  98.59%                                                                                                        after :  81 sequences / 289 characters                                             after :  81 sequences / 289 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DIMT1L.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DIMT1L.faa
+   Amino acid sequence alignment DIMT1L.faa
+   before : 87 sequences / 757 characters
+ 0.00%  13.21%  26.42%  39.63%  52.84%  66.05%  79.26%  92.47%                                                                                                        after :  87 sequences / 243 characters                                             after :  87 sequences / 243 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DNAI2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DNAI2.faa
+   Amino acid sequence alignment DNAI2.faa
+   before : 61 sequences / 983 characters
+ 0.00%  10.17%  20.35%  30.52%  40.69%  50.86%  61.04%  71.21%  81.38%  91.56%                                                                                                        after :  61 sequences / 439 characters                                             after :  61 sequences / 439 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DNAJ.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DNAJ.faa
+   Amino acid sequence alignment DNAJ.faa
+   before : 76 sequences / 1381 characters
+ 0.00%  7.24%  14.48%  21.72%  28.96%  36.21%  43.45%  50.69%  57.93%  65.17%  72.41%  79.65%  86.89%  94.13%                                                                                                        after :  76 sequences / 178 characters                                             after :  76 sequences / 178 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DNAL1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DNAL1.faa
+   Amino acid sequence alignment DNAL1.faa
+   before : 66 sequences / 281 characters
+ 0.00%  35.59%  71.17%                                                                                                        after :  66 sequences / 153 characters                                             after :  66 sequences / 153 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DNM.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DNM.faa
+   Amino acid sequence alignment DNM.faa
+   before : 81 sequences / 1334 characters
+ 0.00%  7.50%  14.99%  22.49%  29.99%  37.48%  44.98%  52.47%  59.97%  67.47%  74.96%  82.46%  89.96%  97.45%                                                                                                        after :  81 sequences / 409 characters                                             after :  81 sequences / 409 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DPH5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DPH5.faa
+   Amino acid sequence alignment DPH5.faa
+   before : 73 sequences / 444 characters
+ 0.00%  22.52%  45.05%  67.57%  90.09%                                                                                                        after :  73 sequences / 227 characters                                             after :  73 sequences / 227 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DPP3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DPP3.faa
+   Amino acid sequence alignment DPP3.faa
+   before : 38 sequences / 869 characters
+ 0.00%  11.51%  23.01%  34.52%  46.03%  57.54%  69.04%  80.55%  92.06%  0.00%  11.51%  23.01%  34.52%  46.03%  57.54%  69.04%  80.55%  92.06%                                                                                                        after :  34 sequences / 389 characters                                             after :  34 sequences / 389 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/DRG2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of DRG2.faa
+   Amino acid sequence alignment DRG2.faa
+   before : 81 sequences / 490 characters
+ 0.00%  20.41%  40.82%  61.22%  81.63%                                                                                                        after :  81 sequences / 338 characters                                             after :  81 sequences / 338 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ECHM.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ECHM.faa
+   Amino acid sequence alignment ECHM.faa
+   before : 72 sequences / 342 characters
+ 0.00%  29.24%  58.48%  87.72%                                                                                                        after :  72 sequences / 226 characters                                             after :  72 sequences / 226 characters
+EF2: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/EF2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EF2.faa
+   Amino acid sequence alignment EF2.faa
+   before : 68 sequences / 1885 characters
+ 0.00%  5.31%  10.61%  15.92%  21.22%  26.53%  31.83%  37.14%  42.44%  47.75%  53.05%  58.36%  63.66%  68.97%  74.27%  79.58%  84.88%  90.19%  95.49%                                                                                                        after :  68 sequences / 785 characters                                             after :  68 sequences / 785 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EFG-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EFG-mito.faa
+   Amino acid sequence alignment EFG-mito.faa
+   before : 69 sequences / 1180 characters
+ 0.00%  8.47%  16.95%  25.42%  33.90%  42.37%  50.85%  59.32%  67.80%  76.27%  84.75%  93.22%                                                                                                        after :  69 sequences / 631 characters                                             after :  69 sequences / 631 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EFTUD1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EFTUD1.faa
+   Amino acid sequence alignment EFTUD1.faa
+   before : 55 sequences / 2604 characters
+ 0.00%  3.84%  7.68%  11.52%  15.36%  19.20%  23.04%  26.88%  30.72%  34.56%  38.40%  42.24%  46.08%  49.92%  53.76%  57.60%  61.44%  65.28%  69.12%  72.96%  76.80%  80.65%  84.49%  88.33%  92.17%  96.01%  99.85%                                                                                                        after :  55 sequences / 584 characters                                             after :  55 sequences / 584 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EIF3B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EIF3B.faa
+   Amino acid sequence alignment EIF3B.faa
+   before : 89 sequences / 1478 characters
+ 0.00%  6.77%  13.53%  20.30%  27.06%  33.83%  40.60%  47.36%  54.13%  60.89%  67.66%  74.42%  81.19%  87.96%  94.72%                                                                                                        after :  89 sequences / 385 characters                                             after :  89 sequences / 385 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EIF3C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EIF3C.faa
+   Amino acid sequence alignment EIF3C.faa
+   before : 82 sequences / 2625 characters
+ 0.00%  3.81%  7.62%  11.43%  15.24%  19.05%  22.86%  26.67%  30.48%  34.29%  38.10%  41.90%  45.71%  49.52%  53.33%  57.14%  60.95%  64.76%  68.57%  72.38%  76.19%  80.00%  83.81%  87.62%  91.43%  95.24%  99.05%                                                                                                        after :  82 sequences / 367 characters                                             after :  82 sequences / 367 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EIF3I.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EIF3I.faa
+   Amino acid sequence alignment EIF3I.faa
+   before : 95 sequences / 523 characters
+ 0.00%  19.12%  38.24%  57.36%  76.48%  95.60%                                                                                                        after :  95 sequences / 261 characters                                             after :  95 sequences / 261 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EIF4A3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EIF4A3.faa
+   Amino acid sequence alignment EIF4A3.faa
+   before : 70 sequences / 686 characters
+ 0.00%  14.58%  29.15%  43.73%  58.31%  72.89%  87.46%                                                                                                        after :  70 sequences / 384 characters                                             after :  70 sequences / 384 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/EIF4E.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of EIF4E.faa
+   Amino acid sequence alignment EIF4E.faa
+   before : 66 sequences / 394 characters
+ 0.00%  25.38%  50.76%  76.14%                                                                                                        after :  66 sequences / 125 characters                                             after :  66 sequences / 125 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ERLIN1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ERLIN1.faa
+   Amino acid sequence alignment ERLIN1.faa
+   before : 43 sequences / 454 characters
+ 0.00%  22.03%  44.05%  66.08%  88.11%                                                                                                        after :  43 sequences / 274 characters                                             after :  43 sequences / 274 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ETFA.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ETFA.faa
+   Amino acid sequence alignment ETFA.faa
+   before : 85 sequences / 645 characters
+ 0.00%  15.50%  31.01%  46.51%  62.02%  77.52%  93.02%                                                                                                        after :  85 sequences / 269 characters                                             after :  85 sequences / 269 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FA2H.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FA2H.faa
+   Amino acid sequence alignment FA2H.faa
+   before : 38 sequences / 708 characters
+ 0.00%  14.12%  28.25%  42.37%  56.50%  70.62%  84.75%  98.87%                                                                                                        after :  38 sequences / 167 characters                                             after :  38 sequences / 167 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FAH.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FAH.faa
+   Amino acid sequence alignment FAH.faa
+   before : 69 sequences / 556 characters
+ 0.00%  17.99%  35.97%  53.96%  71.94%  89.93%                                                                                                        after :  69 sequences / 348 characters                                             after :  69 sequences / 348 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FAM.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FAM.faa
+   Amino acid sequence alignment FAM.faa
+   before : 40 sequences / 405 characters
+ 0.00%  24.69%  49.38%  74.07%  98.77%                                                                                                        after :  40 sequences / 212 characters                                             after :  40 sequences / 212 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FAM18B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FAM18B.faa
+   Amino acid sequence alignment FAM18B.faa
+   before : 77 sequences / 442 characters
+ 0.00%  22.62%  45.25%  67.87%  90.50%                                                                                                        after :  77 sequences / 128 characters                                             after :  77 sequences / 128 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FAM96B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FAM96B.faa
+   Amino acid sequence alignment FAM96B.faa
+   before : 75 sequences / 695 characters
+ 0.00%  14.39%  28.78%  43.17%  57.55%  71.94%  86.33%                                                                                                        after :  75 sequences / 112 characters                                             after :  75 sequences / 112 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FOLD.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FOLD.faa
+   Amino acid sequence alignment FOLD.faa
+   before : 74 sequences / 1231 characters
+ 0.00%  8.12%  16.25%  24.37%  32.49%  40.62%  48.74%  56.86%  64.99%  73.11%  81.23%  89.36%  97.48%                                                                                                        after :  74 sequences / 246 characters                                             after :  74 sequences / 246 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/FTSJ1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of FTSJ1.faa
+   Amino acid sequence alignment FTSJ1.faa
+   before : 75 sequences / 860 characters
+ 0.00%  11.63%  23.26%  34.88%  46.51%  58.14%  69.77%  81.40%  93.02%                                                                                                        after :  75 sequences / 201 characters                                             after :  75 sequences / 201 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/G6PD6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of G6PD6.faa
+   Amino acid sequence alignment G6PD6.faa
+   before : 77 sequences / 1059 characters
+ 0.00%  9.44%  18.89%  28.33%  37.77%  47.21%  56.66%  66.10%  75.54%  84.99%  94.43%                                                                                                        after :  77 sequences / 378 characters                                             after :  77 sequences / 378 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GAS8.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GAS8.faa
+   Amino acid sequence alignment GAS8.faa
+   before : 64 sequences / 621 characters
+ 0.00%  16.10%  32.21%  48.31%  64.41%  80.52%  96.62%                                                                                                        after :  64 sequences / 396 characters                                             after :  64 sequences / 396 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GCST.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GCST.faa
+   Amino acid sequence alignment GCST.faa
+   before : 82 sequences / 1956 characters
+ 0.00%  5.11%  10.22%  15.34%  20.45%  25.56%  30.67%  35.79%  40.90%  46.01%  51.12%  56.24%  61.35%  66.46%  71.57%  76.69%  81.80%  86.91%  92.02%  97.14%                                                                                                        after :  82 sequences / 295 characters                                             after :  82 sequences / 295 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GDI.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GDI.faa
+   Amino acid sequence alignment GDI.faa
+   before : 66 sequences / 456 characters
+ 0.00%  21.93%  43.86%  65.79%  87.72%                                                                                                        after :  66 sequences / 139 characters                                             after :  66 sequences / 139 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GLGB2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GLGB2.faa
+   Amino acid sequence alignment GLGB2.faa
+   before : 53 sequences / 1965 characters
+ 0.00%  5.09%  10.18%  15.27%  20.36%  25.45%  30.53%  35.62%  40.71%  45.80%  50.89%  55.98%  61.07%  66.16%  71.25%  76.34%  81.42%  86.51%  91.60%  96.69%                                                                                                        after :  53 sequences / 550 characters                                             after :  53 sequences / 550 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GMPP3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GMPP3.faa
+   Amino acid sequence alignment GMPP3.faa
+   before : 69 sequences / 848 characters
+ 0.00%  11.79%  23.58%  35.38%  47.17%  58.96%  70.75%  82.55%  94.34%                                                                                                        after :  69 sequences / 319 characters                                             after :  69 sequences / 319 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GNL2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GNL2.faa
+   Amino acid sequence alignment GNL2.faa
+   before : 79 sequences / 1362 characters
+ 0.00%  7.34%  14.68%  22.03%  29.37%  36.71%  44.05%  51.40%  58.74%  66.08%  73.42%  80.76%  88.11%  95.45%                                                                                                        after :  79 sequences / 359 characters                                             after :  79 sequences / 359 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GPD1L.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GPD1L.faa
+   Amino acid sequence alignment GPD1L.faa
+   before : 49 sequences / 799 characters
+ 0.00%  12.52%  25.03%  37.55%  50.06%  62.58%  75.09%  87.61%                                                                                                        after :  49 sequences / 286 characters                                             after :  49 sequences / 286 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GRWD1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GRWD1.faa
+   Amino acid sequence alignment GRWD1.faa
+   before : 84 sequences / 1035 characters
+ 0.00%  9.66%  19.32%  28.99%  38.65%  48.31%  57.97%  67.63%  77.29%  86.96%  96.62%                                                                                                        after :  84 sequences / 282 characters                                             after :  84 sequences / 282 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/GSS.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of GSS.faa
+   Amino acid sequence alignment GSS.faa
+   before : 82 sequences / 1114 characters
+ 0.00%  8.98%  17.95%  26.93%  35.91%  44.88%  53.86%  62.84%  71.81%  80.79%  89.77%  98.74%                                                                                                        after :  82 sequences / 290 characters                                             after :  82 sequences / 290 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Gtub.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Gtub.faa
+   Amino acid sequence alignment Gtub.faa
+   before : 73 sequences / 645 characters
+ 0.00%  15.50%  31.01%  46.51%  62.02%  77.52%  93.02%                                                                                                        after :  73 sequences / 369 characters                                             after :  73 sequences / 369 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/H2A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of H2A.faa
+   Amino acid sequence alignment H2A.faa
+   before : 83 sequences / 233 characters
+ 0.00%  42.92%  85.84%                                                                                                        after :  83 sequences / 115 characters                                             after :  83 sequences / 115 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/H2B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of H2B.faa
+   Amino acid sequence alignment H2B.faa
+   before : 84 sequences / 213 characters
+ 0.00%  46.95%  93.90%                                                                                                        after :  84 sequences / 106 characters                                             after :  84 sequences / 106 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/HDDC2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of HDDC2.faa
+   Amino acid sequence alignment HDDC2.faa
+   before : 68 sequences / 571 characters
+ 0.00%  17.51%  35.03%  52.54%  70.05%  87.57%                                                                                                        after :  68 sequences / 133 characters                                             after :  68 sequences / 133 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/HGO.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of HGO.faa
+   Amino acid sequence alignment HGO.faa
+   before : 73 sequences / 1277 characters
+ 0.00%  7.83%  15.66%  23.49%  31.32%  39.15%  46.99%  54.82%  62.65%  70.48%  78.31%  86.14%  93.97%                                                                                                        after :  73 sequences / 350 characters                                             after :  73 sequences / 350 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/HM13.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of HM13.faa
+   Amino acid sequence alignment HM13.faa
+   before : 79 sequences / 711 characters
+ 0.00%  14.06%  28.13%  42.19%  56.26%  70.32%  84.39%  98.45%                                                                                                        after :  79 sequences / 232 characters                                             after :  79 sequences / 232 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/HSP70C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of HSP70C.faa
+   Amino acid sequence alignment HSP70C.faa
+   before : 89 sequences / 849 characters
+ 0.00%  11.78%  23.56%  35.34%  47.11%  58.89%  70.67%  82.45%  94.23%                                                                                                        after :  89 sequences / 598 characters                                             after :  89 sequences / 598 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/HSP90.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of HSP90.faa
+   Amino acid sequence alignment HSP90.faa
+   before : 100 sequences / 956 characters
+ 0.00%  10.46%  20.92%  31.38%  41.84%  52.30%  62.76%  73.22%  83.68%  94.14%                                                                                                        after :  100 sequences / 657 characters                                             after :  100 sequences / 657 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/HYOU1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of HYOU1.faa
+   Amino acid sequence alignment HYOU1.faa
+   before : 55 sequences / 1531 characters
+ 0.00%  6.53%  13.06%  19.60%  26.13%  32.66%  39.19%  45.72%  52.25%  58.79%  65.32%  71.85%  78.38%  84.91%  91.44%  97.98%                                                                                                        after :  55 sequences / 371 characters                                             after :  55 sequences / 371 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IFT46.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IFT46.faa
+   Amino acid sequence alignment IFT46.faa
+   before : 62 sequences / 702 characters
+ 0.00%  14.25%  28.49%  42.74%  56.98%  71.23%  85.47%  99.72%                                                                                                        after :  62 sequences / 193 characters                                             after :  62 sequences / 193 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IFT57.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IFT57.faa
+   Amino acid sequence alignment IFT57.faa
+   before : 57 sequences / 591 characters
+ 0.00%  16.92%  33.84%  50.76%  67.68%  84.60%                                                                                                        after :  57 sequences / 217 characters                                             after :  57 sequences / 217 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IFT88.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IFT88.faa
+   Amino acid sequence alignment IFT88.faa
+   before : 56 sequences / 1365 characters
+ 0.00%  7.33%  14.65%  21.98%  29.30%  36.63%  43.96%  51.28%  58.61%  65.93%  73.26%  80.59%  87.91%  95.24%                                                                                                        after :  56 sequences / 506 characters                                             after :  56 sequences / 506 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IMB1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IMB1.faa
+   Amino acid sequence alignment IMB1.faa
+   before : 83 sequences / 1405 characters
+ 0.00%  7.12%  14.23%  21.35%  28.47%  35.59%  42.70%  49.82%  56.94%  64.06%  71.17%  78.29%  85.41%  92.53%  99.64%                                                                                                        after :  83 sequences / 535 characters                                             after :  83 sequences / 535 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IMP4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IMP4.faa
+   Amino acid sequence alignment IMP4.faa
+   before : 82 sequences / 554 characters
+ 0.00%  18.05%  36.10%  54.15%  72.20%  90.25%                                                                                                        after :  82 sequences / 238 characters                                             after :  82 sequences / 238 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IP5PD.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IP5PD.faa
+   Amino acid sequence alignment IP5PD.faa
+   before : 58 sequences / 2352 characters
+ 0.00%  4.25%  8.50%  12.76%  17.01%  21.26%  25.51%  29.76%  34.01%  38.27%  42.52%  46.77%  51.02%  55.27%  59.52%  63.78%  68.03%  72.28%  76.53%  80.78%  85.03%  89.29%  93.54%  97.79%                                                                                                        after :  58 sequences / 277 characters                                             after :  58 sequences / 277 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IPO4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IPO4.faa
+   Amino acid sequence alignment IPO4.faa
+   before : 66 sequences / 1814 characters
+ 0.00%  5.51%  11.03%  16.54%  22.05%  27.56%  33.08%  38.59%  44.10%  49.61%  55.13%  60.64%  66.15%  71.66%  77.18%  82.69%  88.20%  93.72%  99.23%                                                                                                        after :  66 sequences / 385 characters                                             after :  66 sequences / 385 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/IPO5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of IPO5.faa
+   Amino acid sequence alignment IPO5.faa
+   before : 82 sequences / 1854 characters
+ 0.00%  5.39%  10.79%  16.18%  21.57%  26.97%  32.36%  37.76%  43.15%  48.54%  53.94%  59.33%  64.72%  70.12%  75.51%  80.91%  86.30%  91.69%  97.09%                                                                                                        after :  82 sequences / 558 characters                                             after :  82 sequences / 558 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ITIH4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ITIH4.faa
+   Amino acid sequence alignment ITIH4.faa
+   before : 57 sequences / 1099 characters
+ 0.00%  9.10%  18.20%  27.30%  36.40%  45.50%  54.60%  63.69%  72.79%  81.89%  90.99%                                                                                                        after :  57 sequences / 170 characters                                             after :  57 sequences / 170 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/KARS.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of KARS.faa
+   Amino acid sequence alignment KARS.faa
+   before : 92 sequences / 1153 characters
+ 0.00%  8.67%  17.35%  26.02%  34.69%  43.37%  52.04%  60.71%  69.38%  78.06%  86.73%  95.40%                                                                                                        after :  92 sequences / 438 characters                                             after :  92 sequences / 438 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/KDELR2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of KDELR2.faa
+   Amino acid sequence alignment KDELR2.faa
+   before : 76 sequences / 506 characters
+ 0.00%  19.76%  39.53%  59.29%  79.05%  98.81%                                                                                                        after :  76 sequences / 177 characters                                             after :  76 sequences / 177 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/LRRC48.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of LRRC48.faa
+   Amino acid sequence alignment LRRC48.faa
+   before : 57 sequences / 931 characters
+ 0.00%  10.74%  21.48%  32.22%  42.96%  53.71%  64.45%  75.19%  85.93%  96.67%                                                                                                        after :  57 sequences / 281 characters                                             after :  57 sequences / 281 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/LTA4H.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of LTA4H.faa
+   Amino acid sequence alignment LTA4H.faa
+   before : 65 sequences / 1112 characters
+ 0.00%  8.99%  17.99%  26.98%  35.97%  44.96%  53.96%  62.95%  71.94%  80.94%  89.93%  98.92%                                                                                                        after :  65 sequences / 425 characters                                             after :  65 sequences / 425 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/METTL1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of METTL1.faa
+   Amino acid sequence alignment METTL1.faa
+   before : 80 sequences / 499 characters
+ 0.00%  20.04%  40.08%  60.12%  80.16%                                                                                                        after :  80 sequences / 172 characters                                             after :  80 sequences / 172 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/MLST8.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of MLST8.faa
+   Amino acid sequence alignment MLST8.faa
+   before : 68 sequences / 655 characters
+ 0.00%  15.27%  30.53%  45.80%  61.07%  76.34%  91.60%                                                                                                        after :  68 sequences / 230 characters                                             after :  68 sequences / 230 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/MMAA-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of MMAA-mito.faa
+   Amino acid sequence alignment MMAA-mito.faa
+   before : 54 sequences / 620 characters
+ 0.00%  16.13%  32.26%  48.39%  64.52%  80.65%  96.77%  0.00%  16.13%  32.26%  48.39%  64.52%  80.65%  96.77%                                                                                                        after :  53 sequences / 134 characters                                             after :  53 sequences / 134 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/MOCS3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of MOCS3.faa
+   Amino acid sequence alignment MOCS3.faa
+   before : 67 sequences / 1007 characters
+ 0.00%  9.93%  19.86%  29.79%  39.72%  49.65%  59.58%  69.51%  79.44%  89.37%  99.30%  0.00%  9.93%  19.86%  29.79%  39.72%  49.65%  59.58%  69.51%  79.44%  89.37%  99.30%                                                                                                        after :  65 sequences / 204 characters                                             after :  65 sequences / 204 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/MTHFR.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of MTHFR.faa
+   Amino acid sequence alignment MTHFR.faa
+   before : 67 sequences / 831 characters
+ 0.00%  12.03%  24.07%  36.10%  48.13%  60.17%  72.20%  84.24%  96.27%                                                                                                        after :  67 sequences / 335 characters                                             after :  67 sequences / 335 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/MTLPD2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of MTLPD2.faa
+   Amino acid sequence alignment MTLPD2.faa
+   before : 86 sequences / 634 characters
+ 0.00%  15.77%  31.55%  47.32%  63.09%  78.86%  94.64%                                                                                                        after :  86 sequences / 413 characters                                             after :  86 sequences / 413 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/MYG1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of MYG1.faa
+   Amino acid sequence alignment MYG1.faa
+   before : 82 sequences / 684 characters
+ 0.00%  14.62%  29.24%  43.86%  58.48%  73.10%  87.72%                                                                                                        after :  82 sequences / 247 characters                                             after :  82 sequences / 247 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NAA15.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NAA15.faa
+   Amino acid sequence alignment NAA15.faa
+   before : 87 sequences / 1805 characters
+ 0.00%  5.54%  11.08%  16.62%  22.16%  27.70%  33.24%  38.78%  44.32%  49.86%  55.40%  60.94%  66.48%  72.02%  77.56%  83.10%  88.64%  94.18%  99.72%                                                                                                        after :  87 sequences / 412 characters                                             after :  87 sequences / 412 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NAE1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NAE1.faa
+   Amino acid sequence alignment NAE1.faa
+   before : 85 sequences / 1379 characters
+ 0.00%  7.25%  14.50%  21.75%  29.01%  36.26%  43.51%  50.76%  58.01%  65.26%  72.52%  79.77%  87.02%  94.27%                                                                                                        after :  85 sequences / 277 characters                                             after :  85 sequences / 277 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NAPA.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NAPA.faa
+   Amino acid sequence alignment NAPA.faa
+   before : 90 sequences / 451 characters
+ 0.00%  22.17%  44.35%  66.52%  88.69%                                                                                                        after :  90 sequences / 218 characters                                             after :  90 sequences / 218 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NDPK2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NDPK2.faa
+   Amino acid sequence alignment NDPK2.faa
+   before : 86 sequences / 399 characters
+ 0.00%  25.06%  50.13%  75.19%                                                                                                        after :  86 sequences / 138 characters                                             after :  86 sequences / 138 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NDUFV2-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NDUFV2-mito.faa
+   Amino acid sequence alignment NDUFV2-mito.faa
+   before : 80 sequences / 409 characters
+ 0.00%  24.45%  48.90%  73.35%  97.80%                                                                                                        after :  80 sequences / 165 characters                                             after :  80 sequences / 165 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NFS1-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NFS1-mito.faa
+   Amino acid sequence alignment NFS1-mito.faa
+   before : 88 sequences / 1096 characters
+ 0.00%  9.12%  18.25%  27.37%  36.50%  45.62%  54.74%  63.87%  72.99%  82.12%  91.24%                                                                                                        after :  88 sequences / 374 characters                                             after :  88 sequences / 374 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NLN-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NLN-mito.faa
+   Amino acid sequence alignment NLN-mito.faa
+   before : 52 sequences / 1182 characters
+ 0.00%  8.46%  16.92%  25.38%  33.84%  42.30%  50.76%  59.22%  67.68%  76.14%  84.60%  93.06%                                                                                                        after :  52 sequences / 504 characters                                             after :  52 sequences / 504 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NMD3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NMD3.faa
+   Amino acid sequence alignment NMD3.faa
+   before : 89 sequences / 1211 characters
+ 0.00%  8.26%  16.52%  24.77%  33.03%  41.29%  49.55%  57.80%  66.06%  74.32%  82.58%  90.83%  99.09%                                                                                                        after :  89 sequences / 335 characters                                             after :  89 sequences / 335 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NMT1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NMT1.faa
+   Amino acid sequence alignment NMT1.faa
+   before : 89 sequences / 872 characters
+ 0.00%  11.47%  22.94%  34.40%  45.87%  57.34%  68.81%  80.28%  91.74%                                                                                                        after :  89 sequences / 344 characters                                             after :  89 sequences / 344 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NOP5A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NOP5A.faa
+   Amino acid sequence alignment NOP5A.faa
+   before : 85 sequences / 809 characters
+ 0.00%  12.36%  24.72%  37.08%  49.44%  61.80%  74.17%  86.53%  98.89%                                                                                                        after :  85 sequences / 353 characters                                             after :  85 sequences / 353 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/NSA2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of NSA2.faa
+   Amino acid sequence alignment NSA2.faa
+   before : 94 sequences / 283 characters
+ 0.00%  35.34%  70.67%                                                                                                        after :  94 sequences / 248 characters                                             after :  94 sequences / 248 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ODB2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ODB2.faa
+   Amino acid sequence alignment ODB2.faa
+   before : 75 sequences / 807 characters
+ 0.00%  12.39%  24.78%  37.17%  49.57%  61.96%  74.35%  86.74%  99.13%                                                                                                        after :  75 sequences / 207 characters                                             after :  75 sequences / 207 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ODBA.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ODBA.faa
+   Amino acid sequence alignment ODBA.faa
+   before : 75 sequences / 711 characters
+ 0.00%  14.06%  28.13%  42.19%  56.26%  70.32%  84.39%  98.45%                                                                                                        after :  75 sequences / 310 characters                                             after :  75 sequences / 310 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ODBB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ODBB.faa
+   Amino acid sequence alignment ODBB.faa
+   before : 71 sequences / 487 characters
+ 0.00%  20.53%  41.07%  61.60%  82.14%                                                                                                        after :  71 sequences / 317 characters                                             after :  71 sequences / 317 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ODO2A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ODO2A.faa
+   Amino acid sequence alignment ODO2A.faa
+   before : 83 sequences / 670 characters
+ 0.00%  14.93%  29.85%  44.78%  59.70%  74.63%  89.55%                                                                                                        after :  83 sequences / 225 characters                                             after :  83 sequences / 225 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ODPA2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ODPA2.faa
+   Amino acid sequence alignment ODPA2.faa
+   before : 82 sequences / 638 characters
+ 0.00%  15.67%  31.35%  47.02%  62.70%  78.37%  94.04%                                                                                                        after :  82 sequences / 299 characters                                             after :  82 sequences / 299 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ODPB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ODPB.faa
+   Amino acid sequence alignment ODPB.faa
+   before : 80 sequences / 550 characters
+ 0.00%  18.18%  36.36%  54.55%  72.73%  90.91%                                                                                                        after :  80 sequences / 316 characters                                             after :  80 sequences / 316 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PABPC4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PABPC4.faa
+   Amino acid sequence alignment PABPC4.faa
+   before : 87 sequences / 1514 characters
+ 0.00%  6.61%  13.21%  19.82%  26.42%  33.03%  39.63%  46.24%  52.84%  59.45%  66.05%  72.66%  79.26%  85.87%  92.47%  99.08%                                                                                                        after :  87 sequences / 360 characters                                             after :  87 sequences / 360 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PACRG.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PACRG.faa
+   Amino acid sequence alignment PACRG.faa
+   before : 62 sequences / 556 characters
+ 0.00%  17.99%  35.97%  53.96%  71.94%  89.93%                                                                                                        after :  62 sequences / 191 characters                                             after :  62 sequences / 191 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PCY2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PCY2.faa
+   Amino acid sequence alignment PCY2.faa
+   before : 67 sequences / 696 characters
+ 0.00%  14.37%  28.74%  43.10%  57.47%  71.84%  86.21%                                                                                                        after :  67 sequences / 282 characters                                             after :  67 sequences / 282 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PELO.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PELO.faa
+   Amino acid sequence alignment PELO.faa
+   before : 78 sequences / 579 characters
+ 0.00%  17.27%  34.54%  51.81%  69.08%  86.36%                                                                                                        after :  78 sequences / 337 characters                                             after :  78 sequences / 337 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PGM2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PGM2.faa
+   Amino acid sequence alignment PGM2.faa
+   before : 68 sequences / 970 characters
+ 0.00%  10.31%  20.62%  30.93%  41.24%  51.55%  61.86%  72.16%  82.47%  92.78%                                                                                                        after :  68 sequences / 392 characters                                             after :  68 sequences / 392 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PGMP.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PGMP.faa
+   Amino acid sequence alignment PGMP.faa
+   before : 77 sequences / 1264 characters
+ 0.00%  7.91%  15.82%  23.73%  31.65%  39.56%  47.47%  55.38%  63.29%  71.20%  79.11%  87.03%  94.94%                                                                                                        after :  77 sequences / 483 characters                                             after :  77 sequences / 483 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PIK3C3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PIK3C3.faa
+   Amino acid sequence alignment PIK3C3.faa
+   before : 77 sequences / 4001 characters
+ 0.00%  2.50%  5.00%  7.50%  10.00%  12.50%  15.00%  17.50%  20.00%  22.49%  24.99%  27.49%  29.99%  32.49%  34.99%  37.49%  39.99%  42.49%  44.99%  47.49%  49.99%  52.49%  54.99%  57.49%  59.99%  62.48%  64.98%  67.48%  69.98%  72.48%  74.98%  77.48%  79.98%  82.48%  84.98%  87.48%  89.98%  92.48%  94.98%  97.48%  99.98%  0.00%  2.50%  5.00%  7.50%  10.00%  12.50%  15.00%  17.50%  20.00%  22.49%  24.99%  27.49%  29.99%  32.49%  34.99%  37.49%  39.99%  42.49%  44.99%  47.49%  49.99%  52.49%  54.99%  57.49%  59.99%  62.48%  64.98%  67.48%  69.98%  72.48%  74.98%  77.48%  79.98%  82.48%  84.98%  87.48%  89.98%  92.48%  94.98%  97.48%  99.98%                                                                                                        after :  76 sequences / 223 characters                                             after :  76 sequences / 223 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PLS3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PLS3.faa
+   Amino acid sequence alignment PLS3.faa
+   before : 67 sequences / 1047 characters
+ 0.00%  9.55%  19.10%  28.65%  38.20%  47.76%  57.31%  66.86%  76.41%  85.96%  95.51%                                                                                                        after :  67 sequences / 421 characters                                             after :  67 sequences / 421 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PMM2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PMM2.faa
+   Amino acid sequence alignment PMM2.faa
+   before : 88 sequences / 390 characters
+ 0.00%  25.64%  51.28%  76.92%                                                                                                        after :  88 sequences / 218 characters                                             after :  88 sequences / 218 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PMPCB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PMPCB.faa
+   Amino acid sequence alignment PMPCB.faa
+   before : 87 sequences / 676 characters
+ 0.00%  14.79%  29.59%  44.38%  59.17%  73.96%  88.76%                                                                                                        after :  87 sequences / 351 characters                                             after :  87 sequences / 351 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PP2BC.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PP2BC.faa
+   Amino acid sequence alignment PP2BC.faa
+   before : 62 sequences / 966 characters
+ 0.00%  10.35%  20.70%  31.06%  41.41%  51.76%  62.11%  72.46%  82.82%  93.17%                                                                                                        after :  62 sequences / 318 characters                                             after :  62 sequences / 318 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PPP2R3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PPP2R3.faa
+   Amino acid sequence alignment PPP2R3.faa
+   before : 78 sequences / 2288 characters
+ 0.00%  4.37%  8.74%  13.11%  17.48%  21.85%  26.22%  30.59%  34.97%  39.34%  43.71%  48.08%  52.45%  56.82%  61.19%  65.56%  69.93%  74.30%  78.67%  83.04%  87.41%  91.78%  96.15%                                                                                                        after :  78 sequences / 263 characters                                             after :  78 sequences / 263 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PPP2R5C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PPP2R5C.faa
+   Amino acid sequence alignment PPP2R5C.faa
+   before : 73 sequences / 1081 characters
+ 0.00%  9.25%  18.50%  27.75%  37.00%  46.25%  55.50%  64.75%  74.01%  83.26%  92.51%                                                                                                        after :  73 sequences / 340 characters                                             after :  73 sequences / 340 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PPX2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PPX2.faa
+   Amino acid sequence alignment PPX2.faa
+   before : 76 sequences / 355 characters
+ 0.00%  28.17%  56.34%  84.51%                                                                                                        after :  76 sequences / 291 characters                                             after :  76 sequences / 291 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PR19A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PR19A.faa
+   Amino acid sequence alignment PR19A.faa
+   before : 84 sequences / 1004 characters
+ 0.00%  9.96%  19.92%  29.88%  39.84%  49.80%  59.76%  69.72%  79.68%  89.64%  99.60%                                                                                                        after :  84 sequences / 288 characters                                             after :  84 sequences / 288 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PROSC.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PROSC.faa
+   Amino acid sequence alignment PROSC.faa
+   before : 80 sequences / 557 characters
+ 0.00%  17.95%  35.91%  53.86%  71.81%  89.77%                                                                                                        after :  80 sequences / 172 characters                                             after :  80 sequences / 172 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PSD11.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PSD11.faa
+   Amino acid sequence alignment PSD11.faa
+   before : 96 sequences / 841 characters
+ 0.00%  11.89%  23.78%  35.67%  47.56%  59.45%  71.34%  83.23%  95.12%                                                                                                        after :  96 sequences / 330 characters                                             after :  96 sequences / 330 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PSD7.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PSD7.faa
+   Amino acid sequence alignment PSD7.faa
+   before : 92 sequences / 490 characters
+ 0.00%  20.41%  40.82%  61.22%  81.63%                                                                                                        after :  92 sequences / 250 characters                                             after :  92 sequences / 250 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PSMD12.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PSMD12.faa
+   Amino acid sequence alignment PSMD12.faa
+   before : 89 sequences / 1601 characters
+ 0.00%  6.25%  12.49%  18.74%  24.98%  31.23%  37.48%  43.72%  49.97%  56.21%  62.46%  68.71%  74.95%  81.20%  87.45%  93.69%  99.94%                                                                                                        after :  89 sequences / 313 characters                                             after :  89 sequences / 313 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PSMD6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PSMD6.faa
+   Amino acid sequence alignment PSMD6.faa
+   before : 90 sequences / 648 characters
+ 0.00%  15.43%  30.86%  46.30%  61.73%  77.16%  92.59%                                                                                                        after :  90 sequences / 308 characters                                             after :  90 sequences / 308 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PTPL.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PTPL.faa
+   Amino acid sequence alignment PTPL.faa
+   before : 67 sequences / 1121 characters
+ 0.00%  8.92%  17.84%  26.76%  35.68%  44.60%  53.52%  62.44%  71.36%  80.29%  89.21%  98.13%                                                                                                        after :  67 sequences / 143 characters                                             after :  67 sequences / 143 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PURA.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PURA.faa
+   Amino acid sequence alignment PURA.faa
+   before : 70 sequences / 661 characters
+ 0.00%  15.13%  30.26%  45.39%  60.51%  75.64%  90.77%                                                                                                        after :  70 sequences / 361 characters                                             after :  70 sequences / 361 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/PYGB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of PYGB.faa
+   Amino acid sequence alignment PYGB.faa
+   before : 52 sequences / 1274 characters
+ 0.00%  7.85%  15.70%  23.55%  31.40%  39.25%  47.10%  54.95%  62.79%  70.64%  78.49%  86.34%  94.19%                                                                                                        after :  52 sequences / 738 characters                                             after :  52 sequences / 738 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Pace2C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Pace2C.faa
+   Amino acid sequence alignment Pace2C.faa
+   before : 73 sequences / 544 characters
+ 0.00%  18.38%  36.76%  55.15%  73.53%  91.91%                                                                                                        after :  73 sequences / 203 characters                                             after :  73 sequences / 203 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RBX1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RBX1.faa
+   Amino acid sequence alignment RBX1.faa
+   before : 70 sequences / 334 characters
+ 0.00%  29.94%  59.88%  89.82%                                                                                                        after :  70 sequences / 85 characters                                             after :  70 sequences / 85 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RHEB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RHEB.faa
+   Amino acid sequence alignment RHEB.faa
+   before : 48 sequences / 378 characters
+ 0.00%  26.46%  52.91%  79.37%                                                                                                        after :  48 sequences / 156 characters                                             after :  48 sequences / 156 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RICTOR.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RICTOR.faa
+   Amino acid sequence alignment RICTOR.faa
+   before : 46 sequences / 3016 characters
+ 0.00%  3.32%  6.63%  9.95%  13.26%  16.58%  19.89%  23.21%  26.53%  29.84%  33.16%  36.47%  39.79%  43.10%  46.42%  49.73%  53.05%  56.37%  59.68%  63.00%  66.31%  69.63%  72.94%  76.26%  79.58%  82.89%  86.21%  89.52%  92.84%  96.15%  99.47%  0.00%  3.32%  6.63%  9.95%  13.26%  16.58%  19.89%  23.21%  26.53%  29.84%  33.16%  36.47%  39.79%  43.10%  46.42%  49.73%  53.05%  56.37%  59.68%  63.00%  66.31%  69.63%  72.94%  76.26%  79.58%  82.89%  86.21%  89.52%  92.84%  96.15%  99.47%                                                                                                        after :  43 sequences / 254 characters                                             after :  43 sequences / 254 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RPAC1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RPAC1.faa
+   Amino acid sequence alignment RPAC1.faa
+   before : 80 sequences / 740 characters
+ 0.00%  13.51%  27.03%  40.54%  54.05%  67.57%  81.08%  94.59%                                                                                                        after :  80 sequences / 221 characters                                             after :  80 sequences / 221 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RPF1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RPF1.faa
+   Amino acid sequence alignment RPF1.faa
+   before : 80 sequences / 732 characters
+ 0.00%  13.66%  27.32%  40.98%  54.64%  68.31%  81.97%  95.63%                                                                                                        after :  80 sequences / 214 characters                                             after :  80 sequences / 214 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RPN1B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RPN1B.faa
+   Amino acid sequence alignment RPN1B.faa
+   before : 88 sequences / 1714 characters
+ 0.00%  5.83%  11.67%  17.50%  23.34%  29.17%  35.01%  40.84%  46.67%  52.51%  58.34%  64.18%  70.01%  75.85%  81.68%  87.51%  93.35%  99.18%                                                                                                        after :  88 sequences / 697 characters                                             after :  88 sequences / 697 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RPPK.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RPPK.faa
+   Amino acid sequence alignment RPPK.faa
+   before : 54 sequences / 575 characters
+ 0.00%  17.39%  34.78%  52.17%  69.57%  86.96%                                                                                                        after :  54 sequences / 280 characters                                             after :  54 sequences / 280 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RPTOR.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RPTOR.faa
+   Amino acid sequence alignment RPTOR.faa
+   before : 66 sequences / 3371 characters
+ 0.00%  2.97%  5.93%  8.90%  11.87%  14.83%  17.80%  20.77%  23.73%  26.70%  29.66%  32.63%  35.60%  38.56%  41.53%  44.50%  47.46%  50.43%  53.40%  56.36%  59.33%  62.30%  65.26%  68.23%  71.20%  74.16%  77.13%  80.09%  83.06%  86.03%  88.99%  91.96%  94.93%  97.89%                                                                                                        after :  66 sequences / 331 characters                                             after :  66 sequences / 331 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RRAGD.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RRAGD.faa
+   Amino acid sequence alignment RRAGD.faa
+   before : 73 sequences / 601 characters
+ 0.00%  16.64%  33.28%  49.92%  66.56%  83.19%  99.83%                                                                                                        after :  73 sequences / 266 characters                                             after :  73 sequences / 266 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/RRM1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of RRM1.faa
+   Amino acid sequence alignment RRM1.faa
+   before : 80 sequences / 3212 characters
+ 0.00%  3.11%  6.23%  9.34%  12.45%  15.57%  18.68%  21.79%  24.91%  28.02%  31.13%  34.25%  37.36%  40.47%  43.59%  46.70%  49.81%  52.93%  56.04%  59.15%  62.27%  65.38%  68.49%  71.61%  74.72%  77.83%  80.95%  84.06%  87.17%  90.29%  93.40%  96.51%  99.63%                                                                                                        after :  80 sequences / 704 characters                                             after :  80 sequences / 704 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rad51A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rad51A.faa
+   Amino acid sequence alignment Rad51A.faa
+   before : 66 sequences / 701 characters
+ 0.00%  14.27%  28.53%  42.80%  57.06%  71.33%  85.59%  99.86%                                                                                                        after :  66 sequences / 308 characters                                             after :  66 sequences / 308 characters
+Rpl13A: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/Rpl13A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl13A.faa
+   Amino acid sequence alignment Rpl13A.faa
+   before : 93 sequences / 367 characters
+ 0.00%  27.25%  54.50%  81.74%                                                                                                        after :  93 sequences / 178 characters                                             after :  93 sequences / 178 characters
+Rpl13e: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/Rpl13e.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl13e.faa
+   Amino acid sequence alignment Rpl13e.faa
+   before : 91 sequences / 1417 characters
+ 0.00%  7.06%  14.11%  21.17%  28.23%  35.29%  42.34%  49.40%  56.46%  63.51%  70.57%  77.63%  84.69%  91.74%  98.80%                                                                                                        after :  91 sequences / 164 characters                                             after :  91 sequences / 164 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rpl14e.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl14e.faa
+   Amino acid sequence alignment Rpl14e.faa
+   before : 91 sequences / 300 characters
+ 0.00%  33.33%  66.67%                                                                                                        after :  91 sequences / 116 characters                                             after :  91 sequences / 116 characters
+Rpl15: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/Rpl15.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl15.faa
+   Amino acid sequence alignment Rpl15.faa
+   before : 91 sequences / 862 characters
+ 0.00%  11.60%  23.20%  34.80%  46.40%  58.00%  69.61%  81.21%  92.81%                                                                                                        after :  91 sequences / 196 characters                                             after :  91 sequences / 196 characters
+Rpl18: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/Rpl18.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl18.faa
+   Amino acid sequence alignment Rpl18.faa
+   before : 92 sequences / 349 characters
+ 0.00%  28.65%  57.31%  85.96%                                                                                                        after :  92 sequences / 163 characters                                             after :  92 sequences / 163 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rpl2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl2.faa
+   Amino acid sequence alignment Rpl2.faa
+   before : 98 sequences / 871 characters
+ 0.00%  11.48%  22.96%  34.44%  45.92%  57.41%  68.89%  80.37%  91.85%                                                                                                        after :  98 sequences / 243 characters                                             after :  98 sequences / 243 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rpl24A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl24A.faa
+   Amino acid sequence alignment Rpl24A.faa
+   before : 86 sequences / 335 characters
+ 0.00%  29.85%  59.70%  89.55%                                                                                                        after :  86 sequences / 97 characters                                             after :  86 sequences / 97 characters
+Rpl3: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/Rpl3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl3.faa
+   Amino acid sequence alignment Rpl3.faa
+   before : 97 sequences / 552 characters
+ 0.00%  18.12%  36.23%  54.35%  72.46%  90.58%                                                                                                        after :  97 sequences / 360 characters                                             after :  97 sequences / 360 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rpl4b.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl4b.faa
+   Amino acid sequence alignment Rpl4b.faa
+   before : 95 sequences / 511 characters
+ 0.00%  19.57%  39.14%  58.71%  78.28%  97.85%                                                                                                        after :  95 sequences / 302 characters                                             after :  95 sequences / 302 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rpl5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl5.faa
+   Amino acid sequence alignment Rpl5.faa
+   before : 97 sequences / 533 characters
+ 0.00%  18.76%  37.52%  56.29%  75.05%  93.81%                                                                                                        after :  97 sequences / 228 characters                                             after :  97 sequences / 228 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Rpl7a.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Rpl7a.faa
+   Amino acid sequence alignment Rpl7a.faa
+   before : 91 sequences / 416 characters
+ 0.00%  24.04%  48.08%  72.12%  96.15%                                                                                                        after :  91 sequences / 223 characters                                             after :  91 sequences / 223 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SCO1-mito.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SCO1-mito.faa
+   Amino acid sequence alignment SCO1-mito.faa
+   before : 81 sequences / 534 characters
+ 0.00%  18.73%  37.45%  56.18%  74.91%  93.63%                                                                                                        after :  81 sequences / 150 characters                                             after :  81 sequences / 150 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SCSB.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SCSB.faa
+   Amino acid sequence alignment SCSB.faa
+   before : 85 sequences / 680 characters
+ 0.00%  14.71%  29.41%  44.12%  58.82%  73.53%  88.24%                                                                                                        after :  85 sequences / 370 characters                                             after :  85 sequences / 370 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SEC23.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SEC23.faa
+   Amino acid sequence alignment SEC23.faa
+   before : 91 sequences / 1041 characters
+ 0.00%  9.61%  19.21%  28.82%  38.42%  48.03%  57.64%  67.24%  76.85%  86.46%  96.06%                                                                                                        after :  91 sequences / 633 characters                                             after :  91 sequences / 633 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SF3B2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SF3B2.faa
+   Amino acid sequence alignment SF3B2.faa
+   before : 82 sequences / 1278 characters
+ 0.00%  7.82%  15.65%  23.47%  31.30%  39.12%  46.95%  54.77%  62.60%  70.42%  78.25%  86.07%  93.90%                                                                                                        after :  82 sequences / 216 characters                                             after :  82 sequences / 216 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SND1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SND1.faa
+   Amino acid sequence alignment SND1.faa
+   before : 86 sequences / 2948 characters
+ 0.00%  3.39%  6.78%  10.18%  13.57%  16.96%  20.35%  23.74%  27.14%  30.53%  33.92%  37.31%  40.71%  44.10%  47.49%  50.88%  54.27%  57.67%  61.06%  64.45%  67.84%  71.23%  74.63%  78.02%  81.41%  84.80%  88.20%  91.59%  94.98%  98.37%                                                                                                        after :  86 sequences / 486 characters                                             after :  86 sequences / 486 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SPTC2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SPTC2.faa
+   Amino acid sequence alignment SPTC2.faa
+   before : 80 sequences / 1693 characters
+ 0.00%  5.91%  11.81%  17.72%  23.63%  29.53%  35.44%  41.35%  47.25%  53.16%  59.07%  64.97%  70.88%  76.79%  82.69%  88.60%  94.51%                                                                                                        after :  80 sequences / 410 characters                                             after :  80 sequences / 410 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SPTLC1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SPTLC1.faa
+   Amino acid sequence alignment SPTLC1.faa
+   before : 72 sequences / 976 characters
+ 0.00%  10.25%  20.49%  30.74%  40.98%  51.23%  61.48%  71.72%  81.97%  92.21%                                                                                                        after :  72 sequences / 296 characters                                             after :  72 sequences / 296 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/STXBP1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of STXBP1.faa
+   Amino acid sequence alignment STXBP1.faa
+   before : 84 sequences / 1987 characters
+ 0.00%  5.03%  10.07%  15.10%  20.13%  25.16%  30.20%  35.23%  40.26%  45.29%  50.33%  55.36%  60.39%  65.43%  70.46%  75.49%  80.52%  85.56%  90.59%  95.62%                                                                                                        after :  84 sequences / 277 characters                                             after :  84 sequences / 277 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SYGM1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SYGM1.faa
+   Amino acid sequence alignment SYGM1.faa
+   before : 80 sequences / 1355 characters
+ 0.00%  7.38%  14.76%  22.14%  29.52%  36.90%  44.28%  51.66%  59.04%  66.42%  73.80%  81.18%  88.56%  95.94%                                                                                                        after :  80 sequences / 503 characters                                             after :  80 sequences / 503 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/SYNJ.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of SYNJ.faa
+   Amino acid sequence alignment SYNJ.faa
+   before : 26 sequences / 2695 characters
+ 0.00%  3.71%  7.42%  11.13%  14.84%  18.55%  22.26%  25.97%  29.68%  33.40%  37.11%  40.82%  44.53%  48.24%  51.95%  55.66%  59.37%  63.08%  66.79%  70.50%  74.21%  77.92%  81.63%  85.34%  89.05%  92.76%  96.47%                                                                                                        after :  26 sequences / 300 characters                                             after :  26 sequences / 300 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/TAL.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of TAL.faa
+   Amino acid sequence alignment TAL.faa
+   before : 64 sequences / 459 characters
+ 0.00%  21.79%  43.57%  65.36%  87.15%                                                                                                        after :  64 sequences / 279 characters                                             after :  64 sequences / 279 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/TM9SF1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of TM9SF1.faa
+   Amino acid sequence alignment TM9SF1.faa
+   before : 72 sequences / 1383 characters
+ 0.00%  7.23%  14.46%  21.69%  28.92%  36.15%  43.38%  50.61%  57.85%  65.08%  72.31%  79.54%  86.77%  94.00%                                                                                                        after :  72 sequences / 457 characters                                             after :  72 sequences / 457 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/TMS.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of TMS.faa
+   Amino acid sequence alignment TMS.faa
+   before : 69 sequences / 822 characters
+ 0.00%  12.17%  24.33%  36.50%  48.66%  60.83%  72.99%  85.16%  97.32%  0.00%  12.17%  24.33%  36.50%  48.66%  60.83%  72.99%  85.16%  97.32%                                                                                                        after :  68 sequences / 218 characters                                             after :  68 sequences / 218 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/UBA3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of UBA3.faa
+   Amino acid sequence alignment UBA3.faa
+   before : 80 sequences / 925 characters
+ 0.00%  10.81%  21.62%  32.43%  43.24%  54.05%  64.86%  75.68%  86.49%  97.30%                                                                                                        after :  80 sequences / 301 characters                                             after :  80 sequences / 301 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/UBE12.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of UBE12.faa
+   Amino acid sequence alignment UBE12.faa
+   before : 83 sequences / 1674 characters
+ 0.00%  5.97%  11.95%  17.92%  23.89%  29.87%  35.84%  41.82%  47.79%  53.76%  59.74%  65.71%  71.68%  77.66%  83.63%  89.61%  95.58%                                                                                                        after :  83 sequences / 810 characters                                             after :  83 sequences / 810 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/UBE2J2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of UBE2J2.faa
+   Amino acid sequence alignment UBE2J2.faa
+   before : 75 sequences / 329 characters
+ 0.00%  30.40%  60.79%  91.19%                                                                                                        after :  75 sequences / 146 characters                                             after :  75 sequences / 146 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/Ubq.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of Ubq.faa
+   Amino acid sequence alignment Ubq.faa
+   before : 93 sequences / 1846 characters
+ 0.00%  5.42%  10.83%  16.25%  21.67%  27.09%  32.50%  37.92%  43.34%  48.75%  54.17%  59.59%  65.01%  70.42%  75.84%  81.26%  86.67%  92.09%  97.51%                                                                                                        after :  93 sequences / 77 characters                                             after :  93 sequences / 77 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/VAPA.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of VAPA.faa
+   Amino acid sequence alignment VAPA.faa
+   before : 59 sequences / 745 characters
+ 0.00%  13.42%  26.85%  40.27%  53.69%  67.11%  80.54%  93.96%                                                                                                        after :  59 sequences / 62 characters                                             after :  59 sequences / 62 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/VARS.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of VARS.faa
+   Amino acid sequence alignment VARS.faa
+   before : 87 sequences / 1893 characters
+ 0.00%  5.28%  10.57%  15.85%  21.13%  26.41%  31.70%  36.98%  42.26%  47.54%  52.83%  58.11%  63.39%  68.67%  73.96%  79.24%  84.52%  89.80%  95.09%                                                                                                        after :  87 sequences / 772 characters                                             after :  87 sequences / 772 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/VBP1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of VBP1.faa
+   Amino acid sequence alignment VBP1.faa
+   before : 86 sequences / 436 characters
+ 0.00%  22.94%  45.87%  68.81%  91.74%                                                                                                        after :  86 sequences / 132 characters                                             after :  86 sequences / 132 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/VPS18.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of VPS18.faa
+   Amino acid sequence alignment VPS18.faa
+   before : 80 sequences / 2765 characters
+ 0.00%  3.62%  7.23%  10.85%  14.47%  18.08%  21.70%  25.32%  28.93%  32.55%  36.17%  39.78%  43.40%  47.02%  50.63%  54.25%  57.87%  61.48%  65.10%  68.72%  72.33%  75.95%  79.57%  83.18%  86.80%  90.42%  94.03%  97.65%  0.00%  3.62%  7.23%  10.85%  14.47%  18.08%  21.70%  25.32%  28.93%  32.55%  36.17%  39.78%  43.40%  47.02%  50.63%  54.25%  57.87%  61.48%  65.10%  68.72%  72.33%  75.95%  79.57%  83.18%  86.80%  90.42%  94.03%  97.65%                                                                                                        after :  78 sequences / 207 characters                                             after :  78 sequences / 207 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/VPS26B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of VPS26B.faa
+   Amino acid sequence alignment VPS26B.faa
+   before : 88 sequences / 4641 characters
+ 0.00%  2.15%  4.31%  6.46%  8.62%  10.77%  12.93%  15.08%  17.24%  19.39%  21.55%  23.70%  25.86%  28.01%  30.17%  32.32%  34.48%  36.63%  38.78%  40.94%  43.09%  45.25%  47.40%  49.56%  51.71%  53.87%  56.02%  58.18%  60.33%  62.49%  64.64%  66.80%  68.95%  71.11%  73.26%  75.41%  77.57%  79.72%  81.88%  84.03%  86.19%  88.34%  90.50%  92.65%  94.81%  96.96%  99.12%                                                                                                        after :  88 sequences / 235 characters                                             after :  88 sequences / 235 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/WBSCR22.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of WBSCR22.faa
+   Amino acid sequence alignment WBSCR22.faa
+   before : 82 sequences / 576 characters
+ 0.00%  17.36%  34.72%  52.08%  69.44%  86.81%                                                                                                        after :  82 sequences / 217 characters                                             after :  82 sequences / 217 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/WD66.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of WD66.faa
+   Amino acid sequence alignment WD66.faa
+   before : 81 sequences / 984 characters
+ 0.00%  10.16%  20.33%  30.49%  40.65%  50.81%  60.98%  71.14%  81.30%  91.46%                                                                                                        after :  81 sequences / 393 characters                                             after :  81 sequences / 393 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/XRP2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of XRP2.faa
+   Amino acid sequence alignment XRP2.faa
+   before : 46 sequences / 888 characters
+ 0.00%  11.26%  22.52%  33.78%  45.05%  56.31%  67.57%  78.83%  90.09%                                                                                                        after :  46 sequences / 131 characters                                             after :  46 sequences / 131 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/YKT6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of YKT6.faa
+   Amino acid sequence alignment YKT6.faa
+   before : 86 sequences / 328 characters
+ 0.00%  30.49%  60.98%  91.46%                                                                                                        after :  86 sequences / 154 characters                                             after :  86 sequences / 154 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ar21.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ar21.faa
+   Amino acid sequence alignment ar21.faa
+   before : 73 sequences / 310 characters
+ 0.00%  32.26%  64.52%  96.77%                                                                                                        after :  73 sequences / 132 characters                                             after :  73 sequences / 132 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/arf3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of arf3.faa
+   Amino acid sequence alignment arf3.faa
+   before : 91 sequences / 388 characters
+ 0.00%  25.77%  51.55%  77.32%                                                                                                        after :  91 sequences / 176 characters                                             after :  91 sequences / 176 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/arpc1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of arpc1.faa
+   Amino acid sequence alignment arpc1.faa
+   before : 87 sequences / 595 characters
+ 0.00%  16.81%  33.61%  50.42%  67.23%  84.03%                                                                                                        after :  87 sequences / 357 characters                                             after :  87 sequences / 357 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/atp6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of atp6.faa
+   Amino acid sequence alignment atp6.faa
+   before : 97 sequences / 282 characters
+ 0.00%  35.46%  70.92%                                                                                                        after :  97 sequences / 147 characters                                             after :  97 sequences / 147 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/calr.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of calr.faa
+   Amino acid sequence alignment calr.faa
+   before : 76 sequences / 492 characters
+ 0.00%  20.33%  40.65%  60.98%  81.30%                                                                                                        after :  76 sequences / 303 characters                                             after :  76 sequences / 303 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/capz.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of capz.faa
+   Amino acid sequence alignment capz.faa
+   before : 78 sequences / 523 characters
+ 0.00%  19.12%  38.24%  57.36%  76.48%  95.60%                                                                                                        after :  78 sequences / 190 characters                                             after :  78 sequences / 190 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-A.faa
+   Amino acid sequence alignment cct-A.faa
+   before : 90 sequences / 674 characters
+ 0.00%  14.84%  29.67%  44.51%  59.35%  74.18%  89.02%                                                                                                        after :  90 sequences / 499 characters                                             after :  90 sequences / 499 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-B.faa
+   Amino acid sequence alignment cct-B.faa
+   before : 96 sequences / 701 characters
+ 0.00%  14.27%  28.53%  42.80%  57.06%  71.33%  85.59%  99.86%                                                                                                        after :  96 sequences / 471 characters                                             after :  96 sequences / 471 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-D.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-D.faa
+   Amino acid sequence alignment cct-D.faa
+   before : 84 sequences / 732 characters
+ 0.00%  13.66%  27.32%  40.98%  54.64%  68.31%  81.97%  95.63%                                                                                                        after :  84 sequences / 471 characters                                             after :  84 sequences / 471 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-E.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-E.faa
+   Amino acid sequence alignment cct-E.faa
+   before : 95 sequences / 620 characters
+ 0.00%  16.13%  32.26%  48.39%  64.52%  80.65%  96.77%                                                                                                        after :  95 sequences / 509 characters                                             after :  95 sequences / 509 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-G.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-G.faa
+   Amino acid sequence alignment cct-G.faa
+   before : 90 sequences / 659 characters
+ 0.00%  15.17%  30.35%  45.52%  60.70%  75.87%  91.05%                                                                                                        after :  90 sequences / 509 characters                                             after :  90 sequences / 509 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-N.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-N.faa
+   Amino acid sequence alignment cct-N.faa
+   before : 97 sequences / 709 characters
+ 0.00%  14.10%  28.21%  42.31%  56.42%  70.52%  84.63%  98.73%                                                                                                        after :  97 sequences / 504 characters                                             after :  97 sequences / 504 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-T.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-T.faa
+   Amino acid sequence alignment cct-T.faa
+   before : 87 sequences / 746 characters
+ 0.00%  13.40%  26.81%  40.21%  53.62%  67.02%  80.43%  93.83%                                                                                                        after :  87 sequences / 476 characters                                             after :  87 sequences / 476 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cct-Z.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cct-Z.faa
+   Amino acid sequence alignment cct-Z.faa
+   before : 94 sequences / 697 characters
+ 0.00%  14.35%  28.69%  43.04%  57.39%  71.74%  86.08%                                                                                                        after :  94 sequences / 483 characters                                             after :  94 sequences / 483 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/cpn60.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of cpn60.faa
+   Amino acid sequence alignment cpn60.faa
+   before : 83 sequences / 824 characters
+ 0.00%  12.14%  24.27%  36.41%  48.54%  60.68%  72.82%  84.95%  97.09%                                                                                                        after :  83 sequences / 506 characters                                             after :  83 sequences / 506 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/crfg.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of crfg.faa
+   Amino acid sequence alignment crfg.faa
+   before : 90 sequences / 1023 characters
+ 0.00%  9.78%  19.55%  29.33%  39.10%  48.88%  58.65%  68.43%  78.20%  87.98%  97.75%                                                                                                        after :  90 sequences / 437 characters                                             after :  90 sequences / 437 characters
+ef1alpha: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/ef1alpha.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ef1alpha.faa
+   Amino acid sequence alignment ef1alpha.faa
+   before : 66 sequences / 631 characters
+ 0.00%  15.85%  31.70%  47.54%  63.39%  79.24%  95.09%                                                                                                        after :  66 sequences / 417 characters                                             after :  66 sequences / 417 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/fh.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of fh.faa
+   Amino acid sequence alignment fh.faa
+   before : 61 sequences / 622 characters
+ 0.00%  16.08%  32.15%  48.23%  64.31%  80.39%  96.46%                                                                                                        after :  61 sequences / 445 characters                                             after :  61 sequences / 445 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/fibri.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of fibri.faa
+   Amino acid sequence alignment fibri.faa
+   before : 95 sequences / 436 characters
+ 0.00%  22.94%  45.87%  68.81%  91.74%                                                                                                        after :  95 sequences / 226 characters                                             after :  95 sequences / 226 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/fpps.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of fpps.faa
+   Amino acid sequence alignment fpps.faa
+   before : 76 sequences / 791 characters
+ 0.00%  12.64%  25.28%  37.93%  50.57%  63.21%  75.85%  88.50%                                                                                                        after :  76 sequences / 257 characters                                             after :  76 sequences / 257 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/gdi2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of gdi2.faa
+   Amino acid sequence alignment gdi2.faa
+   before : 95 sequences / 683 characters
+ 0.00%  14.64%  29.28%  43.92%  58.57%  73.21%  87.85%                                                                                                        after :  95 sequences / 382 characters                                             after :  95 sequences / 382 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/glcn.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of glcn.faa
+   Amino acid sequence alignment glcn.faa
+   before : 77 sequences / 808 characters
+ 0.00%  12.38%  24.75%  37.13%  49.50%  61.88%  74.26%  86.63%  99.01%                                                                                                        after :  77 sequences / 234 characters                                             after :  77 sequences / 234 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/gnb2l.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of gnb2l.faa
+   Amino acid sequence alignment gnb2l.faa
+   before : 97 sequences / 553 characters
+ 0.00%  18.08%  36.17%  54.25%  72.33%  90.42%                                                                                                        after :  97 sequences / 263 characters                                             after :  97 sequences / 263 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/gnbpa.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of gnbpa.faa
+   Amino acid sequence alignment gnbpa.faa
+   before : 58 sequences / 488 characters
+ 0.00%  20.49%  40.98%  61.48%  81.97%                                                                                                        after :  58 sequences / 283 characters                                             after :  58 sequences / 283 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/grc5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of grc5.faa
+   Amino acid sequence alignment grc5.faa
+   before : 98 sequences / 289 characters
+ 0.00%  34.60%  69.20%                                                                                                        after :  98 sequences / 196 characters                                             after :  98 sequences / 196 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/h3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of h3.faa
+   Amino acid sequence alignment h3.faa
+   before : 92 sequences / 214 characters
+ 0.00%  46.73%  93.46%                                                                                                        after :  92 sequences / 131 characters                                             after :  92 sequences / 131 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/h4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of h4.faa
+   Amino acid sequence alignment h4.faa
+   before : 86 sequences / 135 characters
+ 0.00%  74.07%                                                                                                        after :  86 sequences / 84 characters                                             after :  86 sequences / 84 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/hmt1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of hmt1.faa
+   Amino acid sequence alignment hmt1.faa
+   before : 80 sequences / 494 characters
+ 0.00%  20.24%  40.49%  60.73%  80.97%                                                                                                        after :  80 sequences / 269 characters                                             after :  80 sequences / 269 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/hsp70mt.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of hsp70mt.faa
+   Amino acid sequence alignment hsp70mt.faa
+   before : 73 sequences / 928 characters
+ 0.00%  10.78%  21.55%  32.33%  43.10%  53.88%  64.66%  75.43%  86.21%  96.98%                                                                                                        after :  73 sequences / 582 characters                                             after :  73 sequences / 582 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/if2b.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of if2b.faa
+   Amino acid sequence alignment if2b.faa
+   before : 87 sequences / 408 characters
+ 0.00%  24.51%  49.02%  73.53%  98.04%                                                                                                        after :  87 sequences / 141 characters                                             after :  87 sequences / 141 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/if2g.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of if2g.faa
+   Amino acid sequence alignment if2g.faa
+   before : 92 sequences / 696 characters
+ 0.00%  14.37%  28.74%  43.10%  57.47%  71.84%  86.21%                                                                                                        after :  92 sequences / 409 characters                                             after :  92 sequences / 409 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/if2p.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of if2p.faa
+   Amino acid sequence alignment if2p.faa
+   before : 85 sequences / 1954 characters
+ 0.00%  5.12%  10.24%  15.35%  20.47%  25.59%  30.71%  35.82%  40.94%  46.06%  51.18%  56.29%  61.41%  66.53%  71.65%  76.77%  81.88%  87.00%  92.12%  97.24%                                                                                                        after :  85 sequences / 496 characters                                             after :  85 sequences / 496 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/if6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of if6.faa
+   Amino acid sequence alignment if6.faa
+   before : 95 sequences / 429 characters
+ 0.00%  23.31%  46.62%  69.93%  93.24%                                                                                                        after :  95 sequences / 236 characters                                             after :  95 sequences / 236 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ino1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ino1.faa
+   Amino acid sequence alignment ino1.faa
+   before : 90 sequences / 785 characters
+ 0.00%  12.74%  25.48%  38.22%  50.96%  63.69%  76.43%  89.17%                                                                                                        after :  90 sequences / 408 characters                                             after :  90 sequences / 408 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/l10a.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of l10a.faa
+   Amino acid sequence alignment l10a.faa
+   before : 95 sequences / 280 characters
+ 0.00%  35.71%  71.43%                                                                                                        after :  95 sequences / 207 characters                                             after :  95 sequences / 207 characters
+l12e-D: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/l12e-D.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of l12e-D.faa
+   Amino acid sequence alignment l12e-D.faa
+   before : 68 sequences / 394 characters
+ 0.00%  25.38%  50.76%  76.14%                                                                                                        after :  68 sequences / 216 characters                                             after :  68 sequences / 216 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mat.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mat.faa
+   Amino acid sequence alignment mat.faa
+   before : 87 sequences / 591 characters
+ 0.00%  16.92%  33.84%  50.76%  67.68%  84.60%                                                                                                        after :  87 sequences / 356 characters                                             after :  87 sequences / 356 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mcm-A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mcm-A.faa
+   Amino acid sequence alignment mcm-A.faa
+   before : 61 sequences / 1074 characters
+ 0.00%  9.31%  18.62%  27.93%  37.24%  46.55%  55.87%  65.18%  74.49%  83.80%  93.11%                                                                                                        after :  61 sequences / 439 characters                                             after :  61 sequences / 439 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mcm-B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mcm-B.faa
+   Amino acid sequence alignment mcm-B.faa
+   before : 69 sequences / 1454 characters
+ 0.00%  6.88%  13.76%  20.63%  27.51%  34.39%  41.27%  48.14%  55.02%  61.90%  68.78%  75.65%  82.53%  89.41%  96.29%                                                                                                        after :  69 sequences / 500 characters                                             after :  69 sequences / 500 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mcm-C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mcm-C.faa
+   Amino acid sequence alignment mcm-C.faa
+   before : 64 sequences / 1415 characters
+ 0.00%  7.07%  14.13%  21.20%  28.27%  35.34%  42.40%  49.47%  56.54%  63.60%  70.67%  77.74%  84.81%  91.87%  98.94%                                                                                                        after :  64 sequences / 466 characters                                             after :  64 sequences / 466 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mcm-D.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mcm-D.faa
+   Amino acid sequence alignment mcm-D.faa
+   before : 63 sequences / 2171 characters
+ 0.00%  4.61%  9.21%  13.82%  18.42%  23.03%  27.64%  32.24%  36.85%  41.46%  46.06%  50.67%  55.27%  59.88%  64.49%  69.09%  73.70%  78.30%  82.91%  87.52%  92.12%  96.73%                                                                                                        after :  63 sequences / 467 characters                                             after :  63 sequences / 467 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mcm-E.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mcm-E.faa
+   Amino acid sequence alignment mcm-E.faa
+   before : 63 sequences / 1454 characters
+ 0.00%  6.88%  13.76%  20.63%  27.51%  34.39%  41.27%  48.14%  55.02%  61.90%  68.78%  75.65%  82.53%  89.41%  96.29%                                                                                                        after :  63 sequences / 438 characters                                             after :  63 sequences / 438 characters
+metap2: 4 sequences set aside
+$ bmge -i inputs-4lzxh9vv/metap2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of metap2.faa
+   Amino acid sequence alignment metap2.faa
+   before : 91 sequences / 745 characters
+ 0.00%  13.42%  26.85%  40.27%  53.69%  67.11%  80.54%  93.96%                                                                                                        after :  91 sequences / 326 characters                                             after :  91 sequences / 326 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/mra1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of mra1.faa
+   Amino acid sequence alignment mra1.faa
+   before : 76 sequences / 469 characters
+ 0.00%  21.32%  42.64%  63.97%  85.29%                                                                                                        after :  76 sequences / 171 characters                                             after :  76 sequences / 171 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ndf1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ndf1.faa
+   Amino acid sequence alignment ndf1.faa
+   before : 87 sequences / 608 characters
+ 0.00%  16.45%  32.89%  49.34%  65.79%  82.24%  98.68%                                                                                                        after :  87 sequences / 415 characters                                             after :  87 sequences / 415 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-C.faa
+   Amino acid sequence alignment nsf1-C.faa
+   before : 83 sequences / 715 characters
+ 0.00%  13.99%  27.97%  41.96%  55.94%  69.93%  83.92%  97.90%                                                                                                        after :  83 sequences / 346 characters                                             after :  83 sequences / 346 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-E.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-E.faa
+   Amino acid sequence alignment nsf1-E.faa
+   before : 67 sequences / 1162 characters
+ 0.00%  8.61%  17.21%  25.82%  34.42%  43.03%  51.64%  60.24%  68.85%  77.45%  86.06%  94.66%                                                                                                        after :  67 sequences / 385 characters                                             after :  67 sequences / 385 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-G.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-G.faa
+   Amino acid sequence alignment nsf1-G.faa
+   before : 87 sequences / 586 characters
+ 0.00%  17.06%  34.13%  51.19%  68.26%  85.32%                                                                                                        after :  87 sequences / 385 characters                                             after :  87 sequences / 385 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-H.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-H.faa
+   Amino acid sequence alignment nsf1-H.faa
+   before : 45 sequences / 644 characters
+ 0.00%  15.53%  31.06%  46.58%  62.11%  77.64%  93.17%                                                                                                        after :  45 sequences / 235 characters                                             after :  45 sequences / 235 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-I.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-I.faa
+   Amino acid sequence alignment nsf1-I.faa
+   before : 89 sequences / 587 characters
+ 0.00%  17.04%  34.07%  51.11%  68.14%  85.18%                                                                                                        after :  89 sequences / 397 characters                                             after :  89 sequences / 397 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-J.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-J.faa
+   Amino acid sequence alignment nsf1-J.faa
+   before : 88 sequences / 516 characters
+ 0.00%  19.38%  38.76%  58.14%  77.52%  96.90%                                                                                                        after :  88 sequences / 371 characters                                             after :  88 sequences / 371 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-K.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-K.faa
+   Amino acid sequence alignment nsf1-K.faa
+   before : 87 sequences / 771 characters
+ 0.00%  12.97%  25.94%  38.91%  51.88%  64.85%  77.82%  90.79%                                                                                                        after :  87 sequences / 377 characters                                             after :  87 sequences / 377 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-L.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-L.faa
+   Amino acid sequence alignment nsf1-L.faa
+   before : 86 sequences / 528 characters
+ 0.00%  18.94%  37.88%  56.82%  75.76%  94.70%                                                                                                        after :  86 sequences / 376 characters                                             after :  86 sequences / 376 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf1-M.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf1-M.faa
+   Amino acid sequence alignment nsf1-M.faa
+   before : 90 sequences / 1330 characters
+ 0.00%  7.52%  15.04%  22.56%  30.08%  37.59%  45.11%  52.63%  60.15%  67.67%  75.19%  82.71%  90.23%  97.74%                                                                                                        after :  90 sequences / 398 characters                                             after :  90 sequences / 398 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf2-A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf2-A.faa
+   Amino acid sequence alignment nsf2-A.faa
+   before : 100 sequences / 986 characters
+ 0.00%  10.14%  20.28%  30.43%  40.57%  50.71%  60.85%  70.99%  81.14%  91.28%                                                                                                        after :  100 sequences / 661 characters                                             after :  100 sequences / 661 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/nsf2-F.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of nsf2-F.faa
+   Amino acid sequence alignment nsf2-F.faa
+   before : 82 sequences / 1204 characters
+ 0.00%  8.31%  16.61%  24.92%  33.22%  41.53%  49.83%  58.14%  66.45%  74.75%  83.06%  91.36%  99.67%                                                                                                        after :  82 sequences / 434 characters                                             after :  82 sequences / 434 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/oplah.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of oplah.faa
+   Amino acid sequence alignment oplah.faa
+   before : 58 sequences / 2073 characters
+ 0.00%  4.82%  9.65%  14.47%  19.30%  24.12%  28.94%  33.77%  38.59%  43.42%  48.24%  53.06%  57.89%  62.71%  67.53%  72.36%  77.18%  82.01%  86.83%  91.65%  96.48%                                                                                                        after :  58 sequences / 530 characters                                             after :  58 sequences / 530 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/orf2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of orf2.faa
+   Amino acid sequence alignment orf2.faa
+   before : 81 sequences / 328 characters
+ 0.00%  30.49%  60.98%  91.46%                                                                                                        after :  81 sequences / 182 characters                                             after :  81 sequences / 182 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/osgep.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of osgep.faa
+   Amino acid sequence alignment osgep.faa
+   before : 67 sequences / 696 characters
+ 0.00%  14.37%  28.74%  43.10%  57.47%  71.84%  86.21%                                                                                                        after :  67 sequences / 277 characters                                             after :  67 sequences / 277 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/pace2-A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of pace2-A.faa
+   Amino acid sequence alignment pace2-A.faa
+   before : 73 sequences / 1181 characters
+ 0.00%  8.47%  16.93%  25.40%  33.87%  42.34%  50.80%  59.27%  67.74%  76.21%  84.67%  93.14%                                                                                                        after :  73 sequences / 232 characters                                             after :  73 sequences / 232 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/pace2B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of pace2B.faa
+   Amino acid sequence alignment pace2B.faa
+   before : 59 sequences / 649 characters
+ 0.00%  15.41%  30.82%  46.22%  61.63%  77.04%  92.45%                                                                                                        after :  59 sequences / 224 characters                                             after :  59 sequences / 224 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/pace5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of pace5.faa
+   Amino acid sequence alignment pace5.faa
+   before : 79 sequences / 968 characters
+ 0.00%  10.33%  20.66%  30.99%  41.32%  51.65%  61.98%  72.31%  82.64%  92.98%                                                                                                        after :  79 sequences / 181 characters                                             after :  79 sequences / 181 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/pp2A-b.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of pp2A-b.faa
+   Amino acid sequence alignment pp2A-b.faa
+   before : 86 sequences / 392 characters
+ 0.00%  25.51%  51.02%  76.53%                                                                                                        after :  86 sequences / 281 characters                                             after :  86 sequences / 281 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-A.faa
+   Amino acid sequence alignment psma-A.faa
+   before : 93 sequences / 390 characters
+ 0.00%  25.64%  51.28%  76.92%                                                                                                        after :  93 sequences / 230 characters                                             after :  93 sequences / 230 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-B.faa
+   Amino acid sequence alignment psma-B.faa
+   before : 90 sequences / 369 characters
+ 0.00%  27.10%  54.20%  81.30%                                                                                                        after :  90 sequences / 218 characters                                             after :  90 sequences / 218 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-C.faa
+   Amino acid sequence alignment psma-C.faa
+   before : 91 sequences / 387 characters
+ 0.00%  25.84%  51.68%  77.52%                                                                                                        after :  91 sequences / 224 characters                                             after :  91 sequences / 224 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-E.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-E.faa
+   Amino acid sequence alignment psma-E.faa
+   before : 86 sequences / 401 characters
+ 0.00%  24.94%  49.88%  74.81%  99.75%                                                                                                        after :  86 sequences / 215 characters                                             after :  86 sequences / 215 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-F.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-F.faa
+   Amino acid sequence alignment psma-F.faa
+   before : 93 sequences / 689 characters
+ 0.00%  14.51%  29.03%  43.54%  58.06%  72.57%  87.08%                                                                                                        after :  93 sequences / 222 characters                                             after :  93 sequences / 222 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-G.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-G.faa
+   Amino acid sequence alignment psma-G.faa
+   before : 89 sequences / 366 characters
+ 0.00%  27.32%  54.64%  81.97%                                                                                                        after :  89 sequences / 220 characters                                             after :  89 sequences / 220 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-H.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-H.faa
+   Amino acid sequence alignment psma-H.faa
+   before : 87 sequences / 370 characters
+ 0.00%  27.03%  54.05%  81.08%                                                                                                        after :  87 sequences / 176 characters                                             after :  87 sequences / 176 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psma-J.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psma-J.faa
+   Amino acid sequence alignment psma-J.faa
+   before : 91 sequences / 437 characters
+ 0.00%  22.88%  45.77%  68.65%  91.53%                                                                                                        after :  91 sequences / 188 characters                                             after :  91 sequences / 188 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psmb-K.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psmb-K.faa
+   Amino acid sequence alignment psmb-K.faa
+   before : 94 sequences / 529 characters
+ 0.00%  18.90%  37.81%  56.71%  75.61%  94.52%                                                                                                        after :  94 sequences / 201 characters                                             after :  94 sequences / 201 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psmb-L.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psmb-L.faa
+   Amino acid sequence alignment psmb-L.faa
+   before : 95 sequences / 371 characters
+ 0.00%  26.95%  53.91%  80.86%                                                                                                        after :  95 sequences / 190 characters                                             after :  95 sequences / 190 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psmb-M.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psmb-M.faa
+   Amino acid sequence alignment psmb-M.faa
+   before : 96 sequences / 421 characters
+ 0.00%  23.75%  47.51%  71.26%  95.01%                                                                                                        after :  96 sequences / 181 characters                                             after :  96 sequences / 181 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psmb-N.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psmb-N.faa
+   Amino acid sequence alignment psmb-N.faa
+   before : 90 sequences / 468 characters
+ 0.00%  21.37%  42.74%  64.10%  85.47%                                                                                                        after :  90 sequences / 175 characters                                             after :  90 sequences / 175 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/psmd.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of psmd.faa
+   Amino acid sequence alignment psmd.faa
+   before : 93 sequences / 539 characters
+ 0.00%  18.55%  37.11%  55.66%  74.21%  92.76%                                                                                                        after :  93 sequences / 287 characters                                             after :  93 sequences / 287 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rac.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rac.faa
+   Amino acid sequence alignment rac.faa
+   before : 73 sequences / 260 characters
+ 0.00%  38.46%  76.92%                                                                                                        after :  73 sequences / 173 characters                                             after :  73 sequences / 173 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rad23.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rad23.faa
+   Amino acid sequence alignment rad23.faa
+   before : 74 sequences / 751 characters
+ 0.00%  13.32%  26.63%  39.95%  53.26%  66.58%  79.89%  93.21%                                                                                                        after :  74 sequences / 130 characters                                             after :  74 sequences / 130 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ran.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ran.faa
+   Amino acid sequence alignment ran.faa
+   before : 96 sequences / 300 characters
+ 0.00%  33.33%  66.67%                                                                                                        after :  96 sequences / 199 characters                                             after :  96 sequences / 199 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rf1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rf1.faa
+   Amino acid sequence alignment rf1.faa
+   before : 91 sequences / 978 characters
+ 0.00%  10.22%  20.45%  30.67%  40.90%  51.12%  61.35%  71.57%  81.80%  92.02%                                                                                                        after :  91 sequences / 385 characters                                             after :  91 sequences / 385 characters
+rla2a: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rla2a.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rla2a.faa
+   Amino acid sequence alignment rla2a.faa
+   before : 79 sequences / 170 characters
+ 0.00%  58.82%                                                                                                        after :  79 sequences / 68 characters                                             after :  79 sequences / 68 characters
+rla2b: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rla2b.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rla2b.faa
+   Amino acid sequence alignment rla2b.faa
+   before : 86 sequences / 433 characters
+ 0.00%  23.09%  46.19%  69.28%  92.38%                                                                                                        after :  86 sequences / 57 characters                                             after :  86 sequences / 57 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl11.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl11.faa
+   Amino acid sequence alignment rpl11.faa
+   before : 90 sequences / 375 characters
+ 0.00%  26.67%  53.33%  80.00%                                                                                                        after :  90 sequences / 166 characters                                             after :  90 sequences / 166 characters
+rpl12: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl12.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl12.faa
+   Amino acid sequence alignment rpl12.faa
+   before : 93 sequences / 209 characters
+ 0.00%  47.85%  95.69%                                                                                                        after :  93 sequences / 145 characters                                             after :  93 sequences / 145 characters
+rpl17: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl17.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl17.faa
+   Amino acid sequence alignment rpl17.faa
+   before : 91 sequences / 262 characters
+ 0.00%  38.17%  76.34%                                                                                                        after :  91 sequences / 144 characters                                             after :  91 sequences / 144 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl19.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl19.faa
+   Amino acid sequence alignment rpl19.faa
+   before : 94 sequences / 304 characters
+ 0.00%  32.89%  65.79%  98.68%                                                                                                        after :  94 sequences / 172 characters                                             after :  94 sequences / 172 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl20.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl20.faa
+   Amino acid sequence alignment rpl20.faa
+   before : 94 sequences / 1188 characters
+ 0.00%  8.42%  16.84%  25.25%  33.67%  42.09%  50.51%  58.92%  67.34%  75.76%  84.18%  92.59%                                                                                                        after :  94 sequences / 149 characters                                             after :  94 sequences / 149 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl21.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl21.faa
+   Amino acid sequence alignment rpl21.faa
+   before : 97 sequences / 207 characters
+ 0.00%  48.31%  96.62%                                                                                                        after :  97 sequences / 120 characters                                             after :  97 sequences / 120 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl26.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl26.faa
+   Amino acid sequence alignment rpl26.faa
+   before : 92 sequences / 1665 characters
+ 0.00%  6.01%  12.01%  18.02%  24.02%  30.03%  36.04%  42.04%  48.05%  54.05%  60.06%  66.07%  72.07%  78.08%  84.08%  90.09%  96.10%                                                                                                        after :  92 sequences / 117 characters                                             after :  92 sequences / 117 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl27.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl27.faa
+   Amino acid sequence alignment rpl27.faa
+   before : 94 sequences / 315 characters
+ 0.00%  31.75%  63.49%  95.24%                                                                                                        after :  94 sequences / 143 characters                                             after :  94 sequences / 143 characters
+rpl30: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl30.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl30.faa
+   Amino acid sequence alignment rpl30.faa
+   before : 90 sequences / 247 characters
+ 0.00%  40.49%  80.97%                                                                                                        after :  90 sequences / 103 characters                                             after :  90 sequences / 103 characters
+rpl31: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl31.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl31.faa
+   Amino acid sequence alignment rpl31.faa
+   before : 83 sequences / 267 characters
+ 0.00%  37.45%  74.91%                                                                                                        after :  83 sequences / 102 characters                                             after :  83 sequences / 102 characters
+rpl32: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl32.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl32.faa
+   Amino acid sequence alignment rpl32.faa
+   before : 95 sequences / 178 characters
+ 0.00%  56.18%                                                                                                        after :  95 sequences / 113 characters                                             after :  95 sequences / 113 characters
+rpl33: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl33.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl33.faa
+   Amino acid sequence alignment rpl33.faa
+   before : 93 sequences / 613 characters
+ 0.00%  16.31%  32.63%  48.94%  65.25%  81.57%  97.88%                                                                                                        after :  93 sequences / 98 characters                                             after :  93 sequences / 98 characters
+rpl35: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl35.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl35.faa
+   Amino acid sequence alignment rpl35.faa
+   before : 86 sequences / 219 characters
+ 0.00%  45.66%  91.32%                                                                                                        after :  86 sequences / 115 characters                                             after :  86 sequences / 115 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl43.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl43.faa
+   Amino acid sequence alignment rpl43.faa
+   before : 86 sequences / 133 characters
+ 0.00%  75.19%                                                                                                        after :  86 sequences / 87 characters                                             after :  86 sequences / 87 characters
+rpl44: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl44.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl44.faa
+   Amino acid sequence alignment rpl44.faa
+   before : 83 sequences / 162 characters
+ 0.00%  61.73%                                                                                                        after :  83 sequences / 93 characters                                             after :  83 sequences / 93 characters
+rpl6: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpl6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl6.faa
+   Amino acid sequence alignment rpl6.faa
+   before : 95 sequences / 409 characters
+ 0.00%  24.45%  48.90%  73.35%  97.80%                                                                                                        after :  95 sequences / 121 characters                                             after :  95 sequences / 121 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpl9.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpl9.faa
+   Amino acid sequence alignment rpl9.faa
+   before : 98 sequences / 285 characters
+ 0.00%  35.09%  70.18%                                                                                                        after :  98 sequences / 171 characters                                             after :  98 sequences / 171 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpo-A.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpo-A.faa
+   Amino acid sequence alignment rpo-A.faa
+   before : 63 sequences / 3050 characters
+ 0.00%  3.28%  6.56%  9.84%  13.11%  16.39%  19.67%  22.95%  26.23%  29.51%  32.79%  36.07%  39.34%  42.62%  45.90%  49.18%  52.46%  55.74%  59.02%  62.30%  65.57%  68.85%  72.13%  75.41%  78.69%  81.97%  85.25%  88.52%  91.80%  95.08%  98.36%                                                                                                        after :  63 sequences / 550 characters                                             after :  63 sequences / 550 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rpo-B.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpo-B.faa
+   Amino acid sequence alignment rpo-B.faa
+   before : 80 sequences / 3162 characters
+ 0.00%  3.16%  6.33%  9.49%  12.65%  15.81%  18.98%  22.14%  25.30%  28.46%  31.63%  34.79%  37.95%  41.11%  44.28%  47.44%  50.60%  53.76%  56.93%  60.09%  63.25%  66.41%  69.58%  72.74%  75.90%  79.06%  82.23%  85.39%  88.55%  91.71%  94.88%  98.04%                                                                                                        after :  80 sequences / 1016 characters                                             after :  80 sequences / 1016 characters
+rpo-C: 3 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rpo-C.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rpo-C.faa
+   Amino acid sequence alignment rpo-C.faa
+   before : 69 sequences / 2914 characters
+ 0.00%  3.43%  6.86%  10.30%  13.73%  17.16%  20.59%  24.02%  27.45%  30.89%  34.32%  37.75%  41.18%  44.61%  48.04%  51.48%  54.91%  58.34%  61.77%  65.20%  68.63%  72.07%  75.50%  78.93%  82.36%  85.79%  89.22%  92.66%  96.09%  99.52%  0.00%  3.43%  6.86%  10.30%  13.73%  17.16%  20.59%  24.02%  27.45%  30.89%  34.32%  37.75%  41.18%  44.61%  48.04%  51.48%  54.91%  58.34%  61.77%  65.20%  68.63%  72.07%  75.50%  78.93%  82.36%  85.79%  89.22%  92.66%  96.09%  99.52%                                                                                                        after :  64 sequences / 561 characters                                             after :  64 sequences / 561 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rppO.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rppO.faa
+   Amino acid sequence alignment rppO.faa
+   before : 97 sequences / 476 characters
+ 0.00%  21.01%  42.02%  63.03%  84.03%                                                                                                        after :  97 sequences / 233 characters                                             after :  97 sequences / 233 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps10.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps10.faa
+   Amino acid sequence alignment rps10.faa
+   before : 96 sequences / 294 characters
+ 0.00%  34.01%  68.03%                                                                                                        after :  96 sequences / 83 characters                                             after :  96 sequences / 83 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps11.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps11.faa
+   Amino acid sequence alignment rps11.faa
+   before : 94 sequences / 215 characters
+ 0.00%  46.51%  93.02%                                                                                                        after :  94 sequences / 134 characters                                             after :  94 sequences / 134 characters
+rps12: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rps12.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps12.faa
+   Amino acid sequence alignment rps12.faa
+   before : 88 sequences / 160 characters
+ 0.00%  62.50%                                                                                                        after :  88 sequences / 110 characters                                             after :  88 sequences / 110 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps14.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps14.faa
+   Amino acid sequence alignment rps14.faa
+   before : 95 sequences / 188 characters
+ 0.00%  53.19%                                                                                                        after :  95 sequences / 125 characters                                             after :  95 sequences / 125 characters
+rps15: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rps15.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps15.faa
+   Amino acid sequence alignment rps15.faa
+   before : 95 sequences / 222 characters
+ 0.00%  45.05%  90.09%                                                                                                        after :  95 sequences / 127 characters                                             after :  95 sequences / 127 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps16.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps16.faa
+   Amino acid sequence alignment rps16.faa
+   before : 98 sequences / 232 characters
+ 0.00%  43.10%  86.21%                                                                                                        after :  98 sequences / 137 characters                                             after :  98 sequences / 137 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps17.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps17.faa
+   Amino acid sequence alignment rps17.faa
+   before : 93 sequences / 231 characters
+ 0.00%  43.29%  86.58%                                                                                                        after :  93 sequences / 104 characters                                             after :  93 sequences / 104 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps18.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps18.faa
+   Amino acid sequence alignment rps18.faa
+   before : 89 sequences / 262 characters
+ 0.00%  38.17%  76.34%                                                                                                        after :  89 sequences / 143 characters                                             after :  89 sequences / 143 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps2.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps2.faa
+   Amino acid sequence alignment rps2.faa
+   before : 98 sequences / 1505 characters
+ 0.00%  6.64%  13.29%  19.93%  26.58%  33.22%  39.87%  46.51%  53.16%  59.80%  66.45%  73.09%  79.73%  86.38%  93.02%  99.67%                                                                                                        after :  98 sequences / 214 characters                                             after :  98 sequences / 214 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps20.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps20.faa
+   Amino acid sequence alignment rps20.faa
+   before : 90 sequences / 261 characters
+ 0.00%  38.31%  76.63%                                                                                                        after :  90 sequences / 97 characters                                             after :  90 sequences / 97 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps23.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps23.faa
+   Amino acid sequence alignment rps23.faa
+   before : 95 sequences / 187 characters
+ 0.00%  53.48%                                                                                                        after :  95 sequences / 141 characters                                             after :  95 sequences / 141 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps26.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps26.faa
+   Amino acid sequence alignment rps26.faa
+   before : 90 sequences / 255 characters
+ 0.00%  39.22%  78.43%                                                                                                        after :  90 sequences / 88 characters                                             after :  90 sequences / 88 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps27.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps27.faa
+   Amino acid sequence alignment rps27.faa
+   before : 78 sequences / 103 characters
+ 0.00%  97.09%                                                                                                        after :  78 sequences / 78 characters                                             after :  78 sequences / 78 characters
+rps3: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rps3.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps3.faa
+   Amino acid sequence alignment rps3.faa
+   before : 91 sequences / 1664 characters
+ 0.00%  6.01%  12.02%  18.03%  24.04%  30.05%  36.06%  42.07%  48.08%  54.09%  60.10%  66.11%  72.12%  78.12%  84.13%  90.14%  96.15%                                                                                                        after :  91 sequences / 206 characters                                             after :  91 sequences / 206 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps4.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps4.faa
+   Amino acid sequence alignment rps4.faa
+   before : 102 sequences / 436 characters
+ 0.00%  22.94%  45.87%  68.81%  91.74%                                                                                                        after :  102 sequences / 246 characters                                             after :  102 sequences / 246 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/rps5.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps5.faa
+   Amino acid sequence alignment rps5.faa
+   before : 96 sequences / 840 characters
+ 0.00%  11.90%  23.81%  35.71%  47.62%  59.52%  71.43%  83.33%  95.24%                                                                                                        after :  96 sequences / 184 characters                                             after :  96 sequences / 184 characters
+rps6: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rps6.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps6.faa
+   Amino acid sequence alignment rps6.faa
+   before : 93 sequences / 333 characters
+ 0.00%  30.03%  60.06%  90.09%                                                                                                        after :  93 sequences / 195 characters                                             after :  93 sequences / 195 characters
+rps8: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/rps8.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of rps8.faa
+   Amino acid sequence alignment rps8.faa
+   before : 96 sequences / 354 characters
+ 0.00%  28.25%  56.50%  84.75%                                                                                                        after :  96 sequences / 176 characters                                             after :  96 sequences / 176 characters
+s15a: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/s15a.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of s15a.faa
+   Amino acid sequence alignment s15a.faa
+   before : 92 sequences / 243 characters
+ 0.00%  41.15%  82.30%                                                                                                        after :  92 sequences / 130 characters                                             after :  92 sequences / 130 characters
+s15p: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/s15p.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of s15p.faa
+   Amino acid sequence alignment s15p.faa
+   before : 96 sequences / 178 characters
+ 0.00%  56.18%                                                                                                        after :  96 sequences / 149 characters                                             after :  96 sequences / 149 characters
+sap40: 2 sequences set aside
+$ bmge -i inputs-4lzxh9vv/sap40.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of sap40.faa
+   Amino acid sequence alignment sap40.faa
+   before : 94 sequences / 424 characters
+ 0.00%  23.58%  47.17%  70.75%  94.34%                                                                                                        after :  94 sequences / 196 characters                                             after :  94 sequences / 196 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/sra.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of sra.faa
+   Amino acid sequence alignment sra.faa
+   before : 86 sequences / 953 characters
+ 0.00%  10.49%  20.99%  31.48%  41.97%  52.47%  62.96%  73.45%  83.95%  94.44%  0.00%  10.49%  20.99%  31.48%  41.97%  52.47%  62.96%  73.45%  83.95%  94.44%                                                                                                        after :  85 sequences / 288 characters                                             after :  85 sequences / 288 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/srp54.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of srp54.faa
+   Amino acid sequence alignment srp54.faa
+   before : 88 sequences / 1004 characters
+ 0.00%  9.96%  19.92%  29.88%  39.84%  49.80%  59.76%  69.72%  79.68%  89.64%  99.60%                                                                                                        after :  88 sequences / 421 characters                                             after :  88 sequences / 421 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/suca.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of suca.faa
+   Amino acid sequence alignment suca.faa
+   before : 86 sequences / 413 characters
+ 0.00%  24.21%  48.43%  72.64%  96.85%                                                                                                        after :  86 sequences / 279 characters                                             after :  86 sequences / 279 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/tfiid.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of tfiid.faa
+   Amino acid sequence alignment tfiid.faa
+   before : 76 sequences / 716 characters
+ 0.00%  13.97%  27.93%  41.90%  55.87%  69.83%  83.80%  97.77%                                                                                                        after :  76 sequences / 163 characters                                             after :  76 sequences / 163 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/topo1.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of topo1.faa
+   Amino acid sequence alignment topo1.faa
+   before : 88 sequences / 3180 characters
+ 0.00%  3.14%  6.29%  9.43%  12.58%  15.72%  18.87%  22.01%  25.16%  28.30%  31.45%  34.59%  37.74%  40.88%  44.03%  47.17%  50.31%  53.46%  56.60%  59.75%  62.89%  66.04%  69.18%  72.33%  75.47%  78.62%  81.76%  84.91%  88.05%  91.19%  94.34%  97.48%                                                                                                        after :  88 sequences / 360 characters                                             after :  88 sequences / 360 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/trs.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of trs.faa
+   Amino acid sequence alignment trs.faa
+   before : 95 sequences / 1376 characters
+ 0.00%  7.27%  14.53%  21.80%  29.07%  36.34%  43.60%  50.87%  58.14%  65.41%  72.67%  79.94%  87.21%  94.48%                                                                                                        after :  95 sequences / 502 characters                                             after :  95 sequences / 502 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/ubc.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of ubc.faa
+   Amino acid sequence alignment ubc.faa
+   before : 96 sequences / 496 characters
+ 0.00%  20.16%  40.32%  60.48%  80.65%                                                                                                        after :  96 sequences / 143 characters                                             after :  96 sequences / 143 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/vata.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of vata.faa
+   Amino acid sequence alignment vata.faa
+   before : 99 sequences / 790 characters
+ 0.00%  12.66%  25.32%  37.97%  50.63%  63.29%  75.95%  88.61%                                                                                                        after :  99 sequences / 533 characters                                             after :  99 sequences / 533 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/vatb.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of vatb.faa
+   Amino acid sequence alignment vatb.faa
+   before : 96 sequences / 610 characters
+ 0.00%  16.39%  32.79%  49.18%  65.57%  81.97%  98.36%                                                                                                        after :  96 sequences / 455 characters                                             after :  96 sequences / 455 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/vatc.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of vatc.faa
+   Amino acid sequence alignment vatc.faa
+   before : 90 sequences / 776 characters
+ 0.00%  12.89%  25.77%  38.66%  51.55%  64.43%  77.32%  90.21%                                                                                                        after :  90 sequences / 198 characters                                             after :  90 sequences / 198 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/vate.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of vate.faa
+   Amino acid sequence alignment vate.faa
+   before : 87 sequences / 323 characters
+ 0.00%  30.96%  61.92%  92.88%                                                                                                        after :  87 sequences / 166 characters                                             after :  87 sequences / 166 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/wd.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of wd.faa
+   Amino acid sequence alignment wd.faa
+   before : 79 sequences / 764 characters
+ 0.00%  13.09%  26.18%  39.27%  52.36%  65.45%  78.53%  91.62%                                                                                                        after :  79 sequences / 202 characters                                             after :  79 sequences / 202 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/wrs.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of wrs.faa
+   Amino acid sequence alignment wrs.faa
+   before : 83 sequences / 984 characters
+ 0.00%  10.16%  20.33%  30.49%  40.65%  50.81%  60.98%  71.14%  81.30%  91.46%                                                                                                        after :  83 sequences / 350 characters                                             after :  83 sequences / 350 characters
+$ bmge -i ../../results_alignments/20261229T080233Z/xpb.faa -t AA -m BLOSUM30 -h 0.5 -g 0.2 -of xpb.faa
+   Amino acid sequence alignment xpb.faa
+   before : 80 sequences / 2025 characters
+ 0.00%  4.94%  9.88%  14.81%  19.75%  24.69%  29.63%  34.57%  39.51%  44.44%  49.38%  54.32%  59.26%  64.20%  69.14%  74.07%  79.01%  83.95%  88.89%  93.83%  98.77%  0.00%  4.94%  9.88%  14.81%  19.75%  24.69%  29.63%  34.57%  39.51%  44.44%  49.38%  54.32%  59.26%  64.20%  69.14%  74.07%  79.01%  83.95%  88.89%  93.83%  98.77%                                                                                                        after :  78 sequences / 368 characters                                             after :  78 sequences / 368 characters
+APBLC: 86 sequences, 84 after trimming
+DPP3: 38 sequences, 34 after trimming
+MMAA-mito: 54 sequences, 53 after trimming
+MOCS3: 67 sequences, 65 after trimming
+PIK3C3: 77 sequences, 76 after trimming
+RICTOR: 46 sequences, 43 after trimming
+TMS: 69 sequences, 68 after trimming
+VPS18: 80 sequences, 78 after trimming
+rpo-C: 69 sequences, 64 after trimming
+sra: 86 sequences, 85 after trimming
+xpb: 80 sequences, 78 after trimming
+350 alignments trimmed

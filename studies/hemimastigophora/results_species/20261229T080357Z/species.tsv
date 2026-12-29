@@ -1,0 +1,105 @@
+code	name	species	group	genes	sites	source
+Dictspec	Dictyocha	Dictyocha speculum	Stramenopiles	303	86775	CCMP1381 , MMETSP1174
+PhaeTRIC	Phaeodactylum	Phaeodactylum tricornutum	Stramenopiles	295	85975	NCBI Genome
+Ectosili	Ectocarpus	Ectocaprus siliculosus	Stramenopiles	329	92931	http://bioinformatics.psb.ugent.be/gdb/ectocarpus/
+Paraband	Paraphysomonas	Paraphysomonas bandaiensis	Stramenopiles	316	93391	MMETSP1103
+Phytinfe	Phytophtora	Phytophthora infestans	Stramenopiles	326	96138	NCBI BioProject PRJNA17665
+Saprdecl	Saprolegnia	Saprolegnia declina	Stramenopiles	334	98702	NCBI BioProject PRJNA86859
+Schiaggr	Schizochytrium	Schizochytrium aggregatum	Stramenopiles	321	95262	http://genome.jgi.doe.gov/Schag1/Schag1.home.html
+Aplakerg	Aplanochytrium	Aplanochytrium kerguelense	Stramenopiles	316	93130	http://genome.jgi.doe.gov/Aplke1/Aplke1.home.html
+CafeCLAB	Stramenopile MMETSP1104	Cafeteria sp	Stramenopiles	301	89207	MMETSP1104
+CafeRoen	Cafeteria	Cafeteria roenbergensis	Stramenopiles	260	76185	MMETSP0942
+Plasmodi	Plasmodium	Plasmodium falciparum	Alveolata	223	55760	NCBI EST
+Toxogond	Toxoplasma	Toxoplasma gondii	Alveolata	213	59538	NCBI Nucleotide
+Crypparv	Cryptosporidium	Cryptosporidium parvum	Alveolata	251	74817	NCBI RefSeq
+VitrBras	Vitrella	Vitrella brassicaformis	Alveolata	271	81112	CCMP3346 , MMETSP1451
+Karebrev	Karenia	Karenia brevis	Alveolata	277	78713	MMETSP0573
+PerkMARI	Perkinsus	Perkinsus marinus	Alveolata	292	83282	NCBI Genome
+ParaTETR	Paramecium	Paramecium tetraurelia	Alveolata	304	90214	NCBI RefSeq
+Tetrther	Tetrahymena	Tetrahymena thermophila	Alveolata	298	88772	NCBI Genome
+ProtAdhe	Protocruzia	Protocruzia adherens	Alveolata	293	85790	MMETSP0216
+AlexminM	Alexandrium	Alexandrium minutum	Alveolata	128	24522	CCMP113 , MMETSP0328
+Gromia	Gromia	Gromia sphaerica	Rhizaria	163	18161	NCBI SRA
+Bigenata	Bigelowiella	Bigelowiella natans	Rhizaria	318	90907	http://genome.jgi.doe.gov/Bigna1/Bigna1.home.html
+Chlorept	Chlorarachnion	Chlorarachnion reptans	Rhizaria	298	87691	CCCM449 , MMETSP 0109
+Paulchro	Paulinella	Paulinella chromatophora	Rhizaria	246	41714	NCBI BioProject PRJNA79543
+GuttMIGQ	Guttulinopsis	Guttulinopsis vulgaris	Rhizaria	230	50205	NCBI BioProject
+Pleucart	Pleurochrysis	Pleurochrysis carterae	Haptophyta	294	84814	CCMP645 , MMETSP1136
+Emilhuxl	Emiliana	Emiliana huxleyi	Haptophyta	272	74005	NCBI
+Chryrota	Chrysochromulina	Chrysochromulina rotalis	Haptophyta	288	78783	UIO044 , MMETSP0287
+Prymparv	Prymnesium	Prymnesium parvum	Haptophyta	295	82866	MMETSP0008
+Pavl2436	Pavlovales CCMP2436	Pavlovales sp	Haptophyta	283	79422	CCMP2436
+Pavlova	Pavlova	Pavlova lutheri	Haptophyta	151	24325	TBestDB
+Raphcont	Raphidiophrys	Raphidiophrys contractilis	Centrohelida	83	14579	NCBI EST
+Choanocy	Choanocystis	Choanocystis sp	Centrohelida	270	76413	Burki et al 2016
+Acanthoc	Acanthocystis	Acanthocystis sp	Centrohelida	308	86252	Burki et al 2016
+Arabthal	Arabidopsis	Arabidopsis thaliana	Archaeplastida	318	94484	NCBI
+Volvcart	Volvox	Volvox carteri	Archaeplastida	312	91717	NCBI RefSeq
+Micrpusl	Micromonas	Micromonas pusilla	Archaeplastida	290	86826	NCBI
+OryzSati	Oryza	Oryza sativa	Archaeplastida	315	86481	NCBI
+Physpate	Physcomitrella	Physcomitrella patens	Archaeplastida	323	95788	NCBI RefSeq
+Mesoviri	Mesostigma	Mesostigma viride	Archaeplastida	125	17437	NCBI EST
+Cyanpara	Cyanophora	Cyanophora paradoxa	Archaeplastida	305	68186	http://cyanophora.rutgers.edu/
+Gloewitr	Gloeochaete	Gloeochaete witrockiana	Archaeplastida	312	91109	SAG4684 , MMETSP0308
+CyanGloe	Cyanoptyche	Cyanoptyche gloeocystis	Archaeplastida	250	66655	SAG4-97 , MMETSP1086
+Porpaeru	Porphyridium	Porphyridium aerugineum	Archaeplastida	242	68791	SAG1380-2 , MMETSP0313
+Compcoer	Compsopogon	Compsopogon coeruleus	Archaeplastida	211	67779	SAG3694 , MMETSP0312
+ChonGEN	Chondrus	Chondrus crispus	Archaeplastida	279	82968	Genoscope
+RhodMari	Rhodosorus	Rhodosorus marinus	Archaeplastida	258	80423	CCMP769 , MMETSP0011
+CyanMero	Cyanidioschyzon	Cyanidioschyzon merolae	Archaeplastida	240	74210	NCBI
+GaldGEN	Galdieria	Galdieria sulphuraria	Archaeplastida	284	84307	NCBI Proteins
+Cryp2293	Cryptophyceae CCMP2293	Cryptophyceae sp	Cryptista	278	81462	CCMP2293 , SRX141984
+Guilthet	Guillardia	Guillardia theta	Cryptista	325	92909	NCBI
+Cryppara	Cryptomonas	Cryptomonas paramecium	Cryptista	295	81423	CCAP977-2a , MMETSP0038
+GoniPaci	Goniomonas	Goniomonas pacifica	Cryptista	331	92583	CCMP1869 , MMETSP0107
+Goni0114	Goniomonas MMETSP0114	Goniomonas sp	Cryptista	299	82469	MMETSP0114
+Roomtrun	Roombia	Roombia truncata	Cryptista	250	51007	NCBI
+PalpBili	Palpitomonas	Palpitomonas bilix	Cryptista	287	78164	NIES-2562 , MMETSP0780
+Naegleri	Naegleria	Naegleria gruberi	Discoba + Metamonada	312	91830	NCBI EST
+SawyMary	Sawyeria	Sawyeria marylandensis	Discoba + Metamonada	173	30689	TBestDB
+PercCosm	Percolomonas	Percolomonas cosmopolitus	Discoba + Metamonada	303	90657	MMETSP0759
+Bodosalt	Bodo	Bodo saltans	Discoba + Metamonada	284	82147	ftp://ftp.sanger.ac.uk/pub/pathogens/Bodo/saltans/
+Trypbruc	Trypanosoma	Trypanosoma brucei	Discoba + Metamonada	272	82168	NCBI
+Eutrgymn	Eutreptiella	Eutreptiella gymnastica	Discoba + Metamonada	238	70658	NIES-381 , MMETSP0039_2
+ReclAmer	Reclinomonas	Reclinomonas americana	Discoba + Metamonada	210	38845	TBestDB
+JakoLibe	Jakoba	Jakoba libera	Discoba + Metamonada	143	26414	TBestDB
+Tsukglob	Tsukubamonas	Tsukubamonas globosa	Discoba + Metamonada	238	36829	Kamikawa et al 2014
+Andagodo	Andalucia	Andalucia godoyi	Discoba + Metamonada	315	91007	Roger Lab, Dalhousie University, unpublished data
+EuglGrac	Euglena	Euglena gracilis	Discoba + Metamonada	205	39426	TBestDB
+PharKirb	Pharyngomonas	Pharyngomonas kirbyi	Discoba + Metamonada	330	97213	Harding et al 2016
+CLObicm	Carpediemonas	Carpediemonas sp	Discoba + Metamonada	212	62891	Leger et al 2017 , NCBI SRA SRP077666
+TriPCT	Trimastix	Trimastix sp	Discoba + Metamonada	261	72236	Leger et al 2017 , NCBI SRA SRP077666
+AndaInca	Stygiella	Stygiella incarcerata	Discoba + Metamonada	141	25785	TBestDB
+DiplPapi	Diplonema	Diplonema papillatum	Discoba + Metamonada	257	56356	ATCC50162 , NCBI Bioproject PRJNA301207
+Trimpyri	Paratrimastix	Paratrimastix pyriformis	Discoba + Metamonada	166	31460	TBestDB
+VannDIVA	Vanella	Vanella sp	Amoebozoa	293	87475	DIVA3517/6/12 , MMETSP0168
+VexiDIVA	Vexillifera	Vexillifera sp	Amoebozoa	292	84369	DIVA3564/2 , MMETSP0173
+AcanGEN	Acanthamoeba	Acanthamoeba castellanii	Amoebozoa	280	80523	NCBI Proteins
+TricAmI7	Trichosphaerium	Trichosphaerium sp	Amoebozoa	278	76646	ATCC40318 , MMETSP0405
+MastBala	Mastigamoeba	Mastigamoeba balamuthi	Amoebozoa	197	35671	TBestDB
+PhysTSA	Physarum	Physarum polycephalum	Amoebozoa	325	95000	NCBI BioProject PRJNA295269
+DictDisc	Dictyostelium	Dictyostelium discoideum	Amoebozoa	323	94633	http://dictybase.org
+HomoSapi	Homo	Homo sapiens	Obazoa	345	102457	NCBI
+Ampqueen	Amphimedon	Amphimedon queenslandica	Obazoa	299	72841	NCBI Genome
+Monobrev	Monosiga	Monosiga brevicollis	Obazoa	323	95110	NCBI
+Capsowcz	Capsaspora	Capsaspora owczarzaki	Obazoa	323	95281	NCBI BioProject PRJNA20341
+MiniBI	Ministeria	Ministeria vibrans	Obazoa	303	81232	NCBI SRA
+AmoeBI	Amoebidium	Amoebidium parasiticum	Obazoa	323	94919	NCBI SRA
+Spizpunc	Spizellomyces	Spizellomyces punctatus	Obazoa	332	98298	NCBI BioProject PRJNA37881
+Coprcine	Coprinus	Coprinus cinereus	Obazoa	293	87192	Broad Institute
+FontBI	Fonticula	Fonticula alba	Obazoa	283	83909	NCBI SRA
+Thectrah	Thecamonas	Thecamonas trahens	Obazoa	306	88640	NCBI BioProject PRJNA20469
+PCBtrin	Pygsuia	Pygsuia biforma	Obazoa	306	83547	NCBI BioProject PRJNA185780
+Rigiramo	Rigifila	Rigifila ramosa	CRuMs	317	91572	Brown et al 2017 (in review) , CCAP1967/1 , NCBI BioProject PRJNA401035
+Colltric	Collodictyon	Collodictyon triciliatum	CRuMs	93	11956	NCBI EST
+DiphSRT	Diphylleia	Diphylleia sp	CRuMs	332	96599	Brown et al 2017 (in review) , SRT116 , NCBI BioProject PRJNA401035
+Bass1	Mantamonas	Mantamonas plastica	CRuMs	318	86325	Brown et al 2017 (in review) , CCAP1946/1 , NCBI BioProject PRJNA401035
+MalaJako	Malawimonas	Malawimonas jakobiformis	Malawimonadida	197	34231	TBestDB
+Mal249	Gefionella	Gefionella okellyi	Malawimonadida	301	86641	Heiss et al 2017 (in review) , NCBI BioProject PRJNA400870
+NYK3C	Fabomonas	Fabomonas tropica	Ancyromonadida	304	80843	Brown et al 2017 (in review) , CCAP1958/4 , NCBI BioProject PRJNA401035
+AncB70	Ancyromonas	Ancyromonas sigmoides	Ancyromonadida	260	63482	Brown et al 2017 (in review) , CCAP1958/3 , NCBI BioProject PRJNA401035
+Nutolong	Nutomonas	Nutomonas longa	Ancyromonadida	295	88469	CCAP1958/5 , SRR1617398
+TeloSubt	Telonema	Telonema subtilis	Orphan lineages	73	12012	NCBI EST
+PB58411a	Picozoa PB58411a	Picozoa sp	Orphan lineages	114	20294	http://dbdata.rutgers.edu/data/pico/
+Hemimast	Hemimastix	Hemimastix kukwesjijk	Hemimastigophora	280	75340	This study , SRR6032744
+Spironem	Spironema	Spironema cf. multiciliatum	Hemimastigophora	290	81006	This study , SRR6032743

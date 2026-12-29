@@ -211,9 +211,13 @@ build.py                             shipped
 taxa.tsv                             shipped
 errata.tsv                           shipped
 results_alignments/<time>            generated: python studies/hemimastigophora/build.py alignments
+results_screen/20261229T080240Z      shipped
 results_screen/<time>                generated: python studies/hemimastigophora/build.py screen --alignments <time>
+results_trimmed/20261229T080246Z     shipped
 results_trimmed/<time>               generated: python studies/hemimastigophora/build.py trimmed --alignments <time>
+results_genes/20261229T080355Z       shipped
 results_genes/<time>                 generated: python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
+results_species/20261229T080357Z     shipped
 results_species/<time>               generated: python studies/hemimastigophora/build.py species
 ```
 
