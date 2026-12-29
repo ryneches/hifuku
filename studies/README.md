@@ -199,6 +199,24 @@ build.sh                             shipped
 results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rnapol/build.sh
 ```
 
+### `hemimastigophora`
+
+The 351 per-gene protein alignments over 104 eukaryotes of the
+Hemimastigophora phylogenomic data set, downloaded, screened for errors and
+trimmed, with tables of the taxon codes, of the genes and of the errata.
+[README](hemimastigophora/README.md).
+
+```inventory title="hemimastigophora"
+build.py                             shipped
+taxa.tsv                             shipped
+errata.tsv                           shipped
+results_alignments/<time>            generated: python studies/hemimastigophora/build.py alignments
+results_screen/<time>                generated: python studies/hemimastigophora/build.py screen --alignments <time>
+results_trimmed/<time>               generated: python studies/hemimastigophora/build.py trimmed --alignments <time>
+results_genes/<time>                 generated: python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
+results_species/<time>               generated: python studies/hemimastigophora/build.py species
+```
+
 ### `benchmark-classes`
 
 The 22 simulated problem classes of the benchmark.
