@@ -1,0 +1,4 @@
+record https://doi.org/10.5061/dryad.n5g39d7
+archive https://zenodo.org/api/records/4986647/files/5_individual%20gene%20alignments.zip/content
+md5 cc91620653ffb7d2c49fca90de5d4e2f
+downloaded 2026-12-29T08:02:40Z

@@ -1,0 +1,14 @@
+{
+  "alignments": "20261229T080233Z",
+  "not_residue": [
+    "-",
+    "X",
+    "?"
+  ],
+  "similar_min_columns": 50,
+  "similar_min_genes": 20,
+  "similar_max_different": 0.02,
+  "similar_min_expected": 0.1,
+  "similar_alpha": 1e-08,
+  "shared_min_residues": 50
+}

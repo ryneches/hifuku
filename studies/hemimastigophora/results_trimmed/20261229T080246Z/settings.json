@@ -1,0 +1,16 @@
+{
+  "alignments": "20261229T080233Z",
+  "bmge": "1.12",
+  "bmge_options": [
+    "-t",
+    "AA",
+    "-m",
+    "BLOSUM30",
+    "-h",
+    "0.5",
+    "-g",
+    "0.2"
+  ],
+  "genes": 350,
+  "errata_rows": 64
+}

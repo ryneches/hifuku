@@ -1,0 +1,105 @@
+code	label	group	match	note
+Dictspec	Dictyocha	Sar	name
+Ectosili	Ectocarpus	Sar	name
+Paraband	Paraphysomonas	Sar	name
+PhaeTRIC	Phaeodactylum	Sar	name
+Saprdecl	Saprolegnia	Sar	name
+Phytinfe	Phytophthora	Sar	name
+Aplakerg	Aplanochytrium	Sar	name
+Schiaggr	Schizochytrium	Sar	name
+CafeCLAB	Stramenopile MMETSP1104	Sar	branch length
+CafeRoen	Cafeteria	Sar	branch length
+Plasmodi	Plasmodium	Sar	name
+Toxogond	Toxoplasma	Sar	name
+Crypparv	Cryptosporidium	Sar	name
+VitrBras	Vitrella	Sar	name
+Karebrev	Karenia	Sar	name
+AlexminM	Alexandrium	Sar	name
+PerkMARI	Perkinsus	Sar	name
+Tetrther	Tetrahymena	Sar	name
+ParaTETR	Paramecium	Sar	name
+ProtAdhe	Protocruzia	Sar	name
+Bigenata	Bigelowiella	Sar	name
+Chlorept	Chlorarachnion	Sar	name
+GuttMIGQ	Guttulinopsis	Sar	name
+Paulchro	Paulinella	Sar	name
+Gromia	Gromia	Sar	name
+TeloSubt	Telonema		name	the figure marks it with an unlabeled bar
+Chryrota	Chrysochromulina	Haptophyta	name
+Prymparv	Prymnesium	Haptophyta	name
+Emilhuxl	Emiliana	Haptophyta	name	NCBI Taxonomy spells it Emiliania (erratum 7)
+Pleucart	Pleurochrysis	Haptophyta	name
+Pavl2436	Pavlovales CCMP2436	Haptophyta	name
+Pavlova	Pavlova	Haptophyta	name
+Acanthoc	Acanthocystis	Centrohelida	name
+Choanocy	Choanocystis	Centrohelida	name
+Raphcont	Raphidiophrys	Centrohelida	name
+Hemimast	Hemimastix	Hemimastigophora	name
+Spironem	Spironema	Hemimastigophora	name
+Arabthal	Arabidopsis	Archaeplastida	name
+OryzSati	Oryza	Archaeplastida	name
+Physpate	Physcomitrella	Archaeplastida	name
+Mesoviri	Mesostigma	Archaeplastida	name
+Micrpusl	Micromonas	Archaeplastida	name
+Volvcart	Volvox	Archaeplastida	name
+Gloewitr	Gloeochaete	Archaeplastida	name
+Cyanpara	Cyanophora	Archaeplastida	name
+CyanGloe	Cyanoptyche	Archaeplastida	name
+Porpaeru	Porphyridium	Archaeplastida	name
+Compcoer	Compsopogon	Archaeplastida	name
+RhodMari	Rhodosorus	Archaeplastida	name
+ChonGEN	Chondrus	Archaeplastida	name
+CyanMero	Cyanoptyche	Archaeplastida	place	the figure prints Cyanoptyche a second time, here as the sister of Galdieria among the red algae; Supplementary Table 2 names the taxon Cyanidioschyzon merolae (erratum 6)
+GaldGEN	Galdieria	Archaeplastida	name
+PB58411a	Picozoa PB58411a		name	the figure marks it with an unlabeled bar
+Cryp2293	Cryptophyceae CCMP2293	Cryptista	name
+Guilthet	Guillardia	Cryptista	name
+Cryppara	Cryptomonas	Cryptista	name
+GoniPaci	Goniomonas	Cryptista	name
+Goni0114	Goniomonas MMETSP0114	Cryptista	name
+Roomtrun	Roombia	Cryptista	name
+PalpBili	Palpitomonas	Cryptista	name
+Trypbruc	Trypanosoma	Discoba	name
+Bodosalt	Bodo	Discoba	name
+DiplPapi	Diplonema	Discoba	name
+EuglGrac	Euglena	Discoba	name
+Eutrgymn	Eutreptiella	Discoba	name
+Naegleri	Naegleria	Discoba	name
+SawyMary	Sawyeria	Discoba	name
+PercCosm	Percolomonas	Discoba	name
+PharKirb	Pharyngomonas	Discoba	name
+Tsukglob	Tsukubamonas	Discoba	name
+JakoLibe	Jakoba	Discoba	name
+ReclAmer	Reclinomonas	Discoba	name
+Andagodo	Andalucia	Discoba	branch length
+AndaInca	Stygiella	Discoba	branch length	the code abbreviates Andalucia incarcerata, which the figure and Supplementary Table 2 call Stygiella incarcerata
+HomoSapi	Homo	Obazoa	name
+Ampqueen	Amphimedon	Obazoa	name
+Monobrev	Monosiga	Obazoa	name
+Capsowcz	Capsaspora	Obazoa	name
+MiniBI	Ministeria	Obazoa	name
+AmoeBI	Amoebidium	Obazoa	name
+Spizpunc	Spizellomyces	Obazoa	name
+Coprcine	Coprinus	Obazoa	name
+FontBI	Fonticula	Obazoa	name
+Thectrah	Thecamonas	Obazoa	name
+PCBtrin	Pygsuia	Obazoa	place
+VexiDIVA	Vexillifera	Amoebozoa	name
+VannDIVA	Vannella	Amoebozoa	name
+AcanGEN	Acanthamoeba	Amoebozoa	name
+TricAmI7	Trichosphaerium	Amoebozoa	name
+PhysTSA	Physarum	Amoebozoa	name
+DictDisc	Dictyostelium	Amoebozoa	name
+MastBala	Mastigamoeba	Amoebozoa	name
+DiphSRT	Diphylleia	CRuMs	name
+Colltric	Collodictyon	CRuMs	name
+Rigiramo	Rigifila	CRuMs	name
+Bass1	Mantamonas	CRuMs	place
+MalaJako	Malawimonas	Malawimonadida	branch length
+Mal249	Gefionella	Malawimonadida	branch length
+Trimpyri	Paratrimastix	Metamonada	branch length	the code abbreviates Trimastix pyriformis, which the figure and Supplementary Table 2 call Paratrimastix pyriformis
+TriPCT	Trimastix	Metamonada	branch length
+CLObicm	Carpediemonas	Metamonada	place
+Nutolong	Nutomonas	Ancyromonadida	name
+AncB70	Ancyromonas	Ancyromonadida	name
+NYK3C	Fabomonas	Ancyromonadida	place
