@@ -225,6 +225,21 @@ results_groups/20261229T084047Z      shipped
 results_groups/<time>                generated: python studies/hemimastigophora/build.py groups --trimmed <time>
 ```
 
+### `single-gene-benchmark`
+
+Five data sets of per-gene alignments from a benchmark of phylogenomic
+programs, downloaded: yeasts, Caryophyllales, insects, birds and annelids,
+4,771 genes in all, with a screen of their sizes and of the taxa that pairs
+of genes share. [README](single-gene-benchmark/README.md).
+
+```inventory title="single-gene-benchmark"
+build.py                             shipped
+results_download/<time>              generated: python studies/single-gene-benchmark/build.py download
+results_extract/<time>               generated: python studies/single-gene-benchmark/build.py extract --download <time>
+results_screen/20261229T184832Z      shipped
+results_screen/<time>                generated: python studies/single-gene-benchmark/build.py screen --extract <time>
+```
+
 ### `benchmark-classes`
 
 The 22 simulated problem classes of the benchmark.
