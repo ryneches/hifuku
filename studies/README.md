@@ -247,7 +247,7 @@ results_genes/20261229T080355Z       shipped
 results_genes/<time>                 generated: python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
 results_species/20261229T080357Z     shipped
 results_species/<time>               generated: python studies/hemimastigophora/build.py species
-results_groups/20261229T084047Z      shipped
+results_groups/20261229T191616Z      shipped
 results_groups/<time>                generated: python studies/hemimastigophora/build.py groups --trimmed <time>
 ```
 
@@ -262,7 +262,7 @@ of genes share. [README](single-gene-benchmark/README.md).
 build.py                             shipped
 results_download/<time>              generated: python studies/single-gene-benchmark/build.py download
 results_extract/<time>               generated: python studies/single-gene-benchmark/build.py extract --download <time>
-results_screen/20261229T184832Z      shipped
+results_screen/20261229T191745Z      shipped
 results_screen/<time>                generated: python studies/single-gene-benchmark/build.py screen --extract <time>
 ```
 

@@ -57,6 +57,8 @@ studies/*/results_*/*
 !studies/hemimastigophora/results_trimmed/20261229T080246Z/
 !studies/hemimastigophora/results_genes/20261229T080355Z/
 !studies/hemimastigophora/results_species/20261229T080357Z/
+!studies/hemimastigophora/results_groups/20261229T191616Z/
+!studies/single-gene-benchmark/results_screen/20261229T191745Z/
 
 # generated knowledge graph (graphify output)
 graphify-out/

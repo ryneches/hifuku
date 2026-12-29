@@ -12,7 +12,7 @@ ready to drop on the browser page. Five runs are shipped: the screen
 (`results_trimmed/20261229T080246Z`), the gene table
 (`results_genes/20261229T080355Z`), the key to the taxon codes
 (`results_species/20261229T080357Z`) and the group archives
-(`results_groups/20261229T084047Z`). `build.py` makes each of them again
+(`results_groups/20261229T191616Z`). `build.py` makes each of them again
 from its sources.
 
 ## Source
@@ -145,21 +145,21 @@ files from the trimmed run, or edit `groups.tsv` and run the groups step.
 
 | Archive | Genes | Taxa | Core | Median columns | Contents |
 | - | -: | -: | -: | -: | - |
-| [`classic-markers`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-classic-markers.zip) | 13 | 104 | 17 | 550 | EF-1α, EF-2, actin, α-, β- and γ-tubulin, cytosolic and mitochondrial HSP70, HSP90, cpn60, and the largest subunits of RNA polymerases I, II and III |
-| [`cct-chaperonin`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-cct-chaperonin.zip) | 8 | 104 | 65 | 491 | the eight subunits of the CCT chaperonin |
-| [`v-atpase`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-v-atpase.zip) | 7 | 103 | 72 | 276 | subunits A, B, C, E, a, c and d of the V-type proton ATPase |
-| [`proteasome`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-proteasome.zip) | 24 | 104 | 39 | 240 | the six α and six β subunits of the 20S core, and six ATPase and six non-ATPase regulatory subunits of the 26S proteasome |
-| [`ribosomal-small-subunit`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-ribosomal-small-subunit.zip) | 21 | 104 | 46 | 137 | proteins of the small ribosomal subunit |
-| [`ribosomal-large-subunit`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-ribosomal-large-subunit.zip) | 34 | 104 | 21 | 147 | proteins of the large ribosomal subunit |
-| [`ribosome-biogenesis`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-ribosome-biogenesis.zip) | 13 | 103 | 40 | 243 | nucleolar GTPases, rRNA modification enzymes and other factors of ribosome assembly and export |
-| [`translation`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-translation.zip) | 20 | 104 | 15 | 375.5 | initiation and release factors, enzymes that modify translation factors, and five aminoacyl-tRNA synthetases |
-| [`vesicle-coats`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-vesicle-coats.zip) | 13 | 103 | 26 | 352 | subunits of the AP adaptor complexes, of COPI and COPII, and clathrin |
-| [`vesicle-fusion`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-vesicle-fusion.zip) | 12 | 104 | 17 | 256 | NSF, α-SNAP, SNARE-associated proteins, and proteins of endosomal sorting and membrane traffic |
-| [`respiration`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-respiration.zip) | 16 | 103 | 26 | 289 | subunits of respiratory complexes I, II and III, enzymes of the TCA cycle and of pyruvate dehydrogenase, ETF α, SCO1 and COQ4 |
-| [`cilium`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-cilium.zip) | 15 | 77 | 22 | 233 | axonemal dyneins, intraflagellar transport proteins and other proteins of the cilium |
-| [`dna-replication-repair`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-dna-replication-repair.zip) | 15 | 103 | 20 | 360 | MCM helicase subunits, ribonucleotide reductase, topoisomerase I, repair proteins, the four core histones and TATA-binding protein |
-| [`ubiquitin-like`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-ubiquitin-like.zip) | 9 | 104 | 33 | 196 | enzymes that attach ubiquitin, SUMO and NEDD8, subunits of the COP9 signalosome, and ubiquitin |
-| [`signaling`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T084047Z/hemimastigophora-signaling.zip) | 16 | 104 | 6 | 270.5 | proteins of the TOR complexes, AKT, the Rheb and Rag GTPases, protein phosphatases and G-protein subunits |
+| [`classic-markers`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-classic-markers.zip) | 13 | 104 | 17 | 550 | EF-1α, EF-2, actin, α-, β- and γ-tubulin, cytosolic and mitochondrial HSP70, HSP90, cpn60, and the largest subunits of RNA polymerases I, II and III |
+| [`cct-chaperonin`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-cct-chaperonin.zip) | 8 | 104 | 65 | 491 | the eight subunits of the CCT chaperonin |
+| [`v-atpase`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-v-atpase.zip) | 7 | 103 | 72 | 276 | subunits A, B, C, E, a, c and d of the V-type proton ATPase |
+| [`proteasome`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-proteasome.zip) | 24 | 104 | 39 | 240 | the six α and six β subunits of the 20S core, and six ATPase and six non-ATPase regulatory subunits of the 26S proteasome |
+| [`ribosomal-small-subunit`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ribosomal-small-subunit.zip) | 21 | 104 | 46 | 137 | proteins of the small ribosomal subunit |
+| [`ribosomal-large-subunit`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ribosomal-large-subunit.zip) | 34 | 104 | 21 | 147 | proteins of the large ribosomal subunit |
+| [`ribosome-biogenesis`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ribosome-biogenesis.zip) | 13 | 103 | 40 | 243 | nucleolar GTPases, rRNA modification enzymes and other factors of ribosome assembly and export |
+| [`translation`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-translation.zip) | 20 | 104 | 15 | 375.5 | initiation and release factors, enzymes that modify translation factors, and five aminoacyl-tRNA synthetases |
+| [`vesicle-coats`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-vesicle-coats.zip) | 13 | 103 | 26 | 352 | subunits of the AP adaptor complexes, of COPI and COPII, and clathrin |
+| [`vesicle-fusion`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-vesicle-fusion.zip) | 12 | 104 | 17 | 256 | NSF, α-SNAP, SNARE-associated proteins, and proteins of endosomal sorting and membrane traffic |
+| [`respiration`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-respiration.zip) | 16 | 103 | 26 | 289 | subunits of respiratory complexes I, II and III, enzymes of the TCA cycle and of pyruvate dehydrogenase, ETF α, SCO1 and COQ4 |
+| [`cilium`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-cilium.zip) | 15 | 77 | 22 | 233 | axonemal dyneins, intraflagellar transport proteins and other proteins of the cilium |
+| [`dna-replication-repair`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-dna-replication-repair.zip) | 15 | 103 | 20 | 360 | MCM helicase subunits, ribonucleotide reductase, topoisomerase I, repair proteins, the four core histones and TATA-binding protein |
+| [`ubiquitin-like`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ubiquitin-like.zip) | 9 | 104 | 33 | 196 | enzymes that attach ubiquitin, SUMO and NEDD8, subunits of the COP9 signalosome, and ubiquitin |
+| [`signaling`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-signaling.zip) | 16 | 104 | 6 | 270.5 | proteins of the TOR complexes, AKT, the Rheb and Rag GTPases, protein phosphatases and G-protein subunits |
 
 `Taxa` counts the taxa that have at least one gene of the group, and `Core`
 the taxa that have every gene of the group. The cilium group has 77 taxa.
@@ -173,7 +173,7 @@ metric, which the page uses by default. With the branch score, whose floor
 is 35 taxa, 11 pairs of genes in `signaling` fall below the floor. Such a
 pair has no distance, and the chart search gives it no weight.
 
-`results_groups/20261229T084047Z/summary.tsv` gives these numbers for each
+`results_groups/20261229T191616Z/summary.tsv` gives these numbers for each
 group, and also counts the pairs below each floor.
 
 ## Taxon codes

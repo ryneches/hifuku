@@ -9,7 +9,7 @@ a clade of flowering plants, insects, birds and annelids. Four are amino
 acid alignments and the birds are nucleotide alignments. The deposit states
 no license, so the alignments are not shipped: `build.py` downloads the
 deposit and extracts the five data sets. One run is shipped, the screen
-(`results_screen/20261229T184832Z`), which holds measurements of the
+(`results_screen/20261229T191745Z`), which holds measurements of the
 alignments and no sequence.
 
 ## Source
@@ -105,7 +105,7 @@ reader of Python's `tarfile` stops at the end of the first stream, so the
 extract step reads the archive through `bz2.BZ2File`, which reads every
 stream.
 
-The shipped screen run reads the extract run `20261229T184705Z`, which reads
+The shipped screen run reads the extract run `20261229T191616Z`, which reads
 the download run `20261229T184233Z`. Neither is shipped. A new download run
 gets the same archive, because the step checks it against its MD5, and a new
 extract run writes the same files.

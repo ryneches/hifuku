@@ -1,0 +1,16 @@
+group	archive	genes	taxa	core	median_taxa	median_columns	pairs_below_quartet_floor	pairs_below_branch_score_floor
+classic-markers	hemimastigophora-classic-markers.zip	13	104	17	80	550	0	0
+cct-chaperonin	hemimastigophora-cct-chaperonin.zip	8	104	65	92	491	0	0
+v-atpase	hemimastigophora-v-atpase.zip	7	103	72	95	276	0	0
+proteasome	hemimastigophora-proteasome.zip	24	104	39	90	240	0	0
+ribosomal-small-subunit	hemimastigophora-ribosomal-small-subunit.zip	21	104	46	94	137	0	0
+ribosomal-large-subunit	hemimastigophora-ribosomal-large-subunit.zip	34	104	21	92.5	147	0	0
+ribosome-biogenesis	hemimastigophora-ribosome-biogenesis.zip	13	103	40	84	243	0	0
+translation	hemimastigophora-translation.zip	20	104	15	86	375.5	0	0
+vesicle-coats	hemimastigophora-vesicle-coats.zip	13	103	26	84	352	0	0
+vesicle-fusion	hemimastigophora-vesicle-fusion.zip	12	104	17	82.5	256	0	0
+respiration	hemimastigophora-respiration.zip	16	103	26	82.5	289	0	0
+cilium	hemimastigophora-cilium.zip	15	77	22	60	233	0	0
+dna-replication-repair	hemimastigophora-dna-replication-repair.zip	15	103	20	76	360	0	0
+ubiquitin-like	hemimastigophora-ubiquitin-like.zip	9	104	33	83	196	0	0
+signaling	hemimastigophora-signaling.zip	16	104	6	70.5	270.5	0	11

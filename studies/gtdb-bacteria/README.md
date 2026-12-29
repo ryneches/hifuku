@@ -42,7 +42,7 @@ of the markers. It does not prefer type material or a genome of higher
 quality by other measures.
 
 The table gives the measurements of the families run
-`20261229T191257Z`, made with the driver of this study.
+`20261229T191802Z`, which is not shipped.
 
 | Measurement | Value |
 | - | -: |
