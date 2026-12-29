@@ -2814,11 +2814,12 @@ function invert(M) {
 }
 function smacof(D, W, dim, { maxSweeps, smacofIters, smacofTol }) {
   const n = D.length;
-  const w = W.map((row, i) => row.map((x, j) => i === j ? 0 : x));
-  const Df = Float64Array.from(D.flat());
+  const known = D.map((row) => row.map((x) => Number.isFinite(x) ? x : 0));
+  const w = W.map((row, i) => row.map((x, j) => i === j || !Number.isFinite(D[i][j]) ? 0 : x));
+  const Df = Float64Array.from(known.flat());
   const Wf = Float64Array.from(w.flat());
   const Vp = Float64Array.from(laplacianPinv(w).flat());
-  const X = Float64Array.from(startingConfiguration(D, w, dim, maxSweeps).flat());
+  const X = Float64Array.from(startingConfiguration(known, w, dim, maxSweeps).flat());
   const B = new Float64Array(n * n);
   const BX = new Float64Array(n * dim);
   const dist = (i, j) => {
@@ -3027,6 +3028,7 @@ function reconstructionError(table2, rows, numerics) {
   let miss = 0;
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
+      if (!Number.isFinite(table2.D[i][j])) continue;
       total += table2.D[i][j] ** 2;
       miss += (table2.D[i][j] - d[i][j]) ** 2;
     }

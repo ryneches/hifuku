@@ -212,17 +212,22 @@ function invert(M) {
 /**
  * Weighted multidimensional scaling by majorization, as charts.smacof: the
  * Guttman transform X = V+ B(X) X until a step lowers the weighted stress by
- * less than the tolerance.
+ * less than the tolerance.  A pair whose distance is not finite carries no
+ * weight, as a pair that no chart covers: the branch score gives NaN for two
+ * trees that share too few taxa to compare.
  * @param {number[][]} D @param {number[][]} W @param {number} dim @param {Numerics} numerics
  */
 export function smacof(D, W, dim, { maxSweeps, smacofIters, smacofTol }) {
   const n = D.length;
-  const w = W.map((row, i) => row.map((x, j) => (i === j ? 0 : x)));
+  // The entry of a pair with no distance becomes zero with its weight,
+  // because NaN survives a product with a zero weight.
+  const known = D.map((row) => row.map((x) => (Number.isFinite(x) ? x : 0)));
+  const w = W.map((row, i) => row.map((x, j) => (i === j || !Number.isFinite(D[i][j]) ? 0 : x)));
   // Flat arrays for the loop, which selection runs thousands of times.
-  const Df = Float64Array.from(D.flat());
+  const Df = Float64Array.from(known.flat());
   const Wf = Float64Array.from(w.flat());
   const Vp = Float64Array.from(laplacianPinv(w).flat());
-  const X = Float64Array.from(startingConfiguration(D, w, dim, maxSweeps).flat());
+  const X = Float64Array.from(startingConfiguration(known, w, dim, maxSweeps).flat());
   const B = new Float64Array(n * n);
   const BX = new Float64Array(n * dim);
   /** The distance between rows i and j of X. @param {number} i @param {number} j */
@@ -522,7 +527,8 @@ function coveredPairs(table, rows) {
 /**
  * How much of the anchor geometry a set of triples keeps, as
  * ChartTable.reconstruction_error: the anchors re-embedded from the covered
- * pairs, scored against every pair.
+ * pairs, scored against every pair that the metric measured.  A pair with no
+ * distance is left out of the score.
  * @param {ChartTable} table @param {number[]} rows @param {Numerics} numerics
  */
 export function reconstructionError(table, rows, numerics) {
@@ -533,6 +539,7 @@ export function reconstructionError(table, rows, numerics) {
   let miss = 0;
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
+      if (!Number.isFinite(table.D[i][j])) continue;
       total += table.D[i][j] ** 2;
       miss += (table.D[i][j] - d[i][j]) ** 2;
     }
