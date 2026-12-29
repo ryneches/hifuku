@@ -99,6 +99,28 @@ test("a table with a floor passes a pair only when its quality is above the floo
   expect(() => selectCharts(table, options)).toThrow("with every pair above its quality floor");
 });
 
+test("a pair the metric cannot measure carries no weight in the selection, as ChartTable.select", () => {
+  // Five anchors in the plane.  The pair 0, 1 has no distance and a B_frac of
+  // zero, as the branch score gives two trees that share fewer taxa than its
+  // floor.  ChartTable.select chooses rows 5, 7 and 9 of this table, with a
+  // reconstruction error of 0.1531715532030185.
+  const X = [[0, 0], [1, 0], [1.2, 0.9], [0.3, 1.1], [-0.4, 0.6]];
+  const D = X.map((p) => X.map((r) => Math.hypot(p[0] - r[0], p[1] - r[1])));
+  /** @type {number[][]} */
+  const B = D.map((row, i) => row.map((_, j) => (i === j ? 1 : 0.9)));
+  D[0][1] = D[1][0] = NaN;
+  B[0][1] = B[1][0] = 0;
+  /** @type {number[][]} */
+  const triples = [];
+  for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) for (let c = b + 1; c < 5; c++) triples.push([a, b, c]);
+  const table = { labels: ["a", "b", "c", "d", "e"], D, B, floor: null, triples, Q: triples.map(() => 0.5),
+                  genes: ["a", "b", "c", "d", "e"], fit: X.map(() => triples.map(() => 0)) };
+  const options = { tol: 0.01, qMin: 0.05, bFracMin: 0.05, maxSweeps: 50, smacofIters: 300, smacofTol: 1e-9 };
+  const { rows } = selectCharts(table, options);
+  expect(rows).toEqual([5, 7, 9]);
+  expect(Math.abs(reconstructionError(table, rows, options) - 0.1531715532030185)).toBeLessThan(1e-6);
+});
+
 test("the pebble game counts the independent pairs, as Laman's condition asks", () => {
   /** @param {number} n @param {number[][]} edges */
   const W = (n, edges) => {
