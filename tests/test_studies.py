@@ -3,8 +3,9 @@
 Each study has a README and an inventory block in the index.  Every piece the
 inventory marks shipped is in the repository, every tracked file of a study
 belongs to a listed piece, and a run that is listed as generated is not
-tracked.  Each README is a page of the site, and its links resolve there and
-on GitHub.
+tracked.  The tracked files of a study are not larger than the size limit.
+Each README is a page of the site, and its links resolve there and on
+GitHub.
 """
 from __future__ import annotations
 
@@ -19,6 +20,11 @@ STUDIES = ROOT / "studies"
 #: An inventory block: a fence of the language ``inventory`` whose title is the
 #: study, which both GitHub and the site render as a code block.
 _BLOCK = re.compile(r'```inventory title="([^"]+)"\n(.*?)```', re.S)
+#: The largest size of the tracked files of one study, in bytes.  Git keeps
+#: every version of a tracked file, so shipped data make each clone larger.
+#: The largest study, benchmark-classes, holds about 18.5 MB.  A study with
+#: more data ships its driver, which downloads the data and makes its runs.
+STUDY_MAX_BYTES = 20_000_000
 
 
 def _inventories() -> dict:
@@ -67,6 +73,16 @@ def test_every_shipped_piece_is_tracked(study):
         piece = Path(study, path.rstrip("/"))
         assert any(p == piece or piece in p.parents for p in tracked), (
             f"studies/{piece} is listed as shipped and is not tracked")
+
+
+@pytest.mark.parametrize("study", _study_dirs())
+def test_a_study_is_not_larger_than_the_size_limit(study):
+    """The tracked files of a study hold at most STUDY_MAX_BYTES."""
+    size = sum((STUDIES / p).stat().st_size for p in _tracked()
+               if p.parts[0] == study and (STUDIES / p).is_file())
+    assert size <= STUDY_MAX_BYTES, (
+        f"studies/{study} tracks {size:,} bytes, more than the limit of "
+        f"{STUDY_MAX_BYTES:,}; ship the driver and download the data instead")
 
 
 @pytest.mark.parametrize("study", _study_dirs())

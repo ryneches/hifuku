@@ -54,6 +54,20 @@ each one **shipped** (in the repository) or **generated** (made by the
 command given). `.gitignore` allows each shipped run by name, and
 `tests/test_studies.py` checks the inventories against the repository.
 
+A study ships data only when two conditions are true:
+
+- The license of the data allows copies, for example CC0 or CC BY. A
+  study does not ship data whose source states no license.
+- The data are small: the tracked files of one study hold at most 20 MB
+  (20,000,000 bytes) in all. `tests/test_studies.py` checks this limit.
+
+A study that does not meet both conditions ships its driver and its
+README, and no data. The driver downloads the data, checks them against
+the checksums of the source, and makes each step from them. The README
+gives the source, the release and the size of the download. Git keeps
+every version of a tracked file, so each shipped run that replaces an
+earlier one adds its full size to the history of the repository.
+
 The same layout suits a study of your own genes: a folder, a driver that
 holds every path, and a new dated folder for each run of each step.
 
