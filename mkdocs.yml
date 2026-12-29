@@ -74,6 +74,7 @@ nav:
     - Chart Fidelity: studies/chart-fidelity/README.md
     - Quartet Metric: studies/quartet-metric/README.md
     - GTDB Archaea: studies/gtdb-archaea/README.md
+    - GTDB Bacteria: studies/gtdb-bacteria/README.md
     - GTDB RNA Polymerase: studies/gtdb-rnapol/README.md
     - Hemimastigophora: studies/hemimastigophora/README.md
     - Single-Gene Benchmark: studies/single-gene-benchmark/README.md

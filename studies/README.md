@@ -203,6 +203,18 @@ build.sh                             shipped
 results_download/<time>              generated: studies/gtdb-archaea/build.sh
 ```
 
+### `gtdb-bacteria`
+
+The 120 bacterial marker alignments of GTDB release 202, downloaded, with
+one representative genome from each of the 2,927 bacterial families.
+[README](gtdb-bacteria/README.md).
+
+```inventory title="gtdb-bacteria"
+build.py                             shipped
+results_download/<time>              generated: python studies/gtdb-bacteria/build.py download
+results_families/<time>              generated: python studies/gtdb-bacteria/build.py families --download <time>
+```
+
 ### `gtdb-rnapol`
 
 The nine archaeal RNA polymerase markers on one chart.
