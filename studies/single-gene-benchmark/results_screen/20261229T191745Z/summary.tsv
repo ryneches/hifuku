@@ -1,0 +1,6 @@
+data_set	sequence	genes	taxa	median_taxa	min_taxa	max_taxa	median_columns	median_gap_share	pairs	median_shared	mad_shared	pairs_below_quartet_floor	pairs_below_branch_score_floor
+ShenA9	amino acid	1233	96	89	48	96	400	0.0119	759528	81	6	50	996
+YangA8	amino acid	1122	95	87	85	95	396	0.1296	628881	82	2	0	0
+MisoA2	amino acid	1478	144	134	56	144	339	0.2345	1091503	125	5	0	1
+PrumD6	nucleotide	259	200	200	164	200	1636	0.0108	33411	199	1	0	0
+StruA5	amino acid	679	100	52	30	92	223	0.1813	230181	42	4	972	24809

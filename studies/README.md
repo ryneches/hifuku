@@ -54,6 +54,20 @@ each one **shipped** (in the repository) or **generated** (made by the
 command given). `.gitignore` allows each shipped run by name, and
 `tests/test_studies.py` checks the inventories against the repository.
 
+A study ships data only when two conditions are true:
+
+- The license of the data allows copies, for example CC0 or CC BY. A
+  study does not ship data whose source states no license.
+- The data are small: the tracked files of one study hold at most 20 MB
+  (20,000,000 bytes) in all. `tests/test_studies.py` checks this limit.
+
+A study that does not meet both conditions ships its driver and its
+README, and no data. The driver downloads the data, checks them against
+the checksums of the source, and makes each step from them. The README
+gives the source, the release and the size of the download. Git keeps
+every version of a tracked file, so each shipped run that replaces an
+earlier one adds its full size to the history of the repository.
+
 The same layout suits a study of your own genes: a folder, a driver that
 holds every path, and a new dated folder for each run of each step.
 
@@ -189,6 +203,18 @@ build.sh                             shipped
 results_download/<time>              generated: studies/gtdb-archaea/build.sh
 ```
 
+### `gtdb-bacteria`
+
+The 120 bacterial marker alignments of GTDB release 202, downloaded, with
+one representative genome from each of the 2,927 bacterial families.
+[README](gtdb-bacteria/README.md).
+
+```inventory title="gtdb-bacteria"
+build.py                             shipped
+results_download/<time>              generated: python studies/gtdb-bacteria/build.py download
+results_families/<time>              generated: python studies/gtdb-bacteria/build.py families --download <time>
+```
+
 ### `gtdb-rnapol`
 
 The nine archaeal RNA polymerase markers on one chart.
@@ -203,13 +229,15 @@ results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rna
 
 The 351 per-gene protein alignments over 104 eukaryotes of the
 Hemimastigophora phylogenomic data set, downloaded, screened for errors and
-trimmed, with tables of the taxon codes, of the genes and of the errata.
+trimmed, with tables of the taxon codes, of the genes and of the errata,
+and archives of 15 groups of genes to drop on the browser page.
 [README](hemimastigophora/README.md).
 
 ```inventory title="hemimastigophora"
 build.py                             shipped
 taxa.tsv                             shipped
 errata.tsv                           shipped
+groups.tsv                           shipped
 results_alignments/<time>            generated: python studies/hemimastigophora/build.py alignments
 results_screen/20261229T080240Z      shipped
 results_screen/<time>                generated: python studies/hemimastigophora/build.py screen --alignments <time>
@@ -219,6 +247,23 @@ results_genes/20261229T080355Z       shipped
 results_genes/<time>                 generated: python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
 results_species/20261229T080357Z     shipped
 results_species/<time>               generated: python studies/hemimastigophora/build.py species
+results_groups/20261229T191616Z      shipped
+results_groups/<time>                generated: python studies/hemimastigophora/build.py groups --trimmed <time>
+```
+
+### `single-gene-benchmark`
+
+Five data sets of per-gene alignments from a benchmark of phylogenomic
+programs, downloaded: yeasts, Caryophyllales, insects, birds and annelids,
+4,771 genes in all, with a screen of their sizes and of the taxa that pairs
+of genes share. [README](single-gene-benchmark/README.md).
+
+```inventory title="single-gene-benchmark"
+build.py                             shipped
+results_download/<time>              generated: python studies/single-gene-benchmark/build.py download
+results_extract/<time>               generated: python studies/single-gene-benchmark/build.py extract --download <time>
+results_screen/20261229T191745Z      shipped
+results_screen/<time>                generated: python studies/single-gene-benchmark/build.py screen --extract <time>
 ```
 
 ### `benchmark-classes`

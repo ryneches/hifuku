@@ -6,11 +6,13 @@ on GitHub.
 The 351 per-gene protein alignments over 104 eukaryotes from the
 phylogenomic analysis that placed Hemimastigophora among the eukaryotes,
 screened for errors and trimmed, with the authors' key to the taxon codes
-and a table that annotates each gene. Four runs are shipped: the screen
+and a table that annotates each gene. Archives of 15 groups of genes are
+ready to drop on the browser page. Five runs are shipped: the screen
 (`results_screen/20261229T080240Z`), the trimmed alignments
 (`results_trimmed/20261229T080246Z`), the gene table
-(`results_genes/20261229T080355Z`) and the key to the taxon codes
-(`results_species/20261229T080357Z`). `build.py` makes each of them again
+(`results_genes/20261229T080355Z`), the key to the taxon codes
+(`results_species/20261229T080357Z`) and the group archives
+(`results_groups/20261229T191616Z`). `build.py` makes each of them again
 from its sources.
 
 ## Source
@@ -119,6 +121,60 @@ of Table S2 of Brown et al. (2018), sheet "Reference Ortholog Queries":
 A gene name is not always the name of its protein. For example, `arpc1` is
 an AP-1 complex subunit, and `ar21` is the Arp2/3 complex subunit. The
 `swissprot` and `description` columns name the protein.
+
+## Gene groups
+
+The groups step puts 236 of the genes in 15 groups, and writes one ZIP
+archive for each group with the trimmed alignments of its genes. To load a
+group as one data set, drop its archive on the
+[browser page](https://ryneches.github.io/hifuku/app/). The page reads the
+alignments inside the archive and needs no other file.
+
+<div class="admonition note" markdown>
+<p class="admonition-title">Our own selection, for convenience</p>
+
+These groups are our own selection, and they are somewhat opinionated.
+Neither Lax et al. (2018) nor Brown et al. (2018) groups the genes. We
+assigned most genes from the description of their query protein in
+`genes.tsv`. We placed some from what is known of the protein, not from its
+description: ten of the 15 genes of `cilium`, for example. Other groupings
+are equally defensible. A gene is in one group at most, and 115 genes,
+`SYNJ` among them, are in none. For another selection, drop any set of
+files from the trimmed run, or edit `groups.tsv` and run the groups step.
+</div>
+
+| Archive | Genes | Taxa | Core | Median columns | Contents |
+| - | -: | -: | -: | -: | - |
+| [`classic-markers`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-classic-markers.zip) | 13 | 104 | 17 | 550 | EF-1α, EF-2, actin, α-, β- and γ-tubulin, cytosolic and mitochondrial HSP70, HSP90, cpn60, and the largest subunits of RNA polymerases I, II and III |
+| [`cct-chaperonin`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-cct-chaperonin.zip) | 8 | 104 | 65 | 491 | the eight subunits of the CCT chaperonin |
+| [`v-atpase`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-v-atpase.zip) | 7 | 103 | 72 | 276 | subunits A, B, C, E, a, c and d of the V-type proton ATPase |
+| [`proteasome`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-proteasome.zip) | 24 | 104 | 39 | 240 | the six α and six β subunits of the 20S core, and six ATPase and six non-ATPase regulatory subunits of the 26S proteasome |
+| [`ribosomal-small-subunit`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ribosomal-small-subunit.zip) | 21 | 104 | 46 | 137 | proteins of the small ribosomal subunit |
+| [`ribosomal-large-subunit`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ribosomal-large-subunit.zip) | 34 | 104 | 21 | 147 | proteins of the large ribosomal subunit |
+| [`ribosome-biogenesis`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ribosome-biogenesis.zip) | 13 | 103 | 40 | 243 | nucleolar GTPases, rRNA modification enzymes and other factors of ribosome assembly and export |
+| [`translation`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-translation.zip) | 20 | 104 | 15 | 375.5 | initiation and release factors, enzymes that modify translation factors, and five aminoacyl-tRNA synthetases |
+| [`vesicle-coats`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-vesicle-coats.zip) | 13 | 103 | 26 | 352 | subunits of the AP adaptor complexes, of COPI and COPII, and clathrin |
+| [`vesicle-fusion`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-vesicle-fusion.zip) | 12 | 104 | 17 | 256 | NSF, α-SNAP, SNARE-associated proteins, and proteins of endosomal sorting and membrane traffic |
+| [`respiration`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-respiration.zip) | 16 | 103 | 26 | 289 | subunits of respiratory complexes I, II and III, enzymes of the TCA cycle and of pyruvate dehydrogenase, ETF α, SCO1 and COQ4 |
+| [`cilium`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-cilium.zip) | 15 | 77 | 22 | 233 | axonemal dyneins, intraflagellar transport proteins and other proteins of the cilium |
+| [`dna-replication-repair`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-dna-replication-repair.zip) | 15 | 103 | 20 | 360 | MCM helicase subunits, ribonucleotide reductase, topoisomerase I, repair proteins, the four core histones and TATA-binding protein |
+| [`ubiquitin-like`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-ubiquitin-like.zip) | 9 | 104 | 33 | 196 | enzymes that attach ubiquitin, SUMO and NEDD8, subunits of the COP9 signalosome, and ubiquitin |
+| [`signaling`](https://github.com/ryneches/hifuku/raw/main/studies/hemimastigophora/results_groups/20261229T191616Z/hemimastigophora-signaling.zip) | 16 | 104 | 6 | 270.5 | proteins of the TOR complexes, AKT, the Rheb and Rag GTPases, protein phosphatases and G-protein subunits |
+
+`Taxa` counts the taxa that have at least one gene of the group, and `Core`
+the taxa that have every gene of the group. The cilium group has 77 taxa.
+Most of the 27 taxa with none of its genes have no cilium, such as the six
+red algae, *Dictyostelium* and *Coprinus*. But *Collodictyon*, *Telonema*
+and *Mastigamoeba* are flagellates, so for them the absence is more likely
+a gap in the data.
+
+No two genes of a group share fewer than 25 taxa, the floor of the quartet
+metric, which the page uses by default. With the branch score, whose floor
+is 35 taxa, 11 pairs of genes in `signaling` fall below the floor. Such a
+pair has no distance, and the chart search gives it no weight.
+
+`results_groups/20261229T191616Z/summary.tsv` gives these numbers for each
+group, and also counts the pairs below each floor.
 
 ## Taxon codes
 
@@ -376,7 +432,7 @@ printed. The codes do not change.
 
 ## Steps
 
-`build.py` runs five steps. Each writes a new folder,
+`build.py` runs six steps. Each writes a new folder,
 `results_<step>/<UTC time>/`, with the settings, the commit of the checkout
 and the log.
 
@@ -401,6 +457,13 @@ and the log.
    checks it against its MD5 (`24c9d3b7ce3611df11fcb5849d0092a1`), and
    writes `species.tsv`. The run records the original address, the capture,
    the checksum and the time (`source.txt`).
+6. **groups**: reads `groups.tsv` and a named trimmed run, and writes one
+   ZIP archive for each group, `hemimastigophora-<group>.zip`. Each
+   archive holds the alignments of the group in a folder of the same name,
+   copied from the trimmed run without a change. Each entry has the same
+   fixed time, so a new run writes the same archives. The run also writes
+   `summary.tsv`, and keeps a copy of `groups.tsv` and of the `source.txt`
+   of the trimmed run.
 
 ```
 python studies/hemimastigophora/build.py alignments
@@ -408,6 +471,7 @@ python studies/hemimastigophora/build.py screen --alignments <time>
 python studies/hemimastigophora/build.py trimmed --alignments <time>
 python studies/hemimastigophora/build.py genes --supplement <evy014_supp.zip>
 python studies/hemimastigophora/build.py species
+python studies/hemimastigophora/build.py groups --trimmed <time>
 ```
 
 The trimmed step needs BMGE on the `PATH` as the command `bmge`, which the
